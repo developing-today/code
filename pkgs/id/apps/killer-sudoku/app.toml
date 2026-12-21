@@ -2,7 +2,7 @@
 id = "killer-sudoku"
 name = "Killer Sudoku"
 version = "0.1.0"
-description = "Seeded 9x9 Killer Sudoku: fill rows, columns and boxes with 1-9 so every cage sums to its total without repeats, with unique-answer deals, cage running totals, pencil notes and undo, on web, stdio and roc-world."
+description = "Killer Sudoku: 9x9 number placement where dashed cages must add up to their totals without repeating. Seeded easy, medium and hard deals carved from a full grid while a cage-aware solver confirms one solution, with a running cage total, pencil candidates and conflict highlighting."
 
 [program]
 kind = "roc-world"

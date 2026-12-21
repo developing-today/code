@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 )
 
 func stdinTestSupervisor(t *testing.T) (*supervisor, *connWriter, net.Conn, *os.File, *os.File) {
@@ -126,5 +128,58 @@ func TestSupervisedStdinCopierReservesSlotAfterOutputDetach(t *testing.T) {
 	}
 	if s.closing {
 		t.Fatal("refused terminate started closing supervisor")
+	}
+}
+
+type failingReader struct {
+	prefix []byte
+	err    error
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if len(r.prefix) > 0 {
+		n := copy(p, r.prefix)
+		r.prefix = r.prefix[n:]
+		return n, nil
+	}
+	return 0, r.err
+}
+
+func TestSupervisedSourceReadErrorDoesNotContaminateStdin(t *testing.T) {
+	// Oracle (#26579): a read error on the detaching daemon's socket (such as
+	// net.ErrClosed when stdout detaches first or ECONNRESET when the peer
+	// closes with unread bytes) happens strictly in attachment-local memory
+	// before any byte is written to the child pipe. It must release the
+	// attachment cleanly without setting stdinDirty.
+	for _, tc := range []struct {
+		name string
+		src  io.Reader
+	}{
+		{name: "net_err_closed", src: &failingReader{prefix: []byte(`{"partial"`), err: net.ErrClosed}},
+		{name: "conn_reset", src: &failingReader{err: io.ErrUnexpectedEOF}},
+		{name: "oversized_frame", src: bytes.NewReader(append(bytes.Repeat([]byte("x"), int(defaults.StdioMaxLine)), '\n'))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, w, _, stdinR, stdin := stdinTestSupervisor(t)
+			s.pumpStdin(w, tc.src, stdin, time.Second)
+
+			s.mu.Lock()
+			attached, pumping, dirty := s.attached, s.stdinPumping, s.stdinDirty
+			s.mu.Unlock()
+			if attached != nil || pumping || dirty {
+				t.Fatalf("after %s: attached=%v pumping=%v dirty=%v (want nil, false, false)", tc.name, attached, pumping, dirty)
+			}
+			// Verify no partial bytes leaked into child stdin and pipe stays usable.
+			if _, err := stdin.Write([]byte("clean\n")); err != nil {
+				t.Fatalf("child stdin not writable after %s: %v", tc.name, err)
+			}
+			buf := make([]byte, len("clean\n"))
+			if _, err := io.ReadFull(stdinR, buf); err != nil {
+				t.Fatalf("read child stdin: %v", err)
+			}
+			if string(buf) != "clean\n" {
+				t.Fatalf("child stdin = %q, want %q", buf, "clean\n")
+			}
+		})
 	}
 }

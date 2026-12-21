@@ -1,53 +1,60 @@
 # Killer Sudoku
 
-A deterministic 9 by 9 Killer Sudoku puzzle for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Fill every cell with a digit from
-1 to 9 so that no digit repeats in a row, a column or a 3 by 3 box, and every
-cage adds up to the total in its corner without repeating a digit.
+A deterministic single-player number-placement puzzle for `roc-world`,
+`roc-web-wasm` and line-oriented `roc-stdio` (#26165).
+
+Fill the 9×9 grid so every row, column and 3×3 box holds the digits 1 to 9
+once each, and the digits in each dashed cage add up to the cage's total
+without repeating. The game is won when every cell is filled, nothing
+repeats and every cage adds up.
+
+## Deals
+
+The seed builds a full solution from a base pattern by relabelling the
+digits and shuffling bands, stacks, rows within bands and columns within
+stacks, with an optional transpose. The grid is then cut into cages: cells
+are visited in a seeded order, and each unassigned cell starts a cage of a
+seeded size from 2 to 4 that grows one seeded neighbour at a time, never
+taking a digit it already holds (a cage boxed in by other cages stays
+smaller, down to a single cell). Given digits are then removed in a seeded
+order, and a digit stays removed only while a solver that knows the cages
+still finds exactly one solution. Easy keeps 24 given digits, medium 12 and
+hard as few as 6 (more when no further digit can go without a second
+solution). The same seed
+and level always give the same deal; `init(seed)` picks the level from the
+seed so every level is reachable.
 
 ## Controls
 
-- `b3 5` writes 5 into row B, column 3. `b3 0` or `clear b3` empties the cell.
-  Given cells, shown in parentheses, cannot change.
-- `note b3 125` toggles pencil marks 1, 2 and 5 in an empty cell.
-- `select b3` picks a cell; a bare digit from 0 to 9 then fills it, and a click
-  on the board selects the cell under the pointer. The line under the grid shows
-  the selected cell's cage total, its running sum and its pencil marks.
-- `undo` takes back the last change to a value or its pencil marks.
-- `new` deals the next puzzle from the current one; `reset` returns to the
-  seed's first puzzle.
+Rows and columns are numbered from 1 in text commands.
 
-Once the grid is solved, further moves, notes and undos are refused until a
-new puzzle is dealt.
+| Surface     | Action                                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
+| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
+| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again                       |
+| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
 
-## Board
+The text view draws the digits beside a cage map, where each cage has a
+letter, and lists each cage's total. Selecting a cell shows its cage's total,
+the digits placed in it so far and what is still to go.
 
-Cage edges are drawn with `|` and `---`; where a cage edge is also a box edge
-they become `#` and `===`. Box edges inside a cage show as `:` and `.`. Each
-cage's total sits above its first cell in reading order.
+`clear` removes a digit, or the candidates when the cell has no digit. A
+placement that repeats a digit in the same row, column, box or cage, or
+takes its cage past its total (or fills the cage to a different total),
+counts as a mistake and is marked `!` until changed. Illegal moves (a given cell, out of
+range, malformed, no change, or any move after the win) leave the state
+unchanged.
 
-## Generation
+## State
 
-Each puzzle number seeds a xorshift generator. The solution is a sudoku pattern
-with shuffled bands, rows within bands, stacks, columns within stacks and
-digits. Cages grow from the first free cell in reading order to two, three,
-four or five cells by picking free neighbours whose digit the cage does not
-already hold. Twelve random cells are given; then a solver, which tracks each
-cage's running sum and the smallest and largest totals its empty cells can
-still reach, looks for a second answer and gives the first cell where it
-differs, until only one answer is left. Every host computes the same puzzle
-from the same number.
-
-## State and records
-
-`records()` reports the puzzle number, the cages with their running sums and
-totals, the givens, the current values and pencil marks, the selected cell,
-filled and conflict counts, the move count, whether it is won, the board and a
-hash. The solution never appears in the records or the view.
-
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+`snapshot` holds the seed, the level, the given digits, the move history, the
+cells, the mistake count and the win flag. `restore` rebuilds the seed's
+solution and cages, checks that the saved givens are digits of it and at least the
+level's count, and replays the history; it restores a fresh seed-zero game
+if any of that fails or a check field disagrees. `records` shows the givens,
+the cage of every cell and each cage's total, your digits and candidates, the conflicting cells and the mistake count. The
+solution is never included.
 
 ## Build and test
 
@@ -55,12 +62,10 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/killer-sudoku/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/program/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-`test-web.mjs` plays random sessions on five seeds, solves puzzles, deals new
-ones and tries illegal input, comparing the browser build with an independent
-JavaScript port after every command.
+All game rules live in `game/Game.roc`; the three entrypoints only expose it.

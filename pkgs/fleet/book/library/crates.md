@@ -4,7 +4,7 @@ The fleet binary is one Rust workspace, `pkgs/fleet/`, with 18 crates:
 17 library crates and the one binary crate that assembles them. The
 workspace is self-contained — its own `Cargo.toml`, `Cargo.lock` and
 `rust-toolchain.toml`, no workspace relationship to the repository root
-— at version `0.1.0`, edition 2024, rust-version 1.85, licensed
+— at version `0.1.0`, edition 2024, rust-version 1.88, licensed
 `MIT OR Apache-2.0`. Shared externals are pinned once at the workspace
 level (`serde 1` with derive, `serde_json 1`, `sha2 0.11`, `toml 1.2`);
 the fleet crates depend on each other by path only. The release profile

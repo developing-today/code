@@ -56,6 +56,43 @@ Focus := {}.{
             }
         }
     }
+
+    ## Return Bool.True when a focus cursor is active on any control.
+    is_focused : [None, At(U64)] -> Bool
+    is_focused = |current| match current {
+        None => Bool.False
+        At(_) => Bool.True
+    }
+
+    ## Return Bool.True when focus sits on the exact given control index.
+    is_at : [None, At(U64)], U64 -> Bool
+    is_at = |current, target| match current {
+        None => Bool.False
+        At(index) => index == target
+    }
+
+    ## Count how many controls in the mask are currently enabled.
+    enabled_count : List(Bool) -> U64
+    enabled_count = |enabled| List.fold(enabled, 0, |acc, active| if active { acc + 1 } else { acc })
+
+    ## Return Bool.True when at least one control in the mask is enabled.
+    has_enabled : List(Bool) -> Bool
+    has_enabled = |enabled| match forward(enabled, 0) {
+        None => Bool.False
+        At(_) => Bool.True
+    }
+
+    ## Grant focus to a specific control only when it is in bounds and enabled.
+    focus_at : List(Bool), U64 -> [None, At(U64)]
+    focus_at = |enabled, index| retain(enabled, index)
+
+    ## Return the first enabled control in the mask, or None when all are disabled.
+    first_enabled : List(Bool) -> [None, At(U64)]
+    first_enabled = |enabled| forward(enabled, 0)
+
+    ## Return the last enabled control in the mask, or None when all are disabled.
+    last_enabled : List(Bool) -> [None, At(U64)]
+    last_enabled = |enabled| backward(enabled, List.len(enabled))
 }
 
 retain : List(Bool), U64 -> [None, At(U64)]
@@ -73,3 +110,19 @@ backward = |enabled, end| {
     else if (List.get(enabled, end - 1) ?? Bool.False) { At(end - 1) }
     else { backward(enabled, end - 1) }
 }
+
+expect Focus.is_focused(None) == Bool.False
+expect Focus.is_focused(At(2)) == Bool.True
+expect Focus.is_at(None, 0) == Bool.False
+expect Focus.is_at(At(2), 2) == Bool.True
+expect Focus.is_at(At(2), 1) == Bool.False
+expect Focus.enabled_count([Bool.False, Bool.True, Bool.False, Bool.True]) == 2
+expect Focus.has_enabled([Bool.False, Bool.False]) == Bool.False
+expect Focus.has_enabled([Bool.False, Bool.True]) == Bool.True
+expect Focus.focus_at([Bool.False, Bool.True, Bool.False], 1) == At(1)
+expect Focus.focus_at([Bool.False, Bool.True, Bool.False], 0) == None
+expect Focus.focus_at([Bool.False, Bool.True, Bool.False], 9) == None
+expect Focus.first_enabled([Bool.False, Bool.True, Bool.True]) == At(1)
+expect Focus.last_enabled([Bool.False, Bool.True, Bool.True, Bool.False]) == At(2)
+expect Focus.reconcile([Bool.True, Bool.False, Bool.True], At(1)) == At(2)
+expect Focus.move([Bool.True, Bool.False, Bool.True], At(2), Next, Bool.True) == At(0)

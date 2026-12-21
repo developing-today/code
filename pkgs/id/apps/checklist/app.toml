@@ -18,4 +18,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/checklist-web.wasm"
 purity = "pure"
-permissions = []
+permissions = ["graph", "graph.read"]

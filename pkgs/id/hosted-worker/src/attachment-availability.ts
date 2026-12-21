@@ -23,6 +23,8 @@ export interface AttachmentPage {
   next: string | null;
 }
 
+const CONTENT_ID_RE = /^[0-9a-f]{64}$/;
+
 // Use the live-reference partial index, no OFFSET and no total COUNT.
 // One attachment may have multiple writers or reference classes.
 const SQL = `SELECT DISTINCT content_id FROM content_reference
@@ -59,7 +61,7 @@ export async function liveReferencePage(
     return { ok: false, refusal: verificationRefusal("malformed", "limit must be an integer from 1 to 20") };
   }
   const after = opts.after ?? "";
-  if (opts.after !== undefined && (typeof opts.after !== "string" || !/^[0-9a-f]{64}$/.test(opts.after))) {
+  if (opts.after !== undefined && (typeof opts.after !== "string" || !CONTENT_ID_RE.test(opts.after))) {
     return { ok: false, refusal: verificationRefusal("malformed", "invalid attachment cursor") };
   }
   const args = [after, jurisdiction, tier, limit + 1];
@@ -100,12 +102,15 @@ export async function attachmentPage(
 ): Promise<Checked<AttachmentPage>> {
   const page = await liveReferencePage(source, plane, opts);
   if (!page.ok) return page;
+  const states = await Promise.all(
+    page.value.ids.map((contentId) => availability(plane, contentId)),
+  );
   const items: AttachmentPage["items"] = [];
   const counts = { primary: 0, replica: 0, missing: 0, unknown: 0 };
-  for (const contentId of page.value.ids) {
-    const state = await availability(plane, contentId);
+  for (let i = 0; i < page.value.ids.length; i++) {
+    const state = states[i];
     counts[state]++;
-    items.push({ contentId, state });
+    items.push({ contentId: page.value.ids[i], state });
   }
   return { ok: true, value: { items, counts, next: page.value.next } };
 }

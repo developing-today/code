@@ -29,4 +29,22 @@ public class NotebookExitTest {
         assertEquals(IGNORE, exit.result(first, "true"));
         assertEquals(CONFIRM, exit.result(second, "false"));
     }
+
+    @Test public void cancelAdvancesGenerationAndNonPositiveTokensAreIgnored() {
+        NotebookExit exit = new NotebookExit();
+        assertEquals(false, exit.isChecking());
+        assertEquals(0L, exit.generation());
+
+        long first = exit.begin();
+        assertEquals(true, exit.isChecking());
+        assertEquals(first, exit.generation());
+        assertEquals(IGNORE, exit.result(0L, "true"));
+        assertEquals(IGNORE, exit.result(-1L, "true"));
+        assertEquals(true, exit.isChecking());
+
+        exit.cancel();
+        assertEquals(false, exit.isChecking());
+        assertEquals(first + 1L, exit.generation());
+        assertEquals(IGNORE, exit.result(first, "true"));
+    }
 }

@@ -478,6 +478,29 @@ fn native_control_names_include_authored_phrasing_in_source_order() {
 }
 
 #[test]
+fn native_heading_name_keeps_inline_words_in_order() {
+    let doc = parse_and_validate(
+        r#"<document version="1"><page title="Developer guide">
+            <heading level="2">Open <code>config.toml</code> <text><emphasis>first</emphasis></text></heading>
+        </page></document>"#,
+    )
+    .expect("semantic source validates");
+    for platform in ["mac", "windows", "gnome"] {
+        let target = id_render::compose::TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: Default::default(),
+        };
+        let composed = id_render::compose::compose(&doc, &target, &Default::default())
+            .expect("native composition succeeds");
+        let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
+        let heading = &artefact.a11y.children[0].children[0];
+        assert_eq!(heading.role, "heading");
+        assert_eq!(heading.name, "Open config.toml first", "{platform}");
+    }
+}
+
+#[test]
 fn native_images_use_authored_alt_not_the_source_location() {
     let doc = parse_and_validate(
         r#"<document version="1">

@@ -261,8 +261,29 @@ main:has(.task-shell) {
 }
 .task-reminder,
 .task-source,
-.task-empty {
+.task-empty,
+.task-locale-provenance {
   color: var(--muted);
+}
+.task-locale {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+.task-locale label {
+  font-weight: 600;
+}
+.task-locale-provenance {
+  overflow-wrap: anywhere;
+}
+.task-title {
+  margin: 0;
+}
+.task-locale-count {
+  direction: auto;
+  font-family: system-ui, sans-serif !important;
 }
 @media (min-width: 33rem) {
   .task-shell .task-add {

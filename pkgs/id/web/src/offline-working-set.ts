@@ -43,16 +43,7 @@ export function observationsFromSelectedResponse(
   locallySaved: Record<string, unknown>,
 ): OfflineWorkingSetObject[] {
   if (
-    request.ids.length === 0 ||
-    request.ids.length > 64 ||
-    new Set(request.ids).size !== request.ids.length ||
-    request.ids.some(
-      (id) => typeof id !== "string" || id.length === 0 || new TextEncoder().encode(id).byteLength > 256,
-    ) ||
-    !isSafeNonNegativeInteger(request.maxObjects) ||
-    request.maxObjects > 64 ||
-    !isSafeNonNegativeInteger(request.maxBytes) ||
-    request.maxBytes > 786432 ||
+    !isBoundedWorkingSetRequest(request) ||
     !Array.isArray(selection) ||
     !records ||
     typeof records !== "object" ||
@@ -115,6 +106,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isSafeNonNegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+function isBoundedWorkingSetRequest<T extends { ids?: unknown; maxObjects?: unknown; maxBytes?: unknown }>(
+  value: T,
+): value is T & OfflineWorkingSetRequest {
+  const { ids, maxObjects, maxBytes } = value;
+  return (
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= 64 &&
+    new Set(ids).size === ids.length &&
+    ids.every((id: unknown) => typeof id === "string" && id.length > 0 && new TextEncoder().encode(id).byteLength <= 256) &&
+    isSafeNonNegativeInteger(maxObjects) &&
+    maxObjects <= 64 &&
+    isSafeNonNegativeInteger(maxBytes) &&
+    maxBytes <= 786432
+  );
+}
+
 function encodedBytes(value: unknown): number | null {
   try {
     const encoded = JSON.stringify(value);
@@ -135,16 +143,12 @@ export function parseStoredOfflineWorkingSet(raw: string | null): StoredOfflineW
   if (
     !isRecord(value) ||
     value.version !== 1 ||
-    !Array.isArray(value.ids) ||
-    !value.ids.every((id) => typeof id === "string" && id.length > 0) ||
-    new Set(value.ids).size !== value.ids.length ||
-    !isSafeNonNegativeInteger(value.maxObjects) ||
-    !isSafeNonNegativeInteger(value.maxBytes) ||
+    !isBoundedWorkingSetRequest(value) ||
     !isRecord(value.savedRecords)
   ) {
     return null;
   }
-  const ids = value.ids as string[];
+  const ids = value.ids;
   const savedRecords = value.savedRecords;
   const maxObjects = value.maxObjects as number;
   const maxBytes = value.maxBytes as number;

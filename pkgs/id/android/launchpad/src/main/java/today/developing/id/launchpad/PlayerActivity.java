@@ -7,10 +7,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
-import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.JsonReader;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
@@ -31,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.SequenceInputStream;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,12 +43,30 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
+import javax.net.ssl.HttpsURLConnection;
+
 /** Runs the same first-party Roc modules and player as the hosted store, with device-local saves. */
 public final class PlayerActivity extends Activity {
     private static final String APP = "offlineApp";
     private static final String FULLSCREEN = "fullscreen";
-    private static volatile Set<String> installed;
+    private static volatile Set<String> bundledIds;
     private static final String TRAIL = "offlineTrail";
+    private static final byte[] OFFLINE_CSS_BYTES = (
+            "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
+                    + "#copy-actions>p+.row,body:not([data-notebook-files=ready]) "
+                    + ".nb-files>button:not(:first-child){display:none!important}\n")
+            .getBytes(StandardCharsets.UTF_8);
+    private static final Map<String, String> ASSET_HEADERS;
+
+    static {
+        Map<String, String> headers = new HashMap<>(4);
+        headers.put("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+                + "connect-src 'self'; style-src 'self'; worker-src 'none'; form-action 'none'; "
+                + "base-uri 'none'; frame-ancestors 'none'");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Cache-Control", "no-store");
+        ASSET_HEADERS = Collections.unmodifiableMap(headers);
+    }
     private final NotebookFiles files = new NotebookFiles(this);
     private final NotebookExit exit = new NotebookExit();
     private boolean leaving;
@@ -52,26 +74,33 @@ public final class PlayerActivity extends Activity {
     private PlayerHistory history;
     private Button options;
     private ViewerControls viewer;
+    private LaunchpadAudio audio;
+    private AudioBridge audioBridge;
+    private GamepadBridge gamepad;
+    private Object backCallback;
     private WebView player;
 
-    // Match the generated player manifest against files actually included in the APK.
-    // The network catalog, user uploads and external links never become executable here.
-    private static Set<String> catalog(AssetManager assets) {
-        if (installed != null) return installed;
+    // The generated manifest is the allowlist. The network catalog, user uploads
+    // and external links never become executable in the offline player.
+    private static Set<String> bundledIds(AssetManager assets) {
+        if (bundledIds != null) return bundledIds;
         Set<String> ids = new HashSet<>();
         String path = OfflineAssets.PATH;
         try (JsonReader json = new JsonReader(new InputStreamReader(
                 assets.open(path + "catalog.json"), StandardCharsets.UTF_8))) {
-            String[] names = assets.list(path + "apps");
-            if (names == null) return Collections.emptySet();
-            Set<String> modules = new HashSet<>(Arrays.asList(names));
+            Set<String> modules = Collections.emptySet();
+            if (!BuildConfig.PRIVATE_MODULES) {
+                String[] files = assets.list(path + "apps");
+                if (files != null) modules = new HashSet<>(Arrays.asList(files));
+            }
             json.beginArray();
             while (json.hasNext()) {
                 json.beginObject();
                 while (json.hasNext()) {
                     if ("id".equals(json.nextName())) {
                         String id = json.nextString();
-                        if (modules.contains(id + "-web.wasm")) ids.add(id);
+                        if (OfflineBundleStore.validId(id) &&
+                                (BuildConfig.PRIVATE_MODULES || modules.contains(id + "-web.wasm"))) ids.add(id);
                     } else json.skipValue();
                 }
                 json.endObject();
@@ -80,29 +109,100 @@ public final class PlayerActivity extends Activity {
         } catch (IOException | IllegalStateException unavailable) {
             ids.clear();
         }
-        installed = Collections.unmodifiableSet(ids);
-        return installed;
+        bundledIds = Collections.unmodifiableSet(ids);
+        return bundledIds;
+    }
+
+    private static Set<String> catalog(Context context) {
+        if (!BuildConfig.PRIVATE_MODULES) return bundledIds(context.getAssets());
+        Set<String> ids = new HashSet<>(new OfflineBundleStore(context.getFilesDir()).installedIds());
+        ids.retainAll(bundledIds(context.getAssets()));
+        return Collections.unmodifiableSet(ids);
     }
 
     public static boolean available(Context context, String id) {
-        return id != null && OfflineAssets.resolve(OfflineAssets.page(id), true, catalog(context.getAssets())) != null
-                && catalog(context.getAssets()).contains(id);
+        if (context == null || id == null) return false;
+        Set<String> ids = bundledIds(context.getAssets());
+        return ids.contains(id) && OfflineAssets.resolve(OfflineAssets.page(id), true, ids) != null;
     }
 
     public static void open(Context context, String id) {
+        if (context == null) return;
         if (!available(context, id)) {
             Toast.makeText(context, "This app needs the online player.", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!BuildConfig.PRIVATE_MODULES) {
+            launch(context, id);
+            return;
+        }
+        OfflineBundleStore store = new OfflineBundleStore(context.getFilesDir());
+        if (!store.isInstalled(id)) {
+            if (!(context instanceof Activity)) {
+                Toast.makeText(context, "Open this app from Launchpad to download it for offline play.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            Activity activity = (Activity) context;
+            new AlertDialog.Builder(activity)
+                    .setTitle("Download for offline play?")
+                    .setMessage("Launchpad will save this app on your device so it can open without a network connection.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Download", (dialog, which) -> download(activity, id))
+                    .show();
+            return;
+        }
+        launch(context, id);
+    }
+
+    private static void launch(Context context, String id) {
         Intent intent = new Intent(context, PlayerActivity.class).putExtra(APP, id);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
     }
 
+    private static void download(Activity activity, String id) {
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(activity);
+        progress.setMessage("Downloading offline app…");
+        progress.setCancelable(false);
+        progress.show();
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String problem = null;
+            HttpsURLConnection request = null;
+            try {
+                URL url = OfflineBundleStore.downloadUrl(id);
+                request = (HttpsURLConnection) url.openConnection();
+                request.setInstanceFollowRedirects(false);
+                request.setConnectTimeout(7500);
+                request.setReadTimeout(30000);
+                request.setUseCaches(false);
+                request.setRequestProperty("Accept", "application/wasm");
+                if (request.getResponseCode() != 200) throw new IOException("Module download unavailable");
+                try (InputStream input = request.getInputStream()) {
+                    new OfflineBundleStore(activity.getFilesDir()).install(id, input);
+                }
+            } catch (IOException | RuntimeException unavailable) {
+                problem = "Could not download this offline app. Check your connection and try again.";
+            } finally {
+                if (request != null) request.disconnect();
+            }
+            final String result = problem;
+            main.post(() -> {
+                if (activity.isDestroyed()) return;
+                if (progress.isShowing()) progress.dismiss();
+                if (activity.isFinishing()) return;
+                if (result == null) launch(activity, id);
+                else Toast.makeText(activity, result, Toast.LENGTH_LONG).show();
+            });
+        }, "launchpad-offline-module-download").start();
+    }
+
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        history = new PlayerHistory(catalog(getAssets()), getIntent().getStringExtra(APP),
+        Intent launch = getIntent();
+        history = new PlayerHistory(catalog(this), launch == null ? null : launch.getStringExtra(APP),
                 state == null ? null : state.getStringArrayList(TRAIL));
         String id = history.current();
         if (!available(this, id)) {
@@ -139,6 +239,9 @@ public final class PlayerActivity extends Activity {
         Edges.apply(root);
 
         viewer = new ViewerControls(this, root, bar, player);
+        audio = new LaunchpadAudio(this);
+        audioBridge = new AudioBridge(this, audio);
+        gamepad = new GamepadBridge(player);
         WebSettings settings = player.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -146,6 +249,7 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         player.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 viewer.showCustom(view, callback);
@@ -153,24 +257,35 @@ public final class PlayerActivity extends Activity {
 
             @Override public void onHideCustomView() { viewer.hideCustom(); }
         });
-        player.setWebViewClient(new BundleClient(getAssets(), catalog(getAssets())));
+        player.setWebViewClient(new BundleClient(getAssets(), catalog(this),
+                new OfflineBundleStore(getFilesDir())));
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
         // A saved fullscreen flag from before recreation wins over the
         // start-full preference; with no saved state the preference decides.
         viewer.restoreInitial(state != null && state.containsKey(FULLSCREEN)
                 ? state.getBoolean(FULLSCREEN) : null);
-        if (Build.VERSION.SDK_INT >= 33)
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        backCallback = ViewerControls.registerBackCallback(this, this::back);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
-        out.putStringArrayList(TRAIL, history.snapshot());
+        if (history != null) out.putStringArrayList(TRAIL, history.snapshot());
         out.putBoolean(FULLSCREEN, viewer != null && viewer.isFull());
         super.onSaveInstanceState(out);
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepad != null && player != null && gamepad.handleKeyEvent(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (gamepad != null && player != null && gamepad.handleMotionEvent(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
@@ -225,22 +340,29 @@ public final class PlayerActivity extends Activity {
 
     private void cancelExit() {
         exit.cancel();
-        if (confirmation != null) confirmation.dismiss();
+        if (confirmation != null && confirmation.isShowing()) {
+            try {
+                confirmation.dismiss();
+            } catch (IllegalArgumentException detached) {
+                // Window already detached during teardown.
+            }
+        }
         confirmation = null;
         leaving = false;
     }
 
     private void previousApp() {
-        String previous = history.previous();
+        String previous = history == null ? null : history.previous();
         if (previous == null || player == null) finish();
         else {
             files.detach();
-            options.setEnabled(false);
+            if (options != null) options.setEnabled(false);
             player.loadUrl(OfflineAssets.page(previous));
         }
     }
 
     private void account() {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle("Your app account")
                 .setMessage("Offline play uses local saves, even when you’re signed in to Launchpad. "
                         + "Open your account online to check your ID, sign in or switch IDs. "
@@ -250,27 +372,35 @@ public final class PlayerActivity extends Activity {
     }
 
     private void more() {
-        if (player == null) return;
+        if (isFinishing() || isDestroyed() || player == null || history == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
-        new AlertDialog.Builder(this).setTitle("Offline · Local saves")
-                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "View settings", "Appearance"},
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle("Offline · Local saves")
+                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
+                                "View settings", "Appearance"},
                         (d, which) -> {
-                            if (which == 2) viewer.settings();
-                            else if (which == 3) HostedActivity.open(this, HostedLinks.APPEARANCE);
-                            else handoff(path, which == 0);
+                            if (which == 2 && viewer != null) viewer.audioSettings(audioBridge, audio);
+                            else if (which == 3 && viewer != null) viewer.settings();
+                            else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
+                            else if (which == 0 || which == 1) handoff(path, which == 0);
                         })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancel", null).create();
+        menu.setOnDismissListener(dialog -> {
+            if (viewer != null) viewer.menuClosed();
+        });
+        if (viewer != null) viewer.menuOpened();
+        menu.show();
     }
 
     private void handoff(String path, boolean inApp) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
                 .setTitle(inApp ? "Open the live edition?" : "Open in your browser?")
                 .setMessage((inApp ? "Live uses your Launchpad account. " : "Your browser has a separate sign-in. ")
                         + "Offline saves stay on this device. Close the online view to return here.")
                 .setNegativeButton("Stay here", null)
                 .setPositiveButton(inApp ? "Open live" : "Open page", (dialog, which) -> {
-                    if (player == null || !path.equals(history.browserPath(player.getUrl()))) return;
+                    if (player == null || history == null || !path.equals(history.browserPath(player.getUrl()))) return;
                     if (inApp) HostedActivity.open(this, Catalog.ORIGIN + path);
                     else HostedActivity.externalBrowser(this, Catalog.ORIGIN + path);
                 }).show();
@@ -290,15 +420,19 @@ public final class PlayerActivity extends Activity {
     private final class BundleClient extends WebViewClient {
         private final AssetManager assets;
         private final Set<String> ids;
+        private final OfflineBundleStore bundles;
 
-        BundleClient(AssetManager assets, Set<String> ids) {
+        BundleClient(AssetManager assets, Set<String> ids, OfflineBundleStore bundles) {
             this.assets = assets;
             this.ids = ids;
+            this.bundles = bundles;
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
             cancelExit();
             files.detach();
+            if (audioBridge != null) audioBridge.detach();
+            if (gamepad != null) gamepad.resetMotionCache();
             options.setEnabled(false);
         }
 
@@ -308,10 +442,12 @@ public final class PlayerActivity extends Activity {
             view.clearHistory();
             options.setEnabled(true);
             files.attach(view, url);
+            if (audioBridge != null) audioBridge.attach(view, url);
             NativeAppearance.offline(player);
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (request == null || request.getUrl() == null) return true;
             String url = request.getUrl().toString();
             if (!request.isForMainFrame() || !"GET".equals(request.getMethod())
                     || OfflineAssets.resolve(url, true, ids) == null) return true;
@@ -325,27 +461,20 @@ public final class PlayerActivity extends Activity {
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             // Returning null delegates to the network. Always answer, including missing files.
-            String path = OfflineAssets.resolve(request.getUrl().toString(), request.isForMainFrame(), ids);
+            String path = request == null || request.getUrl() == null ? null
+                    : OfflineAssets.resolve(request.getUrl().toString(), request.isForMainFrame(), ids);
             if (path != null && "GET".equals(request.getMethod())) {
                 try {
-                    InputStream content = assets.open(path);
+                    InputStream content = BuildConfig.PRIVATE_MODULES && path.endsWith(".wasm")
+                            ? bundles.openAssetPath(path) : assets.open(path);
+                    if (content == null) throw new IOException("Offline module is not installed");
                     if (path.endsWith("player.css")) {
                         // Browser-only downloads, file transfers and public deal URLs
                         // have no destination in this local origin. Preserve local slots.
-                        String css = "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
-                                + "#copy-actions>p+.row,body:not([data-notebook-files=ready]) "
-                                + ".nb-files>button:not(:first-child){display:none!important}\n";
-                        content = new SequenceInputStream(content,
-                                new ByteArrayInputStream(css.getBytes(StandardCharsets.UTF_8)));
+                        content = new SequenceInputStream(content, new ByteArrayInputStream(OFFLINE_CSS_BYTES));
                     }
-                    Map<String, String> headers = new HashMap<>();
-                    headers.put("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
-                            + "connect-src 'self'; style-src 'self'; worker-src 'none'; form-action 'none'; "
-                            + "base-uri 'none'; frame-ancestors 'none'");
-                    headers.put("X-Content-Type-Options", "nosniff");
-                    headers.put("Cache-Control", "no-store");
                     return new WebResourceResponse(OfflineAssets.mime(path), path.endsWith(".wasm") ? null : "UTF-8",
-                            200, "OK", headers, content);
+                            200, "OK", ASSET_HEADERS, content);
                 } catch (IOException missing) {
                     // Missing or incomplete APK. Never fall back to a remote copy.
                 }
@@ -355,13 +484,14 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) unavailable();
+            if (request != null && request.isForMainFrame()) unavailable();
         }
 
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                                                   WebResourceResponse response) {
             // A missing static module prevents start() from ever running.
             // Gallery thumbnails, unlike the player module graph, are optional.
+            if (request == null || request.getUrl() == null) return;
             String path = request.getUrl().getPath();
             if (request.isForMainFrame() || (path != null && path.endsWith(".mjs")
                     && !path.endsWith("/club/openings.mjs"))) unavailable();
@@ -375,32 +505,40 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (audio != null) audio.pause();
+        if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (player != null) {
             player.onResume();
             NativeAppearance.offline(player);
-            viewer.resume();
+            if (viewer != null) viewer.resume();
         }
     }
 
     private void destroyPlayer() {
         cancelExit();
         files.destroy();
+        if (audioBridge != null) audioBridge.detach();
+        if (gamepad != null) gamepad.setWebView(null);
         if (player == null) return;
-        viewer.exit();
+        if (viewer != null) viewer.exit();
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
         player.destroy();
         player = null;
     }
 
     @Override protected void onDestroy() {
+        ViewerControls.unregisterBackCallback(this, backCallback);
+        backCallback = null;
         destroyPlayer();
+        if (audio != null) audio.release();
         super.onDestroy();
     }
 }

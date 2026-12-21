@@ -23,7 +23,7 @@ fi
 # Anchor on the resolved script path (#24250): invoking through a
 # symlink must run the real tree's drain_queue.py, never a decoy tree's.
 script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
-if [[ -z "$script_path" ]]; then
+if [[ -z $script_path ]]; then
   echo "drain-wrapper.sh: cannot resolve script path" >&2
   exit 1
 fi

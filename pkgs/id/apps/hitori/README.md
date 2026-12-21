@@ -1,48 +1,45 @@
 # Hitori
 
-A deterministic 7 by 7 Hitori puzzle for Plaza on `roc-world`, `roc-web-wasm`,
-and line-oriented `roc-stdio`. Shade cells so that no digit repeats among the
-white cells of any row or column, no two shaded cells touch side by side, and
-all the white cells form one orthogonally connected piece.
+A deterministic single-player shading puzzle for `roc-world`,
+`roc-web-wasm` and line-oriented `roc-stdio` (#26231).
+
+Shade cells of the digit grid so that no digit repeats among the unshaded
+cells of any row or column, no two shaded cells touch side by side, and the
+unshaded cells stay connected side by side. Any shading that meets all three
+rules wins.
+
+## Deals
+
+The seed builds a Latin square (each digit once per row and column) by
+seeded row, column and digit shuffles, grows a shading in a seeded order
+that keeps shaded cells apart and the rest connected, and gives each shaded
+cell a copy of another digit in its row or column. The same seed and size
+always give the same deal; `init(seed)` picks 5×5, 6×6, 7×7 or 8×8 from the
+seed so every size is reachable.
 
 ## Controls
 
-- `shade b3` shades row B, column 3, `keep b3` marks it as white and
-  `clear b3` takes the mark off.
-- `b3` alone, or a click on the cell in the text view, cycles it from unknown
-  to shaded to kept and back.
-- `undo` takes back the last mark change.
-- `new` deals the next puzzle from the current one; `reset` returns to the
-  seed's first puzzle.
+Rows and columns are numbered from 1 in text commands.
 
-In the text view each digit has a marker in front of it: `#` for shaded, `!`
-for a white cell whose digit another white cell in its row or column repeats,
-`o` for a kept cell and a space otherwise. Unknown and kept cells both count
-as white for the win, so keep marks are only notes. The status line counts
-shaded cells, repeated white cells, touching pairs of shaded cells and white
-pieces. Once the puzzle is solved, further marks and undos are refused until a
-new puzzle is dealt.
+| Surface     | Action                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>`                                        |
+| stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears                                                                    |
+| stdio, text | `reset` repeats the deal; `new <seed> [5\|6\|7\|8]` deals again                                                                            |
+| web, world  | Primary click shades a cell or clears a shade; secondary click circles it or clears the circle. `x` is the column and `y` the row, from 0. |
 
-## Generation
+The view marks with `!` every unshaded digit that still repeats in a line
+and every shaded cell that touches another, and the status line says whether
+the unshaded cells are connected or split. Illegal moves (out of range,
+malformed, no change, or any move after the win) leave the state unchanged.
 
-Each puzzle number seeds a xorshift generator. It shuffles rows, columns and
-symbols to build a Latin square of the digits 1 to 7, then picks up to 80
-cells at random and shades each one that touches no shaded cell and leaves the
-white cells in one piece, stopping at a target of 11 to 15 shaded cells.
-Each shaded cell's digit is then replaced by a digit of a white cell in its
-row or column, so it has to be shaded. The win check follows the rules rather
-than the hidden shading, so any valid shading wins.
+## State
 
-## State and records
-
-`records()` reports the puzzle number, the 49 digits, every cell as `#` for
-shaded, `o` for kept or `.` for unknown, the shaded, repeat, touching and
-white-piece counts, the move count, whether it is won, the board and a hash.
-The hidden shading never appears in the records or the view.
-
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+`snapshot` holds the seed, the size, the move history, the marks and the win
+flag; `restore` re-deals and replays the history, and restores a fresh
+seed-zero game if any move does not apply or a check field disagrees.
+`records` shows the digits, your marks and the rule highlights. The
+generator's shading is never included.
 
 ## Build and test
 
@@ -50,13 +47,10 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hitori/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/program/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
 ```
 
-`test-web.mjs` plays random marking sessions on five seeds, shades the hidden
-cells to win, checks that 60 more seeded puzzles solve, deals new puzzles and
-tries illegal input, comparing the browser build with an independent
-JavaScript port after every command.
+All game rules live in `game/Game.roc`; the three entrypoints only expose it.

@@ -82,6 +82,11 @@ export function retrySurf(s) {
 export function storeSurf(s) {
   return {version:1,start:s.start,input:s.input,end:s.game.snapshot()};
 }
+export function surfCommand(sample) {
+  const v=sample.charCodeAt(0)-0x3000;
+  if(v<0||v>8191||(v&63)>62||((v>>6)&63)>62)return null;
+  return {x:((v&63)-31)/31,y:(((v>>6)&63)-31)/31,dash:!!(v&4096)};
+}
 export function restoreSurf(game,file) {
   if(!file || file.version!==1 || typeof file.start!=="string" || file.start.length>128 ||
     !file.start.startsWith("WR1 ") || typeof file.input!=="string" || file.input.length>3240) return null;
@@ -90,9 +95,9 @@ export function restoreSurf(game,file) {
   const s=resetBay({game});
   if(s.status!=="playing" || s.tow || s.safe || s.rules.pearls || s.rules.stuns || s.rules.cooldown || s.rules.shield) return null;
   for(let i=0;i<file.input.length;i++) {
-    const v=file.input.charCodeAt(i)-0x3000;
-    if(v<0||v>8191||(v&63)>62||((v>>6)&63)>62||s.status!=="playing") return null;
-    stepSurf(s,{x:((v&63)-31)/31,y:(((v>>6)&63)-31)/31,dash:!!(v&4096)});
+    const command=surfCommand(file.input[i]);
+    if(!command||s.status!=="playing")return null;
+    stepSurf(s,command);
   }
   if(game.snapshot()!==file.end || s.input!==file.input) return null;
   s.events=[];

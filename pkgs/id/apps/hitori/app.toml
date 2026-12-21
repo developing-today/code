@@ -2,7 +2,7 @@
 id = "hitori"
 name = "Hitori"
 version = "0.1.0"
-description = "Seeded 7x7 Hitori: shade cells so no number repeats among the white cells of a row or column, no two shaded cells touch and the white cells stay connected, with repeat highlighting, keep marks and undo, on web, stdio and roc-world."
+description = "Shade cells of a digit grid so no digit repeats unshaded in a row or column, shaded cells never touch and the rest stay connected. Seeded 5x5 to 8x8 deals with repeat, touching and connectivity highlights."
 
 [program]
 kind = "roc-world"

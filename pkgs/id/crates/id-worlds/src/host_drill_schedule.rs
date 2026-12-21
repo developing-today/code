@@ -346,6 +346,34 @@ mod tests {
     }
 
     #[test]
+    fn future_attempts_never_mask_due_work_or_override_deletion() {
+        let mut future_pass = drill("never", 0, DrillOutcome::Pass);
+        future_pass.at_secs = NOW + 1;
+        let mut future_fail = drill("retry", 0, DrillOutcome::Fail);
+        future_fail.at_secs = NOW + DAY;
+        let mut future_tombstone = tombstone("gone", 0);
+        future_tombstone.at_secs = NOW + 1;
+        let records = [
+            future_pass,
+            drill("retry", 2 * HOUR, DrillOutcome::Fail),
+            future_fail,
+            drill("present", 0, DrillOutcome::Pass),
+            future_tombstone,
+        ];
+        let plan = plan_drills(
+            &records, &worlds(&["gone", "present", "retry", "never"]),
+            NOW, &DrillCadence::default(),
+        );
+        assert_eq!(names(&plan.run_now), ["retry", "never"]);
+        assert_eq!(plan.run_now[0].reason, DueReason::RetryAfterFailure {
+            failed_at_secs: NOW - 2 * HOUR,
+        });
+        assert_eq!(plan.run_now[1].reason, DueReason::NeverDrilled);
+        assert_eq!(names(&plan.upcoming), ["present"]);
+        assert_eq!(plan.deleted, ["gone"]);
+    }
+
+    #[test]
     fn deleted_and_duplicate_worlds_are_handled() {
         // Oracle (#22982): a tombstoned world is listed as deleted and never
         // scheduled; a world named twice is planned once; with nothing to

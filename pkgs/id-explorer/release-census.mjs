@@ -13,12 +13,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_ALIASES } from "./src/default-aliases.mjs";
 
 export const USAGE = `Usage: node release-census.mjs --candidate-sha SHA --roster JSON --bundled-catalog JSON --version-url HTTPS_URL --catalog-url HTTPS_URL
 
 Compare the web-app roster and built catalog with the deployed Launchpad
-revision and catalog. Drift is reported as JSON; --fail-on-drift exits 3 when
-the revisions or ID sets differ. Read/parse failures exit 1, invalid
+revision and catalog. Alias collisions and aliasMappingsClean are always
+reported in the JSON output.
+--fail-on-drift exits 3 when revisions, ID sets or aliases differ. Read/parse failures exit 1, invalid
 arguments exit 2.`;
 
 const REQUIRED = [
@@ -107,6 +109,20 @@ function difference(left, right) {
   return [...left].filter((id) => !right.has(id)).sort();
 }
 
+function findAliasCollisions(rows) {
+  const ids = new Set(rows.map((row) => row.id));
+  const aliases = new Map(rows
+    .filter((row) => typeof row.title === "string")
+    .map((row) => [row.title.normalize("NFC"), row.id]));
+  for (const [target, alias] of DEFAULT_ALIASES) {
+    if (ids.has(target) && !aliases.has(alias)) aliases.set(alias, target);
+  }
+  return [...aliases]
+    .filter(([alias, target]) => alias !== target && ids.has(alias))
+    .map(([alias, target]) => ({ alias, target, stableId: alias }))
+    .sort((a, b) => a.alias.localeCompare(b.alias));
+}
+
 export function compareReleaseCensus({ candidateSha, deployedSha, roster, bundled, deployed }) {
   if (!/^[0-9a-f]{40}$/.test(candidateSha) || !/^[0-9a-f]{40}$/.test(deployedSha)) {
     throw new TypeError("candidate and deployed revisions must be complete Git SHAs");
@@ -131,6 +147,12 @@ export function compareReleaseCensus({ candidateSha, deployedSha, roster, bundle
     deployed: release.duplicates,
   };
   const clean = Object.values(duplicateIds).every((values) => values.length === 0);
+  const aliasCollisions = {
+    source: findAliasCollisions(roster),
+    bundled: findAliasCollisions(bundled),
+    deployed: findAliasCollisions(deployed),
+  };
+  const hasAliasCollisions = Object.values(aliasCollisions).some((values) => values.length > 0);
   return {
     candidateSha,
     deployedSha,
@@ -151,6 +173,8 @@ export function compareReleaseCensus({ candidateSha, deployedSha, roster, bundle
     deployedMissingFromBundle: difference(bundle.set, release.set),
     deployedExtra: difference(release.set, bundle.set),
     idSetsClean: clean,
+    aliasCollisions,
+    aliasMappingsClean: !hasAliasCollisions,
   };
 }
 
@@ -232,7 +256,8 @@ async function main(argv) {
   console.log(JSON.stringify(report, null, 2));
   const drift = report.staleRelease || !report.idSetsClean ||
     report.sourceMissingFromBundle.length || report.bundleExtra.length ||
-    report.deployedMissingFromBundle.length || report.deployedExtra.length;
+    report.deployedMissingFromBundle.length || report.deployedExtra.length ||
+    !report.aliasMappingsClean;
   return parsed.failOnDrift && drift ? 3 : 0;
 }
 

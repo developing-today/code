@@ -61,6 +61,32 @@ World journal replication as a network service — read replicas over a signed s
 
 The walk is the proof of the sync model because it isolates the model's moving parts at demo scale. Two node directories diverge by writing under different demo keys, converge by `walk sync`, and surface their divergence as heads and conflict reports rather than hiding it. Records move only during sync, never during read — the same rule the full system states as ingest outcomes and writer-set gating, reduced to six commands. The full command reference is in [Gallery, match-audit and walk](../reference/cli-gallery-walk.md).
 
+### Read a conflict report on two peers
+
+Compare the report's shared conflict key, common base and two version
+addresses. The report ID itself is local: it includes how each version
+arrived at that node. Two peers can show the same conflict with different
+report IDs. Repeating sync from the other peer before resolution should
+leave both heads and each local report intact.
+
+After a new record names both heads as parents, each node closes its own
+report. The merged record becomes the only head, but both original edits
+remain readable by address in the demo. [The two-node Fleet test](https://github.com/developing-today/fleet/actions/runs/50378098717)
+checks that after reopening both directories. It uses demo identities and
+does not establish production retention, editor conflict handling, or
+automatic resolution on other hosts.
+
+## Recover an offline edit without duplicating its effect
+
+The [local-first sync research](https://github.com/developing-today/code/issues/27735) distinguishes an optimistic edit from a confirmed write. ID has evidence for two pieces of that design, not for the whole flow on every host:
+
+| Evidence | What it does not prove |
+| --- | --- |
+| `id walk` exposes divergent heads and conflict reports after explicit peer sync. | The demo uses local directories and demo writers. It is not a browser's optimistic rebase or an authorization check for a partial subscription. |
+| The `id-store` test `durable_outbox_pending_entry_drains_cleanly_after_restart` commits an operation, makes its delivery hook fail, reopens the file ledger and outbox, then verifies one successful retry after reopen. | This is a recreated pipeline in one test process with a controlled hook. It does not model a server that accepted a submission before its acknowledgment was lost, user-visible conflict resolution, or delivery across devices. |
+
+For an interrupted [field form submission](https://github.com/developing-today/code/issues/22589), test the missing boundary: commit on the receiving host, hold back the acknowledgment, then restart the client and resubmit the **same** operation. Check that the draft was still available before retry, the host returns the original receipt, and there is exactly one durable submission. Repeat on a second host before treating that result as portable. Keep read subscription and write retry evidence separate; seeing a replicated row is not proof that a pending local operation was acknowledged.
+
 ## Membership vs consensus: the SWIM/Raft boundary
 
 Two planes, kept separate by rule (issue #24058):

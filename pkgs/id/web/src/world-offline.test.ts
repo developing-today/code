@@ -149,6 +149,28 @@ describe("offline working-set storage (#21852)", () => {
     expect([plan.readyObjects, plan.readyBytes]).toEqual([1, 6]);
   });
 
+  it("matches native readiness through eviction and two reconnect snapshots", () => {
+    // These snapshots exercise only the shared planner, not the host transport.
+    const fixture = JSON.parse(
+      readFileSync(resolve(here, "../../fixtures/offline-working-set-reconnect.json"), "utf8"),
+    ) as {
+      request: Parameters<typeof planOfflineWorkingSet>[0];
+      snapshots: {
+        label: string;
+        offline: boolean;
+        inventory: Parameters<typeof planOfflineWorkingSet>[1];
+        expected: ReturnType<typeof planOfflineWorkingSet>;
+      }[];
+    };
+    for (const snapshot of fixture.snapshots) {
+      expect(
+        planOfflineWorkingSet(fixture.request, snapshot.inventory, snapshot.offline ? "offline" : "live"),
+        snapshot.label,
+      ).toEqual(snapshot.expected);
+    }
+    console.log("ID_OFFLINE_WORKING_SET_WEB_RECONNECT_OK");
+  });
+
   it("matches the shared web and native-shell readiness fixture", () => {
     // Oracle: the shared fixture is the cross-presenter status/count contract;
     // presenters expose requested IDs and statuses only, never denied values.
@@ -396,6 +418,12 @@ describe("world page offline read model (#10927)", () => {
     expect(FakeSocket.all).toHaveLength(0);
     expect(status()).toContain("Offline");
     expect(q("[data-world-participants]").textContent).toContain("ada");
+    // Oracle: cached presence is stale until a fresh host snapshot; it is
+    // visibly muted and explicitly labeled offline, then the live snapshot
+    // restores the ordinary online presentation below.
+    const offlineAda = q<HTMLElement>('[data-world-participants] [data-participant="1"]');
+    expect(offlineAda.textContent).toContain("offline");
+    expect(offlineAda.classList).toContain("opacity-60");
     expect(q("[data-world-view]").textContent).toContain("arena view");
     expect(q("[data-world-records]").textContent).toContain("hello");
 
@@ -434,6 +462,9 @@ describe("world page offline read model (#10927)", () => {
 
     expect(q("[data-world-participants]").textContent).toContain("grace");
     expect(q("[data-world-participants]").textContent).not.toContain("ada");
+    const onlineGrace = q<HTMLElement>('[data-world-participants] [data-participant="2"]');
+    expect(onlineGrace.textContent).toBe("grace");
+    expect(onlineGrace.classList).not.toContain("opacity-60");
     expect(q("[data-world-view]").textContent).toContain("rebuilt history view");
     expect(q("[data-world-records]").textContent).toContain("rebuilt projection");
     expect(q("[data-world-records]").textContent).not.toContain("hello");
@@ -509,9 +540,20 @@ describe("world page offline read model (#10927)", () => {
     });
 
     q<HTMLInputElement>("[data-world-working-set-ids]").value = "small, private, missing";
-    q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
-    q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "6";
-    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    const maxObjects = q<HTMLInputElement>("[data-world-working-set-max-objects]");
+    const maxBytes = q<HTMLInputElement>("[data-world-working-set-max-bytes]");
+    const planButton = q<HTMLButtonElement>("[data-world-working-set-plan]");
+    for (const [objects, bytes] of [["", "6"], ["1", ""]] as const) {
+      maxObjects.value = objects;
+      maxBytes.value = bytes;
+      planButton.click();
+      expect(socket.sent("selected_records")).toHaveLength(0);
+      expect(planButton.disabled).toBe(false);
+      expect(q("[data-world-working-set-status]").textContent).toContain("safe non-negative integer limits");
+    }
+    maxObjects.value = "1";
+    maxBytes.value = "6";
+    planButton.click();
     // Planning asks the world for the explicit IDs; the reply is the only
     // source of granted/denied/missing/over_budget outcomes.
     expect(socket.sent("selected_records")).toEqual([

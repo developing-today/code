@@ -1,34 +1,32 @@
 import lib.RocJson
 
-# Hitori: a seeded 7x7 grid of digits 1 to 7. The seed builds a shuffled Latin
-# square, shades a scattered set of cells that never touch and keep the white
-# cells connected, then rewrites each shaded cell to repeat a white digit in its
-# row or column. The player shades cells and wins when no digit repeats among
-# the white cells of any row or column, no two shaded cells touch and the white
-# cells are one piece, whatever the hidden shading says.
-
-Undo : { cell : U64, mark : U8 }
-
-Command : [
-    Reset,
-    NewPuzzle,
-    Mark(U64, U8),
-    Cycle(U64),
-    UndoLast,
-    Invalid,
-]
+## Hitori: shade cells of a square digit grid so that
+## - no digit repeats among the unshaded cells of any row or column,
+## - no two shaded cells touch side by side, and
+## - the unshaded cells stay connected side by side.
+##
+## Cells are row-major indices; text commands use 1-based rows and columns.
+## The seed fixes the deal. A Latin square (every digit once per row and
+## column) is built by seeded row, column and digit shuffles. A shading is
+## grown in a seeded cell order, keeping shaded cells apart and the rest
+## connected, and each shaded cell's digit is replaced by a copy of another
+## digit in its row or column, so the grid is full of repeats to resolve.
+## Any shading that meets the three rules wins; the generator's shading is
+## one such answer and never appears in the view or the records.
+##
+## Every move is a pure transition. An illegal move (out of range,
+## malformed, no change, or any move after the win) returns the state
+## unchanged.
 
 Model : {
     seed : U64,
-    puzzle : U64,
-    digits : List(U8),
-    shade : List(Bool),
-    marks : List(U8),
-    undo : List(Undo),
-    moves : U64,
-    won : Bool,
-    message : Str,
+    size : U64,
+    digits : List(U64),
+    answer : List(Bool),
+    marks : List(U64),
+    selected : U64,
     history : List(Str),
+    won : Bool,
 }
 
 Game := {}.{
@@ -52,467 +50,457 @@ Game := {}.{
     stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
 }
 
-side : U64
-side = 7
+## Cell marks: plain, shaded (black) or circled (kept white).
+plain : U64
+plain = 0
 
-cell_count : U64
-cell_count = 49
+shaded : U64
+shaded = 1
 
-no_cell : U64
-no_cell = 49
+circled : U64
+circled = 2
 
-help_line : Str
-help_line = "shade B3, keep B3 or clear B3 marks a cell, B3 alone cycles it, undo, new, reset"
+sizes : List(U64)
+sizes = [5, 6, 7, 8]
 
-intro : Str
-intro = "Shade cells so no number repeats among the white cells of a row or column, no two shaded cells touch, and the white cells stay connected."
+## ---- seeded randomness ---------------------------------------------------------
 
-all_cells : List(U64)
-all_cells = List.map_with_index(List.repeat(0, cell_count), |_zero, i| i)
-
-# --- the puzzle ------------------------------------------------------------------
-
-init : U64 -> Model
-init = |seed| puzzle_model(seed, seed)
-
-puzzle_model : U64, U64 -> Model
-puzzle_model = |seed, puzzle| {
-    made = generate(puzzle)
-    {
-        seed: seed,
-        puzzle: puzzle,
-        digits: made.digits,
-        shade: made.shade,
-        marks: List.repeat(0, cell_count),
-        undo: [],
-        moves: 0,
-        won: Bool.False,
-        message: intro,
-        history: [],
-    }
-}
-
-## The orthogonal neighbours of a cell: right, down, left, up.
-neighbours : U64 -> List(U64)
-neighbours = |c| {
-    x = c % side
-    y = c / side
-    right = if x + 1 < side { [c + 1] } else { [] }
-    down = if y + 1 < side { [c + side] } else { [] }
-    left = if x > 0 { [c - 1] } else { [] }
-    up = if y > 0 { [c - side] } else { [] }
-    List.concat(List.concat(right, down), List.concat(left, up))
-}
-
-## Every cell reachable from start through cells that pass ok, in index order.
-component : U64, (U64 -> Bool) -> List(U64)
-component = |start, ok| {
-    seen = flood([start], set_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
-    List.keep_if(all_cells, |c| List.get(seen, c) ?? Bool.False)
-}
-
-flood : List(U64), List(Bool), (U64 -> Bool) -> List(Bool)
-flood = |frontier, seen, ok| {
-    if list_empty(frontier) {
-        seen
-    } else {
-        out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
-            List.fold(neighbours(c), acc, |a, n| {
-                fresh = ok(n) and !(List.get(a.seen, n) ?? Bool.True)
-                if fresh { { seen: set_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
-            }))
-        flood(out.next, out.seen, ok)
-    }
-}
-
-## How many separate pieces the cells passing ok form.
-parts : (U64 -> Bool) -> U64
-parts = |ok| {
-    out = List.fold(all_cells, { seen: [], count: 0 }, |acc, c|
-        if ok(c) and !List.contains(acc.seen, c) {
-            { seen: List.concat(acc.seen, component(c, ok)), count: acc.count + 1 }
-        } else {
-            acc
-        })
-    out.count
-}
-
-## A Fisher-Yates shuffle of 0 to n - 1.
-shuffle : U64, U64 -> { items : List(U64), r : U64 }
-shuffle = |r, n| shuffle_from(List.map_with_index(List.repeat(0, n), |_zero, i| i), n - 1, r)
-
-shuffle_from : List(U64), U64, U64 -> { items : List(U64), r : U64 }
-shuffle_from = |items, i, r| {
-    if i == 0 {
-        { items: items, r: r }
-    } else {
-        r1 = xorshift(r)
-        j = r1 % (i + 1)
-        a = List.get(items, i) ?? 0
-        b = List.get(items, j) ?? 0
-        swapped = set_at(set_at(items, i, b), j, a)
-        shuffle_from(swapped, i - 1, r1)
-    }
-}
-
-at = |items, index| List.get(items, index) ?? 0
-
-generate : U64 -> { digits : List(U8), shade : List(Bool) }
-generate = |puzzle| {
-    r0 = U64.bitwise_xor(puzzle, 11400714819323198485)
-    rows = shuffle(r0, side)
-    cols = shuffle(rows.r, side)
-    syms = shuffle(cols.r, side)
-    latin = List.map(all_cells, |c| (at(syms.items, (at(rows.items, c / side) + at(cols.items, c % side)) % side) + 1).to_u8_wrap())
-    r1 = xorshift(syms.r)
-    target = 11 + r1 % 5
-    start = { shade: List.repeat(Bool.False, cell_count), count: 0, r: r1 }
-    shaded = List.fold(List.repeat(0, 80), start, |acc, _k| {
-        r2 = xorshift(acc.r)
-        c = r2 % cell_count
-        taken = List.get(acc.shade, c) ?? Bool.True
-        crowded = List.any(neighbours(c), |n| List.get(acc.shade, n) ?? Bool.False)
-        if acc.count >= target or taken or crowded {
-            { ..acc, r: r2 }
-        } else {
-            trial = set_at(acc.shade, c, Bool.True)
-            if parts(|k| !(List.get(trial, k) ?? Bool.True)) == 1 {
-                { shade: trial, count: acc.count + 1, r: r2 }
-            } else {
-                { ..acc, r: r2 }
-            }
-        }
-    })
-    shade = shaded.shade
-    white_cell = |k| !(List.get(shade, k) ?? Bool.True)
-    lines = List.map_with_index(List.repeat(0, side), |_zero, i| i)
-    filled = List.fold(all_cells, { digits: latin, r: shaded.r }, |acc, c| {
-        if white_cell(c) {
-            acc
-        } else {
-            x = c % side
-            y = c / side
-            row_cells = List.map(lines, |i| y * side + i)
-            col_cells = List.map(lines, |i| i * side + x)
-            cands = List.fold(List.concat(row_cells, col_cells), [], |found, k| {
-                d = List.get(latin, k) ?? 0
-                if white_cell(k) and !List.contains(found, d) { List.append(found, d) } else { found }
-            })
-            r3 = xorshift(acc.r)
-            pick = List.get(cands, r3 % List.len(cands)) ?? 0
-            { digits: set_at(acc.digits, c, pick), r: r3 }
-        }
-    })
-    { digits: filled.digits, shade: shade }
-}
-
-# --- the player's grid -------------------------------------------------------------
-
-mark_at : Model, U64 -> U8
-mark_at = |model, c| List.get(model.marks, c) ?? 0
-
-digit_at : Model, U64 -> U8
-digit_at = |model, c| List.get(model.digits, c) ?? 0
-
-is_white : Model, U64 -> Bool
-is_white = |model, c| mark_at(model, c) != 1
-
-shaded_count : Model -> U64
-shaded_count = |model| List.count_if(model.marks, |m| m == 1)
-
-## A white cell whose digit another white cell in its row or column repeats.
-repeated : Model, U64 -> Bool
-repeated = |model, c| {
-    if !is_white(model, c) {
-        Bool.False
-    } else {
-        x = c % side
-        y = c / side
-        d = digit_at(model, c)
-        clash = |k| k != c and is_white(model, k) and digit_at(model, k) == d
-        List.any(List.map_with_index(List.repeat(0, side), |_zero, i| i), |i| clash(y * side + i) or clash(i * side + x))
-    }
-}
-
-repeats : Model -> U64
-repeats = |model| List.count_if(all_cells, |c| repeated(model, c))
-
-touching : Model -> U64
-touching = |model| List.fold(all_cells, 0, |count, c| {
-    here = mark_at(model, c) == 1
-    across = if here and c % side + 1 < side and mark_at(model, c + 1) == 1 { 1 } else { 0 }
-    below = if here and c + side < cell_count and mark_at(model, c + side) == 1 { 1 } else { 0 }
-    count + across + below
-})
-
-white_parts : Model -> U64
-white_parts = |model| parts(|k| is_white(model, k))
-
-solved : Model -> Bool
-solved = |model| repeats(model) == 0 and touching(model) == 0 and white_parts(model) == 1
-
-# --- commands --------------------------------------------------------------------
-
-update : Model, U64, Str -> Model
-update = |model, _player, raw| {
-    command = parse_command(raw)
-    next = apply(model, command)
-    if next == model {
-        model
-    } else {
-        match command {
-            Reset => next
-            _ => { ..next, history: List.append(model.history, canonical(next, command)) }
-        }
-    }
-}
-
-apply : Model, Command -> Model
-apply = |model, command| match command {
-    Reset => init(model.seed)
-    NewPuzzle => {
-        fresh = puzzle_model(model.seed, xorshift(model.puzzle))
-        { ..fresh, message: "New puzzle." }
-    }
-    Mark(cell, mark) => set_mark(model, cell, mark)
-    Cycle(cell) => set_mark(model, cell, (mark_at(model, cell) + 1) % 3)
-    UndoLast =>
-        if model.won {
-            model
-        } else {
-            match List.last(model.undo) {
-                Ok(entry) => {
-                    marks = set_at(model.marks, entry.cell, entry.mark)
-                    { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
-                }
-                Err(_) => model
-            }
-        }
-    Invalid => model
-}
-
-## Marks a cell as unknown (0), shaded (1) or kept white (2), unless the puzzle
-## is solved or the cell already holds that mark.
-set_mark : Model, U64, U8 -> Model
-set_mark = |model, cell, mark| {
-    old = mark_at(model, cell)
-    if model.won or old == mark {
-        model
-    } else {
-        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
-        if solved(marked) {
-            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
-        } else if mark == 1 {
-            { ..marked, message: "${cell_name(cell)} is shaded." }
-        } else if mark == 2 {
-            { ..marked, message: "${cell_name(cell)} is kept white." }
-        } else {
-            { ..marked, message: "Cleared ${cell_name(cell)}." }
-        }
-    }
-}
-
-mark_word : U8 -> Str
-mark_word = |mark| if mark == 1 { "shade" } else if mark == 2 { "keep" } else { "clear" }
-
-canonical : Model, Command -> Str
-canonical = |next, command| match command {
-    Reset => "reset"
-    NewPuzzle => "new"
-    Mark(cell, _mark) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
-    Cycle(cell) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
-    UndoLast => "undo"
-    Invalid => ""
-}
-
-cell_name : U64 -> Str
-cell_name = |cell| {
-    letter = bytes_to_str([(cell / side + 65).to_u8_wrap()], "?")
-    "${letter}${(cell % side + 1).to_str()}"
-}
-
-## A cell name such as b3: row letter a-g, then column 1-7.
-parse_cell : Str -> U64
-parse_cell = |word| {
-    bytes = Str.to_utf8(word)
-    letter = List.get(bytes, 0) ?? 0
-    digit = List.get(bytes, 1) ?? 0
-    if List.len(bytes) == 2 and letter >= 97 and letter <= 103 and digit >= 49 and digit <= 55 {
-        (letter - 97).to_u64() * side + (digit - 49).to_u64()
-    } else {
-        no_cell
-    }
-}
-
-## clear, shade or keep as 0, 1 or 2, and 3 for any other word.
-mark_code : Str -> U8
-mark_code = |word| if word == "clear" { 0 } else if word == "shade" { 1 } else if word == "keep" { 2 } else { 3 }
-
-parse_command : Str -> Command
-parse_command = |raw| {
-    if Str.count_utf8_bytes(raw) > 200 {
-        Invalid
-    } else {
-        text = lower_ascii(Str.trim(raw))
-        args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        count = List.len(args)
-        first = List.get(args, 0) ?? ""
-        second = List.get(args, 1) ?? ""
-        if Str.starts_with(text, "{") {
-            event(raw)
-        } else if text == "reset" {
-            Reset
-        } else if text == "new" {
-            NewPuzzle
-        } else if text == "undo" {
-            UndoLast
-        } else if count == 1 and parse_cell(first) != no_cell {
-            Cycle(parse_cell(first))
-        } else if count == 2 and mark_code(first) <= 2 and parse_cell(second) != no_cell {
-            Mark(parse_cell(second), mark_code(first))
-        } else {
-            Invalid
-        }
-    }
-}
-
-## A primary click on a cell of the text view cycles its mark.
-event : Str -> Command
-event = |raw| match RocJson.decode(raw) {
-    Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
-        if valid and x >= 3 and y >= 1 and (x - 3) / 2 < side and y - 1 < side {
-            Cycle((y - 1) * side + (x - 3) / 2)
-        } else {
-            Invalid
-        }
-    }
-    Err(_) => Invalid
-}
-
-# --- views and records ---------------------------------------------------------------
-
-## Before each digit: # shaded, ! a white repeat, o kept white, or a space.
-marker : Model, U64 -> Str
-marker = |model, c| {
-    mark = mark_at(model, c)
-    if mark == 1 { "#" } else if repeated(model, c) { "!" } else if mark == 2 { "o" } else { " " }
-}
-
-grid_lines : Model -> List(Str)
-grid_lines = |model| {
-    columns = List.map_with_index(List.repeat(0, side), |_zero, i| i)
-    header = "   ${Str.join_with(List.map(columns, |col| " ${(col + 1).to_str()}"), "")}"
-    rows = List.map(columns, |row| {
-        letter = bytes_to_str([(row + 65).to_u8_wrap()], "?")
-        "${letter}  ${Str.join_with(List.map(columns, |col| "${marker(model, row * side + col)}${digit_at(model, row * side + col).to_str()}"), "")}"
-    })
-    List.concat([header], rows)
-}
-
-status_line : Model -> Str
-status_line = |model| "Shaded ${shaded_count(model).to_str()} · Repeats ${repeats(model).to_str()} · Touching ${touching(model).to_str()} · White parts ${white_parts(model).to_str()} · Moves ${model.moves.to_str()}"
-
-view : Model -> Str
-view = |model| {
-    state = if model.won { "solved" } else { "solving" }
-    title = "HITORI 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\n${model.message}\n${help_line}"
-}
-
-layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| view(model)
-
-wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
-
-## A deterministic digest of the puzzle and the player's marks.
-hash : Model -> U64
-hash = |model| {
-    won_flag = if model.won { 1 } else { 0 }
-    words = List.append(model.marks, won_flag)
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w.to_u64())))
-}
-
-## Public records hold the digits and the player's marks, never the hidden shading.
-records : Model -> Str
-records = |model| {
-    outcome = if model.won { "won" } else { "in_progress" }
-    digits = Str.join_with(List.map(model.digits, |d| d.to_str()), "")
-    cells = Str.join_with(List.map(model.marks, |m| if m == 1 { "#" } else if m == 2 { "o" } else { "." }), "")
-    encode(RocJson.Object([
-        { key: "app_id", value: RocJson.String("hitori") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "digits", value: RocJson.String(digits) },
-        { key: "cells", value: RocJson.String(cells) },
-        { key: "shaded", value: RocJson.Number(shaded_count(model).to_str()) },
-        { key: "repeats", value: RocJson.Number(repeats(model).to_str()) },
-        { key: "touching", value: RocJson.Number(touching(model).to_str()) },
-        { key: "white_parts", value: RocJson.Number(white_parts(model).to_str()) },
-        { key: "moves", value: RocJson.Number(model.moves.to_str()) },
-        { key: "won", value: RocJson.Bool(model.won) },
-        { key: "message", value: RocJson.String(model.message) },
-        { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
-        { key: "hash", value: RocJson.String(hash(model).to_str()) },
-        { key: "history_length", value: RocJson.Number(List.len(model.history).to_str()) },
-        { key: "app_result", value: RocJson.Object([
-            { key: "app_id", value: RocJson.String("hitori") },
-            { key: "result_kind", value: RocJson.String("puzzle") },
-            { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String(outcome) },
-            { key: "summary", value: RocJson.String("${shaded_count(model).to_str()} shaded cells, ${model.moves.to_str()} moves") },
-        ]) },
-    ]))
-}
-
-## Canonical complete state: the seed and every accepted command, plus the
-## hash, which must agree with a replay of the commands.
-snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
-
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
-
-# --- small helpers -------------------------------------------------------------------
-
-list_empty = |items| List.len(items) == 0
-
-xorshift : U64 -> U64
-xorshift = |state| {
+## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
+rng_next : U64 -> U64
+rng_next = |state| {
     s = if state == 0 { 88172645463325252 } else { state }
     a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
     b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
-lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
+## Fisher-Yates shuffle driven by the generator.
+shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
+shuffle = |items, state| {
+    n = List.len(items)
+    List.fold(range(0, n), { items, state }, |acc, k| {
+        i = n - 1 - k
+        if i == 0 {
+            acc
+        } else {
+            s = rng_next(acc.state)
+            j = s % (i + 1)
+            { items: swap(acc.items, i, j), state: s }
+        }
+    })
+}
 
+swap : List(U64), U64, U64 -> List(U64)
+swap = |list, i, j| {
+    a = List.get(list, i) ?? 0
+    b = List.get(list, j) ?? 0
+    set_at(set_at(list, i, b), j, a)
+}
+
+## ---- deal ------------------------------------------------------------------------
+
+## A fresh game: the seed also picks the size, so every size is reachable
+## from the seed alone. `new <seed> <size>` picks it directly.
+init : U64 -> Model
+init = |seed| deal(seed, List.get(sizes, seed % List.len(sizes)) ?? 5)
+
+deal : U64, U64 -> Model
+deal = |seed, n| {
+    state0 = rng_next(U64.bitwise_xor(seed, 11400714819323198485))
+    rows = shuffle(range(0, n), state0)
+    cols = shuffle(range(0, n), rows.state)
+    labels = shuffle(range(1, n + 1), cols.state)
+    latin = List.map(range(0, n * n), |i| {
+        r = List.get(rows.items, i / n) ?? 0
+        c = List.get(cols.items, i % n) ?? 0
+        List.get(labels.items, (r + c) % n) ?? 1
+    })
+    order = shuffle(range(0, n * n), labels.state)
+    answer = List.fold(order.items, List.repeat(Bool.False, n * n), |acc, i| {
+        trial = set_bool(acc, i, Bool.True)
+        if List.any(neighbours(n, i), |j| List.get(acc, j) ?? Bool.False) or !(connected(n, trial)) { acc } else { trial }
+    })
+    digits = List.fold(range(0, n * n), { digits: latin, state: order.state }, |acc, i| {
+        if !(List.get(answer, i) ?? Bool.False) {
+            acc
+        } else {
+            s = rng_next(acc.state)
+            ## Copy the digit of another unshaded cell in the same row or
+            ## column, so this cell repeats a digit and has to go.
+            r = i / n
+            c = i % n
+            line = if s % 2 == 0 { List.map(range(0, n), |k| r * n + k) } else { List.map(range(0, n), |k| k * n + c) }
+            donors = List.keep_if(line, |j| j != i and !(List.get(answer, j) ?? Bool.False))
+            count = List.len(donors)
+            donor = if count == 0 { i } else { List.get(donors, (s / 2) % count) ?? i }
+            { digits: set_at(acc.digits, i, List.get(latin, donor) ?? 1), state: s }
+        }
+    }).digits
+    {
+        seed,
+        size: n,
+        digits,
+        answer,
+        marks: List.repeat(plain, n * n),
+        selected: n * n,
+        history: [],
+        won: Bool.False,
+    }
+}
+
+## ---- rules -----------------------------------------------------------------------
+
+neighbours : U64, U64 -> List(U64)
+neighbours = |n, i| {
+    r = i / n
+    c = i % n
+    up = if r > 0 { [i - n] } else { [] }
+    down = if r + 1 < n { [i + n] } else { [] }
+    left = if c > 0 { [i - 1] } else { [] }
+    right = if c + 1 < n { [i + 1] } else { [] }
+    List.concat(List.concat(up, down), List.concat(left, right))
+}
+
+## True when the cells not shaded form one side-by-side connected region.
+connected : U64, List(Bool) -> Bool
+connected = |n, dark| {
+    whites = List.keep_if(range(0, n * n), |i| !(List.get(dark, i) ?? Bool.False))
+    match List.first(whites) {
+        Ok(start) => {
+            reached = List.fold(range(0, n * n), set_bool(List.repeat(Bool.False, n * n), start, Bool.True), |seen, _step| {
+                List.map_with_index(seen, |was, i| {
+                    was or (!(List.get(dark, i) ?? Bool.False) and List.any(neighbours(n, i), |j| List.get(seen, j) ?? Bool.False))
+                })
+            })
+            List.all(whites, |i| List.get(reached, i) ?? Bool.False)
+        }
+        Err(_) => Bool.False
+    }
+}
+
+dark_of : Model -> List(Bool)
+dark_of = |model| List.map(model.marks, |m| m == shaded)
+
+## Unshaded cells whose digit repeats among the unshaded cells of a line.
+duplicates : Model -> List(U64)
+duplicates = |model| {
+    n = model.size
+    dark = dark_of(model)
+    List.keep_if(range(0, n * n), |i| {
+        d = List.get(model.digits, i) ?? 0
+        !(List.get(dark, i) ?? Bool.False) and List.any(range(0, n * n), |j| j != i and !(List.get(dark, j) ?? Bool.False) and (List.get(model.digits, j) ?? 0) == d and (j / n == i / n or j % n == i % n))
+    })
+}
+
+## Shaded cells that touch another shaded cell.
+touching : Model -> List(U64)
+touching = |model| {
+    dark = dark_of(model)
+    List.keep_if(range(0, model.size * model.size), |i| (List.get(dark, i) ?? Bool.False) and List.any(neighbours(model.size, i), |j| List.get(dark, j) ?? Bool.False))
+}
+
+solved : Model -> Bool
+solved = |model| List.is_empty(duplicates(model)) and List.is_empty(touching(model)) and connected(model.size, dark_of(model))
+
+## ---- moves -----------------------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _player, raw| {
+    args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
+    command = lower(List.get(args, 0) ?? "")
+    if command == "reset" and List.len(args) == 1 {
+        if List.is_empty(model.history) { model } else { deal(model.seed, model.size) }
+    } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
+        new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "")
+    } else if command == "" {
+        model
+    } else if Str.contains(raw, "{") {
+        update_pointer(model, raw)
+    } else if List.len(args) == 1 {
+        shorthand(model, command)
+    } else {
+        apply_move(model, Str.join_with(List.map(args, lower), " "))
+    }
+}
+
+new_game : Model, Str, Str -> Model
+new_game = |model, seed_text, size_text| match U64.from_str(seed_text) {
+    Ok(seed) =>
+        if size_text == "" {
+            init(seed)
+        } else {
+            match U64.from_str(size_text) {
+                Ok(n) => if List.contains(sizes, n) { deal(seed, n) } else { model }
+                Err(_) => model
+            }
+        }
+    Err(_) => model
+}
+
+## One-letter moves on the selected cell: s or # shades, o circles and
+## . or 0 clears.
+shorthand : Model, Str -> Model
+shorthand = |model, word| {
+    n = model.size
+    if model.selected >= n * n {
+        model
+    } else {
+        spot = "${(model.selected / n + 1).to_str()} ${(model.selected % n + 1).to_str()}"
+        if word == "s" or word == "#" {
+            apply_move(model, "shade ${spot}")
+        } else if word == "o" {
+            apply_move(model, "circle ${spot}")
+        } else if word == "." or word == "0" {
+            apply_move(model, "clear ${spot}")
+        } else {
+            model
+        }
+    }
+}
+
+## Apply one canonical move and record it, or return the model unchanged.
+apply_move : Model, Str -> Model
+apply_move = |model, move| {
+    if model.won {
+        model
+    } else {
+        match next_state(model, move) {
+            Ok(next) => { ..next, history: List.append(model.history, move), won: solved(next) }
+            Err(_) => model
+        }
+    }
+}
+
+next_state : Model, Str -> Try(Model, [Illegal])
+next_state = |model, move| {
+    n = model.size
+    args = Str.split_on(move, " ")
+    command = List.get(args, 0) ?? ""
+    r = coord(n, List.get(args, 1) ?? "")
+    c = coord(n, List.get(args, 2) ?? "")
+    i = r * n + c
+    current = List.get(model.marks, i) ?? plain
+    target =
+        if command == "shade" {
+            shaded
+        } else if command == "circle" {
+            circled
+        } else if command == "clear" {
+            plain
+        } else {
+            99
+        }
+    if r >= n or c >= n or List.len(args) != 3 {
+        Err(Illegal)
+    } else if command == "select" {
+        if i == model.selected { Err(Illegal) } else { Ok({ ..model, selected: i }) }
+    } else if target == 99 or target == current {
+        Err(Illegal)
+    } else {
+        Ok({ ..model, marks: set_at(model.marks, i, target) })
+    }
+}
+
+## A 1-based row or column number as a 0-based index, or n when invalid.
+coord : U64, Str -> U64
+coord = |n, text| match U64.from_str(text) {
+    Ok(v) => if v >= 1 and v <= n { v - 1 } else { n }
+    Err(_) => n
+}
+
+## A primary click shades a cell, or clears it when it is already shaded;
+## a secondary click circles it, or clears the circle. Either click also
+## selects the cell for the one-letter moves. x is the column, y the row,
+## both 0-based.
+update_pointer : Model, Str -> Model
+update_pointer = |model, raw| match RocJson.decode(raw) {
+    Ok(event) => {
+        button = string_field(event, "button")
+        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
+        x = number_field(event, "x")
+        y = number_field(event, "y")
+        n = model.size
+        if !valid or x >= n or y >= n {
+            model
+        } else {
+            i = y * n + x
+            spot = "${(y + 1).to_str()} ${(x + 1).to_str()}"
+            current = List.get(model.marks, i) ?? plain
+            move =
+                if button == "primary" {
+                    if current == shaded { "clear ${spot}" } else { "shade ${spot}" }
+                } else if current == circled {
+                    "clear ${spot}"
+                } else {
+                    "circle ${spot}"
+                }
+            apply_move(model, move)
+        }
+    }
+    Err(_) => model
+}
+
+## ---- views -----------------------------------------------------------------------
+
+mark_char : U64 -> Str
+mark_char = |m| if m == shaded { "#" } else if m == circled { "o" } else { "." }
+
+mark_rows : Model -> List(Str)
+mark_rows = |model| List.map(range(0, model.size), |r| Str.join_with(List.map(List.sublist(model.marks, { start: r * model.size, len: model.size }), mark_char), ""))
+
+digit_rows : Model -> List(Str)
+digit_rows = |model| List.map(range(0, model.size), |r| Str.join_with(List.map(List.sublist(model.digits, { start: r * model.size, len: model.size }), |d| d.to_str()), ""))
+
+view : Model -> Str
+view = |model| {
+    n = model.size
+    dups = duplicates(model)
+    near = touching(model)
+    cell_text = |i| {
+        m = List.get(model.marks, i) ?? plain
+        d = (List.get(model.digits, i) ?? 0).to_str()
+        body =
+            if m == shaded {
+                "##"
+            } else if m == circled {
+                "(${d}"
+            } else {
+                " ${d}"
+            }
+        flag =
+            if i == model.selected {
+                "<"
+            } else if List.contains(dups, i) or List.contains(near, i) {
+                "!"
+            } else if m == circled {
+                ")"
+            } else {
+                " "
+            }
+        "${body}${flag}"
+    }
+    lines = List.map(range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(range(0, n), |c| cell_text(r * n + c)), "")}")
+    header = "   ${Str.join_with(List.map(range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
+    status =
+        if model.won {
+            "SOLVED in ${List.len(model.history).to_str()} moves"
+        } else {
+            linked = if connected(n, dark_of(model)) { "connected" } else { "split" }
+            "Repeats ${List.len(dups).to_str()} - touching ${List.len(near).to_str()} - white cells ${linked} - moves ${List.len(model.history).to_str()}"
+        }
+    help = "shade|circle|clear|select <row> <col>, s o . on the selected cell, reset, new <seed> [5|6|7|8]"
+    Str.join_with(List.concat(List.concat(["HITORI ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}", header], lines), [status, help]), "\n")
+}
+
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| view(model)
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+## The public projection: the digits, the player's marks and which cells
+## break a rule. The generator's shading is never included.
+records : Model -> Str
+records = |model| encode(
+    RocJson.Object([
+        { key: "app_id", value: RocJson.String("hitori") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "size", value: RocJson.Number(model.size.to_str()) },
+        { key: "digits", value: json_strings(digit_rows(model)) },
+        { key: "marks", value: json_strings(mark_rows(model)) },
+        { key: "selected", value: RocJson.Number(model.selected.to_str()) },
+        { key: "duplicates", value: json_numbers(duplicates(model)) },
+        { key: "touching", value: json_numbers(touching(model)) },
+        { key: "connected", value: RocJson.Bool(connected(model.size, dark_of(model))) },
+        { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "won", value: RocJson.Bool(model.won) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("hitori") },
+                { key: "result_kind", value: RocJson.String("completion") },
+                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${List.len(model.history).to_str()} moves") },
+            ]),
+        },
+    ]),
+)
+
+## ---- snapshot and restore ------------------------------------------------------
+
+## Canonical complete state: seed and size fix the deal and the history
+## replays the moves. Marks and won are kept as checks.
+snapshot : Model -> Str
+snapshot = |model| encode(
+    RocJson.Object([
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "size", value: RocJson.Number(model.size.to_str()) },
+        { key: "history", value: json_strings(model.history) },
+        { key: "marks", value: json_strings(mark_rows(model)) },
+        { key: "won", value: RocJson.Bool(model.won) },
+    ]),
+)
+
+## Re-deal and replay; any move that does not apply, or a check field that
+## disagrees with the replay, restores a fresh seed-zero game.
+restore : Str -> Model
+restore = |text| match RocJson.decode(text) {
+    Ok(doc) => {
+        n = number_field(doc, "size")
+        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and List.contains(sizes, n)
+        if !well_formed {
+            init(0)
+        } else {
+            base = deal(number_field(doc, "seed"), n)
+            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+                next = apply_move(acc.model, move)
+                { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
+            })
+            m = replayed.model
+            consistent = replayed.ok and strings_field(doc, "marks") == mark_rows(m) and bool_field(doc, "won") == m.won
+            if consistent { m } else { init(0) }
+        }
+    }
+    Err(_) => init(0)
+}
+
+## ---- helpers -------------------------------------------------------------------
+
+range : U64, U64 -> List(U64)
+range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
+
+lower : Str -> Str
+lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+    Ok(t) => t
+    Err(_) => ""
+}
+
+pad_left : Str, U64 -> Str
+pad_left = |text, width| {
+    len = List.len(Str.to_utf8(text))
+    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
+}
+
+set_at : List(U64), U64, U64 -> List(U64)
+set_at = |list, i, v| match List.set(list, i, v) {
+    Ok(next) => next
+    Err(_) => list
+}
+
+set_bool : List(Bool), U64, Bool -> List(Bool)
+set_bool = |list, i, v| match List.set(list, i, v) {
+    Ok(next) => next
+    Err(_) => list
+}
+
+json_strings : List(Str) -> RocJson
+json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
+json_numbers : List(U64) -> RocJson
+json_numbers = |items| RocJson.Array(List.map(items, |v| RocJson.Number(v.to_str())))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
@@ -520,90 +508,122 @@ has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False
 }
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
 strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
-# --- tests -------------------------------------------------------------------------
+## ---- deterministic test oracle -------------------------------------------------
 
-play : U64, List(Str) -> Model
-play = |seed, commands| List.fold(commands, init(seed), |m, command| update(m, 0, command))
+## One `shade` per cell of the generator's shading, in reading order.
+solving_moves : Model -> List(Str)
+solving_moves = |model| {
+    n = model.size
+    cells = List.keep_if(range(0, n * n), |i| List.get(model.answer, i) ?? Bool.False)
+    List.map(cells, |i| "shade ${(i / n + 1).to_str()} ${(i % n + 1).to_str()}")
+}
 
-## Every cell of the hidden shading, shaded in reading order.
-solve_commands : Model -> List(Str)
-solve_commands = |model| List.map(List.keep_if(all_cells, |c| List.get(model.shade, c) ?? Bool.False), |c| "shade ${cell_name(c)}")
+play : Model, List(Str) -> Model
+play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-digit_text : Model -> Str
-digit_text = |model| Str.join_with(List.map(model.digits, |d| d.to_str()), "")
+click : Str, U64, U64 -> Str
+click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
-shade_text : Model -> Str
-shade_text = |model| Str.join_with(List.map(model.shade, |s| if s { "#" } else { "." }), "")
+## Deals are deterministic and every size is reachable from the seed.
+expect deal(11, 6) == deal(11, 6)
+expect init(0).size == 5 and init(1).size == 6 and init(2).size == 7 and init(3).size == 8
+expect deal(1, 7).digits != deal(2, 7).digits
 
-## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
-
-expect digit_text(init(0)) == "3137562152533375114632753146721635554345716312752"
-expect shade_text(init(0)) == "..#.....#..#.#..#..#........#.#..#..#..#........#"
-expect digit_text(init(7)) == "6371514167745244327672234657742231662471333755241"
-expect shade_text(init(7)) == "#.#..#....#....#....##.#..#....#....#...#....#..."
-
-# Every seeded puzzle solves: shading its hidden cells wins.
-expect List.all(List.map_with_index(List.repeat(0, 12), |_zero, i| i * 7919), |seed| {
-    m = init(seed)
-    play(seed, solve_commands(m)).won
+## The generator's shading keeps shaded cells apart and the rest connected,
+## shades something, and leaves every line free of repeats.
+expect List.all(range(0, 12), |s| {
+    g = init(s)
+    answered = { ..g, marks: List.map(g.answer, |b| if b { shaded } else { plain }) }
+    List.any(g.answer, |b| b) and solved(answered) and List.all(g.digits, |d| d >= 1 and d <= g.size)
 })
 
-expect hash(init(0)) == 2704935493458550918 and status_line(init(0)) == "Shaded 0 · Repeats 30 · Touching 0 · White parts 1 · Moves 0"
+## The fresh deal has repeats to resolve and is not already solved.
+expect List.all(range(0, 8), |s| !(List.is_empty(duplicates(init(s)))) and !(init(s).won))
 
+## Illegal moves leave the state unchanged.
 expect {
-    m = play(0, solve_commands(init(0)))
-    m.won and m.moves == 12 and m.message == "Solved in 12 moves." and hash(m) == 7418781990282784655 and List.len(m.history) == 12 and update(m, 0, "keep a1") == m and update(m, 0, "undo") == m
+    g = deal(4, 5)
+    List.all(
+        ["shade 0 1", "shade 6 1", "shade 1 x", "clear 1 1", "circle 1", "fill 1 1", "s", "o", "dance", "new x", "new 1 4", "reset", click("middle", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"],
+        |bad| update(g, 0, bad) == g,
+    )
+}
+expect {
+    g = update(deal(4, 5), 0, "shade 1 1")
+    update(g, 0, "shade 1 1") == g and List.len(g.history) == 1
 }
 
+## Shorthand on the selection and pointer clicks.
 expect {
-    click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":6,\"y\":3}"
-    m = play(0, ["b3", "b3", "shade a1", "keep a2", "undo", "clear a1", click])
-    m.history == ["shade B3", "keep B3", "shade A1", "keep A2", "undo", "clear A1", "shade C2"] and m.message == "C2 is shaded." and hash(m) == 12050084352554397665
+    g = deal(4, 5)
+    a = update(g, 0, "select 2 3")
+    b = update(a, 0, "S")
+    c = update(b, 0, "o")
+    d = update(c, 0, ".")
+    a.selected == 7 and (List.get(b.marks, 7) ?? 0) == shaded and (List.get(c.marks, 7) ?? 0) == circled and (List.get(d.marks, 7) ?? 9) == plain and d.history == ["select 2 3", "shade 2 3", "circle 2 3", "clear 2 3"] and update(a, 0, "select 2 3") == a
+}
+expect {
+    g = deal(4, 5)
+    a = update(g, 0, click("primary", 2, 1))
+    b = update(a, 0, click("primary", 2, 1))
+    c = update(b, 0, click("secondary", 2, 1))
+    d = update(c, 0, click("secondary", 2, 1))
+    (List.get(a.marks, 7) ?? 0) == shaded and (List.get(b.marks, 7) ?? 9) == plain and (List.get(c.marks, 7) ?? 0) == circled and (List.get(d.marks, 7) ?? 9) == plain
 }
 
+## Rule highlights: two touching shaded cells, and a shading that walls off
+## a corner, are reported.
 expect {
-    m = play(0, ["shade a2", "shade b1", "shade f6", "shade f7"])
-    touching(m) == 1 and white_parts(m) == 2 and shaded_count(m) == 4 and repeats(m) == 30 and hash(m) == 14239470219650648327 and !m.won
+    g = play(deal(4, 5), ["shade 1 1", "shade 1 2"])
+    touching(g) == [0, 1] and Str.contains(view(g), "!")
+}
+expect {
+    g = play(deal(4, 5), ["shade 1 2", "shade 2 1"])
+    !(connected(5, dark_of(g))) and Str.contains(view(g), "split")
 }
 
-expect {
-    m = play(0, ["new"])
-    m.puzzle == 8748534153485358512 and digit_text(m) == "1273143763451267656362543376641752511217645472162" and shade_text(m) == "..#.#.#.......#...#.#...#....#..#..#..#.#.......#" and hash(m) == 18020022201095432539 and m.history == ["new"] and update(m, 0, "reset") == init(0)
-}
+## Win detection at every size, with no moves after the win.
+expect List.all(sizes, |n| {
+    g = deal(9, n)
+    moves = solving_moves(g)
+    done = play(g, moves)
+    done.won and !(play(g, List.drop_last(moves, 1)).won) and update(done, 0, "clear 1 1") == done and Str.contains(view(done), "SOLVED")
+})
 
+## Snapshot and restore round-trip at every step, and a restored game
+## finishes the same way.
 expect {
-    rows = grid_lines(play(0, ["shade b3", "keep a2"]))
-    rows == ["    1 2 3 4 5 6 7", "A  !3o1!3 7!5!6!2", "B   1!5#2!5!3!3!3", "C  !7!5!1!1 4!6!3", "D   2 7 5 3 1 4 6", "E  !7 2!1 6!3!5!5", "F  !5!4!3!4!5 7 1", "G   6 3!1!2 7!5!2"]
+    g = deal(13, 7)
+    moves = List.concat(["select 1 1", "circle 1 1", "shade 1 1", "clear 1 1"], solving_moves(g))
+    steps = List.fold(moves, [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
+    List.all(steps, |s| restore(snapshot(s)) == s) and (List.last(steps) ?? g).won
 }
+expect {
+    g = deal(21, 8)
+    moves = solving_moves(g)
+    half = play(g, List.take_first(moves, 3))
+    rest = List.drop_first(moves, 3)
+    play(restore(snapshot(half)), rest) == play(half, rest) and play(half, rest).won
+}
+expect restore("not json") == init(0)
+expect {
+    g = update(deal(2, 5), 0, "shade 1 1")
+    restore(snapshot({ ..g, won: Bool.True })) == init(0) and restore(snapshot({ ..g, marks: List.repeat(plain, 25) })) == init(0)
+}
+expect update(update(deal(2, 5), 0, "shade 1 1"), 0, "reset") == deal(2, 5)
+expect update(deal(2, 5), 0, "new 7 8") == deal(7, 8) and update(deal(2, 5), 0, "new 7") == init(7)
 
-# The public records never carry the hidden shading.
+## Hidden information: the generator's shading never shows in the records
+## or the view before the player has shaded those cells.
 expect {
-    text = records(init(0))
-    !Str.contains(text, shade_text(init(0))) and Str.contains(text, "\"cells\":\".................................................\"")
+    g = deal(8, 6)
+    steps = List.fold(List.drop_last(solving_moves(g), 1), [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
+    fresh = Str.join_with(List.repeat(".", 6), "")
+    List.all(steps, |s| !(Str.contains(records(s), "answer")) and !(Str.contains(records(s), "SOLVED")) and !(s.won)) and List.all(mark_rows(g), |row| row == fresh) and !(Str.contains(view(g), "#"))
 }
-
-# Snapshots replay to the same grid and refuse tampering.
-expect {
-    m = play(3, ["shade a1", "b2", "b2", "undo", "new", "d4", "keep e5"])
-    text = snapshot(m)
-    forged = encode(RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
-        { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
-        { key: "hash", value: RocJson.String("1") },
-    ]))
-    m.history == ["shade A1", "shade B2", "keep B2", "undo", "new", "shade D4", "keep E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
-}
-
-# Rejected commands leave the model exactly as it was.
-expect {
-    m = init(0)
-    List.all(["", "h1", "a8", "shade", "paint a1", "shade a1 b1", "undo", "reset", "fly", "clear a1", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":2,\"y\":1}"], |bad| update(m, 0, bad) == m)
-}
+expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
+expect Str.contains(view(deal(0, 5)), "HITORI 5x5 seed=0")

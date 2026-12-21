@@ -122,9 +122,11 @@ class MainActivity : Activity() {
                 return@setOnTouchListener false
             }
             fun cellOf(index: Int): Pair<Int, Int> {
-                val line = layout.getLineForVertical(event.getY(index).toInt())
+                val lineCount = layout.lineCount
+                if (lineCount <= 0) return Pair(0, 0)
+                val line = layout.getLineForVertical(event.getY(index).toInt()).coerceIn(0, lineCount - 1)
                 val offset = layout.getOffsetForHorizontal(line, event.getX(index))
-                return Pair(offset - layout.getLineStart(line), line)
+                return Pair((offset - layout.getLineStart(line)).coerceAtLeast(0), line)
             }
             fun send(action: Int, index: Int) {
                 val (col, line) = cellOf(index)
@@ -151,6 +153,7 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_POINTER_UP -> send(NativeBridge.TOUCH_UP, event.actionIndex)
                 MotionEvent.ACTION_UP -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
                     send(NativeBridge.TOUCH_UP, 0)
                     val (col, line) = cellOf(0)
                     val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
@@ -159,6 +162,7 @@ class MainActivity : Activity() {
                     Log.i(LOG_TAG, "tap relayed col=$col line=$line heldMs=$heldMs uptimeMs=${SystemClock.uptimeMillis()}")
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
                     for (index in 0 until event.pointerCount) {
                         native.nativeTouch(sessionId, NativeBridge.TOUCH_CANCEL, event.getPointerId(index), 0, 0)
                     }
@@ -174,7 +178,11 @@ class MainActivity : Activity() {
                     val (col, line) = cellOf(0)
                     val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
                     val cellHeight = surface.lineHeight.coerceAtLeast(1)
-                    native.nativeFling(sessionId, col, line, -vx.toDouble() / cellWidth, -vy.toDouble() / cellHeight)
+                    val vxCells = -vx.toDouble() / cellWidth
+                    val vyCells = -vy.toDouble() / cellHeight
+                    if (vxCells.isFinite() && vyCells.isFinite()) {
+                        native.nativeFling(sessionId, col, line, vxCells, vyCells)
+                    }
                 }
             }
             flingVelocity = null
@@ -288,7 +296,11 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         if (foregroundDispatchEnabled) {
-            nfcAdapter?.disableForegroundDispatch(this)
+            try {
+                nfcAdapter?.disableForegroundDispatch(this)
+            } catch (_: IllegalStateException) {
+                // Activity already paused or NFC service detached.
+            }
             foregroundDispatchEnabled = false
             if (ndefOutcome == NdefReadOutcome.Ready) showNdefOutcome(NdefReadOutcome.Canceled)
         }
@@ -419,6 +431,7 @@ class MainActivity : Activity() {
                 if (activeSession != sessionId) return
                 val snapshotText = native.nativeSnapshot(sessionId)
                 if (snapshotText == null) {
+                    stopSession()
                     status.text = "Could not read session status."
                     return
                 }
@@ -443,15 +456,18 @@ class MainActivity : Activity() {
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         "error" -> {
+                            stopSession()
                             status.text = "Connection failed: ${snapshot.optString("error", "unknown error")}"
                             return
                         }
                         else -> {
+                            stopSession()
                             status.text = "Not connected"
                             return
                         }
                     }
                 } catch (error: Exception) {
+                    stopSession()
                     status.text = "Invalid native session status: ${error.message.orEmpty()}"
                     return
                 }

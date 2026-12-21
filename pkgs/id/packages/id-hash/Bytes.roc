@@ -44,6 +44,33 @@ Bytes := {}.{
     ## check values are usually printed.
     hex_upper : U32 -> Str
     hex_upper = |word| hex([word], [24, 16, 8, 0], 55)
+
+    ## Lowercase hex encoding of an arbitrary byte slice.
+    hex_bytes : List(U8) -> Str
+    hex_bytes = |bytes| hex_bytes_with(bytes, 87)
+
+    ## Uppercase hex encoding of an arbitrary byte slice.
+    hex_bytes_upper : List(U8) -> Str
+    hex_bytes_upper = |bytes| hex_bytes_with(bytes, 55)
+
+    ## Unpack 32-bit words into bytes, least significant byte first.
+    words_to_bytes_le : List(U32) -> List(U8)
+    words_to_bytes_le = |words| words_to_bytes(words, [0, 8, 16, 24])
+
+    ## Unpack 32-bit words into bytes, most significant byte first.
+    words_to_bytes_be : List(U32) -> List(U8)
+    words_to_bytes_be = |words| words_to_bytes(words, [24, 16, 8, 0])
+
+    ## Constant-time byte-slice equality for digest and MAC comparisons.
+    constant_time_eq : List(U8), List(U8) -> Bool
+    constant_time_eq = |left, right| {
+        len = List.len(left)
+        if len != List.len(right) {
+            Bool.False
+        } else {
+            ct_diff(left, right, 0, len, 0) == 0
+        }
+    }
 }
 
 byte : List(U8), U64 -> U32
@@ -62,9 +89,40 @@ hex = |words, shifts, letters| Str.from_utf8_lossy(List.fold(words, [], |acc, w|
 digit : U8, U8 -> U8
 digit = |n, letters| if n < 10 { 48 + n } else { letters + n }
 
+hex_bytes_with : List(U8), U8 -> Str
+hex_bytes_with = |bytes, letters| Str.from_utf8_lossy(List.fold(bytes, [], |out, b|
+    List.concat(out, [digit(U8.shr_zf_wrap(b, 4), letters), digit(U8.bitwise_and(b, 15), letters)])
+))
+
+words_to_bytes : List(U32), List(U8) -> List(U8)
+words_to_bytes = |words, shifts| List.fold(words, [], |acc, w| List.fold(shifts, acc, |out, s|
+    List.append(out, U32.to_u64(U32.shr_zf_wrap(w, s)).to_u8_wrap())
+))
+
+ct_diff : List(U8), List(U8), U64, U64, U32 -> U32
+ct_diff = |left, right, i, len, acc| {
+    if i >= len {
+        acc
+    } else {
+        a = U8.to_u32(List.get(left, i) ?? 0)
+        b = U8.to_u32(List.get(right, i) ?? 0)
+        ct_diff(left, right, i + 1, len, U32.bitwise_or(acc, U32.bitwise_xor(a, b)))
+    }
+}
+
 expect Bytes.hex_le([1, 4294967295]) == "01000000ffffffff"
 expect Bytes.hex_be([1]) == "00000001"
 expect Bytes.hex_upper(3421780262) == "CBF43926"
 expect List.len(Bytes.pad([], Big)) == 64
 expect List.len(Bytes.pad(List.repeat(0, 56), Big)) == 128
 expect Bytes.word_be([1, 2, 3, 4], 0) == 16909060 and Bytes.word_le([1, 2, 3, 4], 0) == 67305985
+expect Bytes.hex_bytes([]) == ""
+expect Bytes.hex_bytes([0, 15, 16, 255]) == "000f10ff"
+expect Bytes.hex_bytes_upper([0, 171, 205, 239]) == "00ABCDEF"
+expect Bytes.words_to_bytes_le([16909060]) == [4, 3, 2, 1]
+expect Bytes.words_to_bytes_be([16909060]) == [1, 2, 3, 4]
+expect Bytes.constant_time_eq([], []) == Bool.True
+expect Bytes.constant_time_eq([1, 2, 3], [1, 2, 3]) == Bool.True
+expect Bytes.constant_time_eq([1, 2, 3], [1, 2, 4]) == Bool.False
+expect Bytes.constant_time_eq([1, 2], [1, 2, 3]) == Bool.False
+expect Bytes.rotr(Bytes.rotl(305419896, 13), 13) == 305419896

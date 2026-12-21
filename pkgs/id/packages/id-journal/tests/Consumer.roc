@@ -273,3 +273,57 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    start = Journal.open("r", Err(Genesis), |value| [value])
+    prefix = [receipt("r", Err(Genesis), "aa"), receipt("r", Ok("aa"), "bb")]
+    suffix = [receipt("r", Ok("bb"), "cc"), receipt("r", Ok("cc"), "dd")]
+    stale = [receipt("r", Ok("bb"), "cc"), receipt("r", Ok("xx"), "dd")]
+    good = Journal.reopen_to_expected_head_with_limits(start, List.concat(prefix, suffix),
+        { receipts: 4, id_bytes: 18 }, Ok("dd")) ?? crash "complete receipt chain"
+    first = Journal.reopen_to_expected_head_with_limits(start, prefix,
+        { receipts: 2, id_bytes: 8 }, Ok("bb")) ?? crash "first checkpoint"
+    second = Journal.reopen_to_expected_head_with_limits(first, suffix,
+        { receipts: 2, id_bytes: 10 }, Ok("dd")) ?? crash "second checkpoint"
+    from_whole = Journal.append(good, 8.U8)
+    from_chunks = Journal.append(second, 8.U8)
+    relative = match Journal.reopen_to_expected_head_with_limits(first, stale,
+            { receipts: 2, id_bytes: 10 }, Ok("dd")) {
+        Err(StalePredecessorAt(1)) => Bool.True
+        _ => Bool.False
+    }
+    absolute = match Journal.reopen_to_expected_head_with_limits(start, List.concat(prefix, stale),
+            { receipts: 4, id_bytes: 18 }, Ok("dd")) {
+        Err(StalePredecessorAt(3)) => Bool.True
+        _ => Bool.False
+    }
+    relative and absolute and start.latest_id == Err(Genesis) and first.latest_id == Ok("bb")
+        and from_chunks.previous_id == Ok("dd") and from_chunks.previous_id == from_whole.previous_id
+        and from_chunks.starting_id == from_whole.starting_id and from_chunks.entry_cbor == from_whole.entry_cbor
+}
+
+expect Journal.is_genesis(genesis) and !Journal.is_genesis(handle)
+
+expect {
+    r1 = receipt("r", Err(Genesis), "é")
+    r2 = receipt("r", Ok("é"), "final")
+    Journal.receipt_id_bytes(r1) == 3 and
+        Journal.receipt_id_bytes(r2) == 8 and
+        Journal.receipt_id_bytes(r1) + Journal.receipt_id_bytes(r2) == 11
+}
+
+expect {
+    empty_handle : Journal.JournalHandle(U8)
+    empty_handle = Journal.open("another-root", Err(Genesis), |_| [])
+    match (
+        Journal.append_checked(empty_handle, 0.U8, 16),
+        Journal.append_checked(handle, { title: "Café", ordinal: 9 }, 6),
+        Journal.append_checked(handle, { title: "Café", ordinal: 9 }, 5)
+    ) {
+        (Err(EmptyEntry), Ok(req), Err(EntryTooLarge(6))) =>
+            req.previous_id == Ok("existing-head") and
+                req.entry_cbor == [67, 97, 102, 195, 169, 9] and
+                handle.latest_id == Ok("existing-head")
+        _ => Bool.False
+    }
+}

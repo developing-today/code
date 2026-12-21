@@ -27,7 +27,7 @@
 
 use std::collections::BTreeMap;
 
-use accesskit::{Node as SemanticNode, Role};
+use accesskit::{Node as SemanticNode, NodeId, Role, Tree, TreeId, TreeUpdate};
 use bevy::a11y::AccessibilityNode;
 use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
@@ -39,6 +39,37 @@ use id::world_presentation::WorldSurface;
 
 use crate::form::{FormPresenter, FormStatusOutcome, FormWidgets};
 use crate::session::SessionView;
+
+/// Export the retained screen rows as a complete, headless AccessKit snapshot.
+///
+/// Entity IDs are stable for surviving rows in this world only. This is not
+/// a platform adapter or an incremental update, and root focus means no
+/// observed focused control.
+pub fn screen_semantic_snapshot(world: &mut World) -> Option<TreeUpdate> {
+    let mut roots = world.query_filtered::<(Entity, &AccessibilityNode, Option<&Children>), With<ScreenRoot>>();
+    let (entity, root, children) = roots.single(world).ok()?;
+    let root_id = NodeId(entity.to_bits());
+    let mut root = (**root).clone();
+    let rows = children
+        .into_iter()
+        .flat_map(|children| (&**children).iter().copied())
+        .filter(|entity| world.get::<ScreenRow>(*entity).is_some())
+        .map(|entity| {
+            let node = world.get::<AccessibilityNode>(entity)?;
+            Some((NodeId(entity.to_bits()), (**node).clone()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    root.set_children(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    let mut nodes = Vec::with_capacity(rows.len() + 1);
+    nodes.push((root_id, root));
+    nodes.extend(rows);
+    Some(TreeUpdate {
+        nodes,
+        tree: Some(Tree::new(root_id)),
+        tree_id: TreeId::ROOT,
+        focus: root_id,
+    })
+}
 
 /// Font size of every rendered terminal row, in logical pixels.
 ///
@@ -765,6 +796,35 @@ mod tests {
         present_in_world(app.world_mut(), view(3, "alpha beta"));
         app.update();
         assert_eq!(semantics(app.world_mut()), vec![original[0].clone()]);
+    }
+
+    #[test]
+    fn semantic_snapshot_keeps_surviving_rows_and_drops_removed_rows() {
+        let mut app = headless_app();
+        let mut present = |sequence, data: &str| {
+            present_in_world(
+                app.world_mut(),
+                SessionView { sequence, data: data.to_owned(), surface: None },
+            );
+            app.update();
+            screen_semantic_snapshot(app.world_mut()).unwrap()
+        };
+
+        let first = present(1, "first\nsecond");
+        assert_eq!(first.nodes.len(), 3);
+        let root = first.tree.as_ref().unwrap().root;
+        let first_row = first.nodes[1].0;
+        let removed_row = first.nodes[2].0;
+        assert_eq!(first.focus, root);
+        assert_eq!(first.nodes[0].1.children(), [first_row, removed_row]);
+        assert_eq!(first.nodes[1].1.value(), Some("first"));
+
+        let second = present(2, "revised");
+        assert_eq!(second.tree.as_ref().unwrap().root, root);
+        assert_eq!(second.nodes[0].1.children(), [first_row]);
+        assert_eq!(second.nodes[1].0, first_row);
+        assert_eq!(second.nodes[1].1.value(), Some("revised"));
+        assert!(second.nodes.iter().all(|(id, _)| *id != removed_row));
     }
 
     #[test]

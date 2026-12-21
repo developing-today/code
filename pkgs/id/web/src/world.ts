@@ -12,6 +12,7 @@ import {
   type VerifiedWorldRelease,
 } from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
+import { renderWorldDocuments } from "./world-documents-list";
 import { decodeViewPatchAsync } from "./screen-codec";
 import { parseWorldSeed } from "./world-seed";
 import {
@@ -132,7 +133,10 @@ type WorldFrame = {
     | "module_installed"
     | "compiled"
     | "form_result_status"
+    | "gap_reset"
     | "error";
+  after?: number;
+  oldest_retained?: number;
   snapshot?: {
     world_id: string;
     current_sequence: number;
@@ -517,13 +521,13 @@ function initWorld(): void {
   const persistOfflineSnapshot = () => {
     if (offlineSnapshot) saveWorldSnapshot(localStorage, window.location.host, offlineWorld, offlineSnapshot);
   };
-  const renderParticipants = (list: Array<{ id: number; display_name: string }>) => {
+  const renderParticipants = (list: Array<{ id: number; display_name: string }>, offline = false) => {
     participants.replaceChildren();
     for (const participant of list) {
       const tag = document.createElement("span");
-      tag.className = "badge badge-outline mr-2";
+      tag.className = `badge badge-outline mr-2${offline ? " opacity-60" : ""}`;
       tag.dataset.participant = String(participant.id);
-      tag.textContent = participant.display_name;
+      tag.textContent = offline ? `${participant.display_name} (offline)` : participant.display_name;
       participants.append(tag);
     }
   };
@@ -542,7 +546,7 @@ function initWorld(): void {
     requiresFreshSnapshot = true;
     if (!stored) return;
     cursor = stored.sequence;
-    renderParticipants(stored.participants);
+    renderParticipants(stored.participants, true);
     if (stored.view?.kind === "surface" && renderWorldSurface(view, stored.view.surface)) {
       renderedSurface = stored.view.surface;
       renderedViewRevision = stored.view_revision;
@@ -720,8 +724,8 @@ function initWorld(): void {
       .split(/[\n,]/)
       .map((id) => id.trim())
       .filter(Boolean);
-    const maxObjects = Number(workingSetMaxObjects.value);
-    const maxBytes = Number(workingSetMaxBytes.value);
+    const maxObjects = workingSetMaxObjects.valueAsNumber;
+    const maxBytes = workingSetMaxBytes.valueAsNumber;
     if (
       ids.length === 0 ||
       ids.length > 64 ||
@@ -734,7 +738,9 @@ function initWorld(): void {
       maxBytes < 0 ||
       maxBytes > 786432
     ) {
-      invalidateWorkingSetPlan("Enter up to 64 unique non-empty IDs and safe non-negative integer limits.");
+      // The form needs correction, not a fresh login or records request.
+      workingSetResults.replaceChildren();
+      workingSetStatus.textContent = "Enter up to 64 unique non-empty IDs and safe non-negative integer limits.";
       return;
     }
     const request: OfflineWorkingSetRequest & { requestId: number } = {
@@ -1259,6 +1265,35 @@ function initWorld(): void {
         }
         break;
       }
+      case "gap_reset": {
+        if (
+          (frame.after !== undefined && !isSafeNonNegativeInteger(frame.after)) ||
+          (frame.oldest_retained !== undefined && !isSafeNonNegativeInteger(frame.oldest_retained))
+        ) {
+          rejectFrame();
+          return;
+        }
+        requiresFreshSnapshot = true;
+        cursor = 0;
+        resumeToken = null;
+        renderedSurface = null;
+        renderedViewRevision = null;
+        recordsPending = false;
+        recordsRefetch = false;
+        documentsPending = false;
+        documentPending = false;
+        appendLine(log, "Stream history gap detected; requesting fresh world snapshot…");
+        setStatus("Resyncing snapshot…");
+        if (socket?.readyState === WebSocket.OPEN && capability.value.trim()) {
+          const stale = socket;
+          socket = null;
+          stale.close();
+          void connect();
+        } else {
+          sendViewport(true);
+        }
+        break;
+      }
       case "error": {
         // #7924: a present message must be a string; never display a
         // coerced non-string value.
@@ -1299,15 +1334,7 @@ function initWorld(): void {
 
   const renderDocumentsList = () => {
     if (!documentsList) return;
-    documentsList.textContent = "";
-    for (const docName of documentsNames) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "btn btn-ghost btn-xs block";
-      item.textContent = docName;
-      item.addEventListener("click", () => requestDocument(docName));
-      documentsList.append(item);
-    }
+    renderWorldDocuments(documentsList, documentsNames, requestDocument);
   };
 
   const requestDocument = (docName: string) => {
@@ -1703,6 +1730,7 @@ function initWorld(): void {
       sessionJoined = false;
       invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
       renderSavedOfflineWorkingSet(selectedWorld());
+      renderParticipants(offlineSnapshot?.participants ?? [], true);
       setStatus("World connection failed", "error");
     });
     ws.addEventListener("close", (event) => {
@@ -1717,6 +1745,7 @@ function initWorld(): void {
       documentPending = false;
       invalidateWorkingSetPlan("Disconnected. Join again to refresh authorization and local availability.");
       renderSavedOfflineWorkingSet(selectedWorld());
+      renderParticipants(offlineSnapshot?.participants ?? [], true);
       if (intentionalClose) return;
       // The server may have restarted or rebuilt its journal while this
       // socket was down. Without a durable history identity, the next
