@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `7649f6475e96133d0a1050bf8ea52bd416444fa68e662653893bbed829b14550` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `08fbcca56b0da29c0ee7ad6f07350c4e79ca47be24c65dba26c9abc3f0e3c3d6` (sorted paths and manifest contents).
 
-Tracked app manifests: **307**.
+Tracked app manifests: **308**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -226,6 +226,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `qotd` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `qr` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `quarry-four` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `quiet-march` | `program/` | roc-world |
 | `race-pace-splits` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `rain-diver` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `rain-harvest-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
