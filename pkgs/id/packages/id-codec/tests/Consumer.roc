@@ -58,3 +58,38 @@ expect match (
      Err(Rle.Failure.OverByteBudget), Err(Rle.Failure.OverByteBudget)) => Bool.True
     _ => Bool.False
 }
+
+window_fixture : List(Rle.Run)
+window_fixture = [{ value: 1, count: 3 }, { value: 2, count: 2 }, { value: 3, count: 4 }]
+
+expect match (
+    Rle.decode_window(window_fixture, 2, 4, 9),
+    Rle.decode_window(window_fixture, 3, 2, 9),
+    Rle.decode_window(window_fixture, 9, 0, 9),
+    Rle.decode_window([], 0, 0, 0),
+    Rle.decode_window(window_fixture, 8, 1, 9),
+) {
+    (Ok([1, 2, 2, 3]), Ok([2, 2]), Ok([]), Ok([]), Ok([3])) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    Rle.decode_window(window_fixture, 10, 0, 9),
+    Rle.decode_window(window_fixture, 1, 18446744073709551615, 9),
+    Rle.decode_window(window_fixture, 0, 1, 8),
+    Rle.decode_window(List.append(window_fixture, { value: 4, count: 0 }), 0, 1, 10),
+) {
+    (Err(Rle.WindowFailure.Outside), Err(Rle.WindowFailure.Outside),
+     Err(Rle.WindowFailure.Malformed(Rle.Failure.OverByteBudget)),
+     Err(Rle.WindowFailure.Malformed(Rle.Failure.EmptyRun))) => Bool.True
+    _ => Bool.False
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 10), |_, index| index), |offset|
+    List.all(List.map_with_index(List.repeat(Bool.True, 10 - offset), |_, index| index), |length|
+        match (Rle.decode_window(window_fixture, offset, length, 9), Rle.decode(window_fixture, 9)) {
+            (Ok(window_bytes), Ok(expanded)) => window_bytes == List.take_first(List.drop_first(expanded, offset), length)
+            _ => Bool.False
+        }
+    )
+)
