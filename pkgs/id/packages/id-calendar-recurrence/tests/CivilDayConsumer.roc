@@ -215,3 +215,23 @@ expect match (
         and List.all(cells, |cell| cell.in_month)
     _ => Bool.False
 }
+
+expect match (
+    CivilDay.month_position({ year: 2024, month: 2, day: 29 }, Recurrence.Weekday.Sunday),
+    CivilDay.month_position({ year: 2024, month: 2, day: 29 }, Recurrence.Weekday.Monday),
+    CivilDay.month_position({ year: 2020, month: 8, day: 31 }, Recurrence.Weekday.Monday),
+) {
+    (Ok(sunday), Ok(monday), Ok(sixth)) =>
+        sunday.row == 4 and sunday.column == 4
+        and monday.row == 4 and monday.column == 3
+        and sixth.row == 5 and sixth.column == 0
+    _ => Bool.False
+}
+
+expect match (
+    CivilDay.month_position({ year: 2021, month: 2, day: 29 }, Recurrence.Weekday.Monday),
+    CivilDay.month_position({ year: 9999, month: 12, day: 1 }, Recurrence.Weekday.Monday),
+) {
+    (Err(InvalidDate), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
