@@ -250,4 +250,27 @@ public class GamepadBridgeTest {
         bridge.resetMotionCache();
         assertEquals(GamepadBridge.DEFAULT_DEADZONE, bridge.getDeadzone(), EPS);
     }
+
+    @Test
+    public void introspectionHelpersTrackStateMappingsAndDeadzone() {
+        GamepadBridge bridge = new GamepadBridge();
+        assertEquals(false, bridge.hasWebView());
+        assertEquals(0, bridge.cachedMotionDeviceCount());
+        assertEquals(0, bridge.buttonMappingCount());
+        assertEquals(false, bridge.hasButtonMapping(96));
+
+        bridge.setButtonMapping(96, "jump");
+        assertEquals(true, bridge.hasButtonMapping(96));
+        assertEquals(1, bridge.buttonMappingCount());
+        bridge.clearButtonMapping(96);
+        assertEquals(false, bridge.hasButtonMapping(96));
+        assertEquals(0, bridge.buttonMappingCount());
+
+        bridge.setDeadzone(0.25f);
+        assertEquals(true, bridge.isInDeadzone(0.0f));
+        assertEquals(true, bridge.isInDeadzone(-0.25f));
+        assertEquals(false, bridge.isInDeadzone(0.26f));
+        assertEquals(true, bridge.isInDeadzone(Float.NaN));
+        assertEquals(true, bridge.isInDeadzone(Float.POSITIVE_INFINITY));
+    }
 }
