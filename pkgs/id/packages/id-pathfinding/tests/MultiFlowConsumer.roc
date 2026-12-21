@@ -129,3 +129,30 @@ expect {
         })
     })
 }
+
+expect {
+    square : GridPath.Bounds
+    square = { columns: 16, rows: 16 }
+    goals : List(GridPath.Cell)
+    goals = List.map_with_index(List.repeat(Bool.True, 256), |_, i| {
+        reverse = 255 - i
+        { x: reverse % 16, y: reverse / 16 }
+    })
+    costs = List.repeat(1.U64, 256)
+    last : GridPath.Cell
+    last = { x: 15, y: 15 }
+    match (GridPath.flow_to_any(square, goals, 256, costs), GridPath.flow_to_any(square, goals, 255, costs)) {
+        (Ok(field), Err(GridPath.MultiFailure.Search(GridPath.WeightedFailure.SearchLimit))) => {
+            ordered = List.map_with_index(field, |row, i| match row.step {
+                GridPath.Direction.AtGoal => row.cost == 0 and row.cell.x == i % 16 and row.cell.y == i / 16
+                _ => Bool.False
+            })
+            match GridPath.route_from_flow(square, last, 1, field) {
+                Ok(route) => List.len(field) == 256 and List.all(ordered, |correct| correct)
+                    and route.cost == 0 and List.map(route.cells, |p| (p.x, p.y)) == [(15, 15)]
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
