@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 
 /** Reader-independent NDEF URI boundary for the Android shell (#21845). */
@@ -30,7 +31,15 @@ public final class NdefUriDecoder {
         NOT_ID_URI
     }
 
-    public interface Result {}
+    public interface Result {
+        default boolean isCandidate() {
+            return this instanceof Candidate;
+        }
+
+        default boolean isRejected() {
+            return this instanceof Rejected;
+        }
+    }
 
     /** Untrusted URI text to pass to the existing ID URI parser before preview. */
     public static final class Candidate implements Result {
@@ -83,7 +92,39 @@ public final class NdefUriDecoder {
         }
     }
 
-    public static Result decode(List<Record> records) {
+    /** Convenience wrapper for decoding a single NDEF record without allocating a list for null. */
+    public static Result decodeSingle(Record record) {
+        if (record == null) {
+            return new Rejected(Rejection.NO_RECORD);
+        }
+        return decode(Collections.singletonList(record));
+    }
+
+    /** Return true iff {@code uriText} is non-null, within byte bounds, and has a valid {@code id://} shape. */
+    public static boolean isIdUriCandidate(String uriText) {
+        if (uriText == null) {
+            return false;
+        }
+        byte[] utf8 = uriText.getBytes(StandardCharsets.UTF_8);
+        return utf8.length <= MAX_ID_URI_BYTES && hasIdUriShape(uriText);
+    }
+
+    /** Build a well-known RTD_URI NDEF record carrying {@code uriText} with the 0x00 full-URI prefix. */
+    public static Record createIdUriRecord(String uriText) {
+        if (uriText == null) {
+            throw new IllegalArgumentException("uriText must not be null");
+        }
+        byte[] utf8 = uriText.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > MAX_ID_URI_BYTES) {
+            throw new IllegalArgumentException("uriText exceeds MAX_ID_URI_BYTES");
+        }
+        byte[] payload = new byte[utf8.length + 1];
+        payload[0] = 0x00;
+        System.arraycopy(utf8, 0, payload, 1, utf8.length);
+        return new Record(TNF_WELL_KNOWN, RTD_URI, payload);
+    }
+
+        public static Result decode(List<Record> records) {
         if (records == null || records.isEmpty()) {
             return new Rejected(Rejection.NO_RECORD);
         }
