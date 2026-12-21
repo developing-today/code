@@ -108,6 +108,25 @@ pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
 
+/// Viewer identity carried by the negotiated Plaza projection entrypoints.
+///
+/// This is a projection selector, not an authentication witness: callers must
+/// derive it from the authenticated world session before calling a guest.
+/// The explicit tagged JSON shape keeps the wire contract independent of Roc's
+/// internal tag representation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Viewer {
+    /// A participant seat identified by its world participant id.
+    Seat { pid: u64 },
+    /// A participant acting under an app-defined role.
+    Role { pid: u64, role: String },
+    /// A live spectator projection.
+    Spectator,
+    /// A public archive projection, which may have different disclosure rules
+    /// from a live spectator.
+    PublicArchive,
+}
 /// Guest ABI value returned by `plaza_state_codec_version` for
 /// [`PLAZA_STATE_CODEC`].
 pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
@@ -1116,6 +1135,13 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
                 "ancestor {index} is this program's own identity"
             )));
         }
+        // The lineage depth is already bounded. Compare full identities
+        // rather than channels: distinct releases by one author are valid.
+        if manifest.lineage[..index].contains(ancestor) {
+            return Err(BundleError::Lineage(format!(
+                "ancestor {index} repeats an earlier identity"
+            )));
+        }
     }
     Ok(author)
 }
@@ -1266,6 +1292,43 @@ mod tests {
 
     fn original() -> ProgramBundle {
         export(PAYLOAD.to_vec(), spec("chess", 3), &alice()).unwrap()
+    }
+
+    #[test]
+    fn projection_viewer_wire_shape_is_tagged_and_round_trips() {
+        // Oracle: the negotiated contract's four literal JSON fixtures. The
+        // fixture strings, not serde's own output, define the public wire form.
+        let fixtures = [
+            (
+                r#"{"kind":"seat","pid":18446744073709551615}"#,
+                Viewer::Seat { pid: u64::MAX },
+            ),
+            (
+                r#"{"kind":"role","pid":7,"role":"観客"}"#,
+                Viewer::Role {
+                    pid: 7,
+                    role: "観客".to_owned(),
+                },
+            ),
+            (r#"{"kind":"spectator"}"#, Viewer::Spectator),
+            (r#"{"kind":"public_archive"}"#, Viewer::PublicArchive),
+        ];
+
+        for (wire, viewer) in fixtures {
+            assert_eq!(serde_json::from_str::<Viewer>(wire).unwrap(), viewer);
+            assert_eq!(serde_json::to_string(&viewer).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn projection_viewer_wire_rejects_unknown_or_ambiguous_fields() {
+        for wire in [
+            r#"{"kind":"seat","pid":1,"role":"dealer"}"#,
+            r#"{"kind":"spectator","pid":1}"#,
+            r#"{"kind":"administrator"}"#,
+        ] {
+            assert!(serde_json::from_str::<Viewer>(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]
@@ -1989,6 +2052,26 @@ mod tests {
             "the fork is the forking author's work"
         );
         assert_ne!(decoded.identity(), parent.identity());
+    }
+
+    #[test]
+    fn manifest_lineage_requires_distinct_full_identities() {
+        let parent = original();
+        let child = fork(&parent, PAYLOAD.to_vec(), spec("chess", 1), &bob()).unwrap();
+        let current = fork(&child, PAYLOAD.to_vec(), spec("chess", 2), &bob()).unwrap();
+
+        let a = parent.identity();
+        let b = child.identity();
+        assert!(check_manifest(current.manifest()).is_ok());
+        for ancestors in [vec![a.clone(), a.clone()], vec![a.clone(), b, a]] {
+            // Exercise the shared validator directly; no signed test
+            // artifact needs to be produced from an invalid manifest.
+            let mut manifest = current.manifest().clone();
+            manifest.lineage = ancestors;
+            let error = check_manifest(&manifest).unwrap_err();
+            assert_eq!(error.check(), "lineage");
+            assert!(error.to_string().contains("repeats an earlier identity"));
+        }
     }
 
     #[test]

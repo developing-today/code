@@ -734,6 +734,37 @@ mod tests {
     }
 
     #[test]
+    fn pkce_s256_matches_rfc7636_and_keeps_request_fields_separate() {
+        // Public interoperability test vector: RFC 7636 Appendix B.
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let pkce = Pkce {
+            verifier: Zeroizing::new(VERIFIER.to_owned()),
+        };
+        assert_eq!(pkce.challenge(), CHALLENGE);
+
+        let redirect = "https://client.example.invalid/callback";
+        let request = AuthorizationRequest::new(
+            "https://issuer.example.invalid/authorize",
+            "synthetic-client",
+            redirect,
+            &pkce,
+        );
+        let url = request.url();
+        let query = url.split_once('?').unwrap().1;
+        let pair = format!("code_challenge={CHALLENGE}");
+        assert_eq!(query.split('&').filter(|part| *part == pair.as_str()).count(), 1);
+        assert!(query.split('&').any(|part| part == "code_challenge_method=S256"));
+        assert!(!query.contains(VERIFIER));
+        assert!(!query.split('&').any(|part| part.starts_with("code_verifier=")));
+
+        let body = token_request_body("synthetic-code", redirect, "synthetic-client", &pkce);
+        let pair = format!("code_verifier={VERIFIER}");
+        assert_eq!(body.split('&').filter(|part| *part == pair.as_str()).count(), 1);
+        assert!(!body.split('&').any(|part| part.starts_with("code_challenge=")));
+    }
+
+    #[test]
     fn invariant_2_oidc_login_alone_cannot_rebind_a_key() {
         use crate::login_binding::{
             BindingRegistry, BindingStatement, CustodyProfile, SignedBinding,

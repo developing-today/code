@@ -55,7 +55,7 @@ rc=$?
 check "report-bws-match" "binary=bws pin=2.1.0 running=2.1.0 status=match" "$out" "$rc"
 check "report-restic-match" "binary=restic pin=0.20.0 running=0.20.0 status=match" "$out" 0
 check "report-tailscaled-match" "binary=tailscaled pin=1.104.7 running=1.104.7 status=match" "$out" 0
-check "report-op-unpinned" "binary=op pin=unpinned running=2.31.1 status=unpinned" "$out" 0
+check "report-op-drift" "binary=op pin=2.41.0 running=2.31.1 status=drift" "$out" 0
 check "report-no-pending-stage" "binary=bws pin=2.1.0 running=2.1.0 status=match pending=none pending_status=not-checked" "$out" 0
 
 # --- case 3: drift is reported, not hidden ---------------------------
@@ -178,20 +178,58 @@ check_rc "live-binary-untouched" 0 "$live_rc"
 out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/staged" --table "$WORK/stage.tsv" 2>&1)"
 rc=$?
 check "report-pending-stage-version" "binary=bws pin=1.2.3 running=none status=missing pending=1.2.3 pending_status=pin-match" "$out" "$rc"
+check "stage-manifest-created" "$(sha256sum "$WORK/staged/bws" | awk '{print $1}')$(printf '\t')bws" "$(cat "$WORK/staged/.pinned-binaries.sha256")" 0
 check "report-unpinned-stage" "binary=op pin=unpinned running=none status=unpinned pending=none pending_status=unpinned" "$out" 0
+
+# A staged executable modified after publication must not be trusted merely
+# because it still prints the pinned version. The census must detect bytes
+# differing from the stage-time digest before executing the candidate.
+cat >"$WORK/staged/bws" <<SH
+#!/bin/sh
+touch "$WORK/stage-executed"
+echo 'bws 1.2.3'
+SH
+chmod +x "$WORK/staged/bws"
+out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/staged" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-modified-bytes" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=integrity-mismatch" "$out" "$rc"
+stage_executed=1
+[ ! -e "$WORK/stage-executed" ] && stage_executed=0
+check_rc "modified-stage-not-executed" 0 "$stage_executed"
+
 mkdir -p "$WORK/mismatched-stage"
 cat >"$WORK/mismatched-stage/bws" <<'SH'
 #!/bin/sh
 echo "bws 9.9.9"
 SH
 chmod +x "$WORK/mismatched-stage/bws"
+printf '%s\tbws\n' "$(sha256sum "$WORK/mismatched-stage/bws" | awk '{print $1}')" >"$WORK/mismatched-stage/.pinned-binaries.sha256"
 out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/mismatched-stage" --table "$WORK/stage.tsv" 2>&1)"
 rc=$?
 check "report-pending-stage-version-mismatch" "binary=bws pin=1.2.3 running=none status=missing pending=9.9.9 pending_status=mismatch" "$out" "$rc"
+mkdir -p "$WORK/unverified-stage"
+cp "$WORK/staged/tailscale" "$WORK/unverified-stage/bws"
+out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/unverified-stage" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-stage-without-manifest-unverified" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=unverified" "$out" "$rc"
 mkdir -p "$WORK/empty-stage"
 out="$("$TOOL" --report --stage-dir "$WORK/empty-stage" --bin-dir "$WORK/empty" --table "$WORK/stage.tsv" 2>&1)"
 rc=$?
 check "report-pending-stage-missing" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=missing" "$out" "$rc"
+
+# A stage may contain an executable whose version probe fails or is unknown.
+# It remains visible as unreadable, never as a pending candidate.
+mkdir -p "$WORK/unreadable-stage"
+cat >"$WORK/unreadable-stage/bws" <<'SH'
+#!/bin/sh
+echo 'bws version unavailable'
+exit 1
+SH
+chmod +x "$WORK/unreadable-stage/bws"
+printf '%s\tbws\n' "$(sha256sum "$WORK/unreadable-stage/bws" | awk '{print $1}')" >"$WORK/unreadable-stage/.pinned-binaries.sha256"
+out="$("$TOOL" --report --stage-dir "$WORK/unreadable-stage" --bin-dir "$WORK/empty" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-unreadable" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=unreadable" "$out" "$rc"
 
 # A bad artifact leaves no partial stage directory.
 sed "s/$BWS_SHA/$(printf '%064d' 0)/" "$WORK/stage.tsv" >"$WORK/bad-stage.tsv"
@@ -212,6 +250,43 @@ check_rc "stage-version-mismatch" 1 $?
 version_mismatch_published=0
 [ -e "$WORK/version-mismatch-stage" ] && version_mismatch_published=1
 check_rc "version-mismatch-no-published-stage" 0 "$version_mismatch_published"
+
+# Checksum-valid archives without the requested member fail with a stable,
+# named diagnostic and never publish a partial stage.
+python3 - "$FIXTURES/bws-missing-member.zip" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("unrelated/readme.txt", "not the bws executable")
+PY
+mkdir -p "$FIXTURES/tar-missing-member"
+printf 'not the bws executable\n' >"$FIXTURES/tar-missing-member/unrelated.txt"
+tar -czf "$FIXTURES/bws-missing-member.tgz" -C "$FIXTURES/tar-missing-member" unrelated.txt
+ZIP_MISSING_SHA=$(sha256sum "$FIXTURES/bws-missing-member.zip" | cut -d' ' -f1)
+printf 'binary\tversion\turl\tsha256\tformat\tversion_args\n' >"$WORK/zip-missing-member.tsv"
+printf 'bws\t1.2.3\thttps://example.invalid/bws-missing-member.zip\t%s\tzip\t--version\n' "$ZIP_MISSING_SHA" >>"$WORK/zip-missing-member.tsv"
+out="$(FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/zip-missing-member-stage" --table "$WORK/zip-missing-member.tsv" 2>&1)"
+rc=$?
+check_rc "stage-missing-zip-member-exits-1" 1 "$rc"
+printf '%s' "$out" | grep -qF 'expected one bws member in zip'
+check_rc "stage-missing-zip-member-named-error" 0 $?
+zip_missing_published=0
+[ -e "$WORK/zip-missing-member-stage" ] && zip_missing_published=1
+check_rc "stage-missing-zip-member-no-published-directory" 0 "$zip_missing_published"
+
+TGZ_MISSING_SHA=$(sha256sum "$FIXTURES/bws-missing-member.tgz" | cut -d' ' -f1)
+printf 'binary\tversion\turl\tsha256\tformat\tversion_args\n' >"$WORK/tar-missing-member.tsv"
+printf 'bws\t1.2.3\thttps://example.invalid/bws-missing-member.tgz\t%s\ttgz\t--version\n' "$TGZ_MISSING_SHA" >>"$WORK/tar-missing-member.tsv"
+out="$(FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/tar-missing-member-stage" --table "$WORK/tar-missing-member.tsv" 2>&1)"
+rc=$?
+check_rc "stage-missing-tar-member-exits-1" 1 "$rc"
+printf '%s' "$out" | grep -qF 'expected one bws member in tarball'
+check_rc "stage-missing-tar-member-named-error" 0 $?
+tar_missing_published=0
+[ -e "$WORK/tar-missing-member-stage" ] && tar_missing_published=1
+check_rc "stage-missing-tar-member-no-published-directory" 0 "$tar_missing_published"
 
 # Existing destinations are never overwritten.
 mkdir "$WORK/existing-stage"

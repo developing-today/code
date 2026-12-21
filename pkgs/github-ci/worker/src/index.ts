@@ -79,6 +79,9 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+export const CI_EVENTS_RETENTION_DELETE =
+  "DELETE FROM ci_events WHERE datetime(received_at) < datetime('now', '-90 days')";
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     configureTursoGateway(env.D1GW);
@@ -301,7 +304,7 @@ export default {
     configureTursoGateway(env.D1GW);
     if (event.cron === "17 4 * * *") {
       const platform = new Turso(env.TURSO_PLATFORM_URL, env.TURSO_PLATFORM_TOKEN);
-      await platform.execute("DELETE FROM ci_events WHERE received_at < datetime('now', '-90 days')");
+      await platform.execute(CI_EVENTS_RETENTION_DELETE);
       return;
     }
     if (event.cron === "*/5 * * * *") await ageSweep(env, new Date());

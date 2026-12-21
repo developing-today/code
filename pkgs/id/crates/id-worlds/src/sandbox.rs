@@ -5289,14 +5289,15 @@ mod tests {
 
     #[test]
     fn bytes_per_frame_baseline_for_checked_in_examples() {
-        // F11.9 baseline: the full-screen frame size each checked-in example
-        // produces at rest (seed 7), at the two reference viewports. These
+        // F11.9 baseline: the full-screen frame size each of the eight
+        // checked-in examples produces at rest (seed 7), at the two reference
+        // viewports. These
         // numbers are the baseline Phase 12 delta frames (F12.11) must beat;
         // the committed table lives in
         // doc/2026-10-27T00-00-00Z_baseline_bytes_per_frame.md.
         // Rerun with:
         //   cd pkgs/id && cargo test --lib bytes_per_frame_baseline -- --nocapture
-        const EXAMPLES: [(&str, &[u8]); 7] = [
+        const EXAMPLES: &[(&str, &[u8])] = &[
             (
                 "lounge",
                 include_bytes!("../../../examples/lounge/lounge.wasm"),
@@ -5318,6 +5319,10 @@ mod tests {
                 include_bytes!("../../../examples/roc-screen/roc-screen.wasm"),
             ),
             (
+                "roc-text-counter",
+                include_bytes!("../../../examples/roc-text-counter/text-counter.wasm"),
+            ),
+            (
                 "territory",
                 include_bytes!("../../../examples/territory/territory.wasm"),
             ),
@@ -5326,6 +5331,11 @@ mod tests {
                 include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm"),
             ),
         ];
+        assert_eq!(
+            EXAMPLES.len(),
+            8,
+            "baseline must measure all eight checked-in examples"
+        );
         println!("| example | plaza_layout | bytes @ 80x24 | bytes @ 200x60 |");
         for (name, wasm) in EXAMPLES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
@@ -6416,6 +6426,71 @@ mod tests {
         assert_eq!(rows[10], "free=127 [hjkl/space]   ");
         assert_eq!(rows[1], "|a...............|      ");
         assert_eq!(rows[12], " ".repeat(24));
+    }
+
+    #[test]
+    #[ignore = "run as independent processes by run_visible_state_pilot.py"]
+    fn visible_state_pilot_one_process() {
+        use sha2::{Digest, Sha256};
+        use std::time::Instant;
+
+        fn hex_sha256(bytes: &[u8]) -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        }
+
+        let claims = match std::env::var("ID_VISIBLE_SHAPE").as_deref() {
+            Ok("small") => 1,
+            Ok("large") => 14,
+            other => panic!("declare one visible-state shape, got {other:?}"),
+        };
+        let steps = match std::env::var("ID_VISIBLE_HISTORY").as_deref() {
+            Ok("short") => 2,
+            Ok("long") => 128,
+            other => panic!("declare one visible-state history, got {other:?}"),
+        };
+
+        let wasm = include_bytes!("../../../examples/territory/territory.wasm");
+        let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
+        let mut live = runner.instantiate(7).unwrap();
+        // Both shapes use the same eight seats and one setup update per
+        // seat; only the number of claims in that setup update changes.
+        crowd_territory(&mut live, 8, claims);
+        // Unmapped keystrokes are events but leave Territory's model
+        // unchanged. Replay a longer tail without changing the endpoint.
+        for _ in 0..steps {
+            live.update(1, b"?").unwrap();
+        }
+
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let view = live.view().unwrap();
+            let view_ns = u64::try_from(start.elapsed().as_nanos()).unwrap();
+            let view_fuel = live.last_fuel(GuestCall::View);
+            let start = Instant::now();
+            let layout = live.layout_at(80, 24).unwrap();
+            let layout_ns = u64::try_from(start.elapsed().as_nanos()).unwrap();
+            let layout_fuel = live.last_fuel(GuestCall::Layout);
+            assert!(view_fuel > 0 && layout_fuel > 0);
+            assert!(!view.is_empty() && !layout.is_empty());
+            samples.push(serde_json::json!({
+                "view_sha256": hex_sha256(&view),
+                "layout_sha256": hex_sha256(&layout),
+                "view_fuel": view_fuel,
+                "layout_fuel": layout_fuel,
+                "view_ns": view_ns,
+                "layout_ns": layout_ns,
+            }));
+        }
+        let receipt = serde_json::json!({
+            "id": format!("rust-test-{}", std::process::id()),
+            "guest_sha256": hex_sha256(wasm),
+            "samples": samples,
+        });
+        println!("ID_VISIBLE_PROCESS {receipt}");
     }
 
     #[test]

@@ -109,6 +109,123 @@ Transcript := {}.{
         }
     }
 
+    ## Inclusive contiguous checkpoints for a playback scrubber. Check
+    ## the span before adding one; even maximal U64 bounds cannot overflow.
+    inspect_range : Str, U64, U64 -> Try(List(Playback), CheckpointFailure)
+    inspect_range = |wire, first, last| {
+        if last < first {
+            Err(CheckpointFailure.NonIncreasing)
+        } else if last - first >= 32 {
+            Err(CheckpointFailure.TooManyCheckpoints)
+        } else {
+            positions = List.map_with_index(List.repeat(0.U8, last - first + 1), |_, offset| first + offset)
+            inspect_ordered(wire, positions)
+        }
+    }
+
+    HandicapTrace := {
+        setup : List(Go9.Position), komi_half : U64,
+        moves : List(Go9.Action), dead : List(Go9.Position),
+    }.{}
+    HandicapDecoded := { trace : HandicapTrace, state : Go9.State, score : Str }.{}
+    HandicapWireFailure := [
+        Record(Failure), BadSetupCoordinate(U64), BadSetup(Go9.HandicapFailure),
+        IllegalTurn(Go9.Rejection), Score(Go9.ScoreFailure), Coordinate(GoText.Failure),
+    ].{}
+
+    ## An opt-in record for caller-selected Black setup stones:
+    ## go9-handicap-v1|KOMI_HALF|SETUP|MOVES|DEAD.
+    ## Existing go9-v1 APIs and bytes are unchanged. Setup order is preserved,
+    ## and the move tape starts with White regardless of setup count.
+    export_handicap : HandicapTrace -> Try(Str, HandicapWireFailure)
+    export_handicap = |trace| match validate_handicap_trace(trace) {
+        Err(problem) => Err(problem)
+        Ok(_) => match (anchor_words(trace.setup), action_words(trace.moves), anchor_words(trace.dead)) {
+            (Ok(setup), Ok(moves), Ok(dead)) => {
+                anchors = if List.is_empty(dead) { "-" } else { Str.join_with(dead, ",") }
+                Ok(Str.join_with(["go9-handicap-v1", trace.komi_half.to_str(),
+                    Str.join_with(setup, ","), Str.join_with(moves, ","), anchors], "|"))
+            }
+            (Err(problem), _, _) => Err(HandicapWireFailure.Coordinate(problem))
+            (_, Err(problem), _) => Err(HandicapWireFailure.Coordinate(problem))
+            (_, _, Err(problem)) => Err(HandicapWireFailure.Coordinate(problem))
+        }
+    }
+
+    decode_handicap : Str -> Try(HandicapDecoded, HandicapWireFailure)
+    decode_handicap = |wire| {
+        if Str.count_utf8_bytes(wire) > 3000 { Err(HandicapWireFailure.Record(Failure.TooLong)) }
+        else {
+            parts = Str.split_on(wire, "|")
+            if List.len(parts) != 5 { Err(HandicapWireFailure.Record(Failure.BadFrame)) }
+            else if field(parts, 0) != "go9-handicap-v1" { Err(HandicapWireFailure.Record(Failure.UnknownVersion)) }
+            else match parse_komi(field(parts, 1)) {
+                Err(problem) => Err(HandicapWireFailure.Record(problem))
+                Ok(komi_half) => {
+                    setup = Str.split_on(field(parts, 2), ",")
+                    moves = Str.split_on(field(parts, 3), ",")
+                    raw_dead = field(parts, 4)
+                    dead = if raw_dead == "-" { [] } else { Str.split_on(raw_dead, ",") }
+                    open_handicap(setup, moves, dead, komi_half)
+                }
+            }
+        }
+    }
+
+    HandicapPlaybackFailure := [InvalidRecord(HandicapWireFailure), Playback(PlaybackFailure)].{}
+
+    ## Inspect a handicap record after the requested number of actual turns.
+    ## At ply zero the setup is visible and the next turn belongs to White.
+    ## As with go9-v1, the validated score is exposed only on the last frame.
+    inspect_handicap_at : Str, U64 -> Try(Playback, HandicapPlaybackFailure)
+    inspect_handicap_at = |wire, ply| match decode_handicap(wire) {
+        Err(problem) => Err(HandicapPlaybackFailure.InvalidRecord(problem))
+        Ok(decoded) => {
+            total = List.len(decoded.trace.moves)
+            if ply > total { Err(HandicapPlaybackFailure.Playback(PlaybackFailure.OutOfRange)) }
+            else if ply == total {
+                Ok({ state: decoded.state, next: Err(AtEnd), score: Ok(decoded.score) })
+            } else match Go9.start_with_handicap(decoded.trace.setup) {
+                Err(problem) => Err(HandicapPlaybackFailure.InvalidRecord(HandicapWireFailure.BadSetup(problem)))
+                Ok(initial) => match replay_prefix(decoded.trace.moves, ply, 0, initial) {
+                    Err(problem) => Err(HandicapPlaybackFailure.Playback(problem))
+                    Ok(state) => match List.get(decoded.trace.moves, ply) {
+                        Err(_) => Err(HandicapPlaybackFailure.Playback(PlaybackFailure.OutOfRange))
+                        Ok(next) => Ok({ state, next: Ok(next), score: Err(NotAtEnd) })
+                    }
+                }
+            }
+        }
+    }
+
+    HandicapCheckpointFailure := [InvalidRecord(HandicapWireFailure), Checkpoints(CheckpointFailure)].{}
+
+    ## Walk a validated handicap tape once for up to 32 strictly increasing
+    ## turn counts. The setup is present on the first board, not a move,
+    ## and the final score appears only on the terminal checkpoint.
+    inspect_handicap_ordered : Str, List(U64) -> Try(List(Playback), HandicapCheckpointFailure)
+    inspect_handicap_ordered = |wire, positions| {
+        if List.len(positions) > 32 {
+            Err(HandicapCheckpointFailure.Checkpoints(CheckpointFailure.TooManyCheckpoints))
+        } else match decode_handicap(wire) {
+            Err(problem) => Err(HandicapCheckpointFailure.InvalidRecord(problem))
+            Ok(decoded) => match Go9.start_with_handicap(decoded.trace.setup) {
+                Err(problem) => Err(HandicapCheckpointFailure.InvalidRecord(HandicapWireFailure.BadSetup(problem)))
+                Ok(initial) => {
+                    normal = { trace: {
+                        komi_half: decoded.trace.komi_half,
+                        moves: decoded.trace.moves,
+                        dead: decoded.trace.dead,
+                    }, state: decoded.state, score: decoded.score }
+                    match checkpoint_walk(normal, positions, 0, 0, initial, []) {
+                        Err(problem) => Err(HandicapCheckpointFailure.Checkpoints(problem))
+                        Ok(frames) => Ok(frames)
+                    }
+                }
+            }
+        }
+    }
+
     decode : Str -> Try(Decoded, Failure)
     decode = |wire| {
         if Str.count_utf8_bytes(wire) > 3000 { Err(Failure.TooLong) }
@@ -197,6 +314,60 @@ recover_anchors = |words, index, found| match List.get(words, index) {
     Ok(word) => match GoText.coordinate(word) {
         Err(_) => Err(Transcript.Failure.NonCanonicalAnchor(index + 1))
         Ok(at) => recover_anchors(words, index + 1, List.append(found, at))
+    }
+}
+
+validate_handicap_trace : Transcript.HandicapTrace -> Try(Go9.State, Transcript.HandicapWireFailure)
+validate_handicap_trace = |trace| {
+    if List.len(trace.moves) > 512 { Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.TooManyMoves)) }
+    else match Go9.replay_with_handicap(trace.setup, trace.moves) {
+        Err(Go9.HandicapReplayFailure.InvalidSetup(reason)) => Err(Transcript.HandicapWireFailure.BadSetup(reason))
+        Err(Go9.HandicapReplayFailure.RefusedTurn(rejected)) => Err(Transcript.HandicapWireFailure.IllegalTurn(rejected))
+        Ok(state) => match Go9.score(state, trace.dead, trace.komi_half) {
+            Err(problem) => Err(Transcript.HandicapWireFailure.Score(problem))
+            Ok(_) => Ok(state)
+        }
+    }
+}
+
+open_handicap : List(Str), List(Str), List(Str), U64 -> Try(Transcript.HandicapDecoded, Transcript.HandicapWireFailure)
+open_handicap = |setup_words, move_words, dead_words, komi_half| {
+    if List.len(setup_words) < 2 or List.len(setup_words) > 9 {
+        Err(Transcript.HandicapWireFailure.BadSetup(Go9.HandicapFailure.WrongCount))
+    } else if List.len(move_words) > 512 {
+        Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.TooManyMoves))
+    } else match read_setup(setup_words, 0, []) {
+        Err(problem) => Err(problem)
+        Ok(setup) => match Go9.start_with_handicap(setup) {
+            Err(problem) => Err(Transcript.HandicapWireFailure.BadSetup(problem))
+            Ok(initial) => match play(initial, move_words, 0) {
+                Err(problem) => Err(Transcript.HandicapWireFailure.Record(problem))
+                Ok(state) => match GoText.score(state, dead_words, komi_half) {
+                    Err(problem) => Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.ScoreRefused(problem)))
+                    Ok(score) => match validate_anchors(dead_words, 0) {
+                        Err(problem) => Err(Transcript.HandicapWireFailure.Record(problem))
+                        Ok(_) => match (recover_actions(move_words, 0, Go9.Player.White, []), recover_anchors(dead_words, 0, [])) {
+                            (Ok(moves), Ok(dead)) => Ok({ trace: { setup, komi_half, moves, dead }, state, score })
+                            (Err(problem), _) => Err(Transcript.HandicapWireFailure.Record(problem))
+                            (_, Err(problem)) => Err(Transcript.HandicapWireFailure.Record(problem))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+read_setup : List(Str), U64, List(Go9.Position) -> Try(List(Go9.Position), Transcript.HandicapWireFailure)
+read_setup = |words, index, found| match List.get(words, index) {
+    Err(_) => Ok(found)
+    Ok(word) => match GoText.coordinate(word) {
+        Err(_) => Err(Transcript.HandicapWireFailure.BadSetupCoordinate(index + 1))
+        Ok(point) => match GoText.format_coordinate(point) {
+            Ok(canonical) => if canonical == word { read_setup(words, index + 1, List.append(found, point)) }
+                else { Err(Transcript.HandicapWireFailure.BadSetupCoordinate(index + 1)) }
+            Err(_) => Err(Transcript.HandicapWireFailure.BadSetupCoordinate(index + 1))
+        }
     }
 }
 
@@ -488,4 +659,93 @@ expect {
         _ => Bool.False
     }
     empty_but_invalid and too_many
+}
+
+handicap_wire : Str
+handicap_wire = "go9-handicap-v1|15|C7,G3|pass,pass|-"
+
+expect match Transcript.decode_handicap(handicap_wire) {
+    Err(_) => Bool.False
+    Ok(decoded) => match (List.first(decoded.trace.moves), Transcript.export_handicap(decoded.trace), Go9.tile(decoded.state, { x: 2, y: 2 })) {
+        (Ok(Go9.Action.Pass(Go9.Player.White)), Ok(wire), Ok(Go9.Tile.BlackStone)) =>
+            wire == handicap_wire and decoded.state.ply == 2 and Str.contains(decoded.score, "Black: 81")
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Transcript.decode_handicap("go9-handicap-v1|0|c7,G3|pass,pass|-"),
+    Transcript.decode_handicap("go9-handicap-v1|0|C7,C7|pass,pass|-"),
+    Transcript.decode_handicap("go9-handicap-v1|0|C7,G3|C7,pass,pass|-"),
+) {
+    (Err(Transcript.HandicapWireFailure.BadSetupCoordinate(first)),
+        Err(Transcript.HandicapWireFailure.BadSetup(Go9.HandicapFailure.Duplicate)),
+        Err(Transcript.HandicapWireFailure.Record(Transcript.Failure.Turn(rejected)))) =>
+        first == 1 and rejected.ordinal == 1
+    _ => Bool.False
+}
+
+expect match Transcript.export_handicap({
+    setup: [{ x: 2, y: 2 }, { x: 6, y: 6 }],
+    komi_half: 0,
+    moves: [Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)],
+    dead: [],
+}) {
+    Err(Transcript.HandicapWireFailure.IllegalTurn(rejected)) => match rejected.reason {
+        Go9.Failure.WrongPlayer => rejected.ordinal == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_handicap_at(handicap_wire, 0) {
+    Err(_) => Bool.False
+    Ok(opening) => match (opening.next, opening.score, Go9.tile(opening.state, { x: 6, y: 6 })) {
+        (Ok(Go9.Action.Pass(Go9.Player.White)), Err(NotAtEnd), Ok(Go9.Tile.BlackStone)) =>
+            opening.state.ply == 0
+        _ => Bool.False
+    }
+}
+
+expect match (Transcript.inspect_handicap_at(handicap_wire, 1),
+    Transcript.inspect_handicap_at(handicap_wire, 2), Transcript.inspect_handicap_at(handicap_wire, 3)) {
+    (Ok(mid), Ok(closed), Err(Transcript.HandicapPlaybackFailure.Playback(Transcript.PlaybackFailure.OutOfRange))) =>
+        match (mid.next, mid.score, closed.next, closed.score) {
+            (Ok(Go9.Action.Pass(Go9.Player.Black)), Err(NotAtEnd), Err(AtEnd), Ok(summary)) =>
+                mid.state.ply == 1 and closed.state.ply == 2 and Str.contains(summary, "Black: 81")
+            _ => Bool.False
+        }
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_handicap_ordered(handicap_wire, [0, 1, 2]) {
+    Err(_) => Bool.False
+    Ok(frames) => match (List.get(frames, 0), List.get(frames, 1), List.get(frames, 2)) {
+        (Ok(first), Ok(second), Ok(last)) => match (
+            first.next, first.score, second.next, second.score, last.next, last.score,
+            Go9.tile(first.state, { x: 2, y: 2 }),
+        ) {
+            (Ok(Go9.Action.Pass(Go9.Player.White)), Err(NotAtEnd),
+                Ok(Go9.Action.Pass(Go9.Player.Black)), Err(NotAtEnd),
+                Err(AtEnd), Ok(score), Ok(Go9.Tile.BlackStone)) =>
+                List.len(frames) == 3 and first.state.ply == 0 and second.state.ply == 1
+                    and last.state.ply == 2 and Str.contains(score, "Black: 81")
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match (Transcript.inspect_handicap_ordered(handicap_wire, [1, 1]),
+    Transcript.inspect_handicap_ordered(handicap_wire, [0, 3])) {
+    (Err(Transcript.HandicapCheckpointFailure.Checkpoints(Transcript.CheckpointFailure.NonIncreasing)),
+        Err(Transcript.HandicapCheckpointFailure.Checkpoints(Transcript.CheckpointFailure.Playback(Transcript.PlaybackFailure.OutOfRange)))) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Transcript.inspect_handicap_ordered("no record", []),
+    Transcript.inspect_handicap_ordered(handicap_wire, List.repeat(0, 33))) {
+    (Err(Transcript.HandicapCheckpointFailure.InvalidRecord(Transcript.HandicapWireFailure.Record(Transcript.Failure.BadFrame))),
+        Err(Transcript.HandicapCheckpointFailure.Checkpoints(Transcript.CheckpointFailure.TooManyCheckpoints))) => Bool.True
+    _ => Bool.False
 }

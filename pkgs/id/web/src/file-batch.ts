@@ -113,9 +113,10 @@ export function bindFileBatch(refreshTags: () => void) {
 
   const run = async (kind: Action["kind"]) => {
     if (busy || !list.isConnected || !selected.size) return;
-    const action: Action = kind === "tag"
-      ? { kind, key: key.value.trim(), value: value.value.trim() }
-      : { kind, dest: dest.value.trim().toLowerCase() };
+    const action: Action =
+      kind === "tag"
+        ? { kind, key: key.value.trim(), value: value.value.trim() }
+        : { kind, dest: dest.value.trim().toLowerCase() };
     if (action.kind === "tag" && !action.key) {
       status.textContent = "Enter a tag key.";
       key.focus();

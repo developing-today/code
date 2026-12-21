@@ -123,6 +123,76 @@ Grid := {}.{
         }
     }
 
+    Route := { distance : U64, next : Cell }.{}
+    RouteVisit := { cell : Cell, first : Cell }.{}
+
+    ## Shortest cardinal distance around obstacles on a small board.
+    obstacle_distance : Board, Cell, Cell, Edges, List(Cell), U64 -> Try(U64, [Outside, OverCellBudget, Blocked, NoPath])
+    obstacle_distance = |area, origin, target, edges, obstacles, max_cells|
+        match obstacle_route(area, origin, target, edges, obstacles, max_cells) {
+            Ok(route) => Ok(route.distance)
+            Err(problem) => Err(problem)
+        }
+
+    ## The distance and first move of a shortest unobstructed route around
+    ## obstacles. At the target the first move is the origin itself. Equal
+    ## routes use the first move in North, East, South, West order.
+    ## Limit the board and obstacle list to 256 entries each. Duplicate
+    ## obstacles have no effect; invalid positions are refused.
+    obstacle_route : Board, Cell, Cell, Edges, List(Cell), U64 -> Try(Route, [Outside, OverCellBudget, Blocked, NoPath])
+    obstacle_route = |area, origin, target, edges, obstacles, max_cells| {
+        budget = if max_cells < 256 { max_cells } else { 256 }
+        if !contains(area, origin) or !contains(area, target) {
+            Err(Outside)
+        } else {
+            match cell_count(area, budget) {
+                Err(Empty) => Err(Outside)
+                Err(OverCellBudget) => Err(OverCellBudget)
+                Ok(_) =>
+                    if List.len(obstacles) > 256 {
+                        Err(OverCellBudget)
+                    } else if List.any(obstacles, |obstacle| !contains(area, obstacle)) {
+                        Err(Outside)
+                    } else if List.any(obstacles, |obstacle| same_cell(obstacle, origin) or same_cell(obstacle, target)) {
+                        Err(Blocked)
+                    } else {
+                        match obstacle_layer(area, target, edges, [{ cell: origin, first: origin }], List.append(obstacles, origin), 0) {
+                            Ok(route) => Ok(route)
+                            Err(NoPath) => Err(NoPath)
+                        }
+                    }
+            }
+        }
+    }
+
+    obstacle_layer : Board, Cell, Edges, List(RouteVisit), List(Cell), U64 -> Try(Route, [NoPath])
+    obstacle_layer = |area, target, edges, frontier, excluded, distance| {
+        if List.len(frontier) == 0 {
+            Err(NoPath)
+        } else {
+            reached = List.fold(frontier, Err(NoPath), |found, visit| match found {
+                Ok(_) => found
+                Err(NoPath) => if same_cell(visit.cell, target) { Ok(visit.first) } else { found }
+            })
+            match reached {
+                Ok(next) => Ok({ distance, next })
+                Err(NoPath) => {
+                    next_layer = List.fold(frontier, { next: [], seen: excluded }, |layer, visit| match neighbors(area, visit.cell, edges) {
+                        Err(Outside) => layer
+                        Ok(adjacent) => List.fold(adjacent, layer, |wave, candidate|
+                            if List.any(wave.seen, |prior| same_cell(prior, candidate)) {
+                                wave
+                            } else {
+                                first = if distance == 0 { candidate } else { visit.first }
+                                { next: List.append(wave.next, { cell: candidate, first }), seen: List.append(wave.seen, candidate) }
+                            })
+                    })
+                    obstacle_layer(area, target, edges, next_layer.next, next_layer.seen, distance + 1)
+                }
+            }
+        }
+    }
+
     ## Move a fixed number of cardinal cells in constant time. Stop
     ## rejects overshoot without moving; Wrap reduces a stride modulo
     ## the selected axis. This does not inspect obstacles on the path.

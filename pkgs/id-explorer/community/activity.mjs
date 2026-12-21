@@ -24,7 +24,7 @@ function link(href, text) {
   return el("a", text, {href, target:"_blank", rel:"noopener noreferrer"});
 }
 
-function row(item, origin, showRoom, showSubject) {
+function row(item, origin, showRoom, showSubject, profiles) {
   const {room, id, actor, target} = item;
   if (typeof room !== "string" || !roomName.test(room) || !graphId.test(id) || typeof actor !== "string" ||
       !Number.isSafeInteger(item.created)) throw new Error("Invalid feed entry");
@@ -37,7 +37,11 @@ function row(item, origin, showRoom, showSubject) {
   filter.onclick = () => showRoom(room);
   const date = new Date(item.created);
   const by = actor.length > 22 ? actor.slice(0, 7) + "…" + actor.slice(-9) : actor;
-  meta.append(filter, el("bdi", by, {title:actor}), el("time", dates.format(date), {datetime:date.toISOString()}));
+  // A bridged Explorer feed has no Launchpad viewer. Do not turn a
+  // public feed into a lookup against a different account or host.
+  const person = profiles && /^u-[0-9a-f]{64}$/.test(actor)
+    ? profiles.personBadge(actor, undefined) : el("bdi", by, {title:actor});
+  meta.append(filter, person, el("time", dates.format(date), {datetime:date.toISOString()}));
   const tags = [item.category, item.replyTo && "Reply", item.image && "Image", item.quote && "Quote"].filter(Boolean);
   if (tags.length) meta.append(el("span", tags.join(" · ")));
   const open = link(origin + path);
@@ -101,7 +105,7 @@ function mount(button) {
   dialog.append(top, recents, el("h3", "Public activity"), form, subject, status, list, pager);
   document.body.append(dialog);
 
-  let pending;
+  let pending, people;
   // Retain only numeric cursors while paging. Back and Refresh read fresh data.
   let cursors, next;
   function clear() {
@@ -162,7 +166,10 @@ function mount(button) {
       if (pending !== request || !dialog.open || !enabled()) return;
       if (!Array.isArray(page.items) || page.items.length > pageSize) throw new Error("Invalid feed");
       const origin = response.headers.get("X-ID-Public-Origin") === publicOrigin ? publicOrigin : "";
-      const rows = page.items.map(item => row(item, origin, showRoom, launchpad && showSubject));
+      const profiles = launchpad && !origin && document.body.hasAttribute("data-people")
+        ? (people ??= await import("./people.mjs").catch(()=>null)) : null;
+      if (pending !== request || !dialog.open || !enabled()) return;
+      const rows = page.items.map(item => row(item, origin, showRoom, launchpad && showSubject, profiles));
       list.replaceChildren(...rows);
       list.scrollTop = 0;
       cursors = pages;
@@ -242,6 +249,7 @@ function mount(button) {
     dialog.close();
   });
   document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && dialog.open && launchpad && enabled() && list.querySelector(".id-person")) people?.refreshPeople();
     if (document.hidden && dialog.open && feed.value === "mine") {
       clear();
       status.textContent = "Refresh to see the current account’s public activity.";

@@ -60,6 +60,10 @@
 .circles .roster button {
   flex-shrink: 0;
 }
+.circles .member-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .circles .tools {
   gap: 0.5rem;
 }

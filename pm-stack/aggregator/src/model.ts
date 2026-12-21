@@ -601,6 +601,8 @@ export interface TieredEntry extends AttentionEntry {
   tierSince?: string;
   /** Why this needs Drew — present iff tier is "needs-drew". */
   drewReason?: string;
+  /** Published contract for a session matched to a Needs User tier item. */
+  publishedTierItem?: TierItem;
   /** What the fleet will do with it — present iff tier is "needs-orchestrator". */
   orchestratorNote?: string;
 }

@@ -336,3 +336,262 @@ expect match Grid.step_by({ columns: 0, rows: 5 }, { x: 0, y: 0 }, Grid.Directio
 expect stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.West, Grid.Edges.Wrap, 12, 3, 4) and
     stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.South, Grid.Edges.Wrap, 12, 0, 1) and
     stride_cell({ columns: 18446744073709551615, rows: 1 }, { x: 18446744073709551614, y: 0 }, Grid.Direction.East, Grid.Edges.Wrap, 18446744073709551614, 18446744073709551613, 0)
+
+
+expect Grid.obstacle_distance({ columns: 5, rows: 3 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Stop, [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 1 }], 15) == Ok(6)
+
+expect Grid.obstacle_distance({ columns: 5, rows: 3 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Stop, [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 2 }], 15) == Err(NoPath)
+
+expect Grid.obstacle_distance({ columns: 5, rows: 1 }, { x: 0, y: 0 }, { x: 4, y: 0 }, Grid.Edges.Wrap, [{ x: 1, y: 0 }], 5) == Ok(1) and
+    Grid.obstacle_distance({ columns: 1, rows: 1 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, [], 1) == Ok(0)
+
+expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [{ x: 0, y: 0 }], 2) == Err(Blocked) and
+    Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [{ x: 2, y: 0 }], 2) == Err(Outside)
+
+expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) == Err(Outside) and
+    Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [], 1) == Err(OverCellBudget)
+
+expect Grid.obstacle_distance({ columns: 256, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Ok(255) and
+    Grid.obstacle_distance({ columns: 257, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Err(OverCellBudget)
+
+
+route_result = |route, distance, x, y| match route {
+    Ok(found) => found.distance == distance and found.next.x == x and found.next.y == y
+    Err(_) => Bool.False
+}
+
+expect route_result(Grid.obstacle_route({ columns: 3, rows: 3 }, { x: 0, y: 1 }, { x: 2, y: 1 }, Grid.Edges.Stop, [{ x: 1, y: 1 }], 9), 4, 0, 0)
+
+expect route_result(Grid.obstacle_route({ columns: 3, rows: 3 }, { x: 0, y: 1 }, { x: 2, y: 1 }, Grid.Edges.Stop, [{ x: 1, y: 1 }, { x: 0, y: 0 }], 9), 4, 0, 2)
+
+expect route_result(Grid.obstacle_route({ columns: 6, rows: 1 }, { x: 0, y: 0 }, { x: 3, y: 0 }, Grid.Edges.Wrap, [], 6), 3, 1, 0) and
+    route_result(Grid.obstacle_route({ columns: 6, rows: 1 }, { x: 0, y: 0 }, { x: 5, y: 0 }, Grid.Edges.Wrap, [], 6), 1, 5, 0)
+
+expect route_result(Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 1, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [], 3), 0, 1, 0)
+
+expect {
+    no_route = match Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [{ x: 1, y: 0 }], 3) {
+        Err(NoPath) => Bool.True
+        _ => Bool.False
+    }
+    budget_refused = match Grid.obstacle_route({ columns: 3, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) {
+        Err(OverCellBudget) => Bool.True
+        _ => Bool.False
+    }
+    no_route and budget_refused
+}
+
+# Oracle: StepClock enforces paused-only next_tick, suspended-time-free resume, and total JSON round-trip.
+expect match StepClock.create(100, 40, 5) {
+    Err(_) => Bool.False
+    Ok(c0) => {
+        refuse_unpaused_step = match StepClock.step_next_tick(c0) {
+            Err(NotPaused) => Bool.True
+            Ok(_) => Bool.False
+        }
+        match StepClock.advance_play(c0, 185) {
+            Err(_) => Bool.False
+            Ok(played) => {
+                c1 = StepClock.pause(played.state)
+                refuse_play_while_paused = match StepClock.advance_play(c1, 240) {
+                    Err(Paused) => Bool.True
+                    _ => Bool.False
+                }
+                match StepClock.step_next_tick(c1) {
+                    Err(_) => Bool.False
+                    Ok(stepped) => {
+                        round_trip_ok = stepclock_snapshot_round_trip(stepped)
+                        bad_rejected = match StepClock.decode_json("{bad}") {
+                            Err(InvalidStepClock) => Bool.True
+                            Ok(_) => Bool.False
+                        }
+                        match StepClock.resume(stepped, 1000) {
+                            Err(_) => Bool.False
+                            Ok(resumed) =>
+                                refuse_unpaused_step and
+                                refuse_play_while_paused and
+                                played.batch.steps == 2 and
+                                stepped.paused and
+                                stepped.ticks == 3 and
+                                stepped.next_tick_count == 1 and
+                                stepped.last_mode == NextTick and
+                                !resumed.paused and
+                                resumed.cursor.sampled_at == 1000 and
+                                resumed.cursor.carry == 0 and
+                                round_trip_ok and
+                                bad_rejected
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+prng_next : U64 -> U64
+prng_next = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
+ClockOracle : {
+    sampled_at : U64,
+    carry : U64,
+    period : U64,
+    budget : U64,
+    paused : Bool,
+    ticks : U64,
+    next_tick_count : U64,
+    play_steps : U64,
+}
+
+stepclock_snapshot_round_trip = |state| {
+    encoded = StepClock.encode_json(state)
+    match StepClock.decode_json(encoded) {
+        Ok(decoded) => StepClock.encode_json(decoded) == encoded
+        Err(_) => Bool.False
+    }
+}
+
+clock_matches_oracle : StepClock.ClockState, ClockOracle -> Bool
+clock_matches_oracle = |actual, model| {
+    actual.cursor.sampled_at == model.sampled_at and
+        actual.cursor.carry == model.carry and
+        actual.period == model.period and
+        actual.budget == model.budget and
+        actual.paused == model.paused and
+        actual.ticks == model.ticks and
+        actual.next_tick_count == model.next_tick_count and
+        actual.ticks == model.play_steps + model.next_tick_count and
+        actual.cursor.carry < model.period and
+        stepclock_snapshot_round_trip(actual)
+}
+
+# Oracle (MBT): 120 pseudo-random transitions verify StepClock tick conservation,
+# pause/resume suspended-time exclusion, next_tick gating, and JSON round-trip.
+stepclock_mbt_loop : StepClock.ClockState, ClockOracle, U64, U64 -> Bool
+stepclock_mbt_loop = |state, model, rng, remaining| {
+    if remaining == 0 {
+        clock_matches_oracle(state, model)
+    } else {
+        next_rng = prng_next(rng)
+        op = next_rng % 5
+        dt = (next_rng / 5) % 250
+        step_res : Try({ state : StepClock.ClockState, model : ClockOracle }, [Mismatch])
+        step_res = match op {
+            0 => {
+                ns = StepClock.pause(state)
+                Ok({ state: ns, model: { ..model, paused: Bool.True } })
+            }
+            1 => {
+                new_now = model.sampled_at + dt
+                match StepClock.resume(state, new_now) {
+                    Ok(ns) => Ok({ state: ns, model: { ..model, paused: Bool.False, sampled_at: new_now, carry: 0 } })
+                    Err(_) => Err(Mismatch)
+                }
+            }
+            2 => match (StepClock.step_next_tick(state), model.paused) {
+                (Ok(ns), Bool.True) => Ok({ state: ns, model: { ..model, ticks: model.ticks + 1, next_tick_count: model.next_tick_count + 1 } })
+                (Err(NotPaused), Bool.False) => Ok({ state, model })
+                _ => Err(Mismatch)
+            }
+            3 => {
+                new_now = model.sampled_at + dt
+                match (StepClock.advance_play(state, new_now), model.paused) {
+                    (Err(Paused), Bool.True) => Ok({ state, model })
+                    (Ok(res), Bool.False) => {
+                        whole = dt / model.period
+                        part = dt % model.period
+                        gap = model.period - model.carry
+                        due = if part >= gap { whole + 1 } else { whole }
+                        rest = if part >= gap { part - gap } else { model.carry + part }
+                        steps = if due > model.budget { model.budget } else { due }
+                        if res.batch.steps == steps and res.batch.dropped == due - steps and res.batch.carry == rest {
+                            Ok({
+                                state: res.state,
+                                model: {
+                                    ..model,
+                                    sampled_at: new_now,
+                                    carry: rest,
+                                    ticks: model.ticks + steps,
+                                    play_steps: model.play_steps + steps,
+                                },
+                            })
+                        } else {
+                            Err(Mismatch)
+                        }
+                    }
+                    _ => Err(Mismatch)
+                }
+            }
+            _ => {
+                if model.sampled_at > 0 {
+                    match StepClock.resume(state, model.sampled_at - 1) {
+                        Err(TimeWentBackwards) => Ok({ state, model })
+                        Ok(_) => Err(Mismatch)
+                    }
+                } else {
+                    Ok({ state, model })
+                }
+            }
+        }
+        match step_res {
+            Err(_) => Bool.False
+            Ok(next) =>
+                if clock_matches_oracle(next.state, next.model) {
+                    stepclock_mbt_loop(next.state, next.model, next_rng, remaining - 1)
+                } else {
+                    Bool.False
+                }
+        }
+    }
+}
+
+expect match StepClock.create(100, 40, 3) {
+    Err(_) => Bool.False
+    Ok(c0) => {
+        oracle0 : ClockOracle
+        oracle0 = {
+            sampled_at: 100,
+            carry: 0,
+            period: 40,
+            budget: 3,
+            paused: Bool.False,
+            ticks: 0,
+            next_tick_count: 0,
+            play_steps: 0,
+        }
+        stepclock_mbt_loop(c0, oracle0, 24681357, 120)
+    }
+}
+
+# Oracle: Viewport.bounds, contains_pixel, and cell_rect agree with fit/pick/project and guard U64 overflow.
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 19, height: 13 }) {
+    Err(_) => Bool.False
+    Ok(view) => {
+        bounds_ok = match Viewport.bounds(view) {
+            Ok(rect) => rect.left == 1 and rect.top == 0 and rect.width == 16 and rect.height == 12
+            Err(_) => Bool.False
+        }
+        cell_ok = match Viewport.cell_rect(view, { x: 3, y: 2 }) {
+            Ok(rect) => rect.left == 13 and rect.top == 8 and rect.width == 4 and rect.height == 4
+            Err(_) => Bool.False
+        }
+        bounds_ok and cell_ok and
+            Viewport.contains_pixel(view, { x: 1, y: 0 }) and
+            Viewport.contains_pixel(view, { x: 16, y: 11 }) and
+            !Viewport.contains_pixel(view, { x: 0, y: 0 }) and
+            !Viewport.contains_pixel(view, { x: 17, y: 0 })
+    }
+}
+
+expect {
+    overflow_fit = { canvas: { width: 2, height: 2 }, scale: 2, left: 18446744073709551614, top: 0 }
+    edge_fit = { canvas: { width: 2, height: 2 }, scale: 1, left: 18446744073709551614, top: 18446744073709551614 }
+    match (Viewport.bounds(overflow_fit), Viewport.cell_rect(edge_fit, { x: 1, y: 1 })) {
+        (Err(Overflow), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}

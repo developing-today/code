@@ -623,10 +623,19 @@ degraded_warning = "Polling makes movement stutter."
         for class in [LatencyClass::Realtime, LatencyClass::Interactive] {
             declared.latency_class = class;
             let report = transport_preflight(&declared, &client(DeliveryCarrier::Sse));
-            assert_eq!(kinds(&report), vec![TransportWarningKind::AsymmetricCarrier]);
-            assert_eq!(report.upgrade_hints, vec![DeliveryCarrier::Quic, DeliveryCarrier::WebSocket]);
+            assert_eq!(
+                kinds(&report),
+                vec![TransportWarningKind::AsymmetricCarrier]
+            );
+            assert_eq!(
+                report.upgrade_hints,
+                vec![DeliveryCarrier::Quic, DeliveryCarrier::WebSocket]
+            );
             assert!(!report.blocks());
-            assert_eq!(serde_json::to_value(&report.warnings[0]).unwrap()["kind"], "asymmetric_carrier");
+            assert_eq!(
+                serde_json::to_value(&report.warnings[0]).unwrap()["kind"],
+                "asymmetric_carrier"
+            );
         }
 
         declared.preferred_carriers = vec![DeliveryCarrier::WebSocket];
