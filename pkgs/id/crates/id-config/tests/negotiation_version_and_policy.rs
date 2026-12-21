@@ -25,7 +25,9 @@ fn protocol_version_parse_canonical_ordering_and_serde() {
     assert_eq!(json, "\"id/2.0\"");
     assert_eq!(serde_json::from_str::<ProtocolVersion>(&json).unwrap(), v2);
 
-    for bad in ["", "id", "/2", "id/", "id/2.1.0", "id/a", "id/2.b", " id/2", "id/2/3"] {
+    for bad in [
+        "", "id", "/2", "id/", "id/2.1.0", "id/a", "id/2.b", " id/2", "id/2/3",
+    ] {
         assert_eq!(
             ProtocolVersion::parse(bad).unwrap_err(),
             NegotiationError::MalformedVersion(bad.to_owned())
@@ -50,7 +52,9 @@ fn negotiation_policy_new_and_from_resolved_config_validation() {
     );
     assert_eq!(
         NegotiationPolicy::new("local", allow.clone(), v3, BTreeMap::new()).unwrap_err(),
-        NegotiationError::FloorNotAllowlisted { floor: "id/3.0".to_owned() }
+        NegotiationError::FloorNotAllowlisted {
+            floor: "id/3.0".to_owned()
+        }
     );
 
     let mut bad_caps = BTreeMap::new();
@@ -74,16 +78,22 @@ fn negotiation_policy_new_and_from_resolved_config_validation() {
     .resolve()
     .unwrap();
 
-    let policy = NegotiationPolicy::from_resolved_config(&resolved, "node-a", "id/2", &["batching"]).unwrap();
+    let policy =
+        NegotiationPolicy::from_resolved_config(&resolved, "node-a", "id/2", &["batching"])
+            .unwrap();
     let req = policy.required_capabilities();
     for gate in FIXED_GATE_IDS {
         assert!(req.contains(gate), "missing required gate {gate}");
     }
-    assert_eq!(policy.capabilities.get("batching"), Some(&CapabilityClass::Optional));
+    assert_eq!(
+        policy.capabilities.get("batching"),
+        Some(&CapabilityClass::Optional)
+    );
 
     // Trying to classify a fixed gate as optional rejects.
     assert_eq!(
-        NegotiationPolicy::from_resolved_config(&resolved, "node-a", "id/2", &["validation"]).unwrap_err(),
+        NegotiationPolicy::from_resolved_config(&resolved, "node-a", "id/2", &["validation"])
+            .unwrap_err(),
         NegotiationError::CapabilityClassConflict("validation".to_owned())
     );
 }

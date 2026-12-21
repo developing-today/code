@@ -60,6 +60,10 @@ try{
   await sheet(a).getByLabel("Choose my hue").fill(String(hue));
   await save(a,"River Finch");
   await sheet(a).getByText("True color · "+number,{exact:true}).waitFor();
+  await sheet(a).getByText("How is true color calculated?",{exact:true}).tap();
+  const explanation=await sheet(a).getByText(/The last six digits of this public ID/).innerText();
+  assert.ok(explanation.includes(id.slice(-6)+" in hexadecimal"));
+  assert.ok(explanation.includes("leaves "+(number%360)+","));
   await shot(a,"profile");
   await close(a);
   await a.goto(graph);

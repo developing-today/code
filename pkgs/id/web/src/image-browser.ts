@@ -174,19 +174,23 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   let selectedImage: ImageEntry | null = null;
   let closed = false;
   const pendingThumbs = new Map<Element, () => void>();
-  const observer = typeof IntersectionObserver === "function"
-    ? new IntersectionObserver((entries) => {
-        if (closed) return;
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const load = pendingThumbs.get(entry.target);
-          if (!load) continue;
-          pendingThumbs.delete(entry.target);
-          observer?.unobserve(entry.target);
-          load();
-        }
-      }, { root: grid, rootMargin: "120px 0px" })
-    : null;
+  const observer =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(
+          (entries) => {
+            if (closed) return;
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              const load = pendingThumbs.get(entry.target);
+              if (!load) continue;
+              pendingThumbs.delete(entry.target);
+              observer?.unobserve(entry.target);
+              load();
+            }
+          },
+          { root: grid, rootMargin: "120px 0px" },
+        )
+      : null;
 
   function updateInsertState(): void {
     alt.disabled = selectedImage === null || decorative.checked;
@@ -251,15 +255,23 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
       thumb.className = "pm-image-browser-thumb";
       thumb.setAttribute("aria-hidden", "true");
       thumb.loading = observer ? "eager" : "lazy";
-      thumb.addEventListener("load", () => {
-        if (closed) return;
-        placeholder.hidden = true;
-        thumb.removeAttribute("aria-hidden");
-        thumb.classList.add("is-ready");
-      }, { once: true });
-      thumb.addEventListener("error", () => {
-        if (!closed) placeholder.textContent = "Preview unavailable";
-      }, { once: true });
+      thumb.addEventListener(
+        "load",
+        () => {
+          if (closed) return;
+          placeholder.hidden = true;
+          thumb.removeAttribute("aria-hidden");
+          thumb.classList.add("is-ready");
+        },
+        { once: true },
+      );
+      thumb.addEventListener(
+        "error",
+        () => {
+          if (!closed) placeholder.textContent = "Preview unavailable";
+        },
+        { once: true },
+      );
       media.append(placeholder, thumb);
 
       const load = () => {

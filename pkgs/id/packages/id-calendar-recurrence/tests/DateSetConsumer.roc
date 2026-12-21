@@ -41,3 +41,38 @@ expect {
     }
     boundary and over
 }
+
+mask_has : U64, U64 -> Bool
+mask_has = |mask, bit| U64.bitwise_and(mask, bit) != 0
+
+date_domain : List({ bit : U64, date : Recurrence.Date })
+date_domain = [
+    { bit: 1, date: { year: 2027, month: 12, day: 31 } },
+    { bit: 2, date: jan(2028, 1) },
+    { bit: 4, date: jan(2028, 2) },
+]
+
+civil_keys : List(Recurrence.Date) -> List(U64)
+civil_keys = |dates| List.map(dates, |date| date.year * 10000 + date.month * 100 + date.day)
+
+bounded_model_case : U64, U64, U64 -> Bool
+bounded_model_case = |generated_mask, addition_mask, exclusion_mask| {
+    generated = List.map(List.keep_if(List.fold(date_domain, [], |backward, row| List.concat([row], backward)), |row| mask_has(generated_mask, row.bit)), |row| row.date)
+    added = List.map(List.keep_if(date_domain, |row| mask_has(addition_mask, row.bit)), |row| row.date)
+    excluded = List.map(List.keep_if(date_domain, |row| mask_has(exclusion_mask, row.bit)), |row| row.date)
+    source = List.concat(generated, generated)
+    expected = civil_keys(List.map(List.keep_if(date_domain, |row|
+        (mask_has(generated_mask, row.bit) or mask_has(addition_mask, row.bit))
+            and !mask_has(exclusion_mask, row.bit)), |row| row.date))
+    List.all([0, 1, 2, 3], |limit| match DateSet.compose_with_limit(source, added, excluded, limit) {
+        Ok(composed) => List.len(expected) <= limit and civil_keys(composed) == expected
+        Err(OverDateBudget) => List.len(expected) > limit
+        Err(_) => Bool.False
+    })
+}
+
+expect {
+    masks = [0.U64, 1, 2, 3, 4, 5, 6, 7]
+    List.all(masks, |generated_mask| List.all(masks, |addition_mask|
+        List.all(masks, |exclusion_mask| bounded_model_case(generated_mask, addition_mask, exclusion_mask))))
+}

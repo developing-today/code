@@ -46,6 +46,25 @@ execution or replay, and a bundle that states no profile is a legacy
 bundle, admitted under the same legacy rule as a guest without the
 version getter.
 
+## Viewer projection contract (pre-v2)
+
+`id-worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
+future viewer-scoped projection calls:
+
+```json
+{"kind":"seat","pid":7}
+{"kind":"role","pid":7,"role":"dealer"}
+{"kind":"spectator"}
+{"kind":"public_archive"}
+```
+
+The variants are distinct: a public archive is not a live spectator, and role
+identity includes both the participant id and the case-sensitive role string.
+Unknown fields and variants are rejected. This value only selects a projection;
+it does not prove who the viewer is. A host must select it from authenticated
+session state. ABI v1 has no viewer-scoped projection exports, and defining this
+wire value does not enable or negotiate ABI v2.
+
 ## Module and value conventions
 
 - The guest is an import-free Wasm32 module. It exports its linear memory as

@@ -51,6 +51,53 @@ BitBoard := { mask : U64 }.{
     count : BitBoard -> U64
     count = |board| population(board.mask, 0)
 
+    Bounds := { left : U64, top : U64, right : U64, bottom : U64 }.{}
+
+    ## Smallest inclusive axis-aligned box of occupied cells.
+    occupied_bounds : BitBoard -> Try(Bounds, [Empty])
+    occupied_bounds = |board| {
+        if board.mask == 0 { Err(Empty) }
+        else { Ok(scan_bounds(board.mask, 0, { left: 7, top: 7, right: 0, bottom: 0 })) }
+    }
+
+    scan_bounds : U64, U64, Bounds -> Bounds
+    scan_bounds = |mask, i, box| {
+        if i >= 8 { box }
+        else {
+            row = U64.shl_wrap(0xff, U64.to_u8_wrap(i * 8))
+            col = U64.shl_wrap(0x0101010101010101, U64.to_u8_wrap(i))
+            has_row = U64.bitwise_and(mask, row) != 0
+            has_col = U64.bitwise_and(mask, col) != 0
+            scan_bounds(mask, i + 1, {
+                left: if has_col and i < box.left { i } else { box.left },
+                top: if has_row and i < box.top { i } else { box.top },
+                right: if has_col { i } else { box.right },
+                bottom: if has_row { i } else { box.bottom },
+            })
+        }
+    }
+
+    ## Clockwise quarter-turn with y increasing down the board.
+    rotate_clockwise : BitBoard -> BitBoard
+    rotate_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| x * 8 + (7 - y)) }
+
+    ## Reflect left/right within each row; top and bottom do not move.
+    mirror_columns : BitBoard -> BitBoard
+    mirror_columns = |board| { mask: remap(board.mask, 0, 0, |x, y| y * 8 + (7 - x)) }
+
+    remap : U64, U64, U64, (U64, U64 -> U64) -> U64
+    remap = |remaining, index, output, destination| {
+        if remaining == 0 { output }
+        else {
+            mapped = if U64.bitwise_and(remaining, 1) == 0 { output }
+            else {
+                next = destination(index % 8, index / 8)
+                U64.bitwise_or(output, U64.shl_wrap(1, U64.to_u8_wrap(next)))
+            }
+            remap(U64.shr_zf_wrap(remaining, 1), index + 1, mapped, destination)
+        }
+    }
+
     ## Shift all occupied cells once, dropping cells that leave the board.
     ## Horizontal shifts never carry a cell into the next or previous row.
     step : BitBoard, Direction -> BitBoard
@@ -71,6 +118,15 @@ BitBoard := { mask : U64 }.{
         union(step(board, Direction.North), step(board, Direction.East)),
         union(step(board, Direction.South), step(board, Direction.West)),
     )
+
+    ## The four cardinal and four diagonal neighbor cells. Uses the
+    ## same no-wrap boundaries as step. Does not enforce obstacle or
+    ## corner-cutting rules; the existing searches remain cardinal.
+    neighbors_eight : BitBoard -> BitBoard
+    neighbors_eight = |board| {
+        horizontal = union(step(board, Direction.East), step(board, Direction.West))
+        union(neighbors(board), union(step(horizontal, Direction.North), step(horizontal, Direction.South)))
+    }
 
     ## Every passable cell within the supplied number of cardinal moves
     ## from a passable seed (including the seeds at distance zero).
@@ -106,18 +162,27 @@ BitBoard := { mask : U64 }.{
     ## any passable destination. If already at a goal, no move is needed.
     ## Reverse search admits every tie without picking a direction for the caller.
     shortest_first_moves : U64, BitBoard, BitBoard -> Try(BitBoard, [Outside, Unreachable])
-    shortest_first_moves = |at, destinations, passable| match insert(empty, at) {
+    shortest_first_moves = |at, destinations, passable| match shortest_route(at, destinations, passable) {
+        Err(Outside) => Err(Outside)
+        Err(Unreachable) => Err(Unreachable)
+        Ok(route) => Ok(route.first_moves)
+    }
+
+    ## Distance and every optimal first move from one reverse search.
+    ## At a passable goal, distance is zero and the move mask is empty.
+    shortest_route : U64, BitBoard, BitBoard -> Try({ steps : U64, first_moves : BitBoard }, [Outside, Unreachable])
+    shortest_route = |at, destinations, passable| match insert(empty, at) {
         Err(Outside) => Err(Outside)
         Ok(start) => {
             goal = intersect(destinations, passable)
             if (intersect(start, passable)).mask == 0 or goal.mask == 0 {
                 Err(Unreachable)
             } else if (intersect(start, goal)).mask != 0 {
-                Ok(empty)
+                Ok({ steps: 0, first_moves: empty })
             } else {
                 candidates = intersect(neighbors(start), passable)
                 match first_hit(goal, goal, candidates, passable, 0) {
-                    Ok(hit) => Ok(hit.cells)
+                    Ok(hit) => Ok({ steps: hit.steps + 1, first_moves: hit.cells })
                     Err(Unreachable) => Err(Unreachable)
                 }
             }

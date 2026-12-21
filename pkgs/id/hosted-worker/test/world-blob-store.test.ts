@@ -178,3 +178,54 @@ test("world blob GC refuses to run without its trusted maintenance authorization
   assert.deepEqual(bucket.calls, []);
   db.close();
 });
+
+test("idempotent world blob put skips redundant bucket upload when replica is present and self-heals when absent", async () => {
+  const bucket = new Bucket();
+  const { db, store } = makeStore("alpha", bucket);
+  const bytes = new TextEncoder().encode("deduplicated payload");
+
+  const first = await store.put(bytes, ACTOR, { now: T0 });
+  const key = `worlds/us/alpha/${first.contentId}`;
+  assert.equal(bucket.calls.filter((c) => c === `put:${key}`).length, 1);
+
+  const second = await store.put(bytes, ACTOR, { now: T0 });
+  assert.equal(second.created, false);
+  assert.equal(second.referenceId, first.referenceId);
+  assert.equal(bucket.calls.filter((c) => c === `put:${key}`).length, 1, "second put should use head instead of re-uploading");
+  assert.equal(bucket.calls.filter((c) => c === `head:${key}`).length, 1);
+
+  // If the replica vanished out-of-band, a repeated put heals it.
+  bucket.objects.delete(key);
+  const healed = await store.put(bytes, ACTOR, { now: T0 });
+  assert.equal(healed.created, false);
+  assert.equal(bucket.calls.filter((c) => c === `put:${key}`).length, 2);
+  assert.deepEqual(await store.read(first.contentId, ACTOR), bytes);
+  db.close();
+});
+
+test("world blob GC batches SQL lookups and avoids candidate deletes for live objects", async () => {
+  const bucket = new Bucket();
+  const sql = fakeSql();
+  const queries: string[] = [];
+  const countedSql = {
+    exec(query: string, ...params: unknown[]) {
+      queries.push(query.trim());
+      return sql.exec(query, ...params);
+    },
+  };
+  const store = new WorldBlobStore({
+    sql: countedSql,
+    world: { jurisdiction: "us", name: "alpha" },
+    env: { WORLD_BLOBS_US: bucket },
+    authorize: async () => true,
+  });
+  for (let i = 0; i < 5; i++) {
+    await store.put(new TextEncoder().encode(`live-blob-${i}`), ACTOR, { now: T0 });
+  }
+  queries.length = 0;
+
+  assert.deepEqual(await store.collect({ now: T0, graceMs: 1_000 }), { marked: 0, deleted: 0 });
+  assert.equal(queries.length, 2, "collect should run only the two batched SELECT queries when all blobs are live");
+  assert.equal(queries.some((q) => /^DELETE/i.test(q)), false, "live blobs without candidate rows must not trigger DELETE writes");
+  sql.db.close();
+});

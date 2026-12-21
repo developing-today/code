@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 28,
+  "revision": 29,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -52,6 +52,8 @@
         "capability": { "type": "string", "max_bytes": 256 },
         "expected_module_hash": { "type": "string", "optional": true, "max_bytes": 64 },
         "expected_release_identity": { "type": "string", "optional": true, "max_bytes": 64 },
+        "expected_agreement_digest": { "type": "string", "optional": true, "nullable": true, "max_bytes": 64 },
+        "preflight_surface": { "type": "string", "optional": true, "nullable": true, "max_bytes": 64 },
         "after": "u64?",
         "screen_patches": { "type": "bool", "optional": true, "nullable": false },
         "screen_msgpack": { "type": "bool", "optional": true, "nullable": false },
@@ -59,6 +61,16 @@
         "device_input": { "type": "object", "optional": true, "nullable": true },
         "agent_profile": { "type": "bool", "optional": true, "nullable": false },
         "resume_token": { "type": "string", "optional": true, "nullable": true, "max_bytes": 64 }
+      }
+    },
+    "preflight_query": {
+      "class": "query",
+      "phases": ["opening", "query"],
+      "opens": "query",
+      "description": "Read-only pre-connect capability pre-flight query (IDEA-0579). Never creates a world, never journals, and keeps the session open in the query phase so the client may immediately join on the same stream.",
+      "fields": {
+        "capability": { "type": "string", "max_bytes": 256 },
+        "surface": { "type": "string", "optional": true, "nullable": true, "max_bytes": 64 }
       }
     },
     "blob_put": {
@@ -513,7 +525,21 @@
   "server_frames": {
     "snapshot": {
       "class": "durable",
-      "fields": { "snapshot": "object" }
+      "fields": {
+        "snapshot": "object",
+        "agreement_digest": { "type": "string", "optional": true, "nullable": true, "max_bytes": 64 }
+      }
+    },
+    "preflight_manifest": {
+      "class": "reply",
+      "description": "Read-only canonical WorldPreflightManifest, BLAKE3 digest, RFC 9110 ETag, and optional surface synthesis preview (IDEA-0579).",
+      "fields": {
+        "manifest": "object",
+        "manifest_digest": { "type": "string", "max_bytes": 64 },
+        "etag": { "type": "string", "max_bytes": 80 },
+        "agreement_digest": { "type": "string", "optional": true, "nullable": true, "max_bytes": 64 },
+        "parity_card": { "type": "string", "optional": true, "nullable": true }
+      }
     },
     "event": {
       "class": "durable",

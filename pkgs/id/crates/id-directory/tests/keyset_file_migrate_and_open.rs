@@ -33,7 +33,11 @@ fn open_or_migrate_creates_genesis_and_reopens_cleanly() {
 fn open_existing_returns_none_for_missing_file_and_append_persists() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("missing.jsonl");
-    assert!(KeysetFile::open_existing(&path, &"a".repeat(64)).unwrap().is_none());
+    assert!(
+        KeysetFile::open_existing(&path, &"a".repeat(64))
+            .unwrap()
+            .is_none()
+    );
 
     let key = SigningKey::from_bytes(&[21u8; 32]);
     let (mut kf, _) = KeysetFile::open_or_migrate(&path, &key).unwrap();

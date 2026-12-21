@@ -51,5 +51,14 @@ export const bundled = [
     degraded:"Solo runs offline. Choose a Cloudflare room on Launchpad, a browser Iroh invite or a second tab for co-op.",
     asset:"/try/driftline.download", filename:"ID-Driftline.html",
   },
+  {
+    id:"super", namespace:"id", name:"super", title:"Super",
+    description:"Meet up at the hotel, catch a match on the pitch or take a turn at the arcade.",
+    launch:"/try/super/", kind:"app", platforms:["Web"], version:"1", featured:true,
+    required:["Canvas"], optional:["Network","Local storage"], pages:[], image:"", video:"",
+    topology:"global", shards:1, capacity:96, audience:"Shared hotel",
+    degraded:"Offline play is local. Reconnect to chat and share the room.",
+    asset:null, filename:null,
+  },
   ...platforms,
 ];

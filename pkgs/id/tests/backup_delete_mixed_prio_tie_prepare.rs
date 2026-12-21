@@ -1,7 +1,13 @@
 //! Mixed-sign priority and lexicographic tie-break PrepareHook oracle for BackupAdmission::admit_delete
 //! (P-ING-06, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -152,11 +158,20 @@ struct PrioPrepare {
 }
 
 impl PrepareHook for PrioPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        self.trace.lock().unwrap().push(self.id.as_str().to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push(self.id.as_str().to_string());
         PrepareDecision::Proceed
     }
 }
@@ -200,7 +215,11 @@ fn prepare_hooks_order_by_signed_priority_then_hook_id() {
             1,
             &sig,
             &context("alice", TENANT_A),
-        ).unwrap();
+        )
+        .unwrap();
     assert!(matches!(res, BackupAdmissionOutcome::Committed { .. }));
-    assert_eq!(*trace.lock().unwrap(), vec!["neg-a", "tie-a", "tie-z", "pos-b"]);
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["neg-a", "tie-a", "tie-z", "pos-b"]
+    );
 }

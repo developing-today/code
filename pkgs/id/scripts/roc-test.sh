@@ -77,29 +77,64 @@ echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
+echo "=== SemVer Range Calculator app (#26055) ==="
+roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
+echo "=== Base encodings: hex, base32, base58 and base64 vectors (#26058) ==="
+roc test packages/id-encoding/package.roc
+roc test packages/id-encoding/tests/package.roc
+echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
+roc test packages/id-hash/package.roc
+roc test packages/id-hash/tests/package.roc
+echo "=== JSON text: format, members and string escapes (#26061) ==="
+roc test packages/id-json/package.roc
+roc test packages/id-json/tests/package.roc
+echo "=== Shared pure kits: codec, color, text, ratios, circuits, finance and spatial ==="
+roc test packages/id-codec/tests/package.roc
+roc test packages/id-color/tests/package.roc
+roc test packages/id-text-tools/tests/package.roc
+roc test packages/id-ratio-recipe/tests/package.roc
+roc test packages/id-circuits/tests/package.roc
+roc test packages/id-finance/tests/package.roc
+roc test packages/id-odds/tests/package.roc
+roc test packages/id-schedule/tests/package.roc
+roc test packages/id-audio-mml/tests/package.roc
+roc test packages/id-archivists-conspiracy/tests/package.roc
+roc test packages/id-spatial/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== 5-host app compatibility matrix guard ==="
+python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks compound-growth drive-time floor-pack focus-blocks gear-pulley-ratio \
-    lumber-boardfoot paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
-    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime; do
+for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
+    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
+    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
+    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
+    trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Date Difference & Business Days (#26192) ==="
+roc test apps/date-business-days/core/main.roc
+echo "=== Twin-Stick Arena (#26060) ==="
+roc test apps/twinstick-arena/game/main.roc
+echo "=== Rhythm Lanes (#26012) ==="
+roc test apps/rhythm-lanes/game/main.roc
+echo "=== Ant Colony (#26072) ==="
+roc test apps/ant-colony-sim/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
@@ -152,10 +187,35 @@ echo "=== fifteen-puzzle solvable deals, slides and restore (#26154) ==="
 roc test apps/fifteen-puzzle/core/main.roc
 echo "=== set-daily six-set deals, the set rule, hints and restore (#26202) ==="
 roc test apps/set-daily/core/main.roc
+
+echo "=== ohms-led-divider Ohm's law, LED resistor and divider fixtures (#26013) ==="
+roc test apps/ohms-led-divider/core/main.roc
+
+echo "=== dipole-antenna dipole, vertical and folded length fixtures (#26023) ==="
+roc test apps/dipole-antenna/core/main.roc
+
 echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==="
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
 roc test apps/cube-drills/game/main.roc
+echo "=== shogi rules, drops and checkmate (#26282) ==="
+roc test apps/shogi/game/main.roc
+echo "=== falling sand elements, burning and replay (#26090) ==="
+roc test apps/falling-sand-lab/game/main.roc
+echo "=== traffic flow signals, cars and scoring (#26078) ==="
+roc test apps/traffic-flow-sim/game/main.roc
+echo "=== gravity slalom physics, gates and replay (#26102) ==="
+roc test apps/gravity-slalom/game/main.roc
+echo "=== tunnel digger digging, pumping, apples and bot wins (#26054) ==="
+roc test apps/tunnel-digger/game/main.roc
+echo "=== vector tank movement, shells, enemies and bot wins (#26066) ==="
+roc test apps/vector-tank/game/main.roc
+echo "=== pinball physics, ramp, lanes, multiball and replay (#26006) ==="
+roc test apps/pinball-table/game/main.roc
+echo "=== metronome tap tempo, beat times and accents (#26174) ==="
+roc test apps/metronome-tap-tempo/core/main.roc
+echo "=== room BTU heating load and equipment size (#26128) ==="
+roc test apps/btu-sizing/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="

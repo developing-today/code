@@ -3,11 +3,18 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from roc_package_import_policy import ZERO_DEPENDENCY_KIT, inspect_packages, main
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from roc_package_import_policy import (
+    REQUIRED_ZERO_DEPENDENCY, ZERO_DEPENDENCY_KIT, inspect_packages, main,
+)
 
 
 class PackageImportPolicy(unittest.TestCase):
@@ -86,6 +93,62 @@ class PackageImportPolicy(unittest.TestCase):
                     ],
                     "violations": findings,
                 })
+
+    def test_explicit_required_packages_fail_even_if_inventory_has_no_violations(self):
+        rows = [("id-layout", "zero-dependency", []), ("id-a", "unclassified", [])]
+        for required, expected in [
+            (["id-layout"], []),
+            (["id-layout", "id-a", "id-a", "id-missing"], [
+                "id-a: expected zero-dependency classification, found unclassified",
+                "id-missing: required zero-dependency package is missing",
+            ]),
+        ]:
+            args = [flag for name in required for flag in ("--require-zero-dependency", name)]
+            out, err = StringIO(), StringIO()
+            with (
+                self.subTest(required=required),
+                patch("sys.argv", ["roc_package_import_policy.py", "--json", *args]),
+                patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                self.assertEqual(main(), int(bool(expected)))
+                payload = json.loads(out.getvalue())
+                self.assertEqual(payload["package_count"], 2)
+                self.assertEqual(payload["violations"], expected)
+                self.assertEqual(err.getvalue(), "")
+
+    def test_repo_id_sim_sdk_is_zero_dependency_and_protected(self):
+        # Oracle: id-sim-sdk in the live repository must declare zero-dependency
+        # and have zero external imports; stripping either invariant fails the guard.
+        packages_root = Path(__file__).resolve().parents[1] / "packages"
+        rows, violations = inspect_packages(packages_root)
+        self.assertEqual(violations, [])
+        by_name = {name: (label, deps) for name, label, deps in rows}
+        for name in REQUIRED_ZERO_DEPENDENCY:
+            self.assertEqual(by_name[name], ("zero-dependency", []))
+
+        args = [flag for name in sorted(REQUIRED_ZERO_DEPENDENCY)
+                for flag in ("--require-zero-dependency", name)]
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--json", *args])
+        self.assertEqual(code, 0, err.getvalue())
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["violations"], [])
+
+        # Regression oracle: removing the zero-dependency header causes inspect_packages() to classify id-sim-sdk as "unclassified".
+        self.write("id-sim-sdk", "package.roc", "## Independent structures.\npackage [Sim] {}\n")
+        reg_rows, reg_err = inspect_packages(self.root)
+        self.assertEqual(reg_err, [])
+        self.assertIn(("id-sim-sdk", "unclassified", []), reg_rows)
+
+    def test_cli_3352_refuses_empty_require_and_abbreviated_flags(self):
+        # Oracle: #3352 usage errors exit 2 before reading packages.
+        for bad in (["--require-zero-dependency", ""], ["--require-zero-dependency="], ["--jso"], ["extra"]):
+            with self.subTest(bad=bad), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+                main(bad)
+            self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":

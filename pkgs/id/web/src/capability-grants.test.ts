@@ -1,5 +1,65 @@
 import { describe, expect, it } from "vitest";
-import { renderCapabilityGrants } from "./capability-grants";
+import { capabilityRefusalMessage, parseMissingCapabilities, renderCapabilityGrants } from "./capability-grants";
+
+describe("parseMissingCapabilities (#26198)", () => {
+  // The server's real refusal shape (crates/id-web runs loader):
+  const namedBody = JSON.stringify({
+    error: 'app "notes" requires capabilities the client does not grant: net',
+  });
+
+  it("names the missing capability from the server's JSON 403 body", () => {
+    expect(parseMissingCapabilities(namedBody)).toEqual(["net"]);
+    expect(parseMissingCapabilities(JSON.parse(namedBody))).toEqual(["net"]);
+  });
+
+  it("names every missing capability when several are refused", () => {
+    const body = JSON.stringify({
+      error: 'app "notes" requires capabilities the client does not grant: net, fs.write',
+    });
+    expect(parseMissingCapabilities(body)).toEqual(["net", "fs.write"]);
+  });
+
+  it("parses a plain-text 403 body", () => {
+    expect(parseMissingCapabilities("requires capabilities the client does not grant: net")).toEqual(["net"]);
+  });
+
+  it("parses an explicit missing-capabilities list", () => {
+    expect(parseMissingCapabilities({ missing_capabilities: ["net", "fs.write"] })).toEqual(["net", "fs.write"]);
+  });
+
+  it("returns no names for an unnamed 403 body", () => {
+    expect(parseMissingCapabilities(JSON.stringify({ error: "forbidden" }))).toEqual([]);
+    expect(parseMissingCapabilities("Permission denied.")).toEqual([]);
+  });
+
+  it("returns no names for malformed bodies and never throws", () => {
+    for (const body of ["{not json", "", "  ", null, undefined, 403, [], { error: 42 }, { missing: "net" }]) {
+      expect(parseMissingCapabilities(body)).toEqual([]);
+    }
+  });
+
+  it("does not invent names from trailing prose after the list", () => {
+    expect(parseMissingCapabilities("does not grant: net.")).toEqual(["net"]);
+  });
+});
+
+describe("capabilityRefusalMessage (#26198)", () => {
+  it("renders the exact missing capability with grant guidance", () => {
+    const message = capabilityRefusalMessage(
+      JSON.stringify({ error: 'app "notes" requires capabilities the client does not grant: net' }),
+    );
+    expect(message).toContain('"net"');
+    expect(message).toContain("Request a grant");
+  });
+
+  it("falls back to a generic refusal for unnamed or malformed bodies", () => {
+    for (const body of [JSON.stringify({ error: "forbidden" }), "{oops", null]) {
+      const message = capabilityRefusalMessage(body);
+      expect(message).toContain("Run refused");
+      expect(message).not.toContain('"');
+    }
+  });
+});
 
 describe("renderCapabilityGrants", () => {
   it("renders fixed permission text and the baseline timeline without raw keys", () => {

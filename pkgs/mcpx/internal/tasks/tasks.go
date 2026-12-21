@@ -163,6 +163,9 @@ type Fault struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
+	// ClientFaultCode is a locally detected JSON-RPC code preserved by an
+	// asynchronous carrier, such as daemon-backed ask.
+	ClientFaultCode int `json:"clientFaultCode,omitempty"`
 
 	// Relayed marks a fault that is a peer's error carried verbatim,
 	// as opposed to one minted by the carrier itself. It rides the

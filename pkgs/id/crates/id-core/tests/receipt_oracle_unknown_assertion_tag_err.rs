@@ -3,9 +3,7 @@
 //! Refs #10192
 
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{
-    AckContext, AckError, RECEIPT_DOMAIN, Responder, SignedAck,
-};
+use id_core::existence_receipt::{AckContext, AckError, RECEIPT_DOMAIN, Responder, SignedAck};
 
 #[test]
 fn decode_refuses_unknown_assertion_tag() {

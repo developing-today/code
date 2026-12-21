@@ -150,7 +150,10 @@ describe("corrupt-entry recovery", () => {
       { ...snapshot, participants: [{ id: -1, display_name: "x" }] },
       { ...snapshot, participants: [{ id: 1, display_name: 2 }] },
       { ...snapshot, view: { kind: "text", text: 4 } },
-      { ...snapshot, view: { kind: "surface", surface: { kind: "screen", version: 1, width: 2, height: 2, cells: ["a"] } } },
+      {
+        ...snapshot,
+        view: { kind: "surface", surface: { kind: "screen", version: 1, width: 2, height: 2, cells: ["a"] } },
+      },
       { ...snapshot, view_revision: "7" },
       { ...snapshot, records: [] },
     ];

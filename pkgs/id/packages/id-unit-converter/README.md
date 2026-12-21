@@ -21,3 +21,8 @@ expect match ConversionText.convert("32.001 F -> K") {
     Err(_) => Bool.False
 }
 ```
+
+Use `Conversion.convert_speed` for signed thousandths of m/s, km/h, mph,
+ft/s or knots. It returns a reduced rational in whole destination units.
+Inputs beyond ±1,000,000 thousandths are rejected before multiplication.
+This is a typed API; the text parser does not change.

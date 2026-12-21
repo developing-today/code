@@ -13,8 +13,7 @@ fn caps(items: &[&str]) -> BTreeSet<String> {
 fn staged_attach_and_detach_take_effect_on_begin_tick() {
     let mut attach_capable = BTreeMap::new();
     attach_capable.insert("npc".to_owned(), caps(&["author-1"]));
-    let mut dispatch =
-        AttachmentDispatch::new(caps(&["chat.say", "records.read"]), attach_capable);
+    let mut dispatch = AttachmentDispatch::new(caps(&["chat.say", "records.read"]), attach_capable);
     dispatch.register_entity(EntityRecord {
         entity_id: "e1".to_owned(),
         class: "npc".to_owned(),

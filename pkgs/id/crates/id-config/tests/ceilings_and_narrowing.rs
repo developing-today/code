@@ -28,19 +28,31 @@ fn base_doc() -> ConfigDocument {
 fn zero_ceilings_and_max_hops_limit_are_rejected() {
     let mut doc = base_doc();
     doc.ceilings.max_hops = 0;
-    assert!(matches!(doc.validate(), Err(ConfigError::ZeroCeiling("max_hops"))));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::ZeroCeiling("max_hops"))
+    ));
 
     let mut doc = base_doc();
     doc.ceilings.max_bytes = 0;
-    assert!(matches!(doc.validate(), Err(ConfigError::ZeroCeiling("max_bytes"))));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::ZeroCeiling("max_bytes"))
+    ));
 
     let mut doc = base_doc();
     doc.ceilings.max_time_ms = 0;
-    assert!(matches!(doc.validate(), Err(ConfigError::ZeroCeiling("max_time_ms"))));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::ZeroCeiling("max_time_ms"))
+    ));
 
     let mut doc = base_doc();
     doc.ceilings.max_fan_out = 0;
-    assert!(matches!(doc.validate(), Err(ConfigError::ZeroCeiling("max_fan_out"))));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::ZeroCeiling("max_fan_out"))
+    ));
 
     let mut doc = base_doc();
     doc.ceilings.max_hops = MAX_HOPS_LIMIT + 1;
@@ -73,10 +85,34 @@ fn ceiling_narrowing_works_and_widening_rejects_every_field() {
     assert_eq!(narrowed.max_fan_out, 4);
 
     let widen_cases: [(&str, CeilingOverride); 4] = [
-        ("max_hops", CeilingOverride { max_hops: Some(7), ..CeilingOverride::default() }),
-        ("max_bytes", CeilingOverride { max_bytes: Some(4097), ..CeilingOverride::default() }),
-        ("max_time_ms", CeilingOverride { max_time_ms: Some(10_001), ..CeilingOverride::default() }),
-        ("max_fan_out", CeilingOverride { max_fan_out: Some(9), ..CeilingOverride::default() }),
+        (
+            "max_hops",
+            CeilingOverride {
+                max_hops: Some(7),
+                ..CeilingOverride::default()
+            },
+        ),
+        (
+            "max_bytes",
+            CeilingOverride {
+                max_bytes: Some(4097),
+                ..CeilingOverride::default()
+            },
+        ),
+        (
+            "max_time_ms",
+            CeilingOverride {
+                max_time_ms: Some(10_001),
+                ..CeilingOverride::default()
+            },
+        ),
+        (
+            "max_fan_out",
+            CeilingOverride {
+                max_fan_out: Some(9),
+                ..CeilingOverride::default()
+            },
+        ),
     ];
     for (expected_field, ov) in widen_cases {
         let mut doc = base_doc();

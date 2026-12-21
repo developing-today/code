@@ -127,6 +127,10 @@ test_only_reason() {
     printf 'module-gated test module (#[cfg(test)] mod tests in src/groups/mod.rs)'
     return 0
     ;;
+  src/blob_migration/tests.rs)
+    printf 'module-gated test module (#[cfg(test)] mod tests in src/blob_migration/mod.rs)'
+    return 0
+    ;;
   esac
   return 1
 }

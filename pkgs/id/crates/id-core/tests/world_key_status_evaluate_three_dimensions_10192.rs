@@ -73,7 +73,10 @@ fn evaluate_keeps_historical_current_and_trust_dimensions_independent() {
     let active_before_intro = history.evaluate("k2", 150, TrustPolicyResult::Trusted);
     assert!(!active_before_intro.historical_signature_valid);
     assert!(active_before_intro.currently_authorized);
-    assert_eq!(active_before_intro.trust_policy_result, TrustPolicyResult::Trusted);
+    assert_eq!(
+        active_before_intro.trust_policy_result,
+        TrustPolicyResult::Trusted
+    );
 
     assert_eq!(KeyStatusError::BadSignature.class(), "bad_signature");
     assert_eq!(KeyStatusError::SignerMismatch.class(), "signer_mismatch");

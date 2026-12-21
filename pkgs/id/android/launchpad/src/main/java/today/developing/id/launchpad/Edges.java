@@ -12,14 +12,20 @@ final class Edges {
     // Keep left/top/right/bottom order and always start from the original padding.
     static int[] insetPadding(int left, int top, int right, int bottom,
             int insetLeft, int insetTop, int insetRight, int insetBottom) {
-        return new int[]{left + insetLeft, top + insetTop, right + insetRight, bottom + insetBottom};
+        return new int[]{
+                left + Math.max(0, insetLeft),
+                top + Math.max(0, insetTop),
+                right + Math.max(0, insetRight),
+                bottom + Math.max(0, insetBottom)
+        };
     }
 
     static void apply(View root) {
-        if (Build.VERSION.SDK_INT < 35) return;
+        if (root == null || Build.VERSION.SDK_INT < 35) return;
         int left = root.getPaddingLeft(), top = root.getPaddingTop();
         int right = root.getPaddingRight(), bottom = root.getPaddingBottom();
         root.setOnApplyWindowInsetsListener((v, window) -> {
+            if (window == null) return null;
             Insets bars = window.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             int[] padding = insetPadding(left, top, right, bottom,

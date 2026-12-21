@@ -31,8 +31,19 @@ use std::fmt::Write as _;
 use crate::lower_semantic::{SemanticDocNode, is_directional_formatting};
 
 /// Element kinds added by `semantic/2` in this slice.
-pub const SEMANTIC_V2_KINDS: &[&str] =
-    &["meter", "badge", "toast", "sparkline", "tree", "tree-item", "audio-cue", "speech-utterance"];
+pub const SEMANTIC_V2_KINDS: &[&str] = &[
+    "meter",
+    "badge",
+    "toast",
+    "sparkline",
+    "tree",
+    "tree-item",
+    "audio-cue",
+    "speech-utterance",
+    "music-score",
+    "ambient-loop",
+    "spatial-source",
+];
 
 /// Accepted values of the `tone` attribute on `badge` and `toast`.
 pub const TONES: &[&str] = &["info", "success", "warning", "error"];
@@ -102,6 +113,9 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "sparkline" => degrade_sparkline(attrs, charset),
             "audio-cue" => degrade_audio_cue(attrs),
             "speech-utterance" => degrade_speech(attrs, text.as_deref(), children),
+            "music-score" => degrade_music_score(attrs),
+            "ambient-loop" => degrade_ambient_loop(attrs),
+            "spatial-source" => degrade_spatial_source(attrs),
             "tree" => element(
                 "list",
                 tree_title_attrs(attrs),
@@ -137,12 +151,17 @@ fn text_element(kind: &str, text: String) -> SemanticDocNode {
     element(kind, BTreeMap::new(), Some(text), Vec::new())
 }
 
-fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let title = attrs
+pub(crate) fn tree_title(attrs: &BTreeMap<String, String>) -> Option<String> {
+    attrs
         .get("label")
         .and_then(|label| one_line_text(label))
-        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)));
-    title.map_or_else(BTreeMap::new, |title| BTreeMap::from([("title".to_owned(), title)]))
+        .or_else(|| attrs.get("title").and_then(|title| one_line_text(title)))
+}
+
+fn tree_title_attrs(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    tree_title(attrs).map_or_else(BTreeMap::new, |title| {
+        BTreeMap::from([("title".to_owned(), title)])
+    })
 }
 
 fn inline_text(text: Option<&str>, children: &[SemanticDocNode]) -> String {
@@ -222,7 +241,7 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
 
 // Finite endpoints of opposite sign can have an infinite difference.
 // Halve all three inputs only in that case, preserving the normal fast path.
-fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
     let span = max - min;
     if span.is_finite() {
         (value - min) / span
@@ -263,6 +282,16 @@ fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
     bar
 }
 
+pub(crate) fn meter_number(value: f64) -> String {
+    // Keep the normal compact display, but never show a nonzero reading
+    // or range endpoint as zero solely because of decimal formatting.
+    if value != 0.0 && value.abs() < 0.0005 {
+        format!("{value:e}")
+    } else {
+        format_number(value)
+    }
+}
+
 fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
     let label = attrs.get("label").and_then(|label| one_line_text(label));
     let label = label.as_deref().unwrap_or("Meter");
@@ -276,8 +305,8 @@ fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
     format!(
         "{label}: {} {}/{}{unit} ({}%)",
         meter_bar(min, value, max, charset),
-        format_number(value),
-        format_number(max),
+        meter_number(value),
+        meter_number(max),
         meter_percent(min, value, max),
     )
 }
@@ -316,7 +345,9 @@ fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
     if hi <= lo {
         return ramp[ramp.len() / 2];
     }
-    let level = (finite_range_fraction(v, lo, hi) * 7.0).round().clamp(0.0, 7.0) as usize;
+    let level = (finite_range_fraction(v, lo, hi) * 7.0)
+        .round()
+        .clamp(0.0, 7.0) as usize;
     ramp[level]
 }
 
@@ -339,16 +370,17 @@ pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
 #[must_use]
 pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     let last = *points.last()?;
-    let (lo, hi) = points.iter().fold(
-        (f64::INFINITY, f64::NEG_INFINITY),
-        |(lo, hi), &value| (lo.min(value), hi.max(value)),
-    );
+    let (lo, hi) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &value| {
+            (lo.min(value), hi.max(value))
+        });
     Some((lo, hi, last))
 }
 
-// The summary is compact, but the point list must preserve every parsed
-// value. Keep extreme magnitudes short without rounding small values to zero.
-fn format_sparkline_point(value: f64) -> String {
+// Machine-readable coordinates and raw values must round-trip. Keep
+// extreme magnitudes short without rounding small values to zero.
+pub(crate) fn format_exact_value(value: f64) -> String {
     if value != 0.0 && !(1e-3..1e21).contains(&value.abs()) {
         format!("{value:e}")
     } else {
@@ -374,7 +406,7 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
         if i > 0 {
             values.push(' ');
         }
-        let _ = write!(values, "{}", format_sparkline_point(*v));
+        let _ = write!(values, "{}", format_exact_value(*v));
     }
     element(
         "section",
@@ -396,7 +428,10 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
     )
 }
 
-fn one_line_text(raw: &str) -> Option<String> {
+/// Normalize an attribute string to a single line with control and
+/// directional-formatting code points stripped.
+#[must_use]
+pub fn one_line_text(raw: &str) -> Option<String> {
     let mut normalized = String::new();
     let mut space = false;
     for ch in raw.chars() {
@@ -416,13 +451,44 @@ fn one_line_text(raw: &str) -> Option<String> {
     (!normalized.is_empty()).then_some(normalized)
 }
 
-// Keep authored text, not any media reference or playback metadata.
-fn degrade_audio_cue(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
-    let caption = attrs
+/// Allowlisted `music-score` `format` attribute spellings.
+pub const MUSIC_SCORE_FORMATS: &[&str] = &["midi", "xm", "mml", "procedural", "blob"];
+
+/// Author-facing one-line caption for an `audio-cue` element.
+#[must_use]
+pub fn audio_cue_caption(attrs: &BTreeMap<String, String>) -> String {
+    attrs
         .get("caption")
         .and_then(|value| one_line_text(value))
-        .unwrap_or_else(|| "Sound cue".to_owned());
-    text_element("text", format!("[{caption}]"))
+        .unwrap_or_else(|| "Sound cue".to_owned())
+}
+
+/// Validated `0.0..=1.0` gain for an `audio-cue` element.
+#[must_use]
+pub fn audio_cue_gain(attrs: &BTreeMap<String, String>) -> Option<f64> {
+    parse_number(attrs.get("gain")).filter(|v| (0.0..=1.0).contains(v))
+}
+
+// Keep authored text, not any media reference or playback metadata.
+fn degrade_audio_cue(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
+    text_element("text", format!("[{}]", audio_cue_caption(attrs)))
+}
+
+/// Sanitized `(speaker, words)` pair for a `speech-utterance` element.
+#[must_use]
+pub fn speech_parts(
+    attrs: &BTreeMap<String, String>,
+    text: Option<&str>,
+    children: &[SemanticDocNode],
+) -> (Option<String>, String) {
+    let words = text
+        .and_then(one_line_text)
+        .or_else(|| one_line_text(&inline_text(None, children)));
+    let Some(words) = words else {
+        return (None, "[Speech]".to_owned());
+    };
+    let speaker = attrs.get("speaker").and_then(|name| one_line_text(name));
+    (speaker, words)
 }
 
 fn degrade_speech(
@@ -430,16 +496,122 @@ fn degrade_speech(
     text: Option<&str>,
     children: &[SemanticDocNode],
 ) -> SemanticDocNode {
-    let words = text.and_then(one_line_text)
-        .or_else(|| one_line_text(&inline_text(None, children)));
-    let Some(words) = words else {
-        return text_element("text", "[Speech]".to_owned());
-    };
-    let line = match attrs.get("speaker").and_then(|name| one_line_text(name)) {
+    let (speaker, words) = speech_parts(attrs, text, children);
+    let line = match speaker {
         Some(name) => format!("{name}: {words}"),
         None => words,
     };
     text_element("text", line)
+}
+
+/// Allowlisted lowercase format of a `music-score` element, if present.
+#[must_use]
+pub fn music_score_format(attrs: &BTreeMap<String, String>) -> Option<&'static str> {
+    let raw = attrs.get("format")?.trim().to_ascii_lowercase();
+    MUSIC_SCORE_FORMATS
+        .iter()
+        .copied()
+        .find(|allowed| *allowed == raw)
+}
+
+/// Validated `20..=320` BPM tempo of a `music-score` element, if present.
+#[must_use]
+pub fn music_score_tempo(attrs: &BTreeMap<String, String>) -> Option<f64> {
+    parse_number(attrs.get("tempo")).filter(|bpm| (20.0..=320.0).contains(bpm))
+}
+
+fn first_readable_audio_label(
+    attrs: &BTreeMap<String, String>,
+    preferred: &str,
+    alternate: &str,
+    default: &str,
+) -> String {
+    attrs
+        .get(preferred)
+        .and_then(|value| one_line_text(value))
+        .or_else(|| attrs.get(alternate).and_then(|value| one_line_text(value)))
+        .unwrap_or_else(|| default.to_owned())
+}
+
+/// The readable name shared by the music region and its text caption.
+pub(crate) fn music_score_label(attrs: &BTreeMap<String, String>) -> String {
+    first_readable_audio_label(attrs, "title", "caption", "Music")
+}
+
+/// Deterministic readable fallback label for a `music-score` element.
+#[must_use]
+pub fn music_score_summary(attrs: &BTreeMap<String, String>) -> String {
+    let label = music_score_label(attrs);
+    let mut parts = Vec::new();
+    if let Some(fmt) = music_score_format(attrs) {
+        parts.push(fmt.to_owned());
+    }
+    if let Some(tempo) = music_score_tempo(attrs) {
+        parts.push(format!("{} BPM", format_number(tempo)));
+    }
+    if parts.is_empty() {
+        format!("[{label}]")
+    } else {
+        format!("[{label} ({})]", parts.join("; "))
+    }
+}
+
+fn degrade_music_score(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
+    text_element("text", music_score_summary(attrs))
+}
+
+/// Validated `0.0..=1.0` gain for an `ambient-loop` element.
+#[must_use]
+pub fn ambient_loop_gain(attrs: &BTreeMap<String, String>) -> Option<f64> {
+    parse_number(attrs.get("gain")).filter(|v| (0.0..=1.0).contains(v))
+}
+
+/// Deterministic readable fallback label for an `ambient-loop` element.
+#[must_use]
+pub fn ambient_loop_summary(attrs: &BTreeMap<String, String>) -> String {
+    let label = first_readable_audio_label(attrs, "caption", "label", "Ambient");
+    match ambient_loop_gain(attrs) {
+        Some(gain) => format!("[{label} (loop; {}%)]", format_number((gain * 100.0).round())),
+        None => format!("[{label} (loop)]"),
+    }
+}
+
+fn degrade_ambient_loop(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
+    text_element("text", ambient_loop_summary(attrs))
+}
+
+/// Validated `[x, y, z]` coordinates within `-10_000..=10_000` for a
+/// `spatial-source` element when at least one axis is supplied validly.
+#[must_use]
+pub fn spatial_source_coords(attrs: &BTreeMap<String, String>) -> Option<[f64; 3]> {
+    let has_any = ["x", "y", "z"].iter().any(|k| attrs.contains_key(*k));
+    if !has_any {
+        return None;
+    }
+    let parse_axis = |key: &str| match attrs.get(key) {
+        None => Some(0.0),
+        Some(raw) => parse_number(Some(raw)).filter(|v| (-10_000.0..=10_000.0).contains(v)),
+    };
+    Some([parse_axis("x")?, parse_axis("y")?, parse_axis("z")?])
+}
+
+/// Deterministic readable fallback label for a `spatial-source` element.
+#[must_use]
+pub fn spatial_source_summary(attrs: &BTreeMap<String, String>) -> String {
+    let label = first_readable_audio_label(attrs, "caption", "label", "Sound source");
+    match spatial_source_coords(attrs) {
+        Some([x, y, z]) => format!(
+            "[Spatial: {label} at {}, {}, {}]",
+            format_number(x),
+            format_number(y),
+            format_number(z)
+        ),
+        None => format!("[Spatial: {label}]"),
+    }
+}
+
+fn degrade_spatial_source(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
+    text_element("text", spatial_source_summary(attrs))
 }
 
 fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDocNode> {
@@ -449,7 +621,13 @@ fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDoc
             SemanticDocNode::Element { kind, .. } if kind == "tree-item" => {
                 Some(degrade(child, charset))
             }
-            SemanticDocNode::Text(s) if s.trim().is_empty() => None,
+            SemanticDocNode::Text(s)
+                if !s.chars().any(|ch| {
+                    !ch.is_whitespace() && !ch.is_control() && !is_directional_formatting(ch)
+                }) =>
+            {
+                None
+            }
             other => Some(element(
                 "item",
                 BTreeMap::new(),
@@ -546,8 +724,14 @@ mod tests {
         assert_eq!(format_number(-large), "-1e308");
         assert_eq!(meter_percent(-large, 0.0, large), 50);
         assert_eq!(meter_percent(-large, large, large), 100);
-        assert_eq!(meter_bar(-large, 0.0, large, Charset::Ascii), "[#####-----]");
-        assert_eq!(sparkline_glyphs(&[-large, 0.0, large], Charset::Unicode), "▁▅█");
+        assert_eq!(
+            meter_bar(-large, 0.0, large, Charset::Ascii),
+            "[#####-----]"
+        );
+        assert_eq!(
+            sparkline_glyphs(&[-large, 0.0, large], Charset::Unicode),
+            "▁▅█"
+        );
     }
 
     #[test]
@@ -568,6 +752,26 @@ mod tests {
         let ascii = degrade(&m, Charset::Ascii);
         assert_eq!(text_of(&ascii), "Disk: [###-------] 3/10 GB (30%)");
         assert!(text_of(&ascii).is_ascii());
+    }
+
+    #[test]
+    fn native_meter_preserves_nonzero_values_below_decimal_precision() {
+        let small = el(
+            "meter",
+            &[("value", "0.000125"), ("max", "0.00025"), ("unit", "s")],
+            None,
+            vec![],
+        );
+        let zero = el(
+            "meter",
+            &[("value", "-0"), ("max", "0.00025"), ("unit", "s")],
+            None,
+            vec![],
+        );
+        for charset in [Charset::Unicode, Charset::Ascii] {
+            assert!(text_of(&degrade(&small, charset)).ends_with(" 1.25e-4/2.5e-4 s (50%)"));
+            assert!(text_of(&degrade(&zero, charset)).ends_with(" 0/2.5e-4 s (0%)"));
+        }
     }
 
     #[test]
@@ -805,6 +1009,37 @@ mod tests {
     }
 
     #[test]
+    fn native_tree_omits_nonrendering_text_items_without_losing_labels() {
+        let node = el(
+            "tree",
+            &[],
+            None,
+            vec![
+                SemanticDocNode::Text(" \t\u{202e}\u{0007} ".to_owned()),
+                SemanticDocNode::Text("ملفات".to_owned()),
+                el(
+                    "tree-item",
+                    &[("label", "Branch")],
+                    None,
+                    vec![SemanticDocNode::Text("\u{2067}\n\u{2069}".to_owned())],
+                ),
+            ],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let SemanticDocNode::Element { children, .. } = degrade(&node, charset) else {
+                panic!("expected a tree list");
+            };
+            assert_eq!(children.len(), 2);
+            assert_eq!(text_of(&children[0]), "ملفات");
+            let SemanticDocNode::Element { text, children, .. } = &children[1] else {
+                panic!("expected the branch item");
+            };
+            assert_eq!(text.as_deref(), Some("Branch"));
+            assert!(children.is_empty());
+        }
+    }
+
+    #[test]
     fn native_tree_title_falls_back_to_readable_authored_title() {
         let blank_label = el(
             "tree",
@@ -855,8 +1090,18 @@ mod tests {
 
     #[test]
     fn native_tree_item_falls_back_from_a_non_rendering_label() {
-        let with_text = el("tree-item", &[("label", " \u{2067}\u{2069}\t")], Some(" Folder\nname "), vec![]);
-        let without_text = el("tree-item", &[("label", "\u{2067}\u{2069}")], Some("  \n "), vec![]);
+        let with_text = el(
+            "tree-item",
+            &[("label", " \u{2067}\u{2069}\t")],
+            Some(" Folder\nname "),
+            vec![],
+        );
+        let without_text = el(
+            "tree-item",
+            &[("label", "\u{2067}\u{2069}")],
+            Some("  \n "),
+            vec![],
+        );
         for charset in [Charset::Ascii, Charset::Unicode] {
             assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
             assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
@@ -890,7 +1135,10 @@ mod tests {
             let mut observed = Vec::new();
             kinds(&lowered, &mut observed);
             assert_eq!(observed, ["item", "list", "item", "item"]);
-            assert_eq!(text_of(&degrade(&explicit, charset)), "Explicitseparatechild");
+            assert_eq!(
+                text_of(&degrade(&explicit, charset)),
+                "Explicitseparatechild"
+            );
             assert_eq!(text_of(&degrade(&child_only, charset)), "(item)child");
         }
     }
@@ -909,7 +1157,10 @@ mod tests {
         );
         for charset in [Charset::Ascii, Charset::Unicode] {
             let lowered = degrade_cow(&cue, charset);
-            assert_eq!(lowered.as_ref(), &text_element("text", "[Station bell rings]".to_owned()));
+            assert_eq!(
+                lowered.as_ref(),
+                &text_element("text", "[Station bell rings]".to_owned())
+            );
             assert!(!contains_v2(lowered.as_ref()));
         }
     }
@@ -926,13 +1177,20 @@ mod tests {
     fn speech_utterance_keeps_authored_words_without_synthesis_metadata() {
         let speech = el(
             "speech-utterance",
-            &[("speaker", " Station\tguide "), ("voice", "synthesis-id"), ("src", "media-location")],
+            &[
+                ("speaker", " Station\tguide "),
+                ("voice", "synthesis-id"),
+                ("src", "media-location"),
+            ],
             Some("Boarding\nstarts \u{0007} now."),
             vec![],
         );
         for charset in [Charset::Ascii, Charset::Unicode] {
             let lowered = degrade_cow(&speech, charset);
-            assert_eq!(lowered.as_ref(), &text_element("text", "Station guide: Boarding starts now.".to_owned()));
+            assert_eq!(
+                lowered.as_ref(),
+                &text_element("text", "Station guide: Boarding starts now.".to_owned())
+            );
             assert!(!contains_v2(lowered.as_ref()));
         }
     }
@@ -940,8 +1198,16 @@ mod tests {
     #[test]
     fn speech_utterance_handles_missing_label_or_missing_words() {
         let unlabeled = el("speech-utterance", &[], Some("All aboard."), vec![]);
-        assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
-        let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
+        assert_eq!(
+            text_of(&degrade(&unlabeled, Charset::Unicode)),
+            "All aboard."
+        );
+        let missing = el(
+            "speech-utterance",
+            &[("speaker", "Guide")],
+            Some("\n "),
+            vec![],
+        );
         assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
     }
 
@@ -952,22 +1218,45 @@ mod tests {
             el("strong", &[], Some("stop"), vec![]),
             SemanticDocNode::Text(": Central.".into()),
         ];
-        let nested = el("speech-utterance", &[("speaker", "Guide")], None, children.clone());
-        let explicit = el("speech-utterance", &[], Some("Use the level entrance."), children);
+        let nested = el(
+            "speech-utterance",
+            &[("speaker", "Guide")],
+            None,
+            children.clone(),
+        );
+        let explicit = el(
+            "speech-utterance",
+            &[],
+            Some("Use the level entrance."),
+            children,
+        );
         let empty = el(
-            "speech-utterance", &[("speaker", "Guide")], None,
+            "speech-utterance",
+            &[("speaker", "Guide")],
+            None,
             vec![SemanticDocNode::Text("\u{2067}\n\u{2069}".into())],
         );
         for charset in [Charset::Unicode, Charset::Ascii] {
-            assert_eq!(text_of(&degrade(&nested, charset)), "Guide: Next stop: Central.");
-            assert_eq!(text_of(&degrade(&explicit, charset)), "Use the level entrance.");
+            assert_eq!(
+                text_of(&degrade(&nested, charset)),
+                "Guide: Next stop: Central."
+            );
+            assert_eq!(
+                text_of(&degrade(&explicit, charset)),
+                "Use the level entrance."
+            );
             assert_eq!(text_of(&degrade(&empty, charset)), "[Speech]");
         }
     }
 
     #[test]
     fn native_media_text_keeps_rtl_words_without_directional_formatting_controls() {
-        let cue = el("audio-cue", &[("caption", "\u{2067}جرس\u{2069} المحطة")], None, vec![]);
+        let cue = el(
+            "audio-cue",
+            &[("caption", "\u{2067}جرس\u{2069} المحطة")],
+            None,
+            vec![],
+        );
         let speech = el(
             "speech-utterance",
             &[("speaker", "\u{2067}المرشد\u{2069}")],
@@ -975,7 +1264,10 @@ mod tests {
             vec![],
         );
         assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[جرس المحطة]");
-        assert_eq!(text_of(&degrade(&speech, Charset::Unicode)), "المرشد: أهلاً بكم");
+        assert_eq!(
+            text_of(&degrade(&speech, Charset::Unicode)),
+            "المرشد: أهلاً بكم"
+        );
     }
 
     #[test]
@@ -999,5 +1291,83 @@ mod tests {
         let out = degrade_cow(&mixed, Charset::Ascii);
         assert!(matches!(out, Cow::Owned(_)));
         assert!(!contains_v2(&out));
+    }
+
+    #[test]
+    fn audio_fallbacks_use_readable_alternates_when_primary_labels_are_blank() {
+        let music = BTreeMap::from([
+            ("title".to_owned(), " \n ".to_owned()),
+            ("caption".to_owned(), "Harbor theme".to_owned()),
+        ]);
+        assert_eq!(music_score_summary(&music), "[Harbor theme]");
+        let mut sound = BTreeMap::from([
+            ("caption".to_owned(), " \t ".to_owned()),
+            ("label".to_owned(), "Rain outside".to_owned()),
+        ]);
+        assert_eq!(ambient_loop_summary(&sound), "[Rain outside (loop)]");
+        assert_eq!(spatial_source_summary(&sound), "[Spatial: Rain outside]");
+
+        sound.insert("caption".to_owned(), "Rain on the roof".to_owned());
+        assert_eq!(ambient_loop_summary(&sound), "[Rain on the roof (loop)]");
+        sound.remove("label");
+        sound.insert("caption".to_owned(), String::new());
+        assert_eq!(spatial_source_summary(&sound), "[Spatial: Sound source]");
+    }
+
+    #[test]
+    fn music_ambient_and_spatial_primitives_degrade_and_sanitize() {
+        let doc = el(
+            "page",
+            &[],
+            None,
+            vec![
+                el(
+                    "music-score",
+                    &[("title", "Harbor\u{202e}\nTheme"), ("format", "XM"), ("tempo", "132")],
+                    None,
+                    vec![],
+                ),
+                el(
+                    "music-score",
+                    &[("format", "exe"), ("tempo", "9999")],
+                    None,
+                    vec![],
+                ),
+                el(
+                    "ambient-loop",
+                    &[("caption", "Surf"), ("gain", "0.25")],
+                    None,
+                    vec![],
+                ),
+                el(
+                    "ambient-loop",
+                    &[("gain", "-1")],
+                    None,
+                    vec![],
+                ),
+                el(
+                    "spatial-source",
+                    &[("label", "Beacon"), ("x", "4"), ("z", "-6")],
+                    None,
+                    vec![],
+                ),
+                el(
+                    "spatial-source",
+                    &[("x", "NaN")],
+                    None,
+                    vec![],
+                ),
+            ],
+        );
+        assert!(contains_v2(&doc));
+        let degraded = degrade(&doc, Charset::Ascii);
+        assert!(!contains_v2(&degraded));
+        let text = text_of(&degraded);
+        assert!(text.contains("[Harbor Theme (xm; 132 BPM)]"), "{text}");
+        assert!(text.contains("[Music]"), "{text}");
+        assert!(text.contains("[Surf (loop; 25%)]"), "{text}");
+        assert!(text.contains("[Ambient (loop)]"), "{text}");
+        assert!(text.contains("[Spatial: Beacon at 4, 0, -6]"), "{text}");
+        assert!(text.contains("[Spatial: Sound source]"), "{text}");
     }
 }

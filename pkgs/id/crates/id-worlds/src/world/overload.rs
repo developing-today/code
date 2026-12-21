@@ -13,6 +13,10 @@ use super::{HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal};
 /// Version of the shared hosted and peer-to-peer overload semantics.
 pub const OVERLOAD_POLICY_VERSION: u16 = 1;
 
+/// Full healthy hotness window size required before stepping down from a
+/// degraded overload rung.
+pub const OVERLOAD_RECOVERY_WINDOW_SAMPLES: usize = 8;
+
 fn current_policy_version() -> u16 {
     OVERLOAD_POLICY_VERSION
 }
@@ -139,14 +143,13 @@ impl OverloadController {
         let has_backlog = host.outbound.queued_bytes > 0
             || host.outbound.queued_frames > 0
             || host.oldest_session_queued_age_ms > 0;
-        let mut signals = hotness
-            .fired
-            .iter()
-            .map(|fired| OverloadSignal::WorldHotness {
+        let mut signals = Vec::with_capacity(hotness.fired.len() + usize::from(has_backlog));
+        for fired in &hotness.fired {
+            signals.push(OverloadSignal::WorldHotness {
                 signal: fired.signal,
                 band: fired.band,
-            })
-            .collect::<Vec<_>>();
+            });
+        }
         if has_backlog {
             signals.push(OverloadSignal::HostOutboundBacklog);
         }
@@ -160,31 +163,37 @@ impl OverloadController {
             target = OverloadLevel::RefusingNewWork;
         }
 
-        let mut recovered = false;
-        if target >= self.level {
+        if target >= self.level || (hotness.samples >= OVERLOAD_RECOVERY_WINDOW_SAMPLES && !has_backlog) {
+            // Entry follows sustained hotness immediately; recovery waits for a
+            // full healthy window with no live outbound backlog.
             self.level = target;
-            self.active_signals.clone_from(&signals);
-        } else if hotness.samples >= 8 && !has_backlog {
-            // A full healthy window is the recovery hysteresis. The hotness
-            // evaluator already requires sustained samples for entry.
-            self.level = target;
-            self.active_signals.clone_from(&signals);
-            recovered = true;
+            self.active_signals = signals;
         }
 
-        if self.level == target && !recovered {
-            self.active_signals.clone_from(&signals);
-        }
+        self.last.policy_version = OVERLOAD_POLICY_VERSION;
+        self.last.level = self.level;
+        self.last.signals.clone_from(&self.active_signals);
+        self.last.actions = self.level.actions();
+        self.last.hotness_samples = hotness.samples;
+        self.last.clone()
+    }
 
-        let report = OverloadReport {
-            policy_version: OVERLOAD_POLICY_VERSION,
-            level: self.level,
-            signals: self.active_signals.clone(),
-            actions: self.level.actions(),
-            hotness_samples: hotness.samples,
-        };
-        self.last.clone_from(&report);
-        report
+    /// Active degradation rung without cloning the full report.
+    #[must_use]
+    pub const fn level(&self) -> OverloadLevel {
+        self.level
+    }
+
+    /// Ordered shedding actions for the current rung without allocation.
+    #[must_use]
+    pub const fn actions(&self) -> OverloadActions {
+        self.level.actions()
+    }
+
+    /// Borrow the most recently observed policy result without cloning.
+    #[must_use]
+    pub fn report_ref(&self) -> &OverloadReport {
+        &self.last
     }
 
     /// Return the most recently observed policy result.
@@ -311,5 +320,19 @@ mod tests {
         assert_eq!(json["policy_version"], OVERLOAD_POLICY_VERSION);
         assert_eq!(json["actions"]["coalesce_replaceable_presence"], true);
         assert!(json.get("session_id").is_none());
+    }
+
+    #[test]
+    fn zero_clone_accessors_match_latest_report_across_transitions() {
+        let mut controller = OverloadController::default();
+        assert_eq!(controller.level(), OverloadLevel::Healthy);
+        assert_eq!(controller.actions(), OverloadLevel::Healthy.actions());
+        assert_eq!(controller.report_ref(), &controller.report());
+
+        let report = controller.observe(&hotness(HotnessBand::Critical, 8), &backlog());
+        assert_eq!(controller.level(), OverloadLevel::RefusingNewWork);
+        assert_eq!(controller.actions(), report.actions);
+        assert_eq!(controller.report_ref(), &report);
+        assert_eq!(controller.report(), report);
     }
 }
