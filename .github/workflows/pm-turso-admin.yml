@@ -1,18 +1,17 @@
 name: pm-turso-admin
 
 # Turso management operations for the PM platform's stores (#14257):
-# create a database, or mint a token for one. These need the Turso
-# organisation's token, which is held ONLY here: the repository secret
-# TURSO_PLATFORM_API_TOKEN is read by name in this workflow's runner
-# and nowhere else — never in the Worker, never in the console, never
-# printed. A minted token goes straight from the Turso CLI's output
+# create a database, mint a token for one, or clean up a narrowly guarded
+# acceptance resource. These need the Turso
+# organisation's token, which is held in the Fleet secrets store and
+# fetched through this workflow's short-lived GitHub OIDC identity —
+# never in a GitHub repository secret, Worker, or console. A minted
+# token goes straight from the Turso CLI's output
 # file into the repository's secret store under the name given; it is
 # never printed in a log, a run summary, or the app.
 #
-# Decision (FDR-0013, recorded on #14257): the organisation token is
-# placed in the repository's secret store for this one workflow — the
-# same pattern #13495 proposes for the Cloudflare token. Until that
-# secret is provisioned, every run fails loudly at the first step.
+# Decision (recorded on #14257): only the main-branch admin workflow
+# may read the named Fleet secret through a narrowly scoped OIDC route.
 
 on:
   workflow_dispatch:
@@ -24,6 +23,7 @@ on:
         options:
           - create-db
           - mint-token
+          - cleanup-test
       database:
         description: "Turso database name (lowercase letters, digits, hyphens)"
         required: true
@@ -42,9 +42,14 @@ on:
         description: "mint-token only: repository secret name to hold the minted token"
         required: false
         type: string
+      confirm_database:
+        description: "cleanup-test only: re-enter the exact throwaway database name"
+        required: false
+        type: string
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   turso-admin:
@@ -52,24 +57,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # The organisation token, by name only, in the runner only.
-      TURSO_API_TOKEN: ${{ secrets.TURSO_PLATFORM_API_TOKEN }}
       # Used only to write a minted token into the secret store.
       GH_TOKEN: ${{ secrets.REPO_AUTOMATION_TOKEN }}
     steps:
-      - name: Refuse a malformed request or a missing organisation token
+      - name: Refuse a malformed request
         env:
           INPUT_OPERATION: ${{ inputs.operation }}
           INPUT_DATABASE: ${{ inputs.database }}
           INPUT_GROUP: ${{ inputs.group }}
           INPUT_EXPIRY: ${{ inputs.expiry }}
           INPUT_SECRET_NAME: ${{ inputs.secret_name }}
+          INPUT_CONFIRM_DATABASE: ${{ inputs.confirm_database }}
         run: |
           set -euo pipefail
-          if [ -z "${TURSO_API_TOKEN:-}" ]; then
-            echo "::error::TURSO_PLATFORM_API_TOKEN is not provisioned in the repository secret store; the operation was not attempted."
-            exit 1
-          fi
           if ! printf '%s' "$INPUT_DATABASE" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
             echo "::error::database is not a Turso database name."
             exit 1
@@ -96,11 +96,48 @@ jobs:
                 exit 1
               fi
               ;;
+            cleanup-test)
+              if [ "$INPUT_GROUP" != "great-star-lord" ]; then
+                echo "::error::group must be great-star-lord, the fleet's one Turso group."
+                exit 1
+              fi
+              if [[ "$INPUT_DATABASE" != pm-acceptance-* ]]; then
+                echo "::error::cleanup-test may destroy only a pm-acceptance-* database."
+                exit 1
+              fi
+              if [ "$INPUT_CONFIRM_DATABASE" != "$INPUT_DATABASE" ]; then
+                echo "::error::confirm_database must exactly match database for cleanup-test."
+                exit 1
+              fi
+              if ! printf '%s' "$INPUT_SECRET_NAME" | grep -Eq '^TURSO_ACCEPTANCE_[A-Z0-9_]{1,238}$'; then
+                echo "::error::cleanup-test may remove only a TURSO_ACCEPTANCE_* repository secret."
+                exit 1
+              fi
+              ;;
             *)
               echo "::error::unknown operation $INPUT_OPERATION"
               exit 1
               ;;
           esac
+
+      - name: Fetch the Turso organisation token through Fleet OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response")"
+          lookup_file="$RUNNER_TEMP/turso-platform-token-response"
+          token_file="$RUNNER_TEMP/turso-platform-token"
+          curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli" \
+            -o "$lookup_file"
+          jq -er 'select(.found == true) | .value | strings | select(length > 0)' "$lookup_file" > "$token_file"
+          rm -f "$lookup_file"
+          token="$(<"$token_file")"
+          echo "::add-mask::$token"
+          printf 'TURSO_API_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+          unset token oidc_token oidc_response
+          rm -f "$token_file"
 
       - name: Install the Turso CLI
         run: |
@@ -139,3 +176,29 @@ jobs:
           gh secret set "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY" < "$token_file"
           rm -f "$token_file"
           echo "Minted a token for $INPUT_DATABASE (expiry $INPUT_EXPIRY) into the repository secret named $INPUT_SECRET_NAME." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Destroy the test database and temporary secret
+        if: inputs.operation == 'cleanup-test'
+        env:
+          INPUT_DATABASE: ${{ inputs.database }}
+          INPUT_GROUP: ${{ inputs.group }}
+          INPUT_SECRET_NAME: ${{ inputs.secret_name }}
+        run: |
+          set -euo pipefail
+          turso db destroy "$INPUT_DATABASE" --yes
+
+          # Verify the exact database name is absent without printing the
+          # remaining inventory or reading any database contents.
+          database_list="$(turso db list --group "$INPUT_GROUP")"
+          if printf '%s\n' "$database_list" | awk -v name="$INPUT_DATABASE" '$1 == name { found=1 } END { exit !found }'; then
+            echo "::error::database $INPUT_DATABASE is still listed after destroy."
+            exit 1
+          fi
+          unset database_list
+
+          # Delete only the exact validated name. The main-branch workflow
+          # token can delete secrets but cannot enumerate their metadata;
+          # the live acceptance verifies this exact name after the run.
+          gh secret delete "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY"
+
+          echo "Removed throwaway database $INPUT_DATABASE and deleted the temporary secret named $INPUT_SECRET_NAME." >> "$GITHUB_STEP_SUMMARY"

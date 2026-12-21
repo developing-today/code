@@ -4,11 +4,7 @@
 // (createD1LedgerQuery), so exact snapshot storage, stale/missing
 // fail-closed behavior, and HTML/JSON parity are all decided here.
 import { describe, expect, test } from "bun:test";
-import {
-  createD1LedgerQuery,
-  type LedgerD1Database,
-  type LedgerPagesIo,
-} from "../edge/src/ledger-pages.ts";
+import { createD1LedgerQuery, type LedgerD1Database, type LedgerPagesIo } from "../edge/src/ledger-pages.ts";
 import {
   DNS_SNAPSHOT_MAX_AGE_MS,
   DNS_SNAPSHOT_SQL,
@@ -96,9 +92,7 @@ describe("dnsSnapshotFromRow", () => {
 
   test("refuses malformed JSON, a gated-out section, and disagreeing provenance", () => {
     expect(dnsSnapshotFromRow({ ...snapshotRow(FRESH), section_json: "{nope" })).toBeNull();
-    expect(
-      dnsSnapshotFromRow(snapshotRow(FRESH, { ...SECTION, entries: [] })),
-    ).toBeNull();
+    expect(dnsSnapshotFromRow(snapshotRow(FRESH, { ...SECTION, entries: [] }))).toBeNull();
     expect(dnsSnapshotFromRow({ ...snapshotRow(FRESH), generated_at: "2026-11-26T11:00:00.000Z" })).toBeNull();
     expect(dnsSnapshotFromRow({ ...snapshotRow(FRESH), received_at: "not a timestamp" })).toBeNull();
   });
@@ -131,6 +125,26 @@ describe("hosted /dns", () => {
     expect(html).toContain(SECTION.source);
     expect(html).toContain("2 domains — 1 active, 0 earmarked, 1 unused");
     expect(html).toContain("$23.16/yr");
+  });
+
+  test("oracle: accepted absent renewal prices render unknown, never invented zero or a crash", async () => {
+    // The structural DNS gate accepts an omitted price as well as null.
+    // Exercise both through stored JSON and the real D1 decoding path.
+    for (const price of [undefined, null, 0, 12.08]) {
+      const section = {
+        ...SECTION,
+        entries: [{ ...SECTION.entries[0], priceUsd: price }],
+      };
+      const row = { ...snapshotRow(FRESH), section_json: JSON.stringify(section) };
+      expect(dnsSnapshotFromRow(row)).not.toBeNull();
+      const api = await dnsPage(new Request("https://pm.security.cab/api/dns.json"), ioWith([row]));
+      expect(api?.status).toBe(200);
+      expect(((await api!.json()) as any).entries).toEqual(JSON.parse(JSON.stringify(section.entries)));
+      const html = await dnsPage(new Request("https://pm.security.cab/dns"), ioWith([row]));
+      expect(html?.status).toBe(200);
+      const expectedPrice = price == null ? "—" : `$${price.toFixed(2)}`;
+      expect(await html!.text()).toContain(`<td>${expectedPrice}</td>`);
+    }
   });
 
   test("a missing snapshot is a visible 503, never an empty register", async () => {

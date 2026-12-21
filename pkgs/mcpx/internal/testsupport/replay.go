@@ -33,10 +33,14 @@ import (
 // waits while the next frame is a client frame not yet sent, because
 // in the live session each frame genuinely followed the one before
 // it. Waits end when the transport is closed or a divergence is
-// recorded.
+// recorded — and Send's wait also ends when its context does: Send
+// is synchronous, so a caller reaches its own deadline only if Send
+// returns when the context ends (the transport contract every other
+// Send honours; #17221, where a first call sat out its whole context
+// inside a replay wait that nothing could cancel).
 type ReplayTransport struct {
 	mu     sync.Mutex
-	cond   sync.Cond
+	wake   chan struct{} // closed and replaced on every state change, waking all waiters
 	frames []mcpclient.CallFrame
 	next   int
 	err    error // first divergence; sticky once set
@@ -46,18 +50,34 @@ type ReplayTransport struct {
 // NewReplayTransport serves trace's frames. The trace is not copied;
 // do not mutate it while a replay is running.
 func NewReplayTransport(trace *mcpclient.CallTrace) *ReplayTransport {
-	r := &ReplayTransport{frames: trace.Frames}
-	r.cond.L = &r.mu
-	return r
+	return &ReplayTransport{frames: trace.Frames, wake: make(chan struct{})}
 }
 
-// Send matches msg against the recording's next client frame.
-func (r *ReplayTransport) Send(_ context.Context, msg []byte) error {
+// broadcastLocked wakes every waiter so each re-checks the state
+// under the lock. Caller holds r.mu.
+func (r *ReplayTransport) broadcastLocked() {
+	close(r.wake)
+	r.wake = make(chan struct{})
+}
+
+// Send matches msg against the recording's next client frame. While
+// the interleave makes it wait, the caller's context can end the
+// wait: Send then returns the context's error and records nothing —
+// a caller that gave up is not a divergence, and the replay can
+// still be driven to completion by a later call.
+func (r *ReplayTransport) Send(ctx context.Context, msg []byte) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for r.err == nil && !r.closed && r.next < len(r.frames) && r.frames[r.next].Dir == mcpclient.TraceRecv {
-		r.cond.Wait()
+		wake := r.wake
+		r.mu.Unlock()
+		select {
+		case <-wake:
+			r.mu.Lock()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	defer r.mu.Unlock()
 	if r.err != nil {
 		return r.err
 	}
@@ -73,7 +93,7 @@ func (r *ReplayTransport) Send(_ context.Context, msg []byte) error {
 			r.next, frameDesc(msg), frameDesc(want.Msg)))
 	}
 	r.next++
-	r.cond.Broadcast()
+	r.broadcastLocked()
 	return nil
 }
 
@@ -83,10 +103,13 @@ func (r *ReplayTransport) Send(_ context.Context, msg []byte) error {
 // blocks when the server has said nothing — until Close.
 func (r *ReplayTransport) Recv() ([]byte, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for r.err == nil && !r.closed && (r.next >= len(r.frames) || r.frames[r.next].Dir == mcpclient.TraceSend) {
-		r.cond.Wait()
+		wake := r.wake
+		r.mu.Unlock()
+		<-wake
+		r.mu.Lock()
 	}
+	defer r.mu.Unlock()
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -95,7 +118,7 @@ func (r *ReplayTransport) Recv() ([]byte, error) {
 	}
 	msg := append([]byte(nil), r.frames[r.next].Msg...)
 	r.next++
-	r.cond.Broadcast()
+	r.broadcastLocked()
 	return msg, nil
 }
 
@@ -105,7 +128,7 @@ func (r *ReplayTransport) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
-	r.cond.Broadcast()
+	r.broadcastLocked()
 	return nil
 }
 
@@ -138,7 +161,7 @@ func (r *ReplayTransport) divergeLocked(msg string) error {
 	if r.err == nil {
 		r.err = fmt.Errorf("replay divergence: %s", msg)
 	}
-	r.cond.Broadcast()
+	r.broadcastLocked()
 	return r.err
 }
 

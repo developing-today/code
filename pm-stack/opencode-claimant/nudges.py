@@ -6,9 +6,8 @@ verdicts, one stall nudge then escalation"). babysitter.py (#1338)
 classifies; it deliberately drives nothing. This module consumes a
 round record's CONFIRMED stalls and acts on them:
 
-- a bound session in a confirmed stall gets a nudge - a prompt
-  injected through the claimant's verified delivery transport -
-  at most MAX_NUDGES times per stall episode;
+- a bound session in a confirmed stall gets one nudge - a prompt
+  injected through the claimant's verified delivery transport;
 - a bound terminal error is recorded as a one-shot retry action; the
   claimant's supervision step performs the delete + compare-clear,
   and the next fire relaunches through the task's route;
@@ -59,10 +58,10 @@ so the intervention re-plans next round.
 
 Delivery discipline, matching the claimant's house style:
 - a nudge counts only when the injected sender confirms delivery
-  (claimant._send_prompt: a 2xx POST, or a reconcile proving the
-  prompt landed). A failed send consumes no budget and retries
-  next round - a nudge that never arrived must not burn one of
-  the session's two;
+  (claimant._send_prompt: a server read-back proving the prompt
+  landed — a 2xx POST alone confirms nothing, #16992). A failed send consumes no budget and retries
+  next round - a nudge that never arrived must not burn the
+  episode's single nudge;
 - escalation is the note: when the note post fails, the episode
   is not marked escalated and the escalation retries next round.
   When the binding carries no addressable issue (no repo/issue
@@ -83,8 +82,9 @@ import json
 import os
 from pathlib import Path
 
-# #1338's nudge budget: "Nudge at most twice ... then escalate."
-MAX_NUDGES = 2
+# #1187 acceptance criterion 3: one delivered nudge, then escalate
+# on the next confirmed stalled round.
+MAX_NUDGES = 1
 
 # #1656 AC4: the per-round budget for queue-class interventions
 # (nudges + escalations on queue-bound sessions). Planned queue
@@ -192,10 +192,22 @@ def plan_actions(record, prior_sessions):
     escalated -> no action (the fleet has the case). Unbound
     stall -> "observed" (recorded, never driven)."""
     actions = []
+    round_no = record.get("round") if isinstance(record, dict) else None
     for sid, entry in sorted(error_stopped_sessions(record).items()):
         prior = prior_sessions.get(sid) or {}
         if prior.get("error_retried"):
             continue
+        # A failed retry backs off (#16066): it re-plans only once
+        # its cooldown round arrives, so a non-actionable recovery
+        # cannot consume intervention capacity every round.
+        next_round = prior.get("error_retry_next_round")
+        if (
+            isinstance(next_round, int)
+            and isinstance(round_no, int)
+            and round_no < next_round
+        ):
+            continue
+        failures = prior.get("error_retry_failures")
         actions.append(
             {
                 "session_id": sid,
@@ -203,6 +215,7 @@ def plan_actions(record, prior_sessions):
                 "task_id": entry["task_id"],
                 "outcome": entry.get("outcome"),
                 "binding": entry.get("binding") or {},
+                "error_retry_failures": failures if isinstance(failures, int) else 0,
             }
         )
     for sid, entry in sorted(confirmed_stalls(record).items()):
@@ -211,6 +224,16 @@ def plan_actions(record, prior_sessions):
             actions.append({"session_id": sid, "kind": "observed", "task_id": None})
             continue
         prior = prior_sessions.get(sid) or {}
+        last_round = prior.get("last_round")
+        if (
+            isinstance(round_no, int)
+            and isinstance(last_round, int)
+            and round_no <= last_round
+        ):
+            # A replay of the same or an older confirmed record is
+            # not the next stall. In particular, it must not turn a
+            # delivered nudge into an immediate escalation.
+            continue
         sent = prior.get("nudges_sent")
         sent = sent if isinstance(sent, int) else 0
         if prior.get("escalated"):
@@ -288,7 +311,17 @@ def split_plan(planned):
     burst is served before the sessions that consumed budget
     ahead of it, so overflow defers but never starves."""
     queue = [a for a in planned if a["kind"] in ("retry", "nudge", "escalate")]
-    queue.sort(key=lambda a: (a.get("nudges_sent") or 0, a["session_id"]))
+    # Executable stall work (nudges/escalations) is served before
+    # error-stopped retries (#16066): a retry carries no nudges_sent
+    # and previously sorted as least-served, so repeated recovery
+    # attempts could sort ahead of real nudges and starve them.
+    queue.sort(
+        key=lambda a: (
+            1 if a["kind"] == "retry" else 0,
+            a.get("nudges_sent") or 0,
+            a["session_id"],
+        )
+    )
     overflow_ids = {id(a) for a in queue[MAX_QUEUE_INTERVENTIONS_PER_ROUND:]}
     to_apply = [a for a in planned if id(a) not in overflow_ids]
     overflow = [a for a in planned if id(a) in overflow_ids]
@@ -380,6 +413,17 @@ def nudge_step(
                 and recover_error(sid, action["task_id"], action.get("binding") or {})
             )
             entry["error_retried"] = recovered
+            if not recovered:
+                # Backoff state (#16066): the failure count grows the
+                # cooldown (failures + 1 rounds) before plan_actions
+                # will re-plan this retry, so a persistently
+                # non-actionable recovery stops consuming the shared
+                # intervention cap while executable work proceeds.
+                failures = action.get("error_retry_failures")
+                failures = failures if isinstance(failures, int) else 0
+                entry["error_retry_failures"] = failures + 1
+                if isinstance(round_no, int):
+                    entry["error_retry_next_round"] = round_no + failures + 2
             outcomes.append(
                 dict(
                     action,

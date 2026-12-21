@@ -820,7 +820,9 @@ pub fn from_gh(
         let state = p.get("state").and_then(|x| x.as_str()).unwrap_or("");
         merged_at.is_null() && state != "closed"
     });
-    let verdict = if merged {
+    let verdict = if state == "open" && unfinished {
+        "open_draft_with_followup"
+    } else if merged {
         "merged_verified"
     } else if state == "closed" && !unfinished {
         "closed_verified"
@@ -952,6 +954,30 @@ mod tests {
     }
 
     const NOW: i64 = 1_794_807_540;
+
+    #[test]
+    fn from_gh_keeps_named_pr_without_body_marker_16645() {
+        // Regression (#16645): dezren39/darwin-nix PR #2242 merged
+        // for issue #2235, but its body carries no Refs/Fixes marker
+        // for #2235. from_gh keeps a PR only when it is explicitly
+        // linked or body-marked, so the readback builder must pass
+        // every PR the completion names (including a --follow-up-pr
+        // successor) in the linked set — otherwise the record drops
+        // the PR and the gate rejects it as "not in the readback".
+        let issue = json!({"number": 2235, "state": "closed"});
+        let prs = json!([{
+            "number": 2242, "state": "MERGED", "isDraft": false,
+            "mergedAt": "2026-11-29T01:47:18Z",
+            "body": "## Summary\nbackup staging lock; no issue marker"
+        }]);
+        let dropped = from_gh(&issue, &prs, &[], None, "2026-11-29T06:15:11Z");
+        assert!(dropped["pulls"].as_array().unwrap().is_empty());
+        let kept = from_gh(&issue, &prs, &[2242], None, "2026-11-29T06:15:11Z");
+        let pulls = kept["pulls"].as_array().unwrap();
+        assert_eq!(pulls.len(), 1);
+        assert_eq!(pulls[0]["number"], 2242);
+        assert_eq!(kept["verdict"], "merged_verified");
+    }
 
     #[test]
     fn parse_and_check_clean_records() {
@@ -1206,6 +1232,56 @@ mod tests {
                 DEFAULT_STALENESS_SECONDS
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn from_gh_open_draft_wins_over_merged_history_with_followup() {
+        let issue = json!({"number": 9399, "state": "OPEN"});
+        let prs = json!([
+            {"number": 9550, "state": "MERGED", "isDraft": false,
+             "mergedAt": "2026-11-16T05:00:00Z", "body": "Refs #9399"},
+            {"number": 19753, "state": "OPEN", "isDraft": true,
+             "mergedAt": null, "body": "Refs #9399"},
+        ]);
+        let follow_up = json!({"task_id": 27478, "reason": "D4 review follow-up"});
+        let out = from_gh(&issue, &prs, &[], Some(follow_up), "2026-12-04T19:00:00Z");
+
+        assert_eq!(out["verdict"], "open_draft_with_followup");
+        let rec = parse_record(&out).unwrap();
+        check(
+            &rec,
+            Some(9399),
+            &[9550, 19753],
+            rec.checked_at_epoch,
+            DEFAULT_STALENESS_SECONDS,
+        )
+        .expect("an open remainder with a recorded task follow-up passes the gate");
+        check_successor_task(
+            &rec,
+            27479,
+            Some(&SuccessorTask {
+                id: 27478,
+                status: "queued".into(),
+                live: true,
+                issue: Some(9399),
+            }),
+        )
+        .expect("a live same-issue follow-up task is a valid disposition");
+
+        let without_follow_up = from_gh(&issue, &prs, &[], None, "2026-12-04T19:00:00Z");
+        assert_eq!(without_follow_up["verdict"], "open_draft_with_followup");
+        let rec = parse_record(&without_follow_up).unwrap();
+        assert!(
+            check(
+                &rec,
+                Some(9399),
+                &[9550, 19753],
+                rec.checked_at_epoch,
+                DEFAULT_STALENESS_SECONDS
+            )
+            .unwrap_err()
+            .contains("needs a recorded follow_up")
         );
     }
 

@@ -55,6 +55,9 @@ func TestEvaluateRules(t *testing.T) {
 			if rec.Option != tc.wantOption || rec.Rule != tc.wantRule {
 				t.Fatalf("got %s/%s, want %s/%s", rec.Option, rec.Rule, tc.wantOption, tc.wantRule)
 			}
+			if rec.Machine != "" || rec.MachineView != "" {
+				t.Fatalf("unconfigured placement machine fields = %q/%q, want omitted", rec.Machine, rec.MachineView)
+			}
 			opt, _ := p.Option(tc.wantOption)
 			if rec.Supervision != opt.Supervision {
 				t.Fatalf("supervision = %q, want the option's %q", rec.Supervision, opt.Supervision)
@@ -147,5 +150,44 @@ func TestException(t *testing.T) {
 	}
 	if _, err := Evaluate(p, Answers{ExceptionID: "E1-x"}, now); err == nil {
 		t.Fatal("expected rejection: exception without a chosen option")
+	}
+}
+
+func TestClaimedImplementationUses8187Exception(t *testing.T) {
+	p := testPolicy(t)
+	now := time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC)
+	fresh := now.Add(-1 * time.Minute)
+	const exceptionID = "E1-2026-11-26-8187"
+	rec, err := Evaluate(p, Answers{
+		Task:            "claimed queue implementation task 24880",
+		ExceptionID:     exceptionID,
+		ExceptionOption: "Muse",
+		Machine:         "amd-6",
+		MachineView:     "healthy, tier 1",
+		PoolReadAt:      &fresh,
+	}, now)
+	if err != nil {
+		t.Fatalf("Evaluate claimed implementation exception: %v", err)
+	}
+	if rec.Rule != "exception" || rec.ExceptionID != exceptionID || rec.Option != "Muse" {
+		t.Fatalf("claimed implementation must record the #8187 exception and claiming lane option: %+v", rec)
+	}
+	if rec.Machine != "amd-6" || rec.MachineView != "healthy, tier 1" {
+		t.Fatalf("claimed implementation must carry its selected machine placement: %+v", rec)
+	}
+}
+
+func TestMachinePlacementRequiresMachineAndViewTogether(t *testing.T) {
+	p := testPolicy(t)
+	now := time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC)
+	fresh := now.Add(-1 * time.Minute)
+	_, err := Evaluate(p, Answers{
+		ExceptionID:     "E1-2026-11-26-8187",
+		ExceptionOption: "Muse",
+		Machine:         "amd-6",
+		PoolReadAt:      &fresh,
+	}, now)
+	if err == nil {
+		t.Fatal("machine placement without its health view must be rejected")
 	}
 }

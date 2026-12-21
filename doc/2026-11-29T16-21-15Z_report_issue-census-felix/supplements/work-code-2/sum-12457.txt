@@ -1,0 +1,14 @@
+=== ISSUE 12457 ===
+TITLE: epic(atlas): maintenance
+STATE: open  ID: 6539683940
+LABELS: priority/low, epic, kind/tracker, app/atlas, epic/atlas-maintenance
+ASSIGNEES: 
+BODY:
+Per-project maintenance home for Atlas. Keep recurring implementation, reliability, documentation, and hygiene follow-ups here rather than the repo-wide daily maintenance epic. Parent: Atlas program #8983. The `epic` label is the Project #4 orchestrator auto-add gate; do not write Project fields directly.
+
+--- COMMENTS (last 4) ---
+2026-11-22T08:26:53Z dezren39: Duplicate reconciliation for #9069: I created #12477 in this scheduled run before finding this existing canonical Atlas maintenance epic. Compared titles, labels, body, and native parent; #12477 contains no unique inform
+2026-11-24T10:29:56Z developing-today-fleet[bot]: ## Triage verdict — task 22210 (coverage reconciliation pass 2)  **Verdict: not resolved, and not closable — this issue is a standing epic home, open by design.**  Fresh verification (2026-11-24):  - #12457 is the per-pr
+2026-11-24T11:52:14Z dezren39: Triage verdict (queue task 23076, lane code-f, 2026-11-24): this is a standing maintenance epic (label epic/atlas-maintenance) with no discrete fix to route. Recurring follow-ups belong in child issues filed as they aris
+2026-11-29T14:29:38Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** standing per-project maintenance epic for Atlas (parent: Atlas program #8983) — OPEN BY DESIGN, not a resolvable wor
+--- BLOCKED_BY ---

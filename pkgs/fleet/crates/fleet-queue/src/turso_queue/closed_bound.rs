@@ -817,7 +817,7 @@ mod tests {
         // on, its own limit key, summary under out["closed_bound"],
         // and a cycle that found missing records lands in the
         // sweep event.
-        let src = include_str!("core.rs");
+        let src = include_str!("sweep.rs");
         // Whitespace-insensitive: strip every whitespace character from
         // both sides so the assertion pins the call's shape, not the
         // formatter's line-breaking (the call sits on one line today and

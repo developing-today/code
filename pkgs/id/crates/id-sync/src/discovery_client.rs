@@ -6,9 +6,10 @@
 //! sections 5-7; implementation breakdown item 5/5, #10709).
 //!
 //! This is the settings layer only. It owns no network and does not
-//! resolve anything: the resolver (breakdown item 4/5, #10708) reads
-//! these settings when it lands. What this module guarantees today,
-//! with tests:
+//! resolve anything: [`crate::discovery_join`] applies these settings
+//! to the resolver ([`crate::discovery_resolver`], #10708) and to the
+//! connection, with join-path tests for each property below (#15646).
+//! What this module guarantees, with tests:
 //!
 //! - A fresh self-host follows no registry until its operator chooses
 //!   one ([`ClientDiscoveryConfig::default`]); our hosted instance
@@ -39,6 +40,13 @@ pub struct ClientDiscoveryConfig {
     pub subscribed_registries: Vec<[u8; 32]>,
     /// When true, the client must never open a direct connection.
     pub relay_required: bool,
+    /// When true, the client joins only worlds whose pre-join facts
+    /// record verifies against the announcement's `facts_hash`
+    /// (#18843 step 3a). When false (the default), a join without a
+    /// verified record still proceeds, and the plan carries the
+    /// explicit no-facts warning for the client to show
+    /// ([`crate::discovery_join::FactsState::disclosure`]).
+    pub facts_required: bool,
 }
 
 impl ClientDiscoveryConfig {
@@ -54,6 +62,7 @@ impl ClientDiscoveryConfig {
         Self {
             subscribed_registries: vec![curated_registry_key],
             relay_required: false,
+            facts_required: false,
         }
     }
 
@@ -116,6 +125,7 @@ mod tests {
         let config = ClientDiscoveryConfig::fresh_self_host();
         assert!(config.subscribed_registries.is_empty());
         assert!(!config.relay_required);
+        assert!(!config.facts_required);
         assert_eq!(config, ClientDiscoveryConfig::default());
     }
 

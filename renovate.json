@@ -13,6 +13,16 @@
       "matchManagers": ["nix"],
       "matchPackageNames": ["opencode", "openchamber"],
       "enabled": false
+    },
+    {
+      "description": "Plain backup mirrors are passive copies, so dependency PRs must not diverge their refs from source (#18165).",
+      "matchRepositories": [
+        "developing-today/code-mirror",
+        "developing-today/fleet-mirror",
+        "developing-today/openchamber-mirror",
+        "developing-today/opencode-mirror"
+      ],
+      "enabled": false
     }
   ]
 }

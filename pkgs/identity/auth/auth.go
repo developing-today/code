@@ -10,8 +10,8 @@ import (
 
 	"github.com/nrednav/cuid2"
 
+	"charm.land/ssh"
 	"github.com/charmbracelet/log"
-	"github.com/charmbracelet/ssh"
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
 )
 

@@ -8,11 +8,13 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "../src/user-do.ts";
 import { HDR_MIGRATION } from "../src/migration-fence.ts";
+import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "../src/persistent-account-directory.ts";
 import {
-  PersistentHostedAccountDirectory,
-  type HostedDirectoryDatabase,
-} from "../src/persistent-account-directory.ts";
-import { abortMigration, driveMigration, workerMigrationPorts, type MigrationPorts } from "../src/migration-coordinator.ts";
+  abortMigration,
+  driveMigration,
+  workerMigrationPorts,
+  type MigrationPorts,
+} from "../src/migration-coordinator.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -121,7 +123,7 @@ function world(faults: Faults = { loseTransition: 0 }) {
   const ports: MigrationPorts = {
     ...base,
     // Each jurisdiction has its own bucket here, so the copy is real.
-    async copyBlob(bindingId, hash, cse, from, to) {
+    async copyBlob(bindingId, hash, _size, cse, from, to) {
       const key = blobObjectKey(bindingId, hash, cse);
       const bytes = objects[from].bucket.objects.get(key);
       if (!bytes) throw new Error(`missing ${hash}`);
@@ -164,7 +166,13 @@ async function seed(w: World) {
   );
 }
 
-const RUN = { subjectKey: "subject", migrationId: "m-1", targetJurisdiction: "eu", owner: "coord-a", leaseTtlMs: 60_000 };
+const RUN = {
+  subjectKey: "subject",
+  migrationId: "m-1",
+  targetJurisdiction: "eu",
+  owner: "coord-a",
+  leaseTtlMs: 60_000,
+};
 
 async function assertMoved(w: World) {
   const record = await w.directory.get("subject");
@@ -187,7 +195,11 @@ test("a migration runs end to end and releases its lease", async () => {
   const other = await w.directory.acquireLease("subject", "coord-b", w.ports.now(), 1000);
   assert.equal(other.token, 2, "the released lease passes to the next coordinator");
   w.advance(2000);
-  assert.equal((await driveMigration(w.ports, { ...RUN, owner: "coord-c" })).jurisdiction, "eu", "rerunning a finished migration is a no-op");
+  assert.equal(
+    (await driveMigration(w.ports, { ...RUN, owner: "coord-c" })).jurisdiction,
+    "eu",
+    "rerunning a finished migration is a no-op",
+  );
 });
 
 for (let failAt = 1; failAt <= 6; failAt++) {
@@ -252,7 +264,11 @@ test("a directory step under an expired lease is refused even with a current rec
   w.advance(5000);
   const stable = (await w.directory.get("subject"))!;
   await assert.rejects(
-    w.directory.transition(stable, { type: "begin", migrationId: "m-1", targetJurisdiction: "eu" }, { lease, nowMs: w.ports.now() }),
+    w.directory.transition(
+      stable,
+      { type: "begin", migrationId: "m-1", targetJurisdiction: "eu" },
+      { lease, nowMs: w.ports.now() },
+    ),
     (e: unknown) => e instanceof FailClosed && e.code === "lease_lost",
   );
   assert.equal((await w.directory.get("subject"))?.phase, "stable");
@@ -314,6 +330,55 @@ test("abort after the switch is refused; the migration can only finish", async (
   await assertMoved(w);
 });
 
+test("a failed drive releases its lease: an immediate retry by a new owner is not lease_held (#15828)", async () => {
+  const w = world();
+  await seed(w);
+  let failed = false;
+  const failingOnce: MigrationPorts = {
+    ...w.ports,
+    async control(...args) {
+      if (!failed && args[3] === "/v1/migration/freeze") {
+        failed = true;
+        return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+      }
+      return w.ports.control(...args);
+    },
+  };
+  await assert.rejects(
+    driveMigration(failingOnce, RUN),
+    (e: unknown) => e instanceof FailClosed && e.code === "migration_step_failed",
+  );
+  // No time advance: the retry is inside the failed run's lease TTL,
+  // with a fresh owner like the operator route mints per request.
+  await driveMigration(w.ports, { ...RUN, owner: "coord-b" });
+  await assertMoved(w);
+});
+
+test("a refused abort releases its lease: a new owner can take over at once (#15828)", async () => {
+  const w = world();
+  await seed(w);
+  let calls = 0;
+  const stopAtActivate: MigrationPorts = {
+    ...w.ports,
+    async control(...args) {
+      if (++calls === 5) throw new Error("coordinator crashed");
+      return w.ports.control(...args);
+    },
+  };
+  await assert.rejects(driveMigration(stopAtActivate, RUN), /coordinator crashed/);
+  assert.equal((await w.directory.get("subject"))?.phase, "switched");
+  await assert.rejects(
+    abortMigration(w.ports, { ...RUN, owner: "operator-1" }),
+    (e: unknown) => e instanceof FailClosed && e.code === "directory_transition_refused",
+  );
+  // The refused abort must not poison the lease for its full TTL.
+  const lease = await w.directory.acquireLease("subject", "operator-2", w.ports.now(), 1000);
+  assert.ok(lease.token > 0);
+  await w.directory.releaseLease("subject", lease);
+  await driveMigration(w.ports, { ...RUN, owner: "operator-2" });
+  await assertMoved(w);
+});
+
 test("a coordinator for another migration does not trample a running one", async () => {
   const w = world();
   await seed(w);
@@ -329,5 +394,49 @@ test("a coordinator for another migration does not trample a running one", async
   await assert.rejects(
     driveMigration(w.ports, { ...RUN, migrationId: "m-other" }),
     (e: unknown) => e instanceof FailClosed && e.code === "migration_in_progress",
+  );
+});
+
+test("production copyBlob verifies bytes on both sides, not just the key (#5523)", async () => {
+  const bytes = new TextEncoder().encode("blob bytes");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const us = fakeBucket();
+  const eu = fakeBucket();
+  const ports = workerMigrationPorts({} as never, { BLOBS_US: us, BLOBS_EU: eu } as never, {} as never);
+  const key = blobObjectKey(A, hash, false);
+  us.objects.set(key, bytes);
+
+  // A wrong object already under the target key is replaced.
+  eu.objects.set(key, new TextEncoder().encode("wrong bytes"));
+  await ports.copyBlob(A, hash, bytes.byteLength, false, "us", "eu");
+  assert.deepEqual(eu.objects.get(key), bytes);
+
+  // A verified target object is left alone: the source is not read.
+  us.objects.delete(key);
+  await ports.copyBlob(A, hash, bytes.byteLength, false, "us", "eu");
+
+  // A source object that does not match its hash fails closed and
+  // writes nothing.
+  const other = blobObjectKey(A, "0".repeat(64), false);
+  us.objects.set(other, bytes);
+  await assert.rejects(
+    ports.copyBlob(A, "0".repeat(64), bytes.byteLength, false, "us", "eu"),
+    (e: unknown) => e instanceof FailClosed && /does not match/.test(e.message),
+  );
+  assert.equal(eu.objects.has(other), false);
+
+  // A size that differs from the reference row fails closed too.
+  eu.objects.delete(key);
+  us.objects.set(key, bytes);
+  await assert.rejects(
+    ports.copyBlob(A, hash, bytes.byteLength + 1, false, "us", "eu"),
+    (e: unknown) => e instanceof FailClosed && /does not match/.test(e.message),
+  );
+
+  // A missing source keeps its own message.
+  await assert.rejects(
+    ports.copyBlob(A, "f".repeat(64), 1, false, "us", "eu"),
+    (e: unknown) => e instanceof FailClosed && /missing from the source bucket/.test(e.message),
   );
 });

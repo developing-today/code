@@ -911,11 +911,10 @@ interface CatalogRate {
 }
 
 /**
- * Group current prices by model: bands sorted by context floor, and a
- * lookup by full id plus one by bare model part (models.dev provider
- * slugs differ from fleet provider ids — "opencode-go.drewrypope" vs
- * "opencode-go" — so the model part is the reliable join key; the
- * coverage normalizer arbitrates collisions by keeping the first).
+ * Group current prices by their complete provider/model id: bands are
+ * sorted by context floor, and no provider-independent model-part alias is
+ * created. A missing exact provider/model match stays unpriced rather than
+ * inheriting another provider's or checkpoint's rate.
  */
 function catalogRates(prices: AaPrice[]): Map<string, CatalogRate> {
   const byModel = new Map<string, AaPrice[]>();
@@ -942,9 +941,6 @@ function catalogRates(prices: AaPrice[]): Map<string, CatalogRate> {
       windowed: rows.some((p) => p.windowKind !== null && p.windowKind !== "flat"),
     };
     out.set(modelName, rate);
-    const part = modelPart(modelName);
-    const partKey = `part:${normalizeModelName(part)}`;
-    if (!out.has(partKey)) out.set(partKey, rate);
   }
   return out;
 }
@@ -1048,6 +1044,7 @@ export function aaCatalogFromConfig(
           : [];
       entries.push({
         id,
+        configured: true,
         provider: providerId,
         providerName,
         model: modelId,
@@ -1068,9 +1065,51 @@ export function aaCatalogFromConfig(
         aaScore: conf?.intelligence ?? rank?.adjustedScore ?? rank?.rawScore ?? null,
         aaCostPerTask: conf?.costPerTaskUsd ?? rank?.costTask ?? null,
         aaTimePerTask: fastestRanking.get(norm)?.timeTaskSec ?? null,
-        ...(rates ? { rate: rates.get(id) ?? rates.get(`part:${norm}`) ?? null } : {}),
+        ...(rates ? { rate: rates.get(id) ?? null } : {}),
       });
     }
+  }
+  // Rankings can contain valid AA model families that intentionally have
+  // no provider definition (for example Gemini 4 Carbon). Keep these as
+  // explicit, non-routable data rows rather than inventing a provider door.
+  const configuredNames = new Set(
+    entries.map((entry) => normalizeModelName(entry.model)).filter((name) => name !== ""),
+  );
+  const dataOnlyRows = new Map<string, AaRanking>();
+  for (const ranking of measured.rankings) {
+    const norm = normalizeModelName(ranking.family);
+    if (!norm || configuredNames.has(norm)) continue;
+    const effort = ranking.effort ?? "not stated";
+    const id = `aa/${normalizeModelName(ranking.creator).replace(/ /g, "-")}/${norm.replace(/ /g, "-")}/${normalizeModelName(effort).replace(/ /g, "-")}`;
+    if (!dataOnlyRows.has(id)) dataOnlyRows.set(id, ranking);
+  }
+  for (const [id, ranking] of dataOnlyRows) {
+    const effort = ranking.effort ?? "not stated";
+    const provider = `aa/${normalizeModelName(ranking.creator).replace(/ /g, "-")}`;
+    const estimated = ranking.testRunKey.split("|").includes("estimated");
+    entries.push({
+      id,
+      configured: false,
+      effort,
+      estimated,
+      provider,
+      providerName: `${ranking.creator} (AA ranking; unconfigured)`,
+      model: ranking.family,
+      name: `${ranking.family} (${effort})`,
+      contextLimit: null,
+      outputLimit: null,
+      variants: [],
+      routes: [],
+      disabled: false,
+      plan: null,
+      multiplier: null,
+      planNote: null,
+      goCapUsd: null,
+      aaScore: ranking.adjustedScore ?? ranking.rawScore,
+      aaCostPerTask: ranking.costTask,
+      aaTimePerTask: ranking.timeTaskSec,
+      ...(rates ? { rate: null } : {}),
+    });
   }
   return entries.sort((a, b) => byAlpha(a.id, b.id));
 }

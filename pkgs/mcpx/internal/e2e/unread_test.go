@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 // These are the settings that were declared and never read. Each test here
@@ -336,6 +338,35 @@ func TestStateDirectoryIsReachableAsASetting(t *testing.T) {
 		t.Fatalf("paths.state should have decided where the daemon lives: %v", err)
 	}
 	// Stop the daemon this test started; the cleanup in newEnv runs without
-	// the override and would look in the wrong directory for it.
-	_, _ = e.try("stop")
+	// the override and would look in the wrong directory for it. `--all`
+	// finds the daemon through the info files recorded in the overridden
+	// state directory. Plain `stop` instead recomputes the socket path from
+	// the environment, misses the socket this daemon actually bound, and
+	// reports "not running" with a nil error — so the old line read as a
+	// successful stop while the daemon and its fake server survived into
+	// the suite-wide leak sweep (#1971). Assert the stop landed, so a
+	// future miss fails here instead of leaking silently.
+	out, err := e.try("stop", "--all")
+	if err != nil {
+		t.Fatalf("stop the daemon this test started: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "stopped daemon for") {
+		t.Fatalf("stop --all should have stopped the daemon this test started:\n%s", out)
+	}
+	// The daemon's supervisor and its fake server are the other half of
+	// the leak: supervisors are built to outlive the daemon, and this
+	// daemon's supervisor did not register under paths.state at all —
+	// the supervised transport keys supervisor sockets by the state
+	// directory the mcpclient layer derives from the environment
+	// (MCPX_STATE_DIR first, which this test removed; then
+	// $XDG_STATE_HOME/mcpx — and the harness sets XDG_STATE_HOME to
+	// <dir>/.local/state for every child). Every reap keyed on
+	// paths.state — stop's included — therefore misses it, and so does
+	// the StopSupervisors in newEnv's cleanup, which aims at the env's
+	// MCPX_STATE_DIR. Retire it here, under the directory it actually
+	// registered under.
+	supervisorState := filepath.Join(e.dir, ".local", "state", "mcpx")
+	if err := testsupport.StopSupervisors(supervisorState); err != nil {
+		t.Fatalf("stop the supervisors this test's daemon started: %v", err)
+	}
 }

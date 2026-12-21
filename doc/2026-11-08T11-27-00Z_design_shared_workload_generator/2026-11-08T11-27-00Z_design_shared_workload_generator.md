@@ -43,11 +43,17 @@ generates adversarial traffic at all.
    workload definition runs as a benchmark and as the honest phase
    of a DoS scenario; only the profile changes.
 3. **Three target surfaces behind one trait.** `InProcess` (direct
-   actor/core calls, as `world_bench` does today), `LocalSocket`
-   (the server's local socket/IPC surface), and `Iroh` (network
-   endpoints, loopback or remote). A workload names the operations it
-   needs, never the transport; the surface adapter owns framing,
-   connection handling, and teardown.
+   actor/core calls, as `world_bench` does today), `WebSocket`
+   (the run-created server's application data plane over loopback),
+   and `Iroh` (network endpoints, loopback or remote). The earlier
+   `LocalSocket` name is retired: the only product Unix socket,
+   `host.sock`, carries lifecycle control and cannot express workload
+   operations. Reusing the existing WebSocket data plane keeps the
+   baseline on a real application interface without adding another
+   IPC protocol. A fixture binds an ephemeral loopback port, records
+   its URL in the run manifest, and tears it down with the run. A
+   workload names the operations it needs, never the transport; the
+   surface adapter owns framing, connection handling, and teardown.
 4. **Determinism before realism.** Every run is driven by a recorded
    seed; operation mixes are fixed-count, not time-sampled; payload
    corpora are generated from the seed, never fetched. A run that
@@ -103,9 +109,11 @@ trait Target {
   types (the `world_bench` pattern). It is the reference surface:
   cheapest to run, no transport noise, used by the F11.8-style
   regression benches.
-- `LocalSocket` implements them against the server's local
-  socket/IPC protocol. This is the surface the standard server
-  baseline (#5894) measures.
+- `WebSocket` implements them against the server's existing
+  application WebSocket protocol, served by a run-created process on
+  loopback. It is the standard-server baseline surface previously
+  mislabeled `LocalSocket` in this record. The control-only `host.sock`
+  is not a workload target.
 - `Iroh` implements them against network endpoints. Loopback Iroh is
   the default in tests; a remote endpoint is an explicit,
   manually-invoked configuration, never a CI default.
@@ -233,7 +241,8 @@ record fixes.
    changing its output lines (the F11.8 baselines must stay
    comparable — same numbers within noise on the reference class).
 2. Measurement header/summary writer + the #5894 header fields.
-3. `LocalSocket` surface; honest profiles at S0/S1/S2.
+3. `WebSocket` surface over an ephemeral loopback fixture; honest
+   profiles at S0/S1/S2.
 4. Adversarial modifiers (churn, garbage first — they exercise the
    framing paths every other modifier needs), then the §5
    assertion helpers for #5892's first scenarios.

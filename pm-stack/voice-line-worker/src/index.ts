@@ -6,13 +6,16 @@
 //   GET  /               push-to-talk client page
 //   GET  /ws?session=<id>  WebSocket upgrade -> VoiceSession DO
 //   GET  /health         { ok, latestQueueSnapshotAt }
+//   GET  /version        { ok, service, version } — the deployed
+//                        commit from the VERSION var (#15793)
 //   POST /ingest-status  Bearer STATUS_INGEST_TOKEN; body is a
 //                        queue-state snapshot {queued, claimed, parked,
 //                        blocked} stored for the queue_state intent.
 //                        This is a status INPUT, not a voice write
 //                        action: the voice line itself stays read-only.
 
-import { TursoClient } from "./ledger";
+import { createLedger } from "./ledger";
+import { versionAnswer } from "./version";
 import type { Env } from "./session";
 import { parseIngestStatus } from "./ingest";
 
@@ -87,6 +90,11 @@ export default {
       return new Response(PAGE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
 
+    if (url.pathname === "/version") {
+      if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
+      return Response.json(versionAnswer(env));
+    }
+
     if (url.pathname === "/ws") {
       const sessionId = url.searchParams.get("session") ?? crypto.randomUUID();
       const stub = env.VOICE_SESSIONS.get(env.VOICE_SESSIONS.idFromName(sessionId));
@@ -94,7 +102,7 @@ export default {
     }
 
     if (url.pathname === "/health") {
-      const turso = new TursoClient(env.TURSO_URL, env.TURSO_TOKEN);
+      const turso = createLedger(env);
       let latest: string | null = null;
       try {
         latest = (await turso.latestQueueSnapshot())?.at ?? null;
@@ -118,7 +126,7 @@ export default {
         });
       }
       const snapshot = parsed.snapshot;
-      const turso = new TursoClient(env.TURSO_URL, env.TURSO_TOKEN);
+      const turso = createLedger(env);
       await turso.ensureSchema();
       await turso.putSnapshot("queue_state", snapshot, new Date().toISOString());
       return Response.json({ ok: true, stored: snapshot });

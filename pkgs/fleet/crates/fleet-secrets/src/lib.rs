@@ -9,12 +9,22 @@
 //!      session broker to port 4800, `GET /secret/<name>`, with the
 //!      token *file* named in the request (the session broker reads it
 //!      per request and sends `X-Agent-Token`; fleet never opens it);
-//!   2. the **`bws` CLI fallback** — `bws secret list` + `get`, the
+//!   2. the **embedded Bitwarden SDK source**, when explicitly enabled
+//!      in config — local access-token auth and decryption, before the
+//!      unchanged `bws` CLI fallback;
+//!   3. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   3. the **`op` CLI**, only where a vault is named
+//!   4. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
+//!      Where no vault is named but the seat is 1Password-provisioned
+//!      (a service-account token resolves locally), the vault is
+//!      discovered instead (#17140): a token that can see exactly
+//!      one vault names it, so 1Password stands as the backup path
+//!      behind the Bitwarden legs without per-seat vault config.
+//!      Zero or several visible vaults name nothing — the source
+//!      stays off rather than guessing a vault.
 //!
 //! Discipline, enforced by the types below:
 //!   * a resolved value lives in [`SecretValue`], whose `Debug` is
@@ -48,6 +58,18 @@
 //!     environment only, and non-interactive callers run with the
 //!     variable unset or empty — the fallback was dead exactly
 //!     when it was needed (the other half of 2026-11-15).
+//!
+//! Backend selection (#14151): the secrets broker is Bitwarden-only
+//! (its refresh and read-through speak `bws`; see
+//! `fleet-queue`'s `secrets_broker`). 1Password stays a
+//! **client-chain-only** source ([`OpSource`]): the broker serves
+//! one shared vault cache keyed by name, and an op backend would
+//! need a second per-seat credential, a second refresh loop, and a
+//! merge rule for names present in both vaults — all for a seat
+//! that already resolves the same names locally through this
+//! crate. The broker's `/secrets` listing therefore never carries
+//! a 1Password-only name; 1Password-only seats resolve through
+//! the client chain below.
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -55,6 +77,11 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fleet_proxy_proto::{Request, Response};
+
+#[cfg(feature = "bws-sdk")]
+mod bws_sdk;
+#[cfg(feature = "bws-sdk")]
+use bws_sdk::BwsSdkSource;
 
 /// A resolved secret value. Construct only from a source; the inner
 /// string is reachable only via [`SecretValue::expose`].
@@ -101,6 +128,10 @@ pub enum SecretError {
         name: String,
         errors: Vec<SecretError>,
     },
+    /// The store/vault selection itself is not usable (#10358 S3):
+    /// an unknown store, or a vault with no store. The verb maps it
+    /// to a usage error (exit 2). Carries no secret material.
+    InvalidSelection(String),
 }
 
 impl std::fmt::Display for SecretError {
@@ -120,6 +151,9 @@ impl std::fmt::Display for SecretError {
                 name,
                 detail,
             } => write!(f, "secret {name:?} unavailable via {source}: {detail}"),
+            SecretError::InvalidSelection(detail) => {
+                write!(f, "invalid secrets store selection: {detail}")
+            }
             SecretError::Chain { name, errors } => {
                 write!(
                     f,
@@ -278,6 +312,126 @@ impl Scope {
     }
 }
 
+/// Which store a call reads from (#10358 D8, S3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StoreKind {
+    /// No store named anywhere: today's chain exactly (D1).
+    #[default]
+    Auto,
+    /// Broker legs and `bws`; never `op`.
+    Bitwarden,
+    /// `op` only.
+    OnePassword,
+}
+
+/// A resolved store + vault selection (#10358 D8/D9, S3): which
+/// chain a call uses, and the vault inside that store — a Bitwarden
+/// project id for [`StoreKind::Bitwarden`], a 1Password vault for
+/// [`StoreKind::OnePassword`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreSelection {
+    pub store: StoreKind,
+    pub vault: Option<String>,
+}
+
+impl StoreSelection {
+    /// The environment variable that names the store; it beats
+    /// `[secrets] store` in `fleet.toml` (D9).
+    pub const STORE_ENV: &'static str = "FLEET_SECRETS_STORE";
+    /// The environment variable that names the vault; it beats
+    /// `[secrets] vault` in `fleet.toml` (D9).
+    pub const VAULT_ENV: &'static str = "FLEET_SECRETS_VAULT";
+
+    /// No selection: the historical chain exactly (D1).
+    pub fn auto() -> StoreSelection {
+        StoreSelection::default()
+    }
+
+    /// Resolve one setting from its three sources in D9 precedence:
+    /// flag, then environment, then config. An empty or blank value
+    /// in any source counts as unset and falls through.
+    fn pick<'a>(
+        flag: Option<&'a str>,
+        env: Option<&'a str>,
+        config: Option<&'a str>,
+    ) -> Option<&'a str> {
+        [flag, env, config]
+            .into_iter()
+            .flatten()
+            .find(|v| !v.trim().is_empty())
+            .map(|v| v.trim())
+    }
+
+    /// The selection from explicit flag, environment and config
+    /// values (each the raw value of its source, `None` when the
+    /// source does not name one). An unknown store, or a vault with
+    /// no store, is [`SecretError::InvalidSelection`].
+    pub fn from_sources(
+        flag_store: Option<&str>,
+        flag_vault: Option<&str>,
+        env_store: Option<&str>,
+        env_vault: Option<&str>,
+        config_store: Option<&str>,
+        config_vault: Option<&str>,
+    ) -> Result<StoreSelection, SecretError> {
+        let store_raw = Self::pick(flag_store, env_store, config_store);
+        let vault = Self::pick(flag_vault, env_vault, config_vault).map(str::to_string);
+        let store = match store_raw {
+            None => StoreKind::Auto,
+            Some("bitwarden") => StoreKind::Bitwarden,
+            Some("1password") => StoreKind::OnePassword,
+            Some(other) => {
+                return Err(SecretError::InvalidSelection(format!(
+                    "unknown store {other:?}: expected \"bitwarden\" or \"1password\""
+                )));
+            }
+        };
+        if vault.is_some() && store == StoreKind::Auto {
+            return Err(SecretError::InvalidSelection(
+                "a vault is set but no store is: set a store (\"bitwarden\" or \
+                 \"1password\") alongside the vault"
+                    .to_string(),
+            ));
+        }
+        Ok(StoreSelection { store, vault })
+    }
+
+    /// The selection for a resolved config plus per-call flags:
+    /// `$FLEET_SECRETS_STORE` / `$FLEET_SECRETS_VAULT` sit between
+    /// the flags and `[secrets] store` / `vault` (D9).
+    pub fn from_flags_and_config(
+        flag_store: Option<&str>,
+        flag_vault: Option<&str>,
+        config: &fleet_config::Config,
+    ) -> Result<StoreSelection, SecretError> {
+        let env_store = std::env::var(Self::STORE_ENV).ok();
+        let env_vault = std::env::var(Self::VAULT_ENV).ok();
+        Self::from_sources(
+            flag_store,
+            flag_vault,
+            env_store.as_deref(),
+            env_vault.as_deref(),
+            config.secrets.store.as_deref(),
+            config.secrets.vault.as_deref(),
+        )
+    }
+
+    /// The selection a resolved config runs with when no per-call
+    /// flags exist (the bridge's reads and writes).
+    pub fn from_config(config: &fleet_config::Config) -> Result<StoreSelection, SecretError> {
+        Self::from_flags_and_config(None, None, config)
+    }
+
+    /// The Bitwarden project a `bitwarden` selection is scoped to,
+    /// if a vault is set.
+    pub fn bitwarden_project(&self) -> Option<&str> {
+        match self.store {
+            StoreKind::Bitwarden => self.vault.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 /// The pseudo-name a listing's errors carry: a listing has no single
 /// secret to name.
 const LIST_PSEUDO_NAME: &str = "names";
@@ -286,9 +440,25 @@ const LIST_PSEUDO_NAME: &str = "names";
 /// unscoped listing never sends the parameter, so it works against old
 /// and new brokers alike.
 pub fn list_path(scope: &Scope) -> String {
-    match scope.prefix() {
-        None => "/secrets".to_string(),
-        Some(prefix) => format!("/secrets?prefix={}", query_encode(prefix)),
+    list_path_scoped(scope, &StoreSelection::auto())
+}
+
+/// The broker route a listing in `scope` under `selection` asks for
+/// (#10358 S3): beside `prefix`, a `bitwarden` selection with a vault
+/// sends `project=<id>`, so the broker answers only that project's
+/// names. With neither set the path is exactly `/secrets`.
+pub fn list_path_scoped(scope: &Scope, selection: &StoreSelection) -> String {
+    let mut params: Vec<String> = Vec::new();
+    if let Some(prefix) = scope.prefix() {
+        params.push(format!("prefix={}", query_encode(prefix)));
+    }
+    if let Some(project) = selection.bitwarden_project() {
+        params.push(format!("project={}", query_encode(project)));
+    }
+    if params.is_empty() {
+        "/secrets".to_string()
+    } else {
+        format!("/secrets?{}", params.join("&"))
     }
 }
 
@@ -378,6 +548,24 @@ pub const BROKER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// per-attempt ceiling, in one obvious place.
 pub const SUBPROCESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Per-invocation ceiling on a single `bws` call on the WRITE
+/// path ([`BwsStore`]: the pre-write `secret list`, the replace
+/// `secret delete`, the `secret create`, and the read-back
+/// `secret list` + `secret get` — all four run on the store's one
+/// runner). A write is not a fallback tier in a chain: there is
+/// no next source to fail over to, so the fast-fail discipline of
+/// [`SUBPROCESS_ATTEMPT_TIMEOUT`] buys nothing here — and its
+/// 10 s bound sits below the service's real latency on a slow
+/// network. Measured 2026-12-12: a healthy `bws secret list`
+/// took ~14 s from this seat, so every `fleet secrets set` died
+/// at its pre-write existence check with `bws secret list:
+/// timed out after 10s`, while the same list run directly
+/// completed fine. The write ceiling matches the codebase's long
+/// budget ([`BROKER_RETRY_BUDGET`]): long enough to ride out a
+/// slow-but-healthy service, still a hard bound — a genuinely
+/// wedged child is killed, never waited on forever.
+pub const BWS_WRITE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Ceiling on the `--version` probe [`program_runs`] runs against
 /// a candidate program. A healthy candidate answers instantly, so
 /// the probe gets a shorter bound than a real invocation: a wedged
@@ -424,6 +612,31 @@ impl Default for RetryPolicy {
     }
 }
 
+/// The broker retry budget for a caller that runs behind its own
+/// short deadline: the `fleet gh` token cache (#20484, #16826
+/// design section 5). Interactive callers keep
+/// [`BROKER_RETRY_BUDGET`].
+pub const CACHE_BROKER_RETRY_BUDGET: Duration = Duration::from_secs(5);
+
+/// The retry policy for the broker leg that owns the chain's retry
+/// budget, given that budget. The full [`BROKER_RETRY_BUDGET`]
+/// yields exactly [`RetryPolicy::default`]. A shorter budget also
+/// caps the per-attempt exchange timeout at the budget, so one
+/// silent attempt cannot outlast the whole budget; a zero budget
+/// keeps the single-attempt shape and its standard attempt ceiling.
+fn owning_broker_policy(budget: Duration) -> RetryPolicy {
+    let attempt_timeout = if budget.is_zero() {
+        BROKER_ATTEMPT_TIMEOUT
+    } else {
+        budget.min(BROKER_ATTEMPT_TIMEOUT)
+    };
+    RetryPolicy {
+        budget,
+        attempt_timeout,
+        ..RetryPolicy::default()
+    }
+}
+
 /// `delay` plus up to +50% jitter, derived from the wall clock —
 /// enough to decorrelate clients that hit the same restart
 /// window; this crate takes no RNG dependency for it.
@@ -462,6 +675,13 @@ fn resolve_with_retry(
                 if is_initial_refresh_unavailable(&err) {
                     return Err(err);
                 }
+                // The session broker's own dead-upstream frame
+                // (#17223) likewise names a leg that cannot answer
+                // at all — no upstream is listening — so retrying
+                // this leg only delays the chain's next source.
+                if is_dead_upstream_unavailable(&err) {
+                    return Err(err);
+                }
                 let elapsed = started.elapsed();
                 if elapsed >= policy.budget {
                     return Err(err);
@@ -489,9 +709,63 @@ fn is_initial_refresh_unavailable(error: &SecretError) -> bool {
         if detail.contains("secrets not loaded yet"))
 }
 
+/// The session broker answering for a dead upstream (#17223,
+/// the #17165 remainder lane 0212-CW diagnosed): when the
+/// secrets broker behind it is not listening at all, the
+/// session broker's `handle_request` cannot pass any upstream
+/// answer through and instead returns its own frame — HTTP 502
+/// with body `{"error": "broker: <why>"}` — which
+/// `broker_error_detail` renders into the detail as
+/// `secrets-broker answered HTTP 502: broker: …`. That shape is
+/// the session broker speaking, never the secrets broker: an
+/// upstream-generated 502 (e.g. `{"error": "bad gateway"}` from
+/// a live but failing secrets broker) passes through without
+/// the `broker:` prefix and stays retryable, because a live
+/// upstream mid-restart is exactly what the budget rides out.
+/// A dead upstream, by contrast, will not revive inside this
+/// leg's budget on its own — the 2026-11-30 wedge burned the
+/// full 120 s here before the `bws` fallback served the value —
+/// so fail over at once and let the chain's failure pacing
+/// govern re-probes.
+fn is_dead_upstream_unavailable(error: &SecretError) -> bool {
+    matches!(error, SecretError::Unavailable { source: "secrets-broker", detail, .. }
+        if detail.contains("answered HTTP 502: broker:"))
+}
+
 /// The ordered chain: broker protocol first, `bws` fallback (§1).
 pub struct Resolver {
     sources: Vec<Box<dyn SecretSource>>,
+}
+
+/// How far down the broker cache stack a `get` bypasses (#13948
+/// S5 §5.4): `None` is the default chain; `Upstream` skips the
+/// local direct leg and resolves through the broker network path
+/// and the stores; `NoCache` skips every broker leg and goes
+/// straight to the stores (the primary store under an `Auto` or
+/// `Bitwarden` selection, the op vault under `OnePassword`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CacheBypass {
+    #[default]
+    None,
+    Upstream,
+    NoCache,
+}
+
+fn push_bws_sources(
+    sources: &mut Vec<Box<dyn SecretSource>>,
+    config: &fleet_config::Config,
+    project_id: Option<String>,
+) {
+    #[cfg(feature = "bws-sdk")]
+    if let Some(source) = BwsSdkSource::from_config(config, project_id.as_deref()) {
+        sources.push(Box::new(source));
+    }
+    #[cfg(not(feature = "bws-sdk"))]
+    let _ = config;
+    sources.push(Box::new(match project_id {
+        Some(project_id) => BwsSource::with_project(project_id),
+        None => BwsSource::new(),
+    }));
 }
 
 impl Resolver {
@@ -499,13 +773,40 @@ impl Resolver {
         Resolver { sources }
     }
 
+    /// The source names in chain order, for bypass-contract tests
+    /// and diagnostics: never values, only leg names.
+    pub fn source_names(&self) -> Vec<&'static str> {
+        self.sources.iter().map(|s| s.source_name()).collect()
+    }
+
     /// The default chain for a resolved fleet config. On a host
     /// where the secrets-broker's own socket answers (the laptop,
     /// #6218), the direct source comes first: there is no session
     /// broker there. On the sandbox the probe selects TCP, no
-    /// direct source is inserted, and the chain is exactly the
-    /// historical broker-protocol-then-`bws` shape.
+    /// direct source is inserted, and the broker leg is the
+    /// historical broker-protocol shape. Behind the broker leg come
+    /// the `bws` fallback and the client-side op source: where a
+    /// vault is named (env `FLEET_OP_VAULT` or `[secrets] op_vault`,
+    /// #14151) that vault, and on a 1Password-provisioned seat with
+    /// no vault named, the discovered single vault (#17140).
     pub fn default_chain(config: &fleet_config::Config) -> Resolver {
+        Resolver::default_chain_with_broker_budget(config, BROKER_RETRY_BUDGET)
+    }
+
+    /// [`Resolver::default_chain`] with the owning broker leg's
+    /// retry budget set to `budget` instead of
+    /// [`BROKER_RETRY_BUDGET`] (#20484). A caller that sits behind
+    /// its own deadline -- the `fleet gh` token cache, whose mint
+    /// must answer inside a client's budget -- passes
+    /// [`CACHE_BROKER_RETRY_BUDGET`], so a broker that keeps
+    /// answering `Unavailable` hands over to the fallback legs in
+    /// seconds rather than after two minutes. Interactive callers
+    /// keep [`Resolver::default_chain`] and its full budget.
+    pub fn default_chain_with_broker_budget(
+        config: &fleet_config::Config,
+        budget: Duration,
+    ) -> Resolver {
+        let owning = owning_broker_policy(budget);
         let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
         // Exactly one broker leg owns the retry budget: the first
         // one. On the laptop that is the direct leg; the
@@ -515,20 +816,122 @@ impl Resolver {
         // delay the `bws` fallback by a second budget. On the
         // sandbox there is no direct leg, and the session-broker
         // leg owns the budget.
-        let mut broker_retry = RetryPolicy::default();
+        let mut broker_retry = owning;
         if let Some(direct) = DirectBrokerSource::from_config(config) {
-            sources.push(Box::new(direct));
+            sources.push(Box::new(direct.with_retry_policy(owning)));
             broker_retry = RetryPolicy::NONE;
+        }
+        // The Cloudflare door (#17181): local broker → Cloudflare
+        // door → laptop broker, when its token file is configured.
+        if let Some(door) = CloudflareDoorSource::from_config(config) {
+            sources.push(Box::new(door));
         }
         sources.push(Box::new(
             BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                 .with_retry_policy(broker_retry),
         ));
-        sources.push(Box::new(BwsSource::new()));
-        if let Some(op) = OpSource::from_environment() {
+        push_bws_sources(&mut sources, config, None);
+        if let Some(op) = OpSource::from_config_or_discovery(config) {
             sources.push(Box::new(op));
         }
         Resolver::new(sources)
+    }
+
+    /// The chain for a store selection (#10358 D8, S3).
+    ///
+    /// * `Auto` is [`Resolver::default_chain`] exactly (D1).
+    /// * `Bitwarden` is the broker legs and `bws`, with no `op` leg;
+    ///   with a vault, the `bws` leg matches only that project. The
+    ///   broker legs are unfiltered on `get` (D7: one full name is
+    ///   already exact); the project filter applies to `list`.
+    /// * `OnePassword` is `op` only, in the selection's vault, or in
+    ///   `$FLEET_OP_VAULT` when the selection names no vault. With no
+    ///   usable vault the chain is empty and every resolve fails as a
+    ///   chain error rather than falling back to another store.
+    pub fn chain_for(config: &fleet_config::Config, selection: &StoreSelection) -> Resolver {
+        Self::chain_for_with_bypass(config, selection, CacheBypass::None)
+    }
+
+    /// The chain for a store selection with a cache bypass (#13948
+    /// S5 §5.4). `Upstream` drops the local direct leg (the laptop
+    /// socket cache) while keeping the session-broker network path;
+    /// `NoCache` drops every broker leg so the resolve goes
+    /// straight to the stores. A `OnePassword` selection holds no
+    /// broker legs, so either bypass leaves it unchanged.
+    pub fn chain_for_with_bypass(
+        config: &fleet_config::Config,
+        selection: &StoreSelection,
+        bypass: CacheBypass,
+    ) -> Resolver {
+        // The session-broker leg keeps the retry budget unless a
+        // direct leg precedes it (see default_chain): with the
+        // direct leg bypassed, the session leg owns the budget.
+        let session_retry = match (DirectBrokerSource::from_config(config), bypass) {
+            (Some(_), CacheBypass::None) => RetryPolicy::NONE,
+            _ => RetryPolicy::default(),
+        };
+        let mut broker_legs: Vec<Box<dyn SecretSource>> = Vec::new();
+        match bypass {
+            CacheBypass::None => {
+                let mut first_owns_budget = RetryPolicy::default();
+                if let Some(direct) = DirectBrokerSource::from_config(config) {
+                    broker_legs.push(Box::new(direct));
+                    first_owns_budget = RetryPolicy::NONE;
+                }
+                if let Some(door) = CloudflareDoorSource::from_config(config) {
+                    broker_legs.push(Box::new(door));
+                }
+                broker_legs.push(Box::new(
+                    BrokerSource::new(config.broker_socket(), config.secrets_token_file())
+                        .with_retry_policy(first_owns_budget),
+                ));
+            }
+            CacheBypass::Upstream | CacheBypass::NoCache => {
+                if bypass == CacheBypass::Upstream {
+                    if let Some(door) = CloudflareDoorSource::from_config(config) {
+                        broker_legs.push(Box::new(door));
+                    }
+                    broker_legs.push(Box::new(
+                        BrokerSource::new(config.broker_socket(), config.secrets_token_file())
+                            .with_retry_policy(session_retry),
+                    ));
+                }
+            }
+        }
+        match selection.store {
+            StoreKind::Auto => {
+                let mut sources = broker_legs;
+                push_bws_sources(&mut sources, config, None);
+                if let Some(op) = OpSource::from_config_or_discovery(config) {
+                    sources.push(Box::new(op));
+                }
+                Resolver::new(sources)
+            }
+            StoreKind::Bitwarden => {
+                let mut sources = broker_legs;
+                push_bws_sources(&mut sources, config, selection.vault.clone());
+                Resolver::new(sources)
+            }
+            StoreKind::OnePassword => {
+                let vault = selection
+                    .vault
+                    .clone()
+                    .or_else(|| std::env::var(OpSource::VAULT_ENV).ok());
+                let field = std::env::var(OpSource::FIELD_ENV).ok();
+                let sources: Vec<Box<dyn SecretSource>> = match OpSource::from_values(
+                    vault.as_deref(),
+                    field.as_deref(),
+                    // Self-loaded token (#14151), same as the default
+                    // chain: an explicit 1Password selection must not
+                    // need a shell wrapper either.
+                    Box::new(OpTokenRunner::from_environment()),
+                ) {
+                    Some(op) => vec![Box::new(op)],
+                    None => Vec::new(),
+                };
+                Resolver::new(sources)
+            }
+        }
     }
 
     /// Resolve a caller's name inside a scope: the name is mapped to
@@ -610,12 +1013,37 @@ impl BrokerSource {
 
     /// One framed request/response over a fresh session-broker
     /// connection — the exchange [`BrokerSource::resolve`] and
-    /// [`BrokerSource::list_names`] share.
+    /// [`BrokerSource::list_names`] share. `GET` is the historical
+    /// shape; S5's `refresh` verb posts `POST /refresh` through the
+    /// same frame and polls health through it.
     fn request(&self, path: &str, name: &str) -> Result<Response, SecretError> {
+        self.request_with_method("GET", path, name)
+    }
+
+    fn request_with_method(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+    ) -> Result<Response, SecretError> {
+        self.request_with_body(method, path, name, None)
+    }
+
+    /// One framed request carrying a JSON body (#18693): the S5
+    /// put escalation is the first body-carrying framed request;
+    /// the value inside the body rides the same framed, token-named
+    /// exchange as every other broker call and is never logged.
+    fn request_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<Response, SecretError> {
         let request = Request {
-            method: "GET".to_string(),
+            method: method.to_string(),
             path: path.to_string(),
-            body: None,
+            body,
             port: Some(fleet_config::PORT_SECRETS_BROKER),
             token_file: Some(self.token_file.to_string_lossy().into_owned()),
             trip: None,
@@ -650,8 +1078,51 @@ impl BrokerSource {
     /// sends exactly today's `GET /secrets`. The names come back as
     /// the broker stored them; the caller applies [`Scope::display`].
     pub fn list_names_in(&self, scope: &Scope) -> Result<Vec<String>, SecretError> {
-        let response = self.request(&list_path(scope), LIST_PSEUDO_NAME)?;
+        self.list_names_scoped(scope, &StoreSelection::auto())
+    }
+
+    /// The names listing for a scope under a store selection
+    /// (#10358 S3): a `bitwarden` vault adds `project=<id>` beside
+    /// `prefix` (see [`list_path_scoped`]).
+    pub fn list_names_scoped(
+        &self,
+        scope: &Scope,
+        selection: &StoreSelection,
+    ) -> Result<Vec<String>, SecretError> {
+        let response = self.request(&list_path_scoped(scope, selection), LIST_PSEUDO_NAME)?;
         names_from_listing(response.status, &response.body, scope)
+    }
+
+    /// Trigger a broker refresh now (#13948 S5 §5.4): `POST
+    /// /refresh` answers 202 with the refresh running on a broker
+    /// thread; the caller polls [`BrokerSource::health`] until it
+    /// settles. Name-free: a refresh names no secret, so the
+    /// pseudo-name is the verb.
+    pub fn post_refresh(&self) -> Result<Response, SecretError> {
+        self.request_with_method("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the framed request body only. The broker (the dual-store
+    /// writer seat) commits the primary, writes the mirror, and
+    /// answers the name-only outcome the caller renders; a 401
+    /// means the broker refused before either store was touched.
+    pub fn post_put(&self, name: &str, value: &str) -> Result<Response, SecretError> {
+        validate_name(name)?;
+        self.request_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(serde_json::json!({"name": name, "value": value})),
+        )
+    }
+
+    /// The broker's health record (`GET /health`), unauthenticated
+    /// by broker design. The S5 `refresh` verb polls this until
+    /// `refreshing` clears, then reports the serving leg.
+    pub fn health(&self) -> Result<Response, SecretError> {
+        self.request_with_method("GET", "/health", "health")
     }
 
     fn connect(&self, name: &str) -> Result<UnixStream, SecretError> {
@@ -794,8 +1265,30 @@ impl DirectBrokerSource {
         }
     }
 
-    /// One GET exchange over the broker socket: status + JSON body.
-    fn get(&self, path: &str, name: &str) -> Result<(u16, serde_json::Value), SecretError> {
+    /// One raw exchange over the broker socket (#13948 S5): the
+    /// HTTP method and path with the token header, answered as
+    /// status + JSON body. `GET` is the historical shape; `POST
+    /// /refresh` is the S5 manual-refresh trigger.
+    fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
+        self.exchange_with_body(method, path, name, None)
+    }
+
+    /// One raw exchange carrying a JSON body (#18693): the S5 put
+    /// escalation is the first body-carrying direct request; the
+    /// value inside the body rides the broker socket only and is
+    /// never logged.
+    fn exchange_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
         use std::io::{Read, Write};
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "secrets-broker",
@@ -826,8 +1319,17 @@ impl DirectBrokerSource {
         // #14188: the caller's FLEET_CTX_* record as X-Fleet-Ctx-*
         // headers (empty when there is no context).
         let ctx_headers = fleet_config::ctx::Ctx::from_env().header_lines();
+        let body_bytes = body.map(|b| b.to_string()).unwrap_or_default();
+        let body_headers = if body.is_some() {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body_bytes.len()
+            )
+        } else {
+            String::new()
+        };
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}Connection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}{body_headers}Connection: close\r\n\r\n{body_bytes}",
             token.trim()
         );
         stream
@@ -860,8 +1362,56 @@ impl DirectBrokerSource {
     /// The scoped names listing over the direct socket, as
     /// [`BrokerSource::list_names_in`].
     pub fn list_names_in(&self, scope: &Scope) -> Result<Vec<String>, SecretError> {
-        let (status, body) = self.get(&list_path(scope), LIST_PSEUDO_NAME)?;
+        self.list_names_scoped(scope, &StoreSelection::auto())
+    }
+
+    /// The scoped names listing under a store selection, as
+    /// [`BrokerSource::list_names_scoped`].
+    pub fn list_names_scoped(
+        &self,
+        scope: &Scope,
+        selection: &StoreSelection,
+    ) -> Result<Vec<String>, SecretError> {
+        let (status, body) =
+            self.exchange("GET", &list_path_scoped(scope, selection), LIST_PSEUDO_NAME)?;
         names_from_listing(status, &body, scope)
+    }
+
+    /// Trigger a broker refresh now (#13948 S5 §5.4): `POST
+    /// /refresh` answers 202 with the refresh running on a broker
+    /// thread; the caller polls [`DirectBrokerSource::health`]
+    /// until it settles. Name-free: a refresh names no secret, so
+    /// the pseudo-name is the verb.
+    pub fn post_refresh(&self) -> Result<(u16, serde_json::Value), SecretError> {
+        self.exchange("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the request body only. The broker (the dual-store writer
+    /// seat) commits the primary, writes the mirror, and answers
+    /// the name-only outcome the caller renders; a 401 means the
+    /// broker refused before either store was touched.
+    pub fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
+        validate_name(name)?;
+        self.exchange_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(&serde_json::json!({"name": name, "value": value})),
+        )
+    }
+
+    /// The broker's health record (`GET /health`), unauthenticated
+    /// by broker design: `{ok, serving, secrets, last_refresh_unix,
+    /// last_refresh_leg, refreshing, ...}`. The S5 `refresh` verb
+    /// polls this until `refreshing` clears, then reports the leg.
+    pub fn health(&self) -> Result<(u16, serde_json::Value), SecretError> {
+        self.exchange("GET", "/health", "health")
     }
 }
 
@@ -881,7 +1431,7 @@ impl DirectBrokerSource {
     /// mapping — the same shapes as [`BrokerSource::resolve_once`]
     /// (404 definitive, everything else retryable `Unavailable`).
     fn resolve_once(&self, name: &str) -> Result<SecretValue, SecretError> {
-        let (status, body) = self.get(&format!("/secret/{name}"), name)?;
+        let (status, body) = self.exchange("GET", &format!("/secret/{name}"), name)?;
         match status {
             200 => {
                 let value = body.get("value").and_then(|v| v.as_str()).ok_or_else(|| {
@@ -1234,22 +1784,238 @@ impl CommandRunner for BwsTokenRunner {
     }
 }
 
+/// Fallback per-attempt ceiling on a single Cloudflare-door
+/// exchange (connect + write + read), used when no configured
+/// value reaches the source. The configured value
+/// (`[secrets] cloudflare_door_timeout_secs` /
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS`, resolved by
+/// `fleet_config::Config::secrets_cloudflare_door_timeout_secs`)
+/// is what [`CloudflareDoorSource::from_config`] passes; this
+/// constant is only the compiled last resort, and it matches the
+/// config default (#19391): the historical 10s sat below measured
+/// seat-to-Cloudflare latency (14-25s+, 2026-12-02), so the door
+/// leg could never answer in time. The door leg is a fast cache
+/// leg ahead of the laptop broker leg: a dead door must fail over
+/// in bounded time, never wedge the chain — the same discipline
+/// as [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
+pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Source: the Cloudflare secrets door (#17181; the door itself
+/// is #17180, a slice of #17141). An HTTPS `GET
+/// <door>/v1/secrets/lookup?name=<name>` against the fleet-hosted
+/// Worker, authenticated with the door-scoped service token read
+/// from the token file `[secrets] cloudflare_door_token_file`
+/// names — fleet reads that file itself (the door has no broker
+/// to read it for us) and holds the value in memory only, for the
+/// one request. The door answers from its Cloudflare-side store
+/// and names its route in the answer (`cloudflare-secrets-door`,
+/// #17180), which is the name this source reports.
+///
+/// Chain position (Drew's 2026-11-30 order: local broker →
+/// Cloudflare door → laptop broker): in
+/// [`Resolver::default_chain`] the door sits after the local
+/// direct broker leg and before the session-broker (laptop) leg
+/// and the stores. A door `found:false` is a fall-through, not a
+/// definitive answer — the Cloudflare store is a synced copy and
+/// the sync may lag — so it surfaces as [`SecretError::NotFound`]
+/// and the chain moves on to the laptop leg, exactly as it does
+/// for a broker 404. The leg joins the chain only when its token
+/// file is configured ([`CloudflareDoorSource::from_config`]);
+/// an unconfigured seat's chain is byte-for-byte the historical
+/// one.
+pub struct CloudflareDoorSource {
+    /// The door's base URL (no trailing slash).
+    pub base_url: String,
+    /// Path of the door-scoped service-token file. Read per
+    /// resolve; never logged, never persisted by this crate.
+    pub token_file: PathBuf,
+    /// The per-attempt ceiling the agent was built with (#19391).
+    pub timeout: Duration,
+    agent: ureq::Agent,
+}
+
+impl CloudflareDoorSource {
+    pub fn new(base_url: String, token_file: PathBuf) -> CloudflareDoorSource {
+        CloudflareDoorSource::with_timeout(base_url, token_file, DOOR_ATTEMPT_TIMEOUT)
+    }
+
+    /// The door source with a caller-chosen per-attempt ceiling
+    /// (#19391) — the shape [`CloudflareDoorSource::from_config`]
+    /// uses to carry the operator's configured value, and tests
+    /// use to prove the configured value is the effective one.
+    pub fn with_timeout(
+        base_url: String,
+        token_file: PathBuf,
+        timeout: Duration,
+    ) -> CloudflareDoorSource {
+        // Platform root store, not webpki-roots alone, for the
+        // same reason as fleet-queue's HTTPS legs (#13122): a seat
+        // behind a TLS-intercepting egress proxy presents the
+        // proxy's CA, which only the platform store carries.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(timeout))
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .build()
+            .into();
+        CloudflareDoorSource {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            token_file,
+            timeout,
+            agent,
+        }
+    }
+
+    /// The door source for a resolved fleet config, when the
+    /// operator configured the door leg (`[secrets]
+    /// cloudflare_door_token_file`). The base URL is `[secrets]
+    /// cloudflare_door_url` or the compiled-in fleet-hosted
+    /// Worker URL.
+    pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
+        let token_file = config.secrets_cloudflare_door_token_file()?;
+        Some(CloudflareDoorSource::with_timeout(
+            config.secrets_cloudflare_door_url(),
+            token_file,
+            Duration::from_secs(config.secrets_cloudflare_door_timeout_secs()),
+        ))
+    }
+
+    fn lookup(&self, name: &str) -> Result<SecretValue, SecretError> {
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "cloudflare-secrets-door",
+            name: name.to_string(),
+            detail,
+        };
+        let token = std::fs::read_to_string(&self.token_file)
+            .map_err(|e| unavailable(format!("door token file unreadable: {}", e.kind())))?;
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(unavailable("door token file is empty".to_string()));
+        }
+        let url = format!(
+            "{}/v1/secrets/lookup?name={}",
+            self.base_url,
+            percent_encode_query_value(name)
+        );
+        let mut response = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+            .map_err(|e| unavailable(format!("cloudflare door unreachable: {e}")))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(unavailable(format!(
+                "cloudflare door answered HTTP {status}"
+            )));
+        }
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| unavailable(format!("cloudflare door read failed: {e}")))?;
+        let parsed: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|_| unavailable("cloudflare door answered invalid JSON".to_string()))?;
+        match parsed.get("found").and_then(serde_json::Value::as_bool) {
+            Some(true) => {
+                let value = parsed
+                    .get("value")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        unavailable("cloudflare door answered found without a value".to_string())
+                    })?;
+                Ok(SecretValue::from_resolved(value.to_string()))
+            }
+            // Absence in the Cloudflare store is not definitive
+            // (the sync may lag): NotFound, and the chain falls
+            // through to the laptop leg.
+            Some(false) => Err(SecretError::NotFound {
+                source: "cloudflare-secrets-door",
+                name: name.to_string(),
+            }),
+            None => Err(unavailable(
+                "cloudflare door answer carried no found flag".to_string(),
+            )),
+        }
+    }
+}
+
+impl SecretSource for CloudflareDoorSource {
+    fn source_name(&self) -> &'static str {
+        "cloudflare-secrets-door"
+    }
+
+    fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
+        self.lookup(name)
+    }
+}
+
+/// Percent-encode a query value: RFC 3986 unreserved bytes pass
+/// through, everything else is `%XX`. Secret names are already
+/// validated to a narrow alphabet before any source sees them;
+/// this keeps the door's query string honest for the rest.
+fn percent_encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 /// Source 2: the `bws` CLI fallback — `bws secret list` to find the
 /// id for a name, then `bws secret get <id>`, exactly the shape the
 /// secrets broker's own cache refresh uses.
 pub struct BwsSource {
     runner: Box<dyn CommandRunner>,
+    /// The Bitwarden project reads are scoped to (#10358 D8, S3):
+    /// when set, only listing entries whose `projectId` equals it
+    /// can match. `None` is today's unfiltered behaviour.
+    project_id: Option<String>,
 }
 
 impl BwsSource {
     pub fn new() -> BwsSource {
         BwsSource {
             runner: Box::new(BwsTokenRunner::from_environment()),
+            project_id: None,
+        }
+    }
+
+    /// A source scoped to one Bitwarden project (the `bitwarden`
+    /// store selection's vault).
+    pub fn with_project(project_id: String) -> BwsSource {
+        BwsSource {
+            runner: Box::new(BwsTokenRunner::from_environment()),
+            project_id: Some(project_id),
         }
     }
 
     pub fn with_runner(runner: Box<dyn CommandRunner>) -> BwsSource {
-        BwsSource { runner }
+        BwsSource {
+            runner,
+            project_id: None,
+        }
+    }
+
+    /// A source with an explicit runner scoped to one project —
+    /// the fake-runner test seam for [`BwsSource::with_project`].
+    pub fn with_runner_and_project(
+        runner: Box<dyn CommandRunner>,
+        project_id: String,
+    ) -> BwsSource {
+        BwsSource {
+            runner,
+            project_id: Some(project_id),
+        }
     }
 }
 
@@ -1289,6 +2055,14 @@ impl SecretSource for BwsSource {
         })?;
         let mut found_id: Option<String> = None;
         for item in items {
+            // #10358 D8: a project-scoped source sees only its own
+            // project's entries; an entry in another project (or
+            // with no project recorded) is not a match.
+            if let Some(project) = self.project_id.as_deref() {
+                if item.get("projectId").and_then(|p| p.as_str()) != Some(project) {
+                    continue;
+                }
+            }
             if item.get("key").and_then(|k| k.as_str()) == Some(name) {
                 let raw_id = item.get("id").and_then(|i| i.as_str()).ok_or_else(|| {
                     unavailable(
@@ -1387,9 +2161,17 @@ impl BwsStore {
     /// config does not (the [`OpSource`] env-first pattern).
     pub const PROJECT_ID_ENV: &'static str = "FLEET_BWS_PROJECT_ID";
 
+    /// The runner the write path runs on: the token runner with
+    /// the write ceiling ([`BWS_WRITE_ATTEMPT_TIMEOUT`]), not the
+    /// shared fallback ceiling — see the constant for the
+    /// slow-service measurement that forced the split.
+    fn write_runner() -> BwsTokenRunner {
+        BwsTokenRunner::from_environment().with_timeout(BWS_WRITE_ATTEMPT_TIMEOUT)
+    }
+
     pub fn new(project_id: String) -> BwsStore {
         BwsStore {
-            runner: Box::new(BwsTokenRunner::from_environment()),
+            runner: Box::new(Self::write_runner()),
             project_id,
         }
     }
@@ -1410,9 +2192,40 @@ impl BwsStore {
         Some(BwsStore::new(project_id))
     }
 
+    /// The store for a config under a store selection (#10358 D8,
+    /// S3): a `bitwarden` selection's vault is the write project,
+    /// overriding both `$FLEET_BWS_PROJECT_ID` and
+    /// `[secrets] bws_project_id`. Any other selection keeps
+    /// [`BwsStore::from_config`]'s behaviour exactly.
+    pub fn from_config_for(
+        config: &fleet_config::Config,
+        selection: &StoreSelection,
+    ) -> Option<BwsStore> {
+        if let Some(project) = selection.bitwarden_project() {
+            return Some(BwsStore::new(project.to_string()));
+        }
+        Self::from_config(config)
+    }
+
     /// Store `value` under `name`, replacing any existing secret of
     /// that name in the project. Errors are value-free.
     pub fn store(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, None)
+    }
+
+    /// Store with a note stamped on the secret at write time
+    /// (#17143): the dual-write `put` carries its sync metadata
+    /// (counterpart name, kind, last-hash anchor) in the note, so the
+    /// stamp is written atomically with the value instead of by a
+    /// later pass that could be skipped. The note is verified on the
+    /// read-back exactly like the value; a mismatch is a loud
+    /// failure. Errors are value-free (the note carries no value —
+    /// only names and a truncated hash anchor).
+    pub fn store_with_note(&self, name: &str, value: &str, note: &str) -> Result<(), SecretError> {
+        self.store_inner(name, value, Some(note))
+    }
+
+    fn store_inner(&self, name: &str, value: &str, note: Option<&str>) -> Result<(), SecretError> {
         validate_name(name)?;
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "bws",
@@ -1434,20 +2247,14 @@ impl BwsStore {
         // Options first, then `--`, then the positionals: a value
         // starting with '-' must never be parsed as a flag (bws's
         // parser echoes the offending value in its error otherwise).
+        let mut create_args: Vec<&str> = vec!["secret", "create", "-o", "json"];
+        if let Some(note) = note {
+            create_args.push("--note");
+            create_args.push(note);
+        }
+        create_args.extend(["--", name, value, &self.project_id]);
         self.runner
-            .run(
-                "bws",
-                &[
-                    "secret",
-                    "create",
-                    "-o",
-                    "json",
-                    "--",
-                    name,
-                    value,
-                    &self.project_id,
-                ],
-            )
+            .run("bws", &create_args)
             .map_err(|d| unavailable(format!("bws secret create: {d}")))?;
         // Verify by reading the name back; the comparison happens in
         // memory and the value is never printed either way.
@@ -1475,106 +2282,233 @@ impl BwsStore {
                 "bws secret create: the value read back does not match what was stored".to_string(),
             ));
         }
+        if let Some(note) = note {
+            let stamped = got.get("note").and_then(|n| n.as_str());
+            if stamped != Some(note) {
+                return Err(unavailable(
+                    "bws secret create: the note read back does not match the stamp written"
+                        .to_string(),
+                ));
+            }
+        }
         Ok(())
     }
 }
 
-/// Source 3, opt-in: the 1Password CLI. One read per name:
-/// `op read --no-newline op://<vault>/<name>/<field>`, so the item
-/// title in the vault is the fleet secret name. It joins the default
-/// chain only where a vault is named, so a seat without 1Password
-/// keeps the historical chain exactly.
-///
-/// Every `op` failure is `Unavailable`, never `NotFound`: the CLI
-/// exits non-zero the same way for a missing item, a locked vault
-/// and a signed-out session, and this crate does not read a child's
-/// stderr (it could quote vault material) — so absence cannot be
-/// told apart from a broken read here.
-pub struct OpSource {
-    vault: String,
-    field: String,
-    runner: Box<dyn CommandRunner>,
+pub mod capabilities;
+pub mod model;
+mod op;
+pub mod provider;
+pub mod reconcile;
+
+pub use op::{OpSource, OpStore, OpTokenRunner};
+
+#[cfg(test)]
+use op::op_token_from;
+
+/// One side of a dual-write `put` (#17143): a store the verb can
+/// write a value plus its sync stamp to in one call. `store_kind`
+/// is the name reports and stamps use for the store — reports name
+/// stores, never values.
+pub trait SecretStore {
+    /// "bitwarden" or "1password": the name stamps and reports use.
+    fn store_kind(&self) -> &'static str;
+    /// Store `value` under `name` with `stamp` as the write-time
+    /// sync metadata, or without metadata when `stamp` is None.
+    fn write_secret(&self, name: &str, value: &str, stamp: Option<&str>)
+    -> Result<(), SecretError>;
 }
 
-impl OpSource {
-    /// Names the vault; setting it is what turns the source on.
-    pub const VAULT_ENV: &'static str = "FLEET_OP_VAULT";
-    /// Names the item field that holds the value.
-    pub const FIELD_ENV: &'static str = "FLEET_OP_FIELD";
-    /// 1Password's own default field for an API-credential item.
-    pub const DEFAULT_FIELD: &'static str = "credential";
-
-    /// The source for a vault and an optional field, or None where
-    /// no usable vault is named. A vault or field that could not be
-    /// one path segment of a secret reference turns the source off
-    /// rather than reading from somewhere unintended.
-    pub fn from_values(
-        vault: Option<&str>,
-        field: Option<&str>,
-        runner: Box<dyn CommandRunner>,
-    ) -> Option<OpSource> {
-        let vault = vault.map(str::trim).filter(|v| Self::is_segment(v))?;
-        let field = match field.map(str::trim).filter(|f| !f.is_empty()) {
-            Some(f) if Self::is_segment(f) => f,
-            Some(_) => return None,
-            None => Self::DEFAULT_FIELD,
-        };
-        Some(OpSource {
-            vault: vault.to_string(),
-            field: field.to_string(),
-            runner,
-        })
+impl SecretStore for BwsStore {
+    fn store_kind(&self) -> &'static str {
+        "bitwarden"
     }
 
-    pub fn from_environment() -> Option<OpSource> {
-        let vault = std::env::var(Self::VAULT_ENV).ok();
-        let field = std::env::var(Self::FIELD_ENV).ok();
-        Self::from_values(
-            vault.as_deref(),
-            field.as_deref(),
-            Box::new(ProcessRunner::new()),
-        )
-    }
-
-    fn is_segment(s: &str) -> bool {
-        !s.is_empty()
-            && !s
-                .chars()
-                .any(|c| c == '/' || c == '?' || c == '#' || c.is_control())
-    }
-
-    /// The secret reference `op read` is given for a name.
-    pub fn reference(&self, name: &str) -> String {
-        format!("op://{}/{}/{}", self.vault, name, self.field)
-    }
-}
-
-impl SecretSource for OpSource {
-    fn source_name(&self) -> &'static str {
-        "op"
-    }
-
-    fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
-        validate_name(name)?;
-        let unavailable = |detail: String| SecretError::Unavailable {
-            source: "op",
-            name: name.to_string(),
-            detail,
-        };
-        let reference = self.reference(name);
-        let value = self
-            .runner
-            .run("op", &["read", "--no-newline", &reference])
-            .map_err(|d| unavailable(format!("op read: {d}")))?;
-        if value.is_empty() {
-            return Err(unavailable("op read: empty value".to_string()));
+    fn write_secret(
+        &self,
+        name: &str,
+        value: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), SecretError> {
+        match stamp {
+            Some(stamp) => self.store_with_note(name, value, stamp),
+            None => self.store(name, value),
         }
-        Ok(SecretValue(value))
+    }
+}
+
+impl SecretStore for OpStore {
+    fn store_kind(&self) -> &'static str {
+        "1password"
+    }
+
+    fn write_secret(
+        &self,
+        name: &str,
+        value: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), SecretError> {
+        match stamp {
+            Some(stamp) => self.store_with_note(name, value, stamp),
+            None => self.store(name, value),
+        }
+    }
+}
+
+/// The stamp format version stamped by dual-write puts (#17143).
+pub const SYNC_STAMP_VERSION: &str = "fleet-sync/1";
+
+/// How much of the value's SHA-256 hex a stamp carries as its
+/// last-hash anchor: 128 bits — enough that two different values
+/// sharing an anchor is not a practical event, short enough to keep
+/// notes and logs tidy. Anchors are compared, never reversed; the
+/// stamp lives inside the store, next to the value itself, so it
+/// grants no access the store does not already grant.
+const VALUE_ANCHOR_HEX: usize = 32;
+
+/// The last-hash anchor of a value: the first [`VALUE_ANCHOR_HEX`]
+/// hex chars of its SHA-256. Deterministic, so the primary's stamp,
+/// the mirror's stamp and a pending record for the same write all
+/// carry the same anchor — that equality is the reconcile's proof
+/// that both sides hold the same write.
+pub fn value_anchor(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(value.as_bytes());
+    let mut anchor = String::with_capacity(VALUE_ANCHOR_HEX);
+    for byte in digest.iter().take(VALUE_ANCHOR_HEX / 2) {
+        anchor.push_str(&format!("{byte:02x}"));
+    }
+    anchor
+}
+
+/// The sync metadata a dual-write put stamps on one side at write
+/// time (#17143): the counterpart store and name, the kind, and the
+/// value's last-hash anchor. Identical on both sides of one write
+/// except for the counterpart, which names the *other* store.
+pub fn sync_stamp(counterpart_store: &str, counterpart_name: &str, value: &str) -> String {
+    format!(
+        "{} counterpart={}:{} kind=secret hash={}",
+        SYNC_STAMP_VERSION,
+        counterpart_store,
+        counterpart_name,
+        value_anchor(value)
+    )
+}
+
+/// The name of the name-only record a one-sided put leaves in the
+/// store that landed (#17143): the reconcile lists these names,
+/// closes each by completing the missing side, and deletes the
+/// record. The record's value is a stamp (names + anchor only) —
+/// never the secret's value.
+pub fn pending_record_name(name: &str) -> String {
+    format!("fleet-sync.pending.{name}")
+}
+
+/// The outcome of a dual-write put (#17143). A put is never
+/// reported as both-sided unless both stores landed; a one-sided
+/// outcome names the store that failed and records whether the
+/// name-only pending record the reconcile closes was left in the
+/// store that landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PutReport {
+    /// Store kinds that landed, in write order (primary first).
+    pub landed: Vec<&'static str>,
+    /// The mirror store kind and its value-free failure detail,
+    /// when the mirror write failed after the primary landed.
+    pub failed: Option<(&'static str, String)>,
+    /// Whether the pending record was left in the primary:
+    /// Some(Ok) written, Some(Err) attempted and failed (detail is
+    /// value-free), None when no record was needed (both landed).
+    pub pending_record: Option<Result<(), String>>,
+}
+
+impl PutReport {
+    /// True only when both stores landed.
+    pub fn both_landed(&self) -> bool {
+        self.failed.is_none() && self.landed.len() == 2
+    }
+}
+
+/// The dual-write put (#13948 S5, #17143): write the primary store
+/// first — that write is the commit point (design §5) — then the
+/// mirror, each stamped at write time with the sync metadata
+/// naming the other side as its counterpart.
+///
+/// Partial-failure semantics: a primary failure lands nothing and
+/// is returned as the error (there is no one-sided state to
+/// record). A mirror failure after the primary landed is reported
+/// in the returned [`PutReport`] — the failed store named, never
+/// claimed — and a name-only pending record is left in the primary
+/// for the reconcile to close. The mirror is never written when
+/// the primary failed: sync direction is primary → mirror, never
+/// ambiguous (design §6).
+pub fn dual_put(
+    primary: &dyn SecretStore,
+    mirror: &dyn SecretStore,
+    name: &str,
+    value: &str,
+) -> Result<PutReport, SecretError> {
+    validate_name(name)?;
+    let primary_stamp = sync_stamp(mirror.store_kind(), name, value);
+    primary.write_secret(name, value, Some(&primary_stamp))?;
+    let mirror_stamp = sync_stamp(primary.store_kind(), name, value);
+    match mirror.write_secret(name, value, Some(&mirror_stamp)) {
+        Ok(()) => Ok(PutReport {
+            landed: vec![primary.store_kind(), mirror.store_kind()],
+            failed: None,
+            pending_record: None,
+        }),
+        Err(e) => {
+            let record_value = format!(
+                "{} state=pending",
+                sync_stamp(mirror.store_kind(), name, value)
+            );
+            let pending_record = Some(
+                primary
+                    .write_secret(&pending_record_name(name), &record_value, None)
+                    .map_err(|pe| pe.to_string()),
+            );
+            Ok(PutReport {
+                landed: vec![primary.store_kind()],
+                failed: Some((mirror.store_kind(), e.to_string())),
+                pending_record,
+            })
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    // Oracle (#20484): the full budget leaves the interactive
+    // policy exactly as before.
+    #[test]
+    fn the_full_broker_budget_is_the_default_policy() {
+        assert_eq!(
+            super::owning_broker_policy(BROKER_RETRY_BUDGET),
+            RetryPolicy::default()
+        );
+    }
+
+    // Oracle (#20484): the cache budget caps both the retry loop
+    // and a single attempt at 5s, and keeps the backoff shape.
+    #[test]
+    fn the_cache_broker_budget_caps_retries_and_each_attempt() {
+        let policy = super::owning_broker_policy(CACHE_BROKER_RETRY_BUDGET);
+        assert_eq!(policy.budget, Duration::from_secs(5));
+        assert_eq!(policy.attempt_timeout, Duration::from_secs(5));
+        assert_eq!(policy.initial_delay, BROKER_RETRY_INITIAL_DELAY);
+        assert_eq!(policy.max_delay, BROKER_RETRY_MAX_DELAY);
+    }
+
+    // Oracle (#20484): a zero budget is still one attempt with the
+    // standard ceiling, not a zero-length attempt.
+    #[test]
+    fn a_zero_broker_budget_keeps_the_attempt_ceiling() {
+        let policy = super::owning_broker_policy(Duration::ZERO);
+        assert_eq!(policy.budget, Duration::ZERO);
+        assert_eq!(policy.attempt_timeout, BROKER_ATTEMPT_TIMEOUT);
+    }
     use super::*;
 
     // ---- Scope (#10358 S1, design record §6) ----
@@ -1743,6 +2677,623 @@ mod tests {
         let names =
             names_from_listing(200, &serde_json::json!({"names": ["42.a"]}), &scoped).unwrap();
         assert_eq!(names, ["42.a"]);
+    }
+
+    // ---- StoreSelection (#10358 S3, design record D8/D9) ----
+
+    fn selection(
+        flag_store: Option<&str>,
+        flag_vault: Option<&str>,
+        env_store: Option<&str>,
+        env_vault: Option<&str>,
+        config_store: Option<&str>,
+        config_vault: Option<&str>,
+    ) -> Result<StoreSelection, SecretError> {
+        StoreSelection::from_sources(
+            flag_store,
+            flag_vault,
+            env_store,
+            env_vault,
+            config_store,
+            config_vault,
+        )
+    }
+
+    #[test]
+    fn selection_precedence_is_flag_then_env_then_config() {
+        // Oracle: design record D9's table, read row by row.
+        let s = selection(
+            Some("1password"),
+            Some("flag-vault"),
+            Some("bitwarden"),
+            Some("env-vault"),
+            Some("bitwarden"),
+            Some("config-vault"),
+        )
+        .unwrap();
+        assert_eq!(s.store, StoreKind::OnePassword);
+        assert_eq!(s.vault.as_deref(), Some("flag-vault"));
+        let s = selection(
+            None,
+            None,
+            Some("bitwarden"),
+            Some("env-vault"),
+            Some("1password"),
+            Some("config-vault"),
+        )
+        .unwrap();
+        assert_eq!(s.store, StoreKind::Bitwarden);
+        assert_eq!(s.vault.as_deref(), Some("env-vault"));
+        let s = selection(
+            None,
+            None,
+            None,
+            None,
+            Some("bitwarden"),
+            Some("config-vault"),
+        )
+        .unwrap();
+        assert_eq!(s.store, StoreKind::Bitwarden);
+        assert_eq!(s.vault.as_deref(), Some("config-vault"));
+        // Nothing anywhere: auto, no vault.
+        assert_eq!(
+            selection(None, None, None, None, None, None).unwrap(),
+            StoreSelection::auto()
+        );
+        // A blank flag counts as unset and falls through to env.
+        let s = selection(Some(""), None, Some("bitwarden"), None, None, None).unwrap();
+        assert_eq!(s.store, StoreKind::Bitwarden);
+    }
+
+    #[test]
+    fn selection_refuses_a_vault_without_a_store_and_an_unknown_store() {
+        // The vault may arrive from a different source than the
+        // (absent) store: the resolved pair is what is judged.
+        let err = selection(None, Some("v"), None, None, None, None).unwrap_err();
+        assert!(matches!(err, SecretError::InvalidSelection(_)), "{err}");
+        let err = selection(None, None, None, Some("v"), None, None).unwrap_err();
+        assert!(matches!(err, SecretError::InvalidSelection(_)), "{err}");
+        let err = selection(Some("vaultwarden"), None, None, None, None, None).unwrap_err();
+        assert!(matches!(err, SecretError::InvalidSelection(_)), "{err}");
+        // A flag store rescues an env vault.
+        let s = selection(Some("bitwarden"), None, None, Some("v"), None, None).unwrap();
+        assert_eq!(s.bitwarden_project(), Some("v"));
+    }
+
+    #[test]
+    fn list_path_scoped_adds_project_beside_prefix() {
+        let bw = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("proj-1".to_string()),
+        };
+        assert_eq!(
+            list_path_scoped(&Scope::none(), &bw),
+            "/secrets?project=proj-1"
+        );
+        assert_eq!(
+            list_path_scoped(&Scope::prefixed("42").unwrap(), &bw),
+            "/secrets?prefix=42&project=proj-1"
+        );
+        // No vault, or a non-bitwarden store: no project parameter,
+        // and the unscoped path is exactly today's.
+        let bw_no_vault = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: None,
+        };
+        assert_eq!(list_path_scoped(&Scope::none(), &bw_no_vault), "/secrets");
+        assert_eq!(
+            list_path_scoped(&Scope::none(), &StoreSelection::auto()),
+            list_path(&Scope::none())
+        );
+    }
+
+    /// A runner that answers `bws secret list` with fixed entries
+    /// carrying `projectId`s, and `bws secret get` by id.
+    struct FakeBwsProjects(Vec<serde_json::Value>);
+
+    impl CommandRunner for FakeBwsProjects {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "bws");
+            match args {
+                ["secret", "list", "-o", "json"] => {
+                    Ok(serde_json::Value::Array(self.0.clone()).to_string())
+                }
+                ["secret", "get", id, "-o", "json"] => {
+                    let entry = self
+                        .0
+                        .iter()
+                        .find(|e| e.get("id").and_then(|i| i.as_str()) == Some(id))
+                        .ok_or("exit status 1")?;
+                    let mut got = entry.clone();
+                    got["value"] = serde_json::json!(format!("value-of-{id}"));
+                    Ok(got.to_string())
+                }
+                _ => Err("exit status 2".to_string()),
+            }
+        }
+    }
+
+    #[test]
+    fn bws_source_with_a_project_matches_only_that_project() {
+        // Oracle: design record D8 — with a vault, `bws` matches
+        // only entries whose projectId equals it.
+        let entries = vec![
+            serde_json::json!({"id": "id-1", "key": "alpha", "projectId": "proj-1"}),
+            serde_json::json!({"id": "id-2", "key": "beta", "projectId": "proj-2"}),
+            serde_json::json!({"id": "id-3", "key": "gamma"}),
+        ];
+        let scoped = BwsSource::with_runner_and_project(
+            Box::new(FakeBwsProjects(entries.clone())),
+            "proj-1".to_string(),
+        );
+        assert_eq!(scoped.resolve("alpha").unwrap().expose(), "value-of-id-1");
+        // Same name-space, wrong project: not found, never the
+        // other project's value.
+        assert!(matches!(
+            scoped.resolve("beta"),
+            Err(SecretError::NotFound { source: "bws", .. })
+        ));
+        // No project recorded: not a match under a project scope.
+        assert!(matches!(
+            scoped.resolve("gamma"),
+            Err(SecretError::NotFound { source: "bws", .. })
+        ));
+        // Unscoped, every entry matches as today.
+        let unscoped = BwsSource::with_runner(Box::new(FakeBwsProjects(entries)));
+        assert_eq!(unscoped.resolve("beta").unwrap().expose(), "value-of-id-2");
+    }
+
+    /// A runner that records `op` calls and answers `item list`.
+    struct FakeOpList(std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>);
+
+    impl CommandRunner for FakeOpList {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.0
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            Ok(serde_json::json!([{"title": "alpha"}, {"title": "beta"}]).to_string())
+        }
+    }
+
+    /// A runner that answers `op vault list` with a fixed body (or
+    /// an error) and records its calls.
+    struct FakeVaultList {
+        calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        body: Result<String, String>,
+    }
+
+    impl CommandRunner for FakeVaultList {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            self.body.clone()
+        }
+    }
+
+    fn vault_list_runner(
+        body: Result<String, String>,
+    ) -> (
+        Box<dyn CommandRunner>,
+        std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    ) {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            Box::new(FakeVaultList {
+                calls: calls.clone(),
+                body,
+            }),
+            calls,
+        )
+    }
+
+    #[test]
+    fn op_discovery_names_the_single_visible_vault() {
+        // Oracle (#17140 acceptance 1, chain side): a provisioned
+        // seat with no vault named still gets the op backup leg when
+        // its token sees exactly one vault.
+        let (runner, calls) = vault_list_runner(Ok(
+            serde_json::json!([{"id": "v1", "name": "fleet-backup"}]).to_string(),
+        ));
+        let source = OpSource::discover(runner, None).unwrap();
+        assert_eq!(source.vault(), "fleet-backup");
+        assert_eq!(
+            source.reference("some-name"),
+            "op://fleet-backup/some-name/credential"
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0], ["vault", "list", "--format", "json"]);
+    }
+
+    #[test]
+    fn op_discovery_stays_off_when_the_vault_is_not_unique() {
+        // Zero visible vaults: 1Password is not this seat's backup.
+        let (runner, _) = vault_list_runner(Ok("[]".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        // Several visible vaults: never guess — the vault must be
+        // named explicitly.
+        let (runner, _) = vault_list_runner(Ok(
+            serde_json::json!([{"name": "a"}, {"name": "b"}]).to_string()
+        ));
+        assert!(OpSource::discover(runner, None).is_none());
+    }
+
+    #[test]
+    fn op_discovery_stays_off_on_a_broken_op() {
+        // A failing CLI, non-JSON output, and an entry with no
+        // string name all leave the chain without an op leg rather
+        // than erroring chain construction.
+        let (runner, _) = vault_list_runner(Err("exit status 1".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        let (runner, _) = vault_list_runner(Ok("not json".to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+        let (runner, _) = vault_list_runner(Ok(serde_json::json!([{"id": "v1"}]).to_string()));
+        assert!(OpSource::discover(runner, None).is_none());
+    }
+
+    #[test]
+    fn op_source_lists_titles_from_its_vault() {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let source =
+            OpSource::from_values(Some("vault-a"), None, Box::new(FakeOpList(calls.clone())))
+                .unwrap();
+        assert_eq!(source.list_names().unwrap(), ["alpha", "beta"]);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls[0],
+            ["item", "list", "--vault", "vault-a", "--format", "json"]
+        );
+    }
+
+    #[test]
+    fn bws_store_vault_overrides_the_configured_write_project() {
+        // Oracle: design record D8 — writes through BwsStore use
+        // the selection's vault as the project, overriding
+        // bws_project_id.
+        let mut config = fleet_config::Config::default();
+        config.secrets.bws_project_id = Some("config-project".to_string());
+        let bw = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("vault-project".to_string()),
+        };
+        let store = BwsStore::from_config_for(&config, &bw).unwrap();
+        assert_eq!(store.project_id, "vault-project");
+        // No vault in the selection: the configured project stands.
+        let bw_no_vault = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: None,
+        };
+        let store = BwsStore::from_config_for(&config, &bw_no_vault).unwrap();
+        assert_eq!(store.project_id, "config-project");
+    }
+
+    #[cfg(feature = "bws-sdk")]
+    #[test]
+    fn embedded_bws_source_is_opt_in_and_precedes_the_cli_fallback() {
+        // Oracle (#13950): default-chain names are unchanged when off;
+        // opt-in inserts SDK before the existing BWS CLI fallback.
+        let mut config = fleet_config::Config::default();
+        let default_names = Resolver::default_chain(&config).source_names();
+        assert!(!default_names.contains(&"bws-sdk"), "{default_names:?}");
+
+        config.secrets.bws_embedded_read = true;
+        config.secrets.bws_organization_id =
+            Some("00000000-0000-0000-0000-000000000001".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let sdk_at = names
+            .iter()
+            .position(|name| *name == "bws-sdk")
+            .expect("opt-in SDK source is present");
+        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+
+        let selected = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("00000000-0000-0000-0000-000000000002".to_string()),
+        };
+        let names = Resolver::chain_for(&config, &selected).source_names();
+        let sdk_at = names
+            .iter()
+            .position(|name| *name == "bws-sdk")
+            .expect("selected Bitwarden chain includes SDK source");
+        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+    }
+
+    #[test]
+    fn chain_composition_follows_the_store_value() {
+        // Oracle: design record D8's chain column. Source names are
+        // the observable composition.
+        let config = fleet_config::Config::default();
+        let names = |r: &Resolver| -> Vec<&'static str> {
+            r.sources.iter().map(|s| s.source_name()).collect()
+        };
+        // Auto: exactly default_chain's composition.
+        assert_eq!(
+            names(&Resolver::chain_for(&config, &StoreSelection::auto())),
+            names(&Resolver::default_chain(&config))
+        );
+        // Bitwarden: broker legs + bws, and no op leg — even though
+        // this process may have FLEET_OP_VAULT set, the selection's
+        // chain is built without consulting it.
+        let bw = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("proj-1".to_string()),
+        };
+        let bw_names = names(&Resolver::chain_for(&config, &bw));
+        assert!(bw_names.contains(&"bws"), "{bw_names:?}");
+        assert!(!bw_names.contains(&"op"), "{bw_names:?}");
+        // 1Password: op only.
+        let op = StoreSelection {
+            store: StoreKind::OnePassword,
+            vault: Some("vault-a".to_string()),
+        };
+        assert_eq!(names(&Resolver::chain_for(&config, &op)), ["op"]);
+    }
+
+    /// A one-shot HTTP server on 127.0.0.1 for the door tests:
+    /// captures the raw request, answers with the given status and
+    /// body, then exits. Returns the base URL and a receiver for
+    /// the captured request text.
+    fn door_test_server(
+        status: u16,
+        body: &'static str,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let reason = if status == 200 { "OK" } else { "Forbidden" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn door_token_file(contents: &str) -> PathBuf {
+        // Unique per call: parallel door tests must never share
+        // a token path — a reader could catch another test's
+        // truncate-then-write window and see an empty file.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-secrets-door-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("door-token");
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn door_resolves_found_value_and_sends_the_bearer_token() {
+        // Oracle (#17181 acceptance): a configured door leg
+        // resolves by name over HTTPS with the door-scoped token,
+        // and the answer is the door's value.
+        let (base, rx) = door_test_server(
+            200,
+            "{\"name\":\"some.name\",\"found\":true,\"route\":\"cloudflare-secrets-door\",\"value\":\"door-value\"}",
+        );
+        let source = CloudflareDoorSource::new(base, door_token_file("door-token-test\n"));
+        let value = source.resolve("some.name").unwrap();
+        assert_eq!(value.expose(), "door-value");
+        let request = rx.recv().unwrap();
+        assert!(
+            request.starts_with("GET /v1/secrets/lookup?name=some.name "),
+            "{request}"
+        );
+        assert!(
+            request.contains("authorization: Bearer door-token-test"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn door_found_false_falls_through_to_the_next_source() {
+        // Oracle (#17181 design): absence in the Cloudflare store
+        // is not definitive — the chain continues to the next leg.
+        let (base, _rx) = door_test_server(
+            200,
+            "{\"name\":\"gone\",\"found\":false,\"route\":\"cloudflare-secrets-door\"}",
+        );
+        let door = CloudflareDoorSource::new(base, door_token_file("door-token-test\n"));
+        match door.resolve("gone") {
+            Err(SecretError::NotFound { source, .. }) => {
+                assert_eq!(source, "cloudflare-secrets-door")
+            }
+            other => panic!("expected door NotFound, got {other:?}"),
+        }
+        struct NextLeg;
+        impl SecretSource for NextLeg {
+            fn source_name(&self) -> &'static str {
+                "next-leg"
+            }
+            fn resolve(&self, _name: &str) -> Result<SecretValue, SecretError> {
+                Ok(SecretValue::from_resolved("next-value".to_string()))
+            }
+        }
+        let resolver = Resolver::new(vec![Box::new(door), Box::new(NextLeg)]);
+        assert_eq!(resolver.resolve("gone").unwrap().expose(), "next-value");
+    }
+
+    #[test]
+    fn door_refusal_is_unavailable_never_a_value() {
+        // Oracle (#17180 token scoping, client side): a refused
+        // token (403) is an Unavailable naming the status — the
+        // chain moves on; no value is ever fabricated.
+        let (base, _rx) = door_test_server(403, "{\"error\":\"service_token_route_scope\"}");
+        let door = CloudflareDoorSource::new(base, door_token_file("wrong-scope-token\n"));
+        match door.resolve("some.name") {
+            Err(SecretError::Unavailable { source, detail, .. }) => {
+                assert_eq!(source, "cloudflare-secrets-door");
+                assert!(detail.contains("HTTP 403"), "{detail}");
+            }
+            other => panic!("expected door Unavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn door_timeout_comes_from_config_not_the_compiled_constant() {
+        // Oracle (#19391 acceptance): changing the config value
+        // changes the effective door attempt timeout without
+        // recompiling — from_config carries the configured value
+        // into the source, and the unset default is the documented
+        // 30s, not the historical 10s that measured latency
+        // (14-25s+) made unreachable.
+        let mut config = fleet_config::Config::default();
+        config.secrets.cloudflare_door_token_file = Some("tools/door-token".to_string());
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(
+            door.timeout,
+            Duration::from_secs(fleet_config::DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+        );
+        assert_eq!(door.timeout, Duration::from_secs(30));
+        config.secrets.cloudflare_door_timeout_secs = Some(45);
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(door.timeout, Duration::from_secs(45));
+        // The bare constructor keeps the compiled fallback, which
+        // is the same 30s.
+        let door = CloudflareDoorSource::new(
+            "https://door.example".to_string(),
+            door_token_file("door-token-test\n"),
+        );
+        assert_eq!(door.timeout, DOOR_ATTEMPT_TIMEOUT);
+    }
+
+    #[test]
+    fn door_leg_sits_between_local_and_laptop_broker_legs() {
+        // Oracle (#17181 chain order, Drew 2026-11-30): local
+        // broker → Cloudflare door → laptop broker → stores. The
+        // door joins only when its token file is configured, and
+        // the cache bypass treats it as a broker leg (Upstream
+        // keeps it, NoCache drops it).
+        let mut config = fleet_config::Config::default();
+        // Unconfigured: the historical chain, no door.
+        assert!(
+            !Resolver::default_chain(&config)
+                .source_names()
+                .contains(&"cloudflare-secrets-door")
+        );
+        config.secrets.cloudflare_door_token_file = Some("door/token".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let door_at = names
+            .iter()
+            .position(|n| *n == "cloudflare-secrets-door")
+            .expect("door leg present");
+        // The session-broker (laptop) leg follows the door.
+        assert_eq!(names[door_at + 1], "secrets-broker", "{names:?}");
+        // At most the one local direct leg precedes it.
+        assert!(
+            names[..door_at].iter().all(|n| *n == "secrets-broker"),
+            "{names:?}"
+        );
+        let auto = StoreSelection::auto();
+        let upstream =
+            Resolver::chain_for_with_bypass(&config, &auto, CacheBypass::Upstream).source_names();
+        assert!(
+            upstream.contains(&"cloudflare-secrets-door"),
+            "{upstream:?}"
+        );
+        let no_cache =
+            Resolver::chain_for_with_bypass(&config, &auto, CacheBypass::NoCache).source_names();
+        assert!(
+            !no_cache.contains(&"cloudflare-secrets-door"),
+            "{no_cache:?}"
+        );
+    }
+
+    #[test]
+    fn bypass_chains_drop_only_broker_legs() {
+        // Oracle (#13948 S5 §5.4): bypass drops broker legs and
+        // keeps store legs. Names are the observable composition;
+        // no values are involved.
+        let config = fleet_config::Config::default();
+        let names = |r: &Resolver| r.source_names();
+        let auto = StoreSelection::auto();
+        let full = names(&Resolver::chain_for_with_bypass(
+            &config,
+            &auto,
+            CacheBypass::None,
+        ));
+        assert_eq!(full, names(&Resolver::default_chain(&config)));
+        assert!(full.contains(&"secrets-broker"), "{full:?}");
+        assert!(full.contains(&"bws"), "{full:?}");
+
+        let upstream = names(&Resolver::chain_for_with_bypass(
+            &config,
+            &auto,
+            CacheBypass::Upstream,
+        ));
+        // The network broker path stays; the store legs stay.
+        assert!(upstream.contains(&"secrets-broker"), "{upstream:?}");
+        assert!(upstream.contains(&"bws"), "{upstream:?}");
+        // At most the local direct leg drops out: whether a direct
+        // leg exists depends on the host's broker transport choice
+        // (#6218), so the suite asserts the invariant, not the count.
+        let broker_legs =
+            |ns: &[&'static str]| ns.iter().filter(|n| **n == "secrets-broker").count();
+        let full_brokers = broker_legs(&full);
+        let up_brokers = broker_legs(&upstream);
+        assert!(
+            up_brokers == full_brokers || up_brokers + 1 == full_brokers,
+            "{upstream:?} vs {full:?}"
+        );
+
+        let no_cache = names(&Resolver::chain_for_with_bypass(
+            &config,
+            &auto,
+            CacheBypass::NoCache,
+        ));
+        assert!(!no_cache.contains(&"secrets-broker"), "{no_cache:?}");
+        assert!(no_cache.contains(&"bws"), "{no_cache:?}");
+
+        // Bitwarden selection: same shape, broker legs + bws only.
+        let bw = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("proj-1".to_string()),
+        };
+        let bw_full = names(&Resolver::chain_for_with_bypass(
+            &config,
+            &bw,
+            CacheBypass::None,
+        ));
+        assert!(bw_full.contains(&"secrets-broker"), "{bw_full:?}");
+        let bw_none = names(&Resolver::chain_for_with_bypass(
+            &config,
+            &bw,
+            CacheBypass::NoCache,
+        ));
+        assert_eq!(bw_none, ["bws"]);
+
+        // 1Password selection holds no broker legs: bypass is a no-op.
+        let op = StoreSelection {
+            store: StoreKind::OnePassword,
+            vault: Some("vault-a".to_string()),
+        };
+        for bypass in [
+            CacheBypass::None,
+            CacheBypass::Upstream,
+            CacheBypass::NoCache,
+        ] {
+            assert_eq!(
+                names(&Resolver::chain_for_with_bypass(&config, &op, bypass)),
+                ["op"],
+                "{bypass:?}"
+            );
+        }
     }
 
     /// A chain source that records the name it was asked for.
@@ -2025,6 +3576,20 @@ mod tests {
                 other => Err(format!("unexpected args: {other:?}")),
             }
         }
+    }
+
+    #[test]
+    fn bws_store_runner_carries_the_write_attempt_timeout() {
+        // Oracle: the 2026-12-12 defect report — `fleet secrets
+        // set` died at its pre-write `bws secret list` because
+        // the store's runner inherited the 10 s
+        // SUBPROCESS_ATTEMPT_TIMEOUT while a healthy list takes
+        // ~14 s on this seat's network. The store's runner must
+        // carry the write ceiling (the broker-budget 120 s),
+        // strictly above the shared fallback ceiling.
+        assert_eq!(BWS_WRITE_ATTEMPT_TIMEOUT, BROKER_RETRY_BUDGET);
+        assert!(BWS_WRITE_ATTEMPT_TIMEOUT > SUBPROCESS_ATTEMPT_TIMEOUT);
+        assert_eq!(BwsStore::write_runner().timeout, BWS_WRITE_ATTEMPT_TIMEOUT);
     }
 
     #[test]
@@ -2750,6 +4315,53 @@ mod tests {
     }
 
     #[test]
+    fn broker_dead_upstream_frame_returns_within_client_bound() {
+        // Oracle (#17223): the session broker's own dead-upstream
+        // frame — the production shape fleet-proxy's
+        // `handle_request` emits when no upstream answers — must
+        // not consume the restart retry budget before the
+        // resolver tries its next source. Exactly one request
+        // reaches the fake session broker.
+        let (source, handle, dir) = scripted_broker_replies(vec![(
+            502,
+            serde_json::json!({"error": "broker: connect to 127.0.0.1:4800: connection refused"}),
+        )]);
+        let started = Instant::now();
+        let result = source.resolve("wanted.name");
+        assert!(
+            matches!(result, Err(SecretError::Unavailable { .. })),
+            "got {result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            handle.join().unwrap(),
+            1,
+            "one prompt request reaches the broker"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dead_upstream_unavailable_fails_over_without_spending_restart_budget() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let out = resolve_with_retry(&test_retry_policy(), || {
+            calls.set(calls.get() + 1);
+            Err(SecretError::Unavailable {
+                source: "secrets-broker",
+                name: "x".to_string(),
+                detail: "secrets-broker answered HTTP 502: broker: connect to 127.0.0.1:4800: connection refused".to_string(),
+            })
+        });
+        assert!(matches!(out, Err(SecretError::Unavailable { .. })));
+        assert_eq!(
+            calls.get(),
+            1,
+            "dead-upstream frame should fall through immediately"
+        );
+    }
+
+    #[test]
     fn broker_retries_unavailable_statuses_then_resolves() {
         // The 2026-11-15 shape: while the broker and its tunnel
         // restart, the leg answers 503 (cache not loaded) and 502
@@ -3150,19 +4762,448 @@ mod tests {
     }
 
     #[test]
-    fn op_answers_when_the_sources_before_it_cannot() {
-        let (op, _) = op_source(Some("fleet"), None, Ok("from-op".to_string()));
-        let resolver = Resolver::new(vec![
-            Box::new(FakeSource {
-                name: "bws",
-                result: Err(SecretError::Unavailable {
-                    source: "bws",
-                    name: "wanted.name".to_string(),
-                    detail: "bws secret list: spawn failed: NotFound".to_string(),
-                }),
-            }),
-            Box::new(op.unwrap()),
-        ]);
-        assert_eq!(resolver.resolve("wanted.name").unwrap().expose(), "from-op");
+    fn op_token_prefers_a_nonempty_env_value() {
+        let dir = test_temp_dir("op-token-env");
+        assert_eq!(
+            op_token_from(Some("  env-token  "), &dir).as_deref(),
+            Some("env-token")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn op_token_falls_back_to_the_token_files() {
+        let dir = test_temp_dir("op-token-file");
+        let config_dir = dir.join(".config/op");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(config_dir.join("service-account-token"), "file-token\n").unwrap();
+        assert_eq!(op_token_from(None, &dir).as_deref(), Some("file-token"));
+        // An empty (or whitespace) env value counts as absent —
+        // the 2026-11-15 shape for the bws twin, mirrored here.
+        assert_eq!(op_token_from(Some(""), &dir).as_deref(), Some("file-token"));
+        assert_eq!(
+            op_token_from(Some("   "), &dir).as_deref(),
+            Some("file-token")
+        );
+        // The second path is the fallback for the fallback.
+        std::fs::remove_dir_all(&dir).ok();
+        let dir = test_temp_dir("op-token-file-alt");
+        let alt_dir = dir.join(".config/1password");
+        std::fs::create_dir_all(&alt_dir).unwrap();
+        std::fs::write(alt_dir.join("service-account-token"), "alt-token\n").unwrap();
+        assert_eq!(op_token_from(None, &dir).as_deref(), Some("alt-token"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn op_token_absent_everywhere_is_none() {
+        let dir = test_temp_dir("op-token-none");
+        assert_eq!(op_token_from(None, &dir), None);
+        assert_eq!(op_token_from(Some(""), &dir), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn op_token_runner_controls_the_child_env() {
+        // /bin/sh reports whether the variable is set in its
+        // environment: the runner must set it from the resolved
+        // token, and must remove it when no token resolved (so a
+        // stale ambient value cannot leak through either).
+        let probe = |runner: &OpTokenRunner| -> String {
+            runner
+                .run(
+                    "sh",
+                    &[
+                        "-c",
+                        "if [ -n \"$OP_SERVICE_ACCOUNT_TOKEN\" ]; then echo set; else echo unset; fi",
+                    ],
+                )
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        assert_eq!(
+            probe(&OpTokenRunner::with_token(Some(
+                "fixture-token".to_string()
+            ))),
+            "set"
+        );
+        assert_eq!(probe(&OpTokenRunner::with_token(None)), "unset");
+    }
+
+    #[test]
+    fn op_token_runner_times_out_a_hanging_child() {
+        let runner = OpTokenRunner::with_token(None).with_timeout(Duration::from_millis(200));
+        let started = Instant::now();
+        let err = runner
+            .run("sh", &["-c", "sleep 60"])
+            .expect_err("a hanging child must fail the tier");
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn op_from_config_prefers_env_then_file() {
+        // Env manipulation is process-wide: save and restore so
+        // parallel tests never observe our values.
+        let saved_vault = std::env::var("FLEET_OP_VAULT").ok();
+        let saved_field = std::env::var("FLEET_OP_FIELD").ok();
+        unsafe {
+            std::env::remove_var("FLEET_OP_VAULT");
+            std::env::remove_var("FLEET_OP_FIELD");
+        }
+        let mut config = fleet_config::Config::default();
+        config.secrets.op_vault = Some("file-vault".to_string());
+        config.secrets.op_field = Some("password".to_string());
+        // File values turn the source on with the configured field.
+        let source = OpSource::from_config(&config).expect("file vault turns op on");
+        assert_eq!(source.reference("a.b"), "op://file-vault/a.b/password");
+        // Env beats the file when both are set; a blank env value
+        // counts as absent, not as a vault.
+        unsafe {
+            std::env::set_var("FLEET_OP_VAULT", " env-vault ");
+            std::env::set_var("FLEET_OP_FIELD", "  ");
+        }
+        let source = OpSource::from_config(&config).expect("env vault turns op on");
+        assert_eq!(source.reference("a.b"), "op://env-vault/a.b/password");
+        // Neither names a vault: the source stays off.
+        unsafe {
+            std::env::remove_var("FLEET_OP_VAULT");
+            std::env::remove_var("FLEET_OP_FIELD");
+        }
+        let config = fleet_config::Config::default();
+        assert!(OpSource::from_config(&config).is_none());
+        // Restore the ambient values.
+        unsafe {
+            match saved_vault {
+                Some(v) => std::env::set_var("FLEET_OP_VAULT", v),
+                None => std::env::remove_var("FLEET_OP_VAULT"),
+            }
+            match saved_field {
+                Some(v) => std::env::set_var("FLEET_OP_FIELD", v),
+                None => std::env::remove_var("FLEET_OP_FIELD"),
+            }
+        }
+    }
+
+    // ---- OpStore + dual-write put (#17143) ----
+
+    /// An in-memory `op` for the store tests: items keyed by title,
+    /// every call recorded so the argv shape itself is assertable.
+    struct FakeOp {
+        items: std::cell::RefCell<Vec<(String, String, String)>>, // (id, title, value)
+        calls: std::cell::RefCell<Vec<Vec<String>>>,
+        fail_write: bool,
+    }
+
+    impl FakeOp {
+        fn new(items: Vec<(&str, &str, &str)>) -> FakeOp {
+            FakeOp {
+                items: std::cell::RefCell::new(
+                    items
+                        .into_iter()
+                        .map(|(i, t, v)| (i.to_string(), t.to_string(), v.to_string()))
+                        .collect(),
+                ),
+                calls: std::cell::RefCell::new(Vec::new()),
+                fail_write: false,
+            }
+        }
+        fn value_of(&self, title: &str) -> Option<String> {
+            self.items
+                .borrow()
+                .iter()
+                .find(|(_, t, _)| t == title)
+                .map(|(_, _, v)| v.clone())
+        }
+    }
+
+    impl CommandRunner for FakeOp {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "op");
+            self.calls
+                .borrow_mut()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            match args {
+                ["item", "list", "--vault", _, "--format", "json"] => {
+                    let items: Vec<serde_json::Value> = self
+                        .items
+                        .borrow()
+                        .iter()
+                        .map(|(id, title, _)| serde_json::json!({"id": id, "title": title}))
+                        .collect();
+                    Ok(serde_json::Value::Array(items).to_string())
+                }
+                ["read", "--no-newline", reference] => {
+                    // op://<vault>/<title>/<field>
+                    let title = reference
+                        .split('/')
+                        .nth(3)
+                        .ok_or("bad reference".to_string())?;
+                    self.value_of(title).ok_or("exit status 1".to_string())
+                }
+                ["item", "create", rest @ ..] => {
+                    if self.fail_write {
+                        return Err("exit status 1".to_string());
+                    }
+                    let title = rest
+                        .windows(2)
+                        .find(|w| w[0] == "--title")
+                        .map(|w| w[1])
+                        .ok_or("no title".to_string())?;
+                    let assignment = rest
+                        .iter()
+                        .find(|a| a.starts_with("credential="))
+                        .ok_or("no assignment".to_string())?;
+                    let value = assignment
+                        .strip_prefix("credential=")
+                        .expect("assignment checked above");
+                    let id = format!("id-{}", self.items.borrow().len() + 1);
+                    self.items
+                        .borrow_mut()
+                        .push((id, title.to_string(), value.to_string()));
+                    Ok("{}".to_string())
+                }
+                ["item", "edit", id, rest @ ..] => {
+                    if self.fail_write {
+                        return Err("exit status 1".to_string());
+                    }
+                    let assignment = rest
+                        .iter()
+                        .find(|a| a.starts_with("credential="))
+                        .ok_or("no assignment".to_string())?;
+                    let value = assignment
+                        .strip_prefix("credential=")
+                        .expect("assignment checked above")
+                        .to_string();
+                    let mut items = self.items.borrow_mut();
+                    let item = items
+                        .iter_mut()
+                        .find(|(i, _, _)| i == id)
+                        .ok_or("exit status 1".to_string())?;
+                    item.2 = value;
+                    Ok("{}".to_string())
+                }
+                other => Err(format!("unexpected args: {other:?}")),
+            }
+        }
+    }
+
+    fn op_store(fake: FakeOp) -> OpStore {
+        OpStore::from_values(Some("fleet-vault"), None, Box::new(fake)).unwrap()
+    }
+
+    #[test]
+    fn op_store_creates_an_api_credential_and_verifies() {
+        let fake = std::rc::Rc::new(FakeOp::new(vec![]));
+        struct Shared(std::rc::Rc<FakeOp>);
+        impl CommandRunner for Shared {
+            fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+                self.0.run(program, args)
+            }
+        }
+        let store = OpStore::from_values(Some("fleet-vault"), None, Box::new(Shared(fake.clone())))
+            .unwrap();
+        store
+            .store("bridge.new-1-token", "fixture-value-not-a-secret")
+            .unwrap();
+        assert_eq!(
+            fake.value_of("bridge.new-1-token").as_deref(),
+            Some("fixture-value-not-a-secret")
+        );
+        let calls = fake.calls.borrow();
+        let create = calls
+            .iter()
+            .find(|c| c[1] == "create")
+            .expect("a create call happened");
+        assert!(create.contains(&"API Credential".to_string()), "{create:?}");
+        assert!(
+            create.contains(&"credential=fixture-value-not-a-secret".to_string()),
+            "{create:?}"
+        );
+    }
+
+    #[test]
+    fn op_store_edits_an_existing_title_in_place() {
+        let fake = std::rc::Rc::new(FakeOp::new(vec![(
+            "id-old",
+            "bridge.new-1-token",
+            "old-value",
+        )]));
+        struct Shared(std::rc::Rc<FakeOp>);
+        impl CommandRunner for Shared {
+            fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+                self.0.run(program, args)
+            }
+        }
+        let store = OpStore::from_values(Some("fleet-vault"), None, Box::new(Shared(fake.clone())))
+            .unwrap();
+        store.store("bridge.new-1-token", "new-value").unwrap();
+        assert_eq!(
+            fake.value_of("bridge.new-1-token").as_deref(),
+            Some("new-value")
+        );
+        let calls = fake.calls.borrow();
+        assert!(
+            calls.iter().any(|c| c[1] == "edit" && c[2] == "id-old"),
+            "existing title edited by id: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|c| c[1] == "create"),
+            "no duplicate create: {calls:?}"
+        );
+    }
+
+    #[test]
+    fn op_store_errors_never_carry_the_value() {
+        let mut fake = FakeOp::new(vec![]);
+        fake.fail_write = true;
+        let store = op_store(fake);
+        let err = store
+            .store("bridge.new-1-token", "fixture-value-not-a-secret")
+            .unwrap_err();
+        let text = format!("{err}");
+        assert!(text.contains("bridge.new-1-token"), "{text}");
+        assert!(!text.contains("fixture-value-not-a-secret"), "{text}");
+        let store = op_store(FakeOp::new(vec![]));
+        assert!(store.store("bridge.new-1-token", "").is_err());
+        assert!(store.store("bad/name", "x").is_err());
+    }
+
+    #[test]
+    fn sync_stamps_agree_across_sides_except_for_the_counterpart() {
+        // Oracle: #17143 — both sides of one write carry matching
+        // sync metadata (kind + last-hash anchor); only the
+        // counterpart differs, naming the other store.
+        let primary = sync_stamp("1password", "alpha.token", "fixture-value");
+        let mirror = sync_stamp("bitwarden", "alpha.token", "fixture-value");
+        assert!(
+            primary.starts_with("fleet-sync/1 counterpart=1password:alpha.token"),
+            "{primary}"
+        );
+        assert!(
+            mirror.starts_with("fleet-sync/1 counterpart=bitwarden:alpha.token"),
+            "{mirror}"
+        );
+        assert!(primary.ends_with(&format!(
+            "kind=secret hash={}",
+            value_anchor("fixture-value")
+        )));
+        assert!(mirror.ends_with(&primary[primary.rfind("kind=").unwrap()..]));
+        // A different value anchors differently.
+        assert_ne!(value_anchor("fixture-value"), value_anchor("other-value"));
+        assert_eq!(value_anchor("fixture-value").len(), VALUE_ANCHOR_HEX);
+    }
+
+    /// A scripted SecretStore for the dual-put tests: records every
+    /// write, fails on demand.
+    struct FakeStore {
+        kind: &'static str,
+        writes: std::cell::RefCell<Vec<(String, String, Option<String>)>>,
+        fail: bool,
+    }
+
+    impl FakeStore {
+        fn new(kind: &'static str, fail: bool) -> FakeStore {
+            FakeStore {
+                kind,
+                writes: std::cell::RefCell::new(Vec::new()),
+                fail,
+            }
+        }
+    }
+
+    impl SecretStore for FakeStore {
+        fn store_kind(&self) -> &'static str {
+            self.kind
+        }
+        fn write_secret(
+            &self,
+            name: &str,
+            value: &str,
+            stamp: Option<&str>,
+        ) -> Result<(), SecretError> {
+            self.writes.borrow_mut().push((
+                name.to_string(),
+                value.to_string(),
+                stamp.map(str::to_string),
+            ));
+            if self.fail {
+                return Err(SecretError::Unavailable {
+                    source: "fake",
+                    name: name.to_string(),
+                    detail: "scripted failure".to_string(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn dual_put_stamps_both_sides_and_reports_both_landed() {
+        // Oracle: #17143 acceptance 1 — a put is immediately
+        // resolvable from both stores, with matching sync metadata.
+        let primary = FakeStore::new("bitwarden", false);
+        let mirror = FakeStore::new("1password", false);
+        let report = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap();
+        assert!(report.both_landed());
+        assert_eq!(report.landed, ["bitwarden", "1password"]);
+        assert_eq!(report.pending_record, None);
+        let pw = primary.writes.borrow();
+        let mw = mirror.writes.borrow();
+        assert_eq!(pw.len(), 1);
+        assert_eq!(mw.len(), 1);
+        assert_eq!(
+            pw[0].2.as_deref(),
+            Some(sync_stamp("1password", "alpha.token", "fixture-value").as_str())
+        );
+        assert_eq!(
+            mw[0].2.as_deref(),
+            Some(sync_stamp("bitwarden", "alpha.token", "fixture-value").as_str())
+        );
+    }
+
+    #[test]
+    fn dual_put_mirror_failure_is_one_sided_and_leaves_a_pending_record() {
+        // Oracle: #17143 acceptance 2 — a forced one-sided failure
+        // is reported as one-sided, by store name, and the record
+        // the reconcile closes is left in the store that landed.
+        let primary = FakeStore::new("bitwarden", false);
+        let mirror = FakeStore::new("1password", true);
+        let report = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap();
+        assert!(!report.both_landed());
+        assert_eq!(report.landed, ["bitwarden"]);
+        let (failed_kind, _) = report.failed.expect("the mirror failure is reported");
+        assert_eq!(failed_kind, "1password");
+        assert_eq!(report.pending_record, Some(Ok(())));
+        let pw = primary.writes.borrow();
+        assert_eq!(pw.len(), 2, "the value write plus the pending record");
+        assert_eq!(pw[1].0, pending_record_name("alpha.token"));
+        assert!(pw[1].1.contains("state=pending"), "{}", pw[1].1);
+        assert!(
+            pw[1].1.contains(&value_anchor("fixture-value")),
+            "{}",
+            pw[1].1
+        );
+        assert!(
+            !pw[1].1.contains("fixture-value"),
+            "the pending record is name-only — no value: {}",
+            pw[1].1
+        );
+        assert_eq!(pw[1].2, None, "the record itself carries no stamp");
+    }
+
+    #[test]
+    fn dual_put_primary_failure_lands_nothing_and_never_touches_the_mirror() {
+        // Oracle: design §5/§6 — the primary write is the commit
+        // point; sync direction is never ambiguous.
+        let primary = FakeStore::new("bitwarden", true);
+        let mirror = FakeStore::new("1password", false);
+        let err = dual_put(&primary, &mirror, "alpha.token", "fixture-value").unwrap_err();
+        assert!(format!("{err}").contains("alpha.token"));
+        assert!(
+            mirror.writes.borrow().is_empty(),
+            "the mirror is not written when the primary fails"
+        );
     }
 }

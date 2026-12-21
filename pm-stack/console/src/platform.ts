@@ -103,3 +103,63 @@ export function workersList(value: unknown): { checked: string | null; workers: 
     malformed: given.length - workers.length,
   };
 }
+
+/** One Worker, as one asking of the edge's scheduled checks found it
+ * (#13494 step 3): the screen's copy of the shape the edge keeps
+ * (edge/src/worker-checks.ts). The two are kept alike by the tests in
+ * test/worker-checks.test.ts, which read both. */
+export interface WorkerCheck {
+  name: string;
+  answering: boolean;
+  commit: string | null;
+  askedAt: number;
+  via: string | null;
+  status: number | null;
+}
+
+/** One round of the edge's asking: every check of the round, and when
+ * it ran. */
+export interface WorkerCheckSet {
+  askedAt: number;
+  checks: WorkerCheck[];
+}
+
+/** A stored round of checks, read back: the set, or null when what is
+ * given is not one. The rules are the edge's own (its
+ * parseWorkerCheckSet): a round that cannot be read whole is not
+ * read at all, so the screen never shows half a round as the truth. */
+export function workerCheckSet(value: unknown): WorkerCheckSet | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.askedAt !== "number" || !Array.isArray(record.checks)) return null;
+  const checks: WorkerCheck[] = [];
+  for (const item of record.checks) {
+    if (typeof item !== "object" || item === null) return null;
+    const check = item as Record<string, unknown>;
+    if (typeof check.name !== "string" || typeof check.answering !== "boolean") return null;
+    if (check.commit !== null && typeof check.commit !== "string") return null;
+    if (typeof check.askedAt !== "number") return null;
+    if (check.via !== null && typeof check.via !== "string") return null;
+    if (check.status !== null && typeof check.status !== "number") return null;
+    checks.push({
+      name: check.name,
+      answering: check.answering,
+      commit: check.commit as string | null,
+      askedAt: check.askedAt,
+      via: check.via as string | null,
+      status: check.status as number | null,
+    });
+  }
+  return { askedAt: record.askedAt, checks };
+}
+
+/** The list's rows with the round's answer for each: a row the round
+ * asked carries its check; one it did not (not in service, or no
+ * round yet) carries null, and the screen says no more than that. */
+export function withWorkerChecks<T extends { name: string }>(
+  workers: T[],
+  set: WorkerCheckSet | null,
+): (T & { check: WorkerCheck | null })[] {
+  const byName = new Map((set?.checks ?? []).map((c) => [c.name, c]));
+  return workers.map((w) => ({ ...w, check: byName.get(w.name) ?? null }));
+}

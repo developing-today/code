@@ -1,33 +1,36 @@
 # The Worker HTTP API
 
-Source: [worker/src/index.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/index.ts), [worker/src/search.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/search.ts), [worker/src/cache_do.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/cache_do.ts), [worker/src/body.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/body.ts), [worker/src/key.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/key.ts) — provenance only; this chapter is complete without following it.
+Source: [worker/src/index.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/index.ts), [worker/src/version.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/version.ts), [worker/src/version_registry.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/version_registry.ts), [worker/src/search.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/search.ts), [worker/src/cache_do.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/cache_do.ts), [worker/src/body.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/body.ts), [worker/src/key.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/key.ts) — provenance only; this chapter is complete without following it.
 
 The Worker is the hosted half of Atlas: a Cloudflare Worker named `atlas-search`, reached at `https://atlas-search.developing-today.workers.dev`, that fronts the laptop service described in [The service HTTP API](service-api.md) with a per-query cache and a pinned disclosure context. Routing is a hand-written `fetch` handler — exact method plus exact path matches, no router library, no trailing-slash handling, and no CORS handling anywhere.
 
 ```http
 GET  /health
+GET  /version
 POST /v1/search
 GET  /v1/cache/inspect?query=<query>&k=<k>
 POST /v1/cache/purge
 POST /mcp
+POST /v1/admin/retained/audit
+GET  /v1/admin/retained/compare?object=<id>&from=<version>&to=<version>
+POST /v1/admin/retained/report
+POST /v1/admin/retained/promote
 ```
 
-That is the whole public surface: **5 public routes**, plus a catch-all 404 for everything else. Three further routes exist inside the Worker's cache Durable Object; they are internal and marked as such below.
+That is the whole public surface: **10 public routes**, plus a catch-all 404 for everything else. Three further routes exist inside the Worker's cache Durable Object; they are internal and marked as such below. The four retained-object admin routes are gated like the others, answer 503 `retained_off` when no retained-object store is configured, and are covered in [Retained objects and retention classes](retained-objects.md).
 
 ## The shared gate
 
-Every route except `GET /health` sits behind one shared gate:
+Every route except `GET /health` and `GET /version` is gated. REST/admin routes use the shared `GATE_TOKEN`; `/mcp` uses it only when the optional per-agent map is absent:
 
-| Aspect       | Rule                                                                                                                                                                                                                                      |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Secret name  | `GATE_TOKEN` (named only; never valued in this book).                                                                                                                                                                                     |
-| Presentation | Header `Authorization: Bearer &lt;GATE_TOKEN&gt;`. The prefix check is the exact, case-sensitive string `Bearer `; anything else presents an empty token and fails.                                                                       |
-| Comparison   | Both the presented and the configured token are SHA-256 digested, and the 32 digest bytes are XOR-folded; equal if and only if the fold is 0. Digests are fixed-size, so the comparison is length-safe and constant-time by construction. |
-| Failure      | Missing presented token, or `GATE_TOKEN` unset → the gate fails → 401.                                                                                                                                                                    |
+| Aspect       | Rule                                                                                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secret name  | `GATE_TOKEN` for REST/admin and legacy MCP; optional `AGENT_TOKENS` JSON secret for per-agent MCP authentication.                                              |
+| Presentation | Header `Authorization: Bearer &lt;token&gt;`. The prefix check is the exact, case-sensitive string `Bearer `; anything else presents an empty token and fails. |
+| Comparison   | Both presented and configured tokens are SHA-256 digested and the 32 digest bytes XOR-folded; equal iff the fold is 0.                                         |
+| Failure      | Missing/invalid credentials → 401 before route execution.                                                                                                      |
 
-The gate failure shape is the shared error envelope (below) with code `unauthorized` and message `missing or invalid gate token`.
-
-One token serves all gated routes — `/v1/search`, `/v1/cache/inspect`, `/v1/cache/purge` and `/mcp`. There are no per-route, per-caller or per-agent tokens in the Worker, and no caller identity is extracted from the token: a passed gate yields a boolean, nothing else. Every gated caller is therefore the same identity to the Worker. What that identity is — disclosure context `hosted-per-user`, ceiling `personal`, both pinned at compile time — is covered in [The Atlas MCP server](mcp.md) and [Sensitivity tiers and client ceilings](../concepts/sensitivity.md); no env var, request field or header can change either value.
+MCP `AGENT_TOKENS` maps stable agent ids to distinct tokens; if configured, only a mapped credential can access `/mcp`, and the id is used for query audit logs. No request field or header can claim an identity. The REST/admin routes remain shared-gate routes. This audit identity does not change the outbound disclosure context (`hosted-per-user`) or ceiling (`personal`); per-agent backend policy remains open work on #8625.
 
 Where the gate sits in each route's validation order matters and differs by route; each route below states it.
 
@@ -53,6 +56,32 @@ Open — no gate, checked before it. No body, no parameters read. The only respo
 
 with status 200. It is liveness only; it says nothing about the laptop service behind the Worker.
 
+## `GET /version`
+
+Open — no gate, answered with `/health` ahead of every gated route. No body, no parameters read; it reads no D1 or Durable Object state and no secret — only the `VERSION` variable and the `CF_VERSION_METADATA` binding. The base response this route produces:
+
+```json
+{ "ok": true, "service": "atlas-search", "version": "<deployed commit>" }
+```
+
+with status 200, where `version` is the deploy-stamped `VERSION` variable (trimmed), or `"unknown"` when the deploy was unstamped or the stamp is blank. This is the #15793 criterion-1 route: the edge probe reads its `version` field to name the commit the Worker was deployed from.
+
+When the `CF_VERSION_METADATA` binding is present — bound as `[version_metadata]` in `wrangler.toml` and mirrored in `cloudflare.config.ts` (G4, #18610; design #9099 §6.1) — the answer also reports the Cloudflare version beside the stamped commit:
+
+```json
+{
+  "ok": true,
+  "service": "atlas-search",
+  "version": "<deployed commit>",
+  "cf_version_id": "<Cloudflare version id>",
+  "cf_version_tag": "<version tag>"
+}
+```
+
+`cf_version_id` appears only when the binding's `id` is a non-empty string (trimmed first); `cf_version_tag` appears only when the upload also carried a non-empty `tag`. An untagged upload therefore reports the id alone, and without the binding — or with an empty id — the answer is exactly the three-field #15793 shape above. A non-GET method on this path is refused 405, code `method_not_allowed`, message `use GET for /version`.
+
+The deploy behind a version is recorded separately from this route: every upload, promotion and rollback is appended to the `atlas_versions` registry by the deploy step (see [Release and rollout](../development/release-and-rollout.md)).
+
 ## `POST /v1/search`
 
 The gated search route. Validation order is fixed — the gate is checked **before the body is read**, then the body chain runs:
@@ -74,7 +103,11 @@ Request:
 { "query": "queue broker lease expiry", "k": 10 }
 ```
 
-`k` is optional and clamped by `clampK` (below). Success is 200 with the search envelope:
+`k` is optional and clamped by `clampK` (below).
+
+Two more body fields steer the cache itself, both booleans defaulting to `false`, both part of the shared versioned query-parameter contract, and both accepted on this route since #18629: `no_cache` skips every cache read — the search runs, and its fresh result refreshes the cache entry — and `realtime` serves only a fresh cache entry, so a stale (or unproven-fresh) entry is never served and the search runs and refreshes it. Neither flag is cache-key material: they change whether the cache is used, never what a correct answer is, so the cache key is identical with and without them. The MCP `search` tool takes the same two arguments (see [The Atlas MCP server](mcp.md)); the service-side meaning of both fields is in [The service HTTP API](service-api.md).
+
+Success is 200 with the search envelope:
 
 ```json
 {
@@ -190,14 +223,15 @@ with HTTP status taken from the error when it carries one, else 500. The two err
 
 ## Internal routes: the `QueryCache` Durable Object
 
-**Internal — not reachable from the public internet.** These three routes exist only on synthetic `https://do/…` URLs, invoked by the Worker itself through the `QUERY_CACHE` binding, one object instance per cache key. No gate token is checked inside the object; the public routes above are the only gate.
+**Internal — not reachable from the public internet.** These four routes exist only on synthetic `https://do/…` URLs, invoked by the Worker itself through the `QUERY_CACHE` binding, one object instance per cache key. No gate token is checked inside the object; the public routes above are the only gate.
 
-| Method and path | Caller                    | Behaviour                                                                                                                                                    | Response                                                               |
-| --------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| `POST /query`   | The search execution path | Body `{ "query": …, "k": … }`. Runs the check-and-fill: serve a complete entry as a hit, otherwise embed, persist the embedding, search, persist the result. | 200 with the outcome, or the `query_failed` envelope.                  |
-| `GET /inspect`  | `GET /v1/cache/inspect`   | Metadata readback for the entry.                                                                                                                             | 200 with the metadata object.                                          |
-| `POST /purge`   | `POST /v1/cache/purge`    | Deletes the object's single entry row.                                                                                                                       | 200 with `{ "purged": &lt;bool&gt; }`.                                 |
-| anything else   | —                         | —                                                                                                                                                            | 404 with `{ "error": { "code": "not_found", "message": "no route" } }` |
+| Method and path       | Caller                                              | Behaviour                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Response                                                               |
+| --------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `POST /query`         | The search execution path                           | Body `{ "query": …, "k": … }`. Runs the check-and-fill: serve a complete entry as a hit, otherwise embed, persist the embedding, search, persist the result. The body may also thread a cache authorization — `tenant` plus `authorized_epoch`; when either half is present both must be well-formed, or the request is refused with 400 before anything is stored. A threaded request is keyed under tenant-and-epoch material (tenant key schema 5) and takes the bounded path: its entry serves only when the object's control record admits it, and a result is stored only when the decision admits it and it fits 256 KiB. | 200 with the outcome, or the `query_failed` envelope.                  |
+| `POST`/`GET /control` | The search execution path (control-record producer) | POST applies one control event — watermark, policy or lease — to the object's durable control record; a skipped sequence sets the record's gap flag and fails it closed, duplicates are ignored, and a malformed event is refused with 400. GET returns the record. Any other method on this path is 405.                                                                                                                                                                                                                                                                                                                        | 200 with `{ "record": … }`.                                            |
+| `GET /inspect`        | `GET /v1/cache/inspect`                             | Metadata readback for the entry, including its stamp (the policy epoch and watermark its fill was justified under) and the object's control record.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 200 with the metadata object.                                          |
+| `POST /purge`         | `POST /v1/cache/purge`                              | Deletes the object's single entry row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 200 with `{ "purged": &lt;bool&gt; }`.                                 |
+| anything else         | —                                                   | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 404 with `{ "error": { "code": "not_found", "message": "no route" } }` |
 
 ## Worked example
 

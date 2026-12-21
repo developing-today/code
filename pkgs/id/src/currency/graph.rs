@@ -1,7 +1,7 @@
 //! Closed graph-native currency contracts (#5522, #2043).
 //!
 //! This module defines canonical-CBOR bodies and signing helpers for currency
-//! definitions, issuance, transfers, and burns. It does not fold balances or
+//! definitions, issuance, transfers, burns, and payment receipts. It does not fold balances or
 //! execute ledger-backed operations; callers must not treat these contracts as
 //! settled balances until those layers are implemented.
 
@@ -25,6 +25,11 @@ pub const ISSUE_KIND: &str = "token.issue";
 pub const TRANSFER_KIND: &str = "token.transfer";
 /// Event kind carrying a holder burn.
 pub const BURN_KIND: &str = "token.burn";
+/// Event kind carrying a non-monetary payment acknowledgment.
+///
+/// The fold never applies this kind: a receipt moves no funds and changes no
+/// supply (spec §1.8).
+pub const RECEIPT_KIND: &str = "token.receipt";
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const RECURSION_LIMIT: u16 = 16;
@@ -285,6 +290,11 @@ pub struct TokenTransfer {
     /// Optional human description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
+    /// The swap agreement this transfer is a leg of (spec §5 step 5: "each
+    /// leg is a transfer citing the agreement"). Absent for an ordinary
+    /// payment, so ordinary transfers keep their existing encoding and IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreement: Option<Hash>,
 }
 
 impl TokenTransfer {
@@ -326,6 +336,37 @@ impl TokenBurn {
         let burn: Self = decode_body(bytes)?;
         validate_amount(burn.amount)?;
         Ok(burn)
+    }
+}
+
+/// Non-monetary acknowledgment that a payment was accepted and an effect taken.
+///
+/// The closed schema has no `amount`, `currency`, or `to` key, so a receipt can
+/// never be decoded or folded as a movement of funds (spec §1.8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenReceipt {
+    /// Event ID of the acknowledged `token.transfer`.
+    pub payment: Hash,
+    /// The effect taken, in the accepting app's vocabulary.
+    pub effect: String,
+    /// Optional human description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo: Option<String>,
+}
+
+impl TokenReceipt {
+    /// Canonical CBOR body.
+    pub fn body(&self) -> Result<Vec<u8>, TokenError> {
+        validate_effect(&self.effect)?;
+        Ok(canonical_body(self)?)
+    }
+
+    /// Decode a strict canonical-CBOR body and validate it.
+    pub fn from_body(bytes: &[u8]) -> Result<Self, TokenError> {
+        let receipt: Self = decode_body(bytes)?;
+        validate_effect(&receipt.effect)?;
+        Ok(receipt)
     }
 }
 
@@ -372,6 +413,15 @@ pub enum TokenError {
     /// Amount-bearing objects cannot carry zero.
     #[error("currency amount must be positive")]
     ZeroAmount,
+    /// An offer or conversion receipt is invalid.
+    #[error(transparent)]
+    Offer(#[from] crate::currency::offer::OfferError),
+    /// A conversion output does not fit a `u128`.
+    #[error("conversion output overflows")]
+    AmountOverflow,
+    /// A receipt must name the effect it records.
+    #[error("receipt effect is empty")]
+    EmptyEffect,
     /// Issue signer must be the issuer in the semantic currency identity.
     #[error("issue signer does not match the currency issuer")]
     IssuerMismatch,
@@ -469,6 +519,18 @@ pub fn sign_burn(
     sign_body(key, seq_num, backlink, &body, BURN_KIND, after)
 }
 
+/// Sign a payment receipt. It records an acknowledgment and moves no funds.
+pub fn sign_receipt(
+    key: &SigningKey,
+    seq_num: SeqNum,
+    backlink: Option<Hash>,
+    receipt: &TokenReceipt,
+    after: Vec<Hash>,
+) -> Result<Event, TokenError> {
+    let body = receipt.body()?;
+    sign_body(key, seq_num, backlink, &body, RECEIPT_KIND, after)
+}
+
 pub(super) fn sign_body(
     key: &SigningKey,
     seq_num: SeqNum,
@@ -501,7 +563,14 @@ pub(super) fn sign_body(
     )?)
 }
 
-fn validate_amount(amount: u128) -> Result<(), TokenError> {
+const fn validate_effect(effect: &str) -> Result<(), TokenError> {
+    if effect.is_empty() {
+        return Err(TokenError::EmptyEffect);
+    }
+    Ok(())
+}
+
+const fn validate_amount(amount: u128) -> Result<(), TokenError> {
     if amount == 0 {
         return Err(TokenError::ZeroAmount);
     }
@@ -683,6 +752,7 @@ mod tests {
             to: [1; 32],
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let burn = TokenBurn {
             currency,
@@ -710,6 +780,7 @@ mod tests {
             to: recipient,
             seq_ref: 4,
             memo: None,
+            agreement: None,
         };
         let burn = TokenBurn {
             currency,
@@ -726,6 +797,44 @@ mod tests {
             transfer
         );
         assert_eq!(TokenBurn::from_body(&burn.body().unwrap()).unwrap(), burn);
+    }
+
+    #[test]
+    fn receipts_are_closed_non_monetary_bodies() {
+        #[derive(Serialize, Deserialize)]
+        struct WithAmount {
+            payment: Hash,
+            effect: String,
+            amount: u128,
+        }
+        let receipt = TokenReceipt {
+            payment: Hash::digest(b"payment"),
+            effect: "match:42".to_owned(),
+            memo: None,
+        };
+        let body = receipt.body().unwrap();
+        assert_eq!(TokenReceipt::from_body(&body).unwrap(), receipt);
+
+        let empty = TokenReceipt {
+            effect: String::new(),
+            ..receipt.clone()
+        };
+        assert!(matches!(empty.body(), Err(TokenError::EmptyEffect)));
+
+        let monetary = canonical_body(&WithAmount {
+            payment: receipt.payment,
+            effect: receipt.effect.clone(),
+            amount: 5,
+        })
+        .unwrap();
+        assert!(matches!(
+            TokenReceipt::from_body(&monetary),
+            Err(TokenError::Body(BodyError::Schema(_)))
+        ));
+
+        let event = sign_receipt(&issuer_key(), 0, None, &receipt, vec![]).unwrap();
+        assert_eq!(event.header.extensions.kind, RECEIPT_KIND);
+        assert_eq!(event.header.payload_hash, Some(Hash::digest(&body)));
     }
 
     proptest! {

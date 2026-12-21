@@ -14,7 +14,10 @@
 #
 # Writer set (runbook step 1 + the 2026-11-05 ownership inventory):
 #   containers: pm-stack-kaneo-1, pm-stack-postgres-1, pm-grist, pm-pad
-#   units: docker-pm-grist.service, docker-pm-pad.service
+#   units: pm-kaneo.service, pm-kaneo.timer (user units that manage the
+#     Kaneo compose stack — deploy.sh runs `compose up`, so a live
+#     manager revives stopped containers on its next run or timer
+#     elapse), docker-pm-grist.service, docker-pm-pad.service
 #
 # Argument contract (#3352): flags only, no positionals. `--opt value`
 # and `--opt=value` behave identically. Anything else is a usage error
@@ -29,11 +32,15 @@ set -uo pipefail
 
 STORE="all"
 WRITER_CONTAINERS="pm-stack-kaneo-1 pm-stack-postgres-1 pm-grist pm-pad"
-WRITER_UNITS="docker-pm-grist.service docker-pm-pad.service"
+WRITER_UNITS="pm-kaneo.service pm-kaneo.timer docker-pm-grist.service docker-pm-pad.service"
 
 UNITS_DIR=""
 CONTAINERS_FILE=""
 UNREACHABLE=0
+SEEN_STORE=0
+SEEN_UNITS_DIR=0
+SEEN_CONTAINERS_FILE=0
+ARG_COUNT=$#
 
 usage() {
   cat <<'USAGE'
@@ -54,6 +61,10 @@ USAGE
 while [ "$#" -gt 0 ]; do
   case "$1" in
   -h | --help)
+    if [ "$ARG_COUNT" -ne 1 ]; then
+      echo "fence-check: --help must be the only argument" >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;
@@ -73,9 +84,30 @@ while [ "$#" -gt 0 ]; do
       exit 2
     }
     case "$opt" in
-    --store) STORE="$val" ;;
-    --units-dir) UNITS_DIR="$val" ;;
-    --containers-file) CONTAINERS_FILE="$val" ;;
+    --store)
+      [ "$SEEN_STORE" -eq 0 ] || {
+        echo "fence-check: duplicate --store" >&2
+        exit 2
+      }
+      SEEN_STORE=1
+      STORE="$val"
+      ;;
+    --units-dir)
+      [ "$SEEN_UNITS_DIR" -eq 0 ] || {
+        echo "fence-check: duplicate --units-dir" >&2
+        exit 2
+      }
+      SEEN_UNITS_DIR=1
+      UNITS_DIR="$val"
+      ;;
+    --containers-file)
+      [ "$SEEN_CONTAINERS_FILE" -eq 0 ] || {
+        echo "fence-check: duplicate --containers-file" >&2
+        exit 2
+      }
+      SEEN_CONTAINERS_FILE=1
+      CONTAINERS_FILE="$val"
+      ;;
     esac
     shift 2
     ;;
@@ -87,9 +119,30 @@ while [ "$#" -gt 0 ]; do
       exit 2
     }
     case "$opt" in
-    --store) STORE="$val" ;;
-    --units-dir) UNITS_DIR="$val" ;;
-    --containers-file) CONTAINERS_FILE="$val" ;;
+    --store)
+      [ "$SEEN_STORE" -eq 0 ] || {
+        echo "fence-check: duplicate --store" >&2
+        exit 2
+      }
+      SEEN_STORE=1
+      STORE="$val"
+      ;;
+    --units-dir)
+      [ "$SEEN_UNITS_DIR" -eq 0 ] || {
+        echo "fence-check: duplicate --units-dir" >&2
+        exit 2
+      }
+      SEEN_UNITS_DIR=1
+      UNITS_DIR="$val"
+      ;;
+    --containers-file)
+      [ "$SEEN_CONTAINERS_FILE" -eq 0 ] || {
+        echo "fence-check: duplicate --containers-file" >&2
+        exit 2
+      }
+      SEEN_CONTAINERS_FILE=1
+      CONTAINERS_FILE="$val"
+      ;;
     esac
     shift
     ;;
@@ -109,11 +162,11 @@ done
 case "$STORE" in
 all)
   WRITER_CONTAINERS="pm-stack-kaneo-1 pm-stack-postgres-1 pm-grist pm-pad"
-  WRITER_UNITS="docker-pm-grist.service docker-pm-pad.service"
+  WRITER_UNITS="pm-kaneo.service pm-kaneo.timer docker-pm-grist.service docker-pm-pad.service"
   ;;
 kaneo)
   WRITER_CONTAINERS="pm-stack-kaneo-1 pm-stack-postgres-1"
-  WRITER_UNITS=""
+  WRITER_UNITS="pm-kaneo.service pm-kaneo.timer"
   ;;
 grist)
   WRITER_CONTAINERS="pm-grist"
@@ -130,6 +183,10 @@ pad)
   ;;
 esac
 
+if [ "$UNREACHABLE" -eq 1 ] && { [ -n "$UNITS_DIR" ] || [ -n "$CONTAINERS_FILE" ]; }; then
+  echo "fence-check: --unreachable cannot be combined with fixture arguments" >&2
+  exit 2
+fi
 if [ "$UNREACHABLE" -eq 1 ]; then
   echo "FENCED: old host unreachable — fenced by definition (runbook step 1); keep its writers disabled before it rejoins"
   exit 0
@@ -139,11 +196,14 @@ offenders=""
 
 # --- containers ---
 if [ -n "$CONTAINERS_FILE" ]; then
-  if [ ! -r "$CONTAINERS_FILE" ]; then
+  if [ ! -f "$CONTAINERS_FILE" ] || [ ! -r "$CONTAINERS_FILE" ]; then
     echo "UNFENCED: cannot read containers fixture '$CONTAINERS_FILE' — refusing to report fenced when it cannot tell"
     exit 1
   fi
-  running_names="$(awk '{print $1}' "$CONTAINERS_FILE")"
+  if ! running_names="$(awk '{print $1}' "$CONTAINERS_FILE")"; then
+    echo "UNFENCED: cannot read containers fixture '$CONTAINERS_FILE' — refusing to report fenced when it cannot tell"
+    exit 1
+  fi
   for want in $WRITER_CONTAINERS; do
     if printf '%s\n' "$running_names" | grep -Fxq -- "$want"; then
       offenders="${offenders} container:$want"
@@ -175,14 +235,19 @@ elif [ -n "$UNITS_DIR" ]; then
     exit 1
   fi
   for unit in $WRITER_UNITS; do
-    if [ ! -r "$UNITS_DIR/$unit" ]; then
+    if [ ! -f "$UNITS_DIR/$unit" ] || [ ! -r "$UNITS_DIR/$unit" ]; then
       echo "UNFENCED: no state for unit $unit in '$UNITS_DIR' — refusing to report fenced when it cannot tell"
       exit 1
     fi
     state="$(tr -d '[:space:]' <"$UNITS_DIR/$unit")"
-    if [ "$state" = "active" ]; then
-      offenders="${offenders} unit:$unit"
-    fi
+    case "$state" in
+    active | activating | reloading) offenders="${offenders} unit:$unit" ;;
+    inactive | failed | deactivating) ;;
+    *)
+      echo "UNFENCED: unrecognised state '$state' for unit $unit — refusing to report fenced when it cannot tell"
+      exit 1
+      ;;
+    esac
   done
 else
   if ! command -v systemctl >/dev/null 2>&1; then
@@ -199,9 +264,14 @@ else
       echo "UNFENCED: cannot read state for unit $unit — refusing to report fenced when it cannot tell"
       exit 1
     fi
-    if [ "$state" = "active" ]; then
-      offenders="${offenders} unit:$unit"
-    fi
+    case "$state" in
+    active | activating | reloading) offenders="${offenders} unit:$unit" ;;
+    inactive | failed | deactivating) ;;
+    *)
+      echo "UNFENCED: unrecognised state '$state' for unit $unit — refusing to report fenced when it cannot tell"
+      exit 1
+      ;;
+    esac
   done
 fi
 

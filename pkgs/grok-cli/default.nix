@@ -53,6 +53,8 @@ let
     };
 
     postPatch = ''
+      # Keep the package manifest and lock in sync with Dependabot updates.
+      cp ${./package.json} package.json
       cp ${./package-lock.json} package-lock.json
       chmod +w package.json package-lock.json
       ${lib.getExe nodejs} -e '
@@ -65,7 +67,9 @@ let
       '
     '';
 
-    npmDepsHash = "sha256-zJZ2leOpsiismxtYxC4RPzeJFvkpwz61VO54UWL+CEI=";
+    # The uuid override needs its packument in the offline npm cache.
+    npmDepsFetcherVersion = 2;
+    npmDepsHash = "sha256-jOnt+mNKJBAjNl3h+qgKGkS1jM9ZsJmLztKtHT1bdwY=";
     npmFlags = [
       "--ignore-scripts"
       "--no-audit"

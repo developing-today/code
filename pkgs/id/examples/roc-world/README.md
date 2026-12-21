@@ -160,12 +160,15 @@ uploads before receiving upload chunks; authorized source compilation still
 installs through the normal Wasm validation and execution bounds. The default
 remains backward-compatible and accepts admin-authenticated raw modules.
 
-Source-only mode is not a compiler sandbox or compiler provenance guarantee:
-the server operator must trust the configured compiler and platform. The
-compiler version/digest is not yet recorded with each module; see the [source
-policy design record](../../../../doc/2026-10-14T20-00-05Z_feature_source_only_world_installs/2026-10-14T20-00-05Z_feature_source_only_world_installs.md)
-for tracked follow-ups. Native execution remains a separate opt-in and retains
-OS sandboxing.
+Source-only mode is not a compiler sandbox or a compiler supply-chain
+attestation: the server operator must trust the configured compiler and
+platform. What the server does record with each source-built module is the
+compiler's identity: every source build journals a source-build provenance
+record (the BLAKE3 digest of the compiler executable bytes and the version
+string the compiler reports for itself, alongside the platform-tree and
+source digests) in the install event, and that record is exposed in module
+info and via `id world provenance`. Native execution remains a separate
+opt-in and retains OS sandboxing.
 
 The host passes the id of the participant who sent an event as the second
 argument of `update`, so programs can implement turn-taking or per-player
@@ -182,3 +185,12 @@ cp ./out/roc_platform_abi.zig host/src/roc_platform_abi.zig
 Keep the Roc compiler pinned to the nightly the bindings were generated with
 (see the top of `host/src/roc_platform_abi.zig`); the ABI is pre-1.0 and
 changes between nightlies.
+
+After regenerating, `./build-host.sh` checks every symbol in the bindings
+against `host/src/host.zig` at compile time. A signature that no longer
+matches stops the build with one message per symbol, naming it, the
+signature `roc_platform_abi.zig` declares, the signature the host has and
+the ownership rule that symbol carries, instead of a bare linker or loader
+error later. Update the host function, or the `HostCalls` entry for an
+entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
+mis-signing `roc_dbg` and `roc_init` in a copy of the host.

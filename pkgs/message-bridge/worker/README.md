@@ -276,17 +276,25 @@ ChatGPT's channel only.
 Deploys go through the `cf` versions flow, the same one `pkgs/pkarr-worker`
 uses. Each deploy uploads a new Worker version tagged `git-<sha12>` (the
 full SHA is in its message), checks it is deployable and still carries
-`ACCESS_TOKEN`, deploys it at 100%, then checks the deployment serves it
-and `/healthz` reports the token. Older versions stay, so rolling back is
-a deployment at an older version id with no upload. Every deploy also
-keeps `PUBLIC_URL`'s host attached to the Worker as a Workers custom
+`ACCESS_TOKEN`, and stages it at 0% while the current version stays at
+100%. A version override must show that `/version` reports the exact merge
+SHA and `/healthz` reports the candidate version with the expected access
+token fingerprint. Only then does the deploy promote the candidate to
+100% and check the normal `/version` and `/healthz` routes. If the candidate
+or post-promotion checks fail, the previous version is restored when this
+release is still the active deployment. Older versions stay available, so
+rolling back deploys an older version id without an upload. Every deploy
+also keeps `PUBLIC_URL`'s host attached to the Worker as a Workers custom
 domain (Cloudflare makes its DNS record and certificate) and waits for it
 to answer; the deploy checks themselves use the `workers.dev` address.
 
 `cloudflare.config.ts` is the deploy config; `wrangler.jsonc` drives
 `wrangler dev` and must stay in step (a test checks the main fields).
 
-From a checkout, with Bitwarden and sops access:
+Ordinary releases run from Actions. Use a full checkout deploy only when
+creating or rotating the connector secrets, or when bootstrapping the
+Worker for the first time; it uses the same staged commit and token gate.
+That path needs Bitwarden and sops access:
 
 ```bash
 nix run .#message-bridge-deploy -- --dry-run                 # build and check, upload nothing
@@ -313,7 +321,7 @@ Claude's connector.
 
 `.github/workflows/message-bridge-deploy.yml` deploys on every push to
 `main` that touches `pkgs/message-bridge/`, and by hand from the Actions
-tab. It builds and tests the flake package, then runs
+tab. It runs the release-contract check, builds and tests the flake package, then runs
 `nix run .#message-bridge-deploy -- --code-only` with the
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. A
 code-only version keeps the deployed `ACCESS_TOKEN`, so the connector URL
@@ -340,9 +348,11 @@ has gone live, which it then leaves alone) and the deploy fails, so the
 token can't change silently whatever the versions list showed. A full deploy from a
 checkout clears the condition. A manual
 run with a `rollback_version` deploys that existing version instead,
-and fails if `/healthz` keeps answering from any other version.
+checks the resulting `/version`, and records the serving commit in
+`pm-stack/platform/workers.json`.
 Without the two secrets the workflow builds, tests and skips the upload.
-Setting or rotating the access token is still a local full deploy.
+Setting or rotating the access token is a full checkout deploy; that path
+also stages and verifies before promotion.
 
 Tests: `node --test test/*.test.mjs` (also run by the flake package's
 checkPhase).

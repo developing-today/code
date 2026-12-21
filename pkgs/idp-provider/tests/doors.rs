@@ -13,7 +13,9 @@
 //! is denied and audited; an operator-unlinked identity is denied
 //! while the account stays reachable via the local door, with the
 //! history intact; door state handles are single-use; a door
-//! without its client secret denies at start.
+//! without its client secret denies at start; an approved
+//! email-match claim logs into the matched account even though the
+//! identity was never allowlisted (#16749).
 
 use axum::{
     Json, Router,
@@ -34,7 +36,7 @@ use rand_core::OsRng;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier;
 use rsa::traits::PublicKeyParts;
-use rsa::{BigUint, RsaPrivateKey, RsaPublicKey};
+use rsa::{RsaPrivateKey, RsaPublicKey};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -55,8 +57,13 @@ struct MockState {
     client_id: String,
     subject: Mutex<String>,
     github_id: Mutex<i64>,
+    github_scope: Mutex<Option<String>>,
+    email: Mutex<Option<String>>,
+    email_verified: Mutex<bool>,
     last_nonce: Mutex<Option<String>>,
     last_challenge: Mutex<Option<String>>,
+    oidc_scope: Mutex<Option<String>>,
+    token_delay_ms: std::sync::atomic::AtomicU64,
 }
 
 fn mock_app(state: Arc<MockState>) -> Router {
@@ -67,6 +74,7 @@ fn mock_app(state: Arc<MockState>) -> Router {
         .route("/gh/authorize", get(mock_gh_authorize))
         .route("/gh/token", post(mock_gh_token))
         .route("/gh/user", get(mock_gh_user))
+        .route("/gh/user/emails", get(mock_gh_emails))
         .with_state(state)
 }
 
@@ -76,6 +84,7 @@ async fn mock_oidc_authorize(
 ) -> Response {
     *m.last_nonce.lock().unwrap() = q.get("nonce").cloned();
     *m.last_challenge.lock().unwrap() = q.get("code_challenge").cloned();
+    *m.oidc_scope.lock().unwrap() = q.get("scope").cloned();
     let redirect = q.get("redirect_uri").cloned().unwrap_or_default();
     let state = q.get("state").cloned().unwrap_or_default();
     (
@@ -92,6 +101,10 @@ async fn mock_oidc_token(
     State(m): State<Arc<MockState>>,
     Form(f): Form<HashMap<String, String>>,
 ) -> Response {
+    let delay = m.token_delay_ms.load(std::sync::atomic::Ordering::Relaxed);
+    if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    }
     if f.get("code").map(|s| s.as_str()) != Some("mockcode") {
         return (
             StatusCode::BAD_REQUEST,
@@ -118,6 +131,10 @@ async fn mock_oidc_token(
         "iat": now,
         "exp": now + 600,
     });
+    if let Some(email) = m.email.lock().unwrap().clone() {
+        claims["email"] = serde_json::Value::String(email);
+        claims["email_verified"] = serde_json::Value::Bool(*m.email_verified.lock().unwrap());
+    }
     if let Some(nonce) = m.last_nonce.lock().unwrap().clone() {
         claims["nonce"] = serde_json::Value::String(nonce);
     }
@@ -147,7 +164,11 @@ async fn mock_oidc_jwks(State(m): State<Arc<MockState>>) -> Response {
     .into_response()
 }
 
-async fn mock_gh_authorize(Query(q): Query<HashMap<String, String>>) -> Response {
+async fn mock_gh_authorize(
+    State(m): State<Arc<MockState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    *m.github_scope.lock().unwrap() = q.get("scope").cloned();
     let redirect = q.get("redirect_uri").cloned().unwrap_or_default();
     let state = q.get("state").cloned().unwrap_or_default();
     (
@@ -170,7 +191,7 @@ async fn mock_gh_token(Form(f): Form<HashMap<String, String>>) -> Response {
     }
     Json(serde_json::json!({
         "access_token": "mock-gh-token",
-        "scope": "read:user",
+        "scope": "read:user user:email",
         "token_type": "bearer",
     }))
     .into_response()
@@ -195,6 +216,35 @@ async fn mock_gh_user(State(m): State<Arc<MockState>>, headers: HeaderMap) -> Re
     .into_response()
 }
 
+async fn mock_gh_emails(State(m): State<Arc<MockState>>, headers: HeaderMap) -> Response {
+    let auth = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if auth != "Bearer mock-gh-token" {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "bad_token"})),
+        )
+            .into_response();
+    }
+    let emails = m
+        .email
+        .lock()
+        .unwrap()
+        .clone()
+        .map(|email| {
+            serde_json::json!([{
+                "email": email,
+                "primary": true,
+                "verified": *m.email_verified.lock().unwrap(),
+                "visibility": "private"
+            }])
+        })
+        .unwrap_or_else(|| serde_json::json!([]));
+    Json(emails).into_response()
+}
+
 // ---------------- harness ----------------
 
 struct Harness {
@@ -204,6 +254,7 @@ struct Harness {
     identities: Arc<IdentityStore>,
     mock: Arc<MockState>,
     provider_pubkey: RsaPublicKey,
+    flow: Arc<FlowState>,
 }
 
 /// The baseline allowlist: the owner's local identity plus the
@@ -224,6 +275,14 @@ async fn harness() -> Harness {
 }
 
 async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
+    harness_options(allowlist, false).await
+}
+
+async fn harness_options(allowlist: Vec<String>, saml: bool) -> Harness {
+    harness_policy_store(allowlist, saml, false).await
+}
+
+async fn harness_policy_store(allowlist: Vec<String>, saml: bool, unavailable: bool) -> Harness {
     let mut rng = OsRng;
     // Mock upstream first (its port feeds the door config).
     let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -236,8 +295,13 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
         client_id: "mock-google-client".to_string(),
         subject: Mutex::new(GOOGLE_SUB.to_string()),
         github_id: Mutex::new(GITHUB_ID),
+        github_scope: Mutex::new(None),
+        email: Mutex::new(None),
+        email_verified: Mutex::new(false),
         last_nonce: Mutex::new(None),
         last_challenge: Mutex::new(None),
+        oidc_scope: Mutex::new(None),
+        token_delay_ms: std::sync::atomic::AtomicU64::new(0),
     });
     let mock2 = mock.clone();
     tokio::spawn(async move {
@@ -270,10 +334,21 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
         format!("pbkdf2-sha256$1000${}${}", b64url(salt), b64url(&hash))
     };
     let registry = ProviderConfig {
-        saml_sps: vec![],
+        saml_sps: if saml {
+            vec![idp_provider::registry::SamlSp {
+                entity_id: SAML_SP.into(),
+                acs_urls: vec![SAML_ACS.into()],
+                request_signing_certificate: None,
+                released_attributes: vec!["roles".into()],
+                require_signed_requests: false,
+            }]
+        } else {
+            vec![]
+        },
         account: Account {
             account_id: "drew".to_string(),
             display_name: "Drew".to_string(),
+            email: Some("owner@example.test".to_string()),
             roles: ROLES.iter().map(|s| s.to_string()).collect(),
             // The owner's declared identity set: these seed active
             // under the owner account. Any OTHER allowlisted
@@ -365,14 +440,18 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
             client_secret: None,
         },
     ];
-    let flow = Arc::new(FlowState::new(
+    let mut flow = FlowState::new(
         registry,
         TokenSigner::new(provider_key, kid),
         audit.clone(),
         identities.clone(),
         doors,
         issuer.clone(),
-    ));
+    );
+    if unavailable {
+        flow.factor_policies = None;
+    }
+    let flow = Arc::new(flow);
     let config = Config {
         issuer: issuer.clone(),
         bind: "127.0.0.1:0".to_string(),
@@ -384,8 +463,30 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
+        saml_key_paths: vec![],
+        saml_cert_paths: vec![],
+        saml_active_kid: None,
     };
-    let app = build_app_with_flow(config, jwks, Some(flow));
+    let app = if saml {
+        use rsa::pkcs1::DecodeRsaPrivateKey;
+        use samael::idp::{IdentityProvider, KeyType, Rsa};
+        let idp = IdentityProvider::generate_new(KeyType::Rsa(Rsa::Rsa2048)).unwrap();
+        let cert = idp
+            .create_certificate(&samael::idp::CertificateParams {
+                common_name: "test-idp",
+                issuer_name: "test-idp",
+                days_until_expiration: 1,
+            })
+            .unwrap();
+        let key = RsaPrivateKey::from_pkcs1_der(&idp.export_private_key_der().unwrap()).unwrap();
+        let signer = Arc::new(
+            idp_provider::saml::MetadataSigner::new(&issuer, &key, cert.der_data().to_vec())
+                .unwrap(),
+        );
+        idp_provider::build_app_with_saml_metadata(config, jwks, Some(flow.clone()), Some(signer))
+    } else {
+        build_app_with_flow(config, jwks, Some(flow.clone()))
+    };
     tokio::spawn(async move {
         axum::serve(prov_listener, app).await.unwrap();
     });
@@ -400,6 +501,7 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
         identities,
         mock,
         provider_pubkey,
+        flow,
     }
 }
 
@@ -515,6 +617,459 @@ fn audit_has(h: &Harness, endpoint: &str, outcome: &str, reason: &str, identity:
     })
 }
 
+// ---------------- SAML continuation tests ----------------
+
+const SAML_SP: &str = "https://sp.example/entity";
+const SAML_ACS: &str = "https://sp.example/acs";
+
+fn hidden(html: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    html.split_once(&marker)
+        .expect("hidden input")
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+async fn saml_challenge(h: &Harness, request_id: &str) -> String {
+    use base64::engine::general_purpose::STANDARD;
+    let xml = format!(
+        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{request_id}" Version="2.0" IssueInstant="{}" Destination="{}/saml/sso" AssertionConsumerServiceURL="{SAML_ACS}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>{SAML_SP}</saml:Issuer></samlp:AuthnRequest>"#,
+        chrono::Utc::now().to_rfc3339(),
+        h.issuer
+    );
+    let resp = h
+        .client
+        .post(format!("{}/saml/sso", h.issuer))
+        .form(&[
+            ("SAMLRequest", STANDARD.encode(xml)),
+            ("RelayState", "original-relay".into()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    resp.text().await.unwrap()
+}
+
+async fn saml_callback_url(h: &Harness, handle: &str, door: &str) -> String {
+    // Browser extras are not authority for the resumed protocol or identity.
+    let start = h
+        .client
+        .get(format!("{}/saml/door/{door}/start", h.issuer))
+        .query(&[
+            ("handle", handle),
+            ("acs_url", "https://evil.example/acs"),
+            ("account_id", "attacker"),
+            ("request_id", "evil"),
+            ("RelayState", "evil"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start.status(), 302);
+    let upstream = h.client.get(location(&start)).send().await.unwrap();
+    assert_eq!(upstream.status(), 302);
+    location(&upstream)
+}
+
+#[tokio::test]
+async fn saml_upstream_is_signed_bound_single_use_and_audited() {
+    // Oracle: real samael SP signature/audience/recipient/request checks, plus
+    // exact issuance audit and server-side replay denial (not HTTP success alone).
+    for door in ["google", "github"] {
+        let h = harness_options(vec![], true).await; // active links need no allowlist
+        let html = saml_challenge(&h, "_upstream").await;
+        assert!(html.contains("/saml/door/google/start?handle="));
+        assert!(html.contains("/saml/door/github/start?handle="));
+        assert!(!html.contains("/saml/door/microsoft/start"));
+        let handle = hidden(&html, "handle");
+        let callback = saml_callback_url(&h, &handle, door).await;
+        let reuse = h
+            .client
+            .get(format!(
+                "{}/saml/door/{door}/start?handle={handle}",
+                h.issuer
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reuse.status(), 403);
+        let local = h
+            .client
+            .post(format!("{}/saml/sso", h.issuer))
+            .form(&[
+                ("handle", handle.as_str()),
+                ("login_id", "drew"),
+                ("credential", OWNER_CREDENTIAL),
+            ])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local.status(), 403);
+        let response = h.client.get(&callback).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        let html = response.text().await.unwrap();
+        assert!(html.contains(&format!("action=\"{SAML_ACS}\"")));
+        assert_eq!(hidden(&html, "RelayState"), "original-relay");
+        let metadata = h
+            .client
+            .get(format!("{}/saml/metadata", h.issuer))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let sp = samael::service_provider::ServiceProviderBuilder::default()
+            .entity_id(Some(SAML_SP.into()))
+            .acs_url(Some(SAML_ACS.into()))
+            .idp_metadata(
+                metadata
+                    .parse::<samael::metadata::EntityDescriptor>()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let encoded = hidden(&html, "SAMLResponse");
+        let assertion = sp
+            .parse_base64_response(&encoded, Some(&["_upstream"]))
+            .expect("SP cryptographically accepts original request");
+        assert_eq!(assertion.subject.unwrap().name_id.unwrap().value, "drew");
+        let context = assertion
+            .authn_statements
+            .unwrap()
+            .remove(0)
+            .authn_context
+            .unwrap()
+            .value
+            .unwrap()
+            .value;
+        assert_eq!(
+            context.as_deref(),
+            Some("urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified")
+        );
+        let identity = if door == "google" {
+            format!("google:{GOOGLE_SUB}")
+        } else {
+            format!("github:{GITHUB_ID}")
+        };
+        assert!(audit_has(
+            &h,
+            "saml",
+            "allowed",
+            "assertion_issued",
+            &identity
+        ));
+        assert!(audit_has(
+            &h,
+            &format!("door/{door}"),
+            "allowed",
+            "saml_assertion_issued",
+            &identity
+        ));
+        let replay = h.client.get(&callback).send().await.unwrap();
+        assert_eq!(replay.status(), 400);
+        assert_eq!(
+            h.audit
+                .entries()
+                .unwrap()
+                .iter()
+                .filter(|e| e.endpoint == "saml" && e.reason == "assertion_issued")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn saml_upstream_error_and_wrong_door_burn_continuation() {
+    // Oracle: state is removed even on an upstream error or door mismatch.
+    let h = harness_options(baseline_allowlist(), true).await;
+    for (id, mismatch) in [("_error", false), ("_mismatch", true)] {
+        let html = saml_challenge(&h, id).await;
+        let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+        let bad = if mismatch {
+            callback.replace("/door/google/", "/door/github/")
+        } else {
+            format!("{callback}&error=access_denied")
+        };
+        assert_eq!(h.client.get(bad).send().await.unwrap().status(), 400);
+        assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
+    }
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+}
+
+#[tokio::test]
+async fn saml_unseen_identity_denied_without_assertion() {
+    // Oracle: verified but unallowlisted subject cannot mint a SAML assertion.
+    let h = harness_options(vec![], true).await;
+    *h.mock.subject.lock().unwrap() = "stranger".into();
+    let html = saml_challenge(&h, "_denied").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 403);
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "not_allowlisted",
+        "google:stranger"
+    ));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+}
+
+#[tokio::test]
+async fn saml_expired_pending_and_disabled_door_deny() {
+    // Oracle: no issuance after expiry or callback at a disabled door; both
+    // callback failures consume their state. Disabled start preserves local handle.
+    let h = harness_options(baseline_allowlist(), true).await;
+    let html = saml_challenge(&h, "_disabled_start").await;
+    let handle = hidden(&html, "handle");
+    let disabled = h
+        .client
+        .get(format!(
+            "{}/saml/door/microsoft/start?handle={handle}",
+            h.issuer
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(disabled.status(), 503);
+    let callback = saml_callback_url(&h, &handle, "google").await;
+    {
+        let mut pending = h.flow.pending_doors.lock().unwrap();
+        pending.values_mut().next().unwrap().expires_at = now_unix() - 1;
+    }
+    assert_eq!(h.client.get(&callback).send().await.unwrap().status(), 400);
+    assert_eq!(h.client.get(&callback).send().await.unwrap().status(), 400);
+    let html = saml_challenge(&h, "_disabled_callback").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    // Model an in-flight request whose selected door is disabled at callback.
+    // Runtime configuration is immutable for each process; a persisted/reloaded
+    // state must still check current configuration rather than trusting parking.
+    {
+        let mut pending = h.flow.pending_doors.lock().unwrap();
+        pending.values_mut().next().unwrap().door = "microsoft".into();
+    }
+    let disabled_callback = callback.replace("/door/google/", "/door/microsoft/");
+    assert_eq!(
+        h.client
+            .get(disabled_callback)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+}
+
+#[tokio::test]
+async fn saml_pending_unlinked_and_factor_policy_deny() {
+    // Oracle: the same active/pending/unlinked rules as OIDC, and a first factor
+    // cannot issue SAML for an account requiring a second factor.
+    let h = harness_options(baseline_allowlist(), true).await;
+    h.identities
+        .register_pending("google", "pending-saml", "drew", "email-match")
+        .unwrap();
+    for (id, subject, reason) in [
+        ("_pending", "pending-saml", "identity_pending"),
+        ("_unlinked", GOOGLE_SUB, "identity_unlinked"),
+    ] {
+        *h.mock.subject.lock().unwrap() = subject.into();
+        if subject == GOOGLE_SUB {
+            h.identities.unlink("google", subject, "test").unwrap();
+        }
+        let html = saml_challenge(&h, id).await;
+        let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+        assert_eq!(h.client.get(callback).send().await.unwrap().status(), 403);
+        assert!(audit_has(
+            &h,
+            "door/google",
+            "denied",
+            reason,
+            &format!("google:{subject}")
+        ));
+    }
+    use idp_provider::factors::FactorRef;
+    h.flow
+        .factor_policies
+        .as_ref()
+        .unwrap()
+        .set_policy(
+            "drew",
+            &FactorRef::parse(&format!("provider:github:{GITHUB_ID}")).unwrap(),
+            &FactorRef::AnyPasskey,
+            "test",
+        )
+        .unwrap();
+    let html = saml_challenge(&h, "_factor").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "github").await;
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 403);
+    assert!(audit_has(
+        &h,
+        "saml",
+        "denied",
+        "factor_policy_requires_second_factor",
+        &format!("github:{GITHUB_ID}")
+    ));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+}
+
+#[tokio::test]
+async fn saml_expiry_during_upstream_exchange_and_unreadable_policy_deny() {
+    // Oracle: a callback valid at entry expires while token exchange awaits;
+    // unavailable policy is not interpreted as absence of a second factor.
+    let h = harness_options(baseline_allowlist(), true).await;
+    let html = saml_challenge(&h, "_await_expiry").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    h.flow
+        .pending_doors
+        .lock()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap()
+        .expires_at = now_unix() + 1;
+    h.mock
+        .token_delay_ms
+        .store(2100, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(h.client.get(&callback).send().await.unwrap().status(), 400);
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "unknown_or_expired_state",
+        &format!("google:{GOOGLE_SUB}")
+    ));
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+
+    let h = harness_policy_store(baseline_allowlist(), true, true).await;
+    let html = saml_challenge(&h, "_policy_unavailable").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 403);
+    assert!(audit_has(
+        &h,
+        "saml",
+        "denied",
+        "factor_policy_unavailable",
+        &format!("google:{GOOGLE_SUB}")
+    ));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+}
+
+#[tokio::test]
+async fn saml_verified_email_proposes_pending_but_allowlisted_unseen_enrolls_readonly() {
+    // Oracle: verified-email matching grants no assertion; an unrelated new
+    // allowlisted subject signs a response naming only its own read-only account.
+    let h = harness_options(vec!["google:new-saml".into()], true).await;
+    *h.mock.subject.lock().unwrap() = "email-claim".into();
+    *h.mock.email.lock().unwrap() = Some("owner@example.test".into());
+    *h.mock.email_verified.lock().unwrap() = true;
+    let html = saml_challenge(&h, "_email_pending").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 403);
+    assert_eq!(
+        h.identities
+            .status("google", "email-claim")
+            .unwrap()
+            .as_deref(),
+        Some("pending")
+    );
+    *h.mock.subject.lock().unwrap() = "new-saml".into();
+    *h.mock.email.lock().unwrap() = None;
+    let html = saml_challenge(&h, "_enrolled").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    let response = h.client.get(callback).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let html = response.text().await.unwrap();
+    let metadata = h
+        .client
+        .get(format!("{}/saml/metadata", h.issuer))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let sp = samael::service_provider::ServiceProviderBuilder::default()
+        .entity_id(Some(SAML_SP.into()))
+        .acs_url(Some(SAML_ACS.into()))
+        .idp_metadata(
+            metadata
+                .parse::<samael::metadata::EntityDescriptor>()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let assertion = sp
+        .parse_base64_response(&hidden(&html, "SAMLResponse"), Some(&["_enrolled"]))
+        .unwrap();
+    let expected = h
+        .identities
+        .account_id_for("google", "new-saml")
+        .unwrap()
+        .unwrap();
+    assert_ne!(expected, "drew");
+    assert_eq!(assertion.subject.unwrap().name_id.unwrap().value, expected);
+    let roles = assertion
+        .attribute_statements
+        .unwrap()
+        .remove(0)
+        .attributes
+        .into_iter()
+        .find(|a| a.name.as_deref() == Some("roles"))
+        .unwrap()
+        .values;
+    assert_eq!(
+        roles
+            .iter()
+            .filter_map(|v| v.value.as_deref())
+            .collect::<Vec<_>>(),
+        ["read-only"]
+    );
+}
+
 // ---------------- tests ----------------
 
 #[tokio::test]
@@ -584,6 +1139,235 @@ async fn google_door_full_loop_reaches_same_account() {
         .filter(|e| e.provider == "google")
         .count();
     assert_eq!(google_events, 1, "only the seed event is recorded");
+}
+
+#[tokio::test]
+async fn verified_email_match_registers_unallowlisted_identity_pending_without_code() {
+    const CLAIM_SUB: &str = "email-claim-sub";
+    let h = harness().await;
+    *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
+    *h.mock.email.lock().unwrap() = Some(" Owner@Example.test ".to_string());
+    *h.mock.email_verified.lock().unwrap() = true;
+
+    let resp = drive_door(&h, "google").await;
+    assert!(
+        h.mock
+            .oidc_scope
+            .lock()
+            .unwrap()
+            .as_deref()
+            .unwrap()
+            .contains("email"),
+        "OIDC authorization must request verified email claims"
+    );
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(
+        location(&resp).is_empty(),
+        "pending claim must not receive a code"
+    );
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("pending")
+    );
+    assert_eq!(
+        h.identities
+            .account_id_for("google", CLAIM_SUB)
+            .unwrap()
+            .as_deref(),
+        Some("drew")
+    );
+    assert!(h.identities.events().unwrap().iter().any(|event| {
+        event.event == "register"
+            && event.provider == "google"
+            && event.subject == CLAIM_SUB
+            && event.account_id == "drew"
+            && event.actor == "email-match"
+    }));
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "identity_pending",
+        &format!("google:{CLAIM_SUB}")
+    ));
+}
+
+#[tokio::test]
+async fn approved_email_match_claim_logs_in_without_allowlist() {
+    // Oracle: the #16655 acceptance flow (claim -> approve -> login)
+    // for an identity that is NOT on the config allowlist (#16749).
+    const CLAIM_SUB: &str = "approved-claim-sub";
+    let h = harness().await;
+    *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
+    *h.mock.email.lock().unwrap() = Some("owner@example.test".to_string());
+    *h.mock.email_verified.lock().unwrap() = true;
+
+    // First login: never-seen and unallowlisted, but the verified
+    // email uniquely matches the owner account -> pending claim.
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("pending")
+    );
+
+    // The operator approves the claim. Approval flips the store row
+    // only; it never touches the config allowlist.
+    assert!(
+        h.identities
+            .approve_pending("google", CLAIM_SUB, "operator")
+            .unwrap()
+    );
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("active")
+    );
+
+    // Second login: store-first resolution honors the approval and
+    // the identity lands in the matched account.
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(
+        resp.status(),
+        302,
+        "approved claim login redirects to the RP"
+    );
+    let claims = exchange_and_verify(&h, &location(&resp)).await;
+    assert_eq!(
+        claims["sub"], "drew",
+        "approved claim lands in the matched account"
+    );
+    assert_eq!(claims["preferred_username"], format!("google:{CLAIM_SUB}"));
+}
+
+#[tokio::test]
+async fn unallowlisted_pending_identity_is_still_denied_pending() {
+    // Store-first cuts both ways: a pending row decides the outcome
+    // on its own, so an unallowlisted pending identity hears
+    // identity_pending, not not_allowlisted (#16749).
+    const PENDING_SUB: &str = "unallowlisted-pending-sub";
+    let h = harness().await;
+    assert!(
+        h.identities
+            .register_pending("google", PENDING_SUB, "drew", "email-match")
+            .unwrap()
+    );
+    *h.mock.subject.lock().unwrap() = PENDING_SUB.to_string();
+
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(
+        location(&resp).is_empty(),
+        "pending login must not redirect with a code"
+    );
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "identity_pending",
+        &format!("google:{PENDING_SUB}")
+    ));
+}
+
+#[tokio::test]
+async fn rejected_claim_stays_unlinked_without_allowlist() {
+    // A rejected claim transitions to unlinked; the store row keeps
+    // deciding even though the identity was never allowlisted, so a
+    // later login is identity_unlinked, never an enrollment (#16749).
+    const CLAIM_SUB: &str = "rejected-claim-sub";
+    let h = harness().await;
+    assert!(
+        h.identities
+            .register_pending("google", CLAIM_SUB, "drew", "email-match")
+            .unwrap()
+    );
+    assert!(
+        h.identities
+            .reject_pending("google", CLAIM_SUB, "operator")
+            .unwrap()
+    );
+    *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
+
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "identity_unlinked",
+        &format!("google:{CLAIM_SUB}")
+    ));
+    assert_eq!(
+        h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
+        Some("unlinked")
+    );
+}
+
+#[tokio::test]
+async fn unverified_oidc_email_does_not_create_a_claim() {
+    const CLAIM_SUB: &str = "unverified-email-sub";
+    let h = harness().await;
+    *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
+    *h.mock.email.lock().unwrap() = Some("owner@example.test".to_string());
+    *h.mock.email_verified.lock().unwrap() = false;
+
+    let resp = drive_door(&h, "google").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "not_allowlisted",
+        &format!("google:{CLAIM_SUB}")
+    ));
+    assert_eq!(h.identities.status("google", CLAIM_SUB).unwrap(), None);
+}
+
+#[tokio::test]
+async fn github_verified_primary_email_registers_pending_claim() {
+    let h = harness().await;
+    *h.mock.github_id.lock().unwrap() = GITHUB_ID + 1;
+    *h.mock.email.lock().unwrap() = Some("owner@example.test".to_string());
+    *h.mock.email_verified.lock().unwrap() = true;
+
+    let resp = drive_door(&h, "github").await;
+    assert!(
+        h.mock
+            .github_scope
+            .lock()
+            .unwrap()
+            .as_deref()
+            .unwrap()
+            .contains("user:email"),
+        "GitHub authorization must request the private verified-email endpoint scope"
+    );
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(location(&resp).is_empty());
+    assert_eq!(
+        h.identities
+            .status("github", &(GITHUB_ID + 1).to_string())
+            .unwrap()
+            .as_deref(),
+        Some("pending")
+    );
+    assert!(h.identities.events().unwrap().iter().any(|event| {
+        event.event == "register"
+            && event.provider == "github"
+            && event.subject == (GITHUB_ID + 1).to_string()
+            && event.account_id == "drew"
+            && event.actor == "email-match"
+    }));
+
+    *h.mock.github_id.lock().unwrap() = GITHUB_ID + 2;
+    *h.mock.email_verified.lock().unwrap() = false;
+    let resp = drive_door(&h, "github").await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        h.identities
+            .status("github", &(GITHUB_ID + 2).to_string())
+            .unwrap(),
+        None,
+        "an unverified GitHub address must not create a claim"
+    );
 }
 
 #[tokio::test]

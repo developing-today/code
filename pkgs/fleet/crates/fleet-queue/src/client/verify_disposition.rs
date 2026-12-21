@@ -170,10 +170,12 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
             wanted.push(n);
         }
     }
+    // #16645: an explicitly named PR is the completion's claim, so
+    // its readback row must be the authoritative single-PR read —
+    // never a possibly stale list/search union row (the union is
+    // first-wins above, and search rows lag merges). Always fetch
+    // wanted PRs fresh and replace any union row for them.
     for n in &wanted {
-        if has(&prs, *n) {
-            continue;
-        }
         match gh.json(&[
             "pr".to_string(),
             "view".to_string(),
@@ -183,7 +185,10 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
             "--json".to_string(),
             "number,state,isDraft,mergedAt,body".to_string(),
         ]) {
-            Ok(item) => prs.push(item),
+            Ok(item) => {
+                prs.retain(|p| p.get("number").and_then(|x| x.as_i64()) != Some(*n));
+                prs.push(item);
+            }
             Err(e) => die(
                 1,
                 &format!("verify-disposition: cannot read linked PR #{n} in {repo}: {e}"),
@@ -238,10 +243,22 @@ pub(super) fn cmd_verify_disposition(rest: &[String]) -> i32 {
             follow_up.insert("reason".to_string(), json!(reason));
         }
     }
+    // #16645: the successor is a linked PR for readback purposes —
+    // from_gh keeps only linked or body-marked PRs, and a successor
+    // whose body carries no marker for the issue was silently
+    // dropped, after which the gate rejected the record for the
+    // very absence this builder caused ("successor PR is not in
+    // the readback").
+    let mut effective_linked = linked.clone();
+    if let Some(n) = successor {
+        if !effective_linked.contains(&n) {
+            effective_linked.push(n);
+        }
+    }
     let record = crate::disposition::from_gh(
         &issue_json,
         &prs_json,
-        &linked,
+        &effective_linked,
         if follow_up.is_empty() {
             None
         } else {

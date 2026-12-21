@@ -11,8 +11,12 @@
 //! resolve-to-shard mechanics) and the idempotent restore decision
 //! (§6's no-op/conflict rules) are pure functions here; the
 //! persistent cold catalog and fan-out addressing belong to
-//! follow-on 3 (#8229), and the hot write (§6 steps 5–7) lands with
-//! the hot versioning store it writes into.
+//! follow-on 3 (#8229). The hot write (§6 steps 5–7) is
+//! [`ColdShard::restore_version`]: it writes through the
+//! [`HotVersionStore`] trait, so the orchestration — hash gate,
+//! decision, provenance-additive insert, mark-hot — is landed and
+//! tested here while a concrete hot versioning store plugs in
+//! behind that trait when it lands.
 //!
 //! ## Byte layout (format_version 1)
 //!
@@ -50,6 +54,7 @@ use std::collections::HashMap;
 use std::io::Read;
 
 use serde::Deserialize;
+use serde::de;
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
@@ -118,7 +123,12 @@ pub struct ColdVersion {
     /// carried as written; shape is the source's own (§3.1).
     #[serde(default)]
     pub source: Json,
-    #[serde(default)]
+    /// The lineage summary (§3.1). An all-empty summary — the
+    /// writer's spelling of "no predecessor" (`#8227` always emits
+    /// the three keys, null when absent) — normalises to `None`,
+    /// so a version with no predecessor restores with no lineage
+    /// edge rather than an empty one.
+    #[serde(default, deserialize_with = "de_optional_lineage")]
     pub lineage: Option<LineageSummary>,
     #[serde(default)]
     pub occurrences: Vec<Occurrence>,
@@ -127,15 +137,102 @@ pub struct ColdVersion {
 /// The version's predecessor and the edge kind that produced it,
 /// from the #6026 §2.2 vocabulary (`edit`, `rename`, `split`,
 /// `merge`, `tombstone`) (§3.1).
-#[derive(Debug, Clone, Deserialize)]
+///
+/// Two spellings are accepted: the design-text object form
+/// (`predecessor: {file_id, version_seq}`, `edge`) and the landed
+/// writer's flat form (#8227, `cold_shard`:
+/// `predecessor_file_id`, `predecessor_version_seq`, `edge_kind`),
+/// normalised into this shape. A writer-spelling numeric
+/// `predecessor_file_id` normalises to a string, like the
+/// version-level `file_id` (`de_file_id`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineageSummary {
-    #[serde(default)]
     pub predecessor: Option<VersionRef>,
-    #[serde(default)]
     pub edge: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// A JSON string-or-number normalised to a string, for the
+/// writer-spelling lineage fields.
+fn json_id_string(v: &Json) -> Option<String> {
+    match v {
+        Json::String(s) => Some(s.clone()),
+        Json::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn lineage_from_value(v: &Json) -> std::result::Result<LineageSummary, String> {
+    let map = v
+        .as_object()
+        .ok_or_else(|| "lineage summary must be a JSON object".to_string())?;
+    let predecessor = match map.get("predecessor") {
+        None | Some(Json::Null) => match (
+            map.get("predecessor_file_id"),
+            map.get("predecessor_version_seq"),
+        ) {
+            (None, None)
+            | (None, Some(Json::Null))
+            | (Some(Json::Null), None)
+            | (Some(Json::Null), Some(Json::Null)) => None,
+            (Some(fid), Some(seq)) => Some(VersionRef {
+                file_id: json_id_string(fid)
+                    .ok_or_else(|| "predecessor_file_id is not a string or a number".to_string())?,
+                version_seq: seq
+                    .as_u64()
+                    .ok_or_else(|| "predecessor_version_seq is not a u64".to_string())?,
+            }),
+            _ => {
+                return Err("lineage names only half of a writer-spelling predecessor".to_string());
+            }
+        },
+        Some(nested) => Some(
+            serde_json::from_value::<VersionRef>(nested.clone())
+                .map_err(|e| format!("predecessor does not parse: {e}"))?,
+        ),
+    };
+    let edge = match map.get("edge") {
+        None | Some(Json::Null) => match map.get("edge_kind") {
+            None | Some(Json::Null) => None,
+            Some(kind) => Some(
+                kind.as_str()
+                    .ok_or_else(|| "edge_kind is not a string".to_string())?
+                    .to_string(),
+            ),
+        },
+        Some(edge) => Some(
+            edge.as_str()
+                .ok_or_else(|| "edge is not a string".to_string())?
+                .to_string(),
+        ),
+    };
+    Ok(LineageSummary { predecessor, edge })
+}
+
+impl<'de> Deserialize<'de> for LineageSummary {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let v = Json::deserialize(deserializer)?;
+        lineage_from_value(&v).map_err(de::Error::custom)
+    }
+}
+
+/// The `lineage` field's deserializer: absent or JSON null is no
+/// lineage; a present object parses as a [`LineageSummary`], and an
+/// all-empty one (no predecessor, no edge — the writer's spelling
+/// of "no predecessor") folds to no lineage as well.
+fn de_optional_lineage<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<LineageSummary>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<LineageSummary>::deserialize(deserializer)?;
+    Ok(opt.filter(|l| l.predecessor.is_some() || l.edge.is_some()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct VersionRef {
     #[serde(deserialize_with = "de_file_id")]
     pub file_id: String,
@@ -144,11 +241,77 @@ pub struct VersionRef {
 
 /// One occurrence (§3.1): the span-table entry `span_ref` occupies
 /// bytes `[span_start, span_start + span_len)` of the version.
-#[derive(Debug, Clone, Deserialize)]
+///
+/// Two spellings of the same triple are accepted: the object form
+/// (`{"span_ref", "span_start", "span_len"}`) written from the
+/// design text, and the three-element array form
+/// (`["span_ref", span_start, span_len]`) the landed writer (#8227,
+/// `cold_shard`) emits for its `(String, usize, usize)` tuples.
+/// The reader does not depend on one hot store's id encoding
+/// (`de_file_id` below); likewise it does not depend on one
+/// manifest spelling of this triple.
+#[derive(Debug, Clone)]
 pub struct Occurrence {
     pub span_ref: String,
     pub span_start: u64,
     pub span_len: u64,
+}
+
+fn occurrence_from_value(v: &Json) -> std::result::Result<Occurrence, String> {
+    if let Some(arr) = v.as_array() {
+        if arr.len() != 3 {
+            return Err(format!(
+                "occurrence array has {} elements, expected 3 (span_ref, span_start, span_len)",
+                arr.len()
+            ));
+        }
+        let span_ref = arr[0]
+            .as_str()
+            .ok_or_else(|| "occurrence array element 0 (span_ref) is not a string".to_string())?
+            .to_string();
+        let span_start = arr[1]
+            .as_u64()
+            .ok_or_else(|| "occurrence array element 1 (span_start) is not a u64".to_string())?;
+        let span_len = arr[2]
+            .as_u64()
+            .ok_or_else(|| "occurrence array element 2 (span_len) is not a u64".to_string())?;
+        return Ok(Occurrence {
+            span_ref,
+            span_start,
+            span_len,
+        });
+    }
+    let map = v
+        .as_object()
+        .ok_or_else(|| "occurrence must be a JSON object or a 3-element array".to_string())?;
+    let span_ref = map
+        .get("span_ref")
+        .and_then(Json::as_str)
+        .ok_or_else(|| "occurrence object has no string span_ref".to_string())?
+        .to_string();
+    let span_start = map
+        .get("span_start")
+        .and_then(Json::as_u64)
+        .ok_or_else(|| "occurrence object has no u64 span_start".to_string())?;
+    let span_len = map
+        .get("span_len")
+        .and_then(Json::as_u64)
+        .ok_or_else(|| "occurrence object has no u64 span_len".to_string())?;
+    Ok(Occurrence {
+        span_ref,
+        span_start,
+        span_len,
+    })
+}
+
+impl<'de> Deserialize<'de> for Occurrence {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let v = Json::deserialize(deserializer)?;
+        occurrence_from_value(&v).map_err(de::Error::custom)
+    }
 }
 
 /// One distinct chunk in the span section (§3.2). `span_ref` is the
@@ -175,7 +338,10 @@ pub struct VectorEntry {
 /// time; never updated in place.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ColdRetention {
-    #[serde(rename = "class", default)]
+    /// The corpus class (§3.3, §9): the design text names this field
+    /// `class`; the landed writer (#8227, `cold_shard`) serialises
+    /// it as `corpus_class`. Both spellings are accepted.
+    #[serde(rename = "class", alias = "corpus_class", default)]
     pub corpus_class: String,
     #[serde(default)]
     pub state: String,
@@ -570,9 +736,9 @@ pub fn resolve_version<'s>(
 /// version that is already hot with the same content hash is a
 /// no-op success; one whose hot copy differs is a reported
 /// conflict and is never overwritten; an absent hot copy
-/// proceeds. The hot write itself (§6 steps 5–7) lands with the
-/// hot versioning store; this decision is what keeps that write
-/// from ever overwriting a differing hot copy.
+/// proceeds. [`ColdShard::restore_version`] applies this decision
+/// to its hot write; it is what keeps that write from ever
+/// overwriting a differing hot copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreDecision {
     Proceed,
@@ -592,6 +758,165 @@ pub fn restore_decision(
         Some(hot) => RestoreDecision::Conflict {
             hot_content_hash: hot.to_string(),
         },
+    }
+}
+
+/// Provenance for one restore (§6 step 5). Provenance is additive:
+/// this record names the restore alongside — never instead of —
+/// the version's original ingestion provenance, which the hot
+/// store keeps untouched. `source_shard_id` and `export_run_id`
+/// come from the cold shard's manifest provenance; `restore_run_id`
+/// and `restored_at` are supplied by the caller driving the restore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreProvenance {
+    pub source_shard_id: String,
+    pub export_run_id: String,
+    pub restore_run_id: String,
+    pub restored_at: String,
+}
+
+/// One chunk's vector being re-imported (§6 step 6): the vector
+/// table's f32 values for `span_ref`, carried bit-identically —
+/// restore never re-embeds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RestoredVector {
+    pub span_ref: String,
+    pub vector: Vec<f32>,
+}
+
+/// Everything §6 steps 5–6 re-import into the hot tier for one
+/// version, under its original identity: same `(file_id,
+/// version_seq)`, same content hash, its lineage summary re-attached
+/// as its lineage edge, its verified bytes, and its vectors as-is.
+/// `vector_model_mismatch` is the §6 step-6 flag: when the shard's
+/// `vector_model` differs from the hot tier's current model the
+/// version still restores with its original vectors, flagged for
+/// the hot tier's normal re-embedding policy — models are never
+/// silently mixed in a search set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RestoredVersion {
+    pub file_id: String,
+    pub version_seq: u64,
+    pub path_at_version: String,
+    pub content_hash: String,
+    pub bytes: Vec<u8>,
+    pub lineage: Option<LineageSummary>,
+    pub vectors: Vec<RestoredVector>,
+    pub vector_model_mismatch: bool,
+    pub provenance: RestoreProvenance,
+}
+
+/// The hot side of a restore (§6 steps 5–7). A concrete hot
+/// versioning store implements this trait; the restore
+/// orchestration in [`ColdShard::restore_version`] is written
+/// against it so the guarantees — hash verified before any write,
+/// a differing hot copy never overwritten, mark-hot only after a
+/// successful insert — hold for every store.
+pub trait HotVersionStore {
+    /// The content hash of the hot copy of `(file_id, version_seq)`,
+    /// or `None` when the version is not hot.
+    fn hot_content_hash(&self, file_id: &str, version_seq: u64) -> Result<Option<String>>;
+
+    /// Insert one restored version under its original identity,
+    /// with its restore provenance recorded additively. Called only
+    /// after the version's reconstruction passed the §6 step-4
+    /// content-hash gate and the restore decision was `Proceed`.
+    fn insert_restored(&mut self, version: RestoredVersion) -> Result<()>;
+
+    /// Mark `(file_id, version_seq)` hot in the catalog (§6 step 7).
+    /// Called only after [`HotVersionStore::insert_restored`]
+    /// succeeds. The cold shard is not deleted by a restore.
+    fn mark_hot(&mut self, file_id: &str, version_seq: u64) -> Result<()>;
+}
+
+/// How one [`ColdShard::restore_version`] call ended (§6's
+/// idempotence rule, applied).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// The version was re-imported and marked hot.
+    Restored,
+    /// Already hot with the same content hash: no-op success,
+    /// nothing written.
+    NoopSuccess,
+    /// Already hot with a differing content hash: reported, and
+    /// the hot copy was never overwritten.
+    Conflict { hot_content_hash: String },
+}
+
+impl ColdShard {
+    /// Restore one version into a hot store (§6 steps 4–7, in
+    /// order): verify the reconstruction against the version's
+    /// `content_hash` before the store is touched at all, apply the
+    /// idempotence decision against the hot copy, then — only on
+    /// `Proceed` — insert the version under its original identity
+    /// with additive restore provenance and its vectors as-is
+    /// (flagged when their model differs from `current_vector_model`),
+    /// and mark it hot. A hash mismatch aborts this version with an
+    /// error and zero store writes; a same-hash hot copy is a no-op
+    /// success; a differing hot copy is a reported conflict.
+    pub fn restore_version<S: HotVersionStore>(
+        &self,
+        store: &mut S,
+        file_id: &str,
+        version_seq: u64,
+        current_vector_model: &str,
+        restore_run_id: &str,
+        restored_at: &str,
+    ) -> Result<RestoreOutcome> {
+        // Step 4 gate first: no store call of any kind happens
+        // before the reconstruction is hash-verified.
+        let bytes = self.verify_content_hash(file_id, version_seq)?;
+        let version = self
+            .version(file_id, version_seq)
+            .expect("verify_content_hash only succeeds for a version in the shard");
+        match restore_decision(
+            &version.content_hash,
+            store.hot_content_hash(file_id, version_seq)?.as_deref(),
+        ) {
+            RestoreDecision::NoopSuccess => Ok(RestoreOutcome::NoopSuccess),
+            RestoreDecision::Conflict { hot_content_hash } => {
+                Ok(RestoreOutcome::Conflict { hot_content_hash })
+            }
+            RestoreDecision::Proceed => {
+                // Step 6: vectors as-is, one per distinct chunk the
+                // version's occurrences use, in occurrence order; a
+                // chunk with no vector entry contributes none.
+                let mut seen: Vec<&str> = Vec::new();
+                let mut vectors = Vec::new();
+                for occurrence in &version.occurrences {
+                    if seen.contains(&occurrence.span_ref.as_str()) {
+                        continue;
+                    }
+                    seen.push(occurrence.span_ref.as_str());
+                    if let Some(vector) = self.vector_for_span(&occurrence.span_ref)? {
+                        vectors.push(RestoredVector {
+                            span_ref: occurrence.span_ref.clone(),
+                            vector,
+                        });
+                    }
+                }
+                // Step 5: re-import under the original identity.
+                store.insert_restored(RestoredVersion {
+                    file_id: version.file_id.clone(),
+                    version_seq: version.version_seq,
+                    path_at_version: version.path_at_version.clone(),
+                    content_hash: version.content_hash.clone(),
+                    bytes,
+                    lineage: version.lineage.clone(),
+                    vectors,
+                    vector_model_mismatch: self.vector_model_mismatch(current_vector_model),
+                    provenance: RestoreProvenance {
+                        source_shard_id: self.manifest.shard_id.clone(),
+                        export_run_id: self.manifest.provenance.export_run_id.clone(),
+                        restore_run_id: restore_run_id.to_string(),
+                        restored_at: restored_at.to_string(),
+                    },
+                })?;
+                // Step 7: mark hot only after the insert succeeded.
+                store.mark_hot(file_id, version_seq)?;
+                Ok(RestoreOutcome::Restored)
+            }
+        }
     }
 }
 
@@ -1025,6 +1350,151 @@ mod tests {
         );
     }
 
+    /// In-memory [`HotVersionStore`] recording every call, so the
+    /// restore tests can assert the §6 ordering guarantees: no
+    /// insert on a no-op/conflict/hash-abort, mark-hot only after a
+    /// successful insert, and a differing hot copy left untouched.
+    /// Oracle: the design §6 procedure, step by step.
+    #[derive(Default)]
+    struct FakeHotStore {
+        hot: HashMap<(String, u64), String>,
+        inserted: Vec<RestoredVersion>,
+        marked_hot: Vec<(String, u64)>,
+    }
+
+    impl HotVersionStore for FakeHotStore {
+        fn hot_content_hash(&self, file_id: &str, version_seq: u64) -> Result<Option<String>> {
+            Ok(self.hot.get(&(file_id.to_string(), version_seq)).cloned())
+        }
+
+        fn insert_restored(&mut self, version: RestoredVersion) -> Result<()> {
+            self.hot.insert(
+                (version.file_id.clone(), version.version_seq),
+                version.content_hash.clone(),
+            );
+            self.inserted.push(version);
+            Ok(())
+        }
+
+        fn mark_hot(&mut self, file_id: &str, version_seq: u64) -> Result<()> {
+            self.marked_hot.push((file_id.to_string(), version_seq));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn restore_version_reimports_under_original_identity_with_provenance() {
+        let shard = ColdShard::open(&hashed_fixture().bytes).expect("opens");
+        let mut store = FakeHotStore::default();
+        let outcome = shard
+            .restore_version(
+                &mut store,
+                "file-1",
+                2,
+                "embed-v2",
+                "restore-run-9",
+                "2026-11-26T00:00:00Z",
+            )
+            .expect("restore proceeds");
+        assert_eq!(outcome, RestoreOutcome::Restored);
+        assert_eq!(store.inserted.len(), 1);
+        let restored = &store.inserted[0];
+        // Original identity, verified bytes, lineage re-attached (§6 step 5).
+        assert_eq!(restored.file_id, "file-1");
+        assert_eq!(restored.version_seq, 2);
+        assert_eq!(restored.bytes, b"hello !");
+        assert_eq!(
+            restored.content_hash,
+            crate::classify::sha256_hex(b"hello !")
+        );
+        let lineage = restored.lineage.as_ref().expect("lineage re-attached");
+        assert_eq!(lineage.edge.as_deref(), Some("edit"));
+        assert_eq!(lineage.predecessor.as_ref().map(|p| p.version_seq), Some(1));
+        // Vectors as-is (§6 step 6): v2 uses span-a and span-c; only
+        // span-a has a vector entry, carried bit-identically.
+        assert_eq!(restored.vectors.len(), 1);
+        assert_eq!(restored.vectors[0].span_ref, "span-a");
+        assert_eq!(
+            restored.vectors[0]
+                .vector
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            vec![1.0f32.to_bits(), (-2.5f32).to_bits()]
+        );
+        // The shard's model is embed-v1, the hot tier's is embed-v2:
+        // flagged, not silently mixed.
+        assert!(restored.vector_model_mismatch);
+        // Additive restore provenance (§6 step 5).
+        assert_eq!(restored.provenance.source_shard_id, "shard-test-1");
+        assert_eq!(restored.provenance.export_run_id, "run-1");
+        assert_eq!(restored.provenance.restore_run_id, "restore-run-9");
+        assert_eq!(restored.provenance.restored_at, "2026-11-26T00:00:00Z");
+        // Marked hot after the insert (§6 step 7).
+        assert_eq!(store.marked_hot, vec![("file-1".to_string(), 2)]);
+    }
+
+    #[test]
+    fn restore_version_same_hash_hot_copy_is_a_noop() {
+        let shard = ColdShard::open(&hashed_fixture().bytes).expect("opens");
+        let mut store = FakeHotStore::default();
+        store.hot.insert(
+            ("file-1".to_string(), 1),
+            crate::classify::sha256_hex(b"hello world"),
+        );
+        let outcome = shard
+            .restore_version(&mut store, "file-1", 1, "embed-v1", "r", "t")
+            .expect("no-op is a success");
+        assert_eq!(outcome, RestoreOutcome::NoopSuccess);
+        assert!(store.inserted.is_empty(), "no-op writes nothing");
+        assert!(store.marked_hot.is_empty(), "no-op marks nothing");
+    }
+
+    #[test]
+    fn restore_version_differing_hot_copy_conflicts_and_is_never_overwritten() {
+        let shard = ColdShard::open(&hashed_fixture().bytes).expect("opens");
+        let mut store = FakeHotStore::default();
+        store
+            .hot
+            .insert(("file-1".to_string(), 1), "a-different-hash".to_string());
+        let outcome = shard
+            .restore_version(&mut store, "file-1", 1, "embed-v1", "r", "t")
+            .expect("conflict is reported, not an error");
+        assert_eq!(
+            outcome,
+            RestoreOutcome::Conflict {
+                hot_content_hash: "a-different-hash".to_string()
+            }
+        );
+        assert!(store.inserted.is_empty(), "conflict writes nothing");
+        assert_eq!(
+            store
+                .hot
+                .get(&("file-1".to_string(), 1))
+                .map(String::as_str),
+            Some("a-different-hash"),
+            "the differing hot copy is untouched"
+        );
+    }
+
+    #[test]
+    fn restore_version_hash_mismatch_aborts_before_any_store_write() {
+        // The standard fixture's content_hash values are not the
+        // real SHA-256 of the reconstructions, so the §6 step-4
+        // gate must abort before the store is written to.
+        let shard = ColdShard::open(&standard_fixture().bytes).expect("opens");
+        let mut store = FakeHotStore::default();
+        let err = shard
+            .restore_version(&mut store, "file-1", 1, "embed-v1", "r", "t")
+            .expect_err("hash mismatch aborts the restore");
+        assert!(
+            err.to_string().contains("content_hash"),
+            "error names the hash gate: {err}"
+        );
+        assert!(store.inserted.is_empty(), "abort writes nothing");
+        assert!(store.marked_hot.is_empty(), "abort marks nothing");
+    }
+
     #[test]
     fn restore_decision_is_idempotent_and_never_overwrites() {
         let cold = "abc123";
@@ -1044,5 +1514,322 @@ mod tests {
                 hot_content_hash: "different".to_string()
             }
         );
+    }
+
+    /// Ground truth for the writer-packed roundtrip tests: two
+    /// versions of one file sharing one chunk, vectors for two of
+    /// the three chunks, dimensions 2 — the same shape as
+    /// `standard_manifest`, but packed by the real #8227 writer
+    /// (`cold_shard::pack`) instead of assembled from the design
+    /// text. Span refs are the chunks' SHA-256 hex, so §7's
+    /// per-span content-hash comparison has its oracle.
+    struct WriterPacked {
+        bytes: Vec<u8>,
+        ref_a: String,
+        ref_b: String,
+        ref_c: String,
+        v1_bytes: Vec<u8>,
+        v2_bytes: Vec<u8>,
+        v1_hash: String,
+        v2_hash: String,
+    }
+
+    fn writer_packed_shard(span_codec: &str) -> WriterPacked {
+        use crate::cold_shard::{
+            LineageSummary as WriterLineage, PackRequest, SourceMark, SpanInput, VersionEntry,
+        };
+
+        let span_a = b"hello ".to_vec();
+        let span_b = b"world".to_vec();
+        let span_c = b"!".to_vec();
+        let ref_a = crate::classify::sha256_hex(&span_a);
+        let ref_b = crate::classify::sha256_hex(&span_b);
+        let ref_c = crate::classify::sha256_hex(&span_c);
+        let v1_bytes = [span_a.clone(), span_b.clone()].concat();
+        let v2_bytes = [span_a.clone(), span_c.clone()].concat();
+        let v1_hash = crate::classify::sha256_hex(&v1_bytes);
+        let v2_hash = crate::classify::sha256_hex(&v2_bytes);
+
+        let req = PackRequest {
+            corpus: "code".to_string(),
+            corpus_class: "code".to_string(),
+            created_at: "2026-11-27T12:20:00Z".to_string(),
+            created_by: "atlas-test-export".to_string(),
+            shard_id: Some("shard-writer-1".to_string()),
+            source_marks: vec![SourceMark {
+                source_id: "git".to_string(),
+                coords: json!({"repo": "developing-today/code"}),
+            }],
+            versions: vec![
+                VersionEntry {
+                    file_id: 7,
+                    version_seq: 1,
+                    path_at_version: "a.txt".to_string(),
+                    content_hash: v1_hash.clone(),
+                    ingested_at: "2026-11-01T00:00:00Z".to_string(),
+                    source_id: Some("git".to_string()),
+                    source_native_id: Some("aaa".to_string()),
+                    lineage: WriterLineage::default(),
+                    occurrences: vec![(ref_a.clone(), 0, 6), (ref_b.clone(), 6, 5)],
+                },
+                VersionEntry {
+                    file_id: 7,
+                    version_seq: 2,
+                    path_at_version: "a.txt".to_string(),
+                    content_hash: v2_hash.clone(),
+                    ingested_at: "2026-11-02T00:00:00Z".to_string(),
+                    source_id: Some("git".to_string()),
+                    source_native_id: Some("bbb".to_string()),
+                    lineage: WriterLineage {
+                        predecessor_file_id: Some(7),
+                        predecessor_version_seq: Some(1),
+                        edge_kind: Some("edit".to_string()),
+                    },
+                    occurrences: vec![(ref_a.clone(), 0, 6), (ref_c.clone(), 6, 1)],
+                },
+            ],
+            spans: vec![
+                SpanInput {
+                    span_ref: ref_a.clone(),
+                    bytes: span_a.clone(),
+                },
+                SpanInput {
+                    span_ref: ref_b.clone(),
+                    bytes: span_b.clone(),
+                },
+                SpanInput {
+                    span_ref: ref_c.clone(),
+                    bytes: span_c.clone(),
+                },
+            ],
+            vectors: vec![
+                (ref_a.clone(), vec![1.0, -2.5]),
+                (ref_b.clone(), vec![0.5, 3.25]),
+            ],
+            span_codec: span_codec.to_string(),
+            vector_model: "embed-v1".to_string(),
+            vector_dimensions: 2,
+            retention_cold_since: "2026-11-20T00:00:00Z".to_string(),
+            retention_retire_not_before: "2027-02-20T00:00:00Z".to_string(),
+            retention_trigger: json!({"by_age_days": 90}),
+            provenance_hot_shard_id: "hot-1".to_string(),
+            provenance_export_run_id: "run-7".to_string(),
+        };
+        let bytes = crate::cold_shard::pack(&req).expect("writer packs the roundtrip fixture");
+        WriterPacked {
+            bytes,
+            ref_a,
+            ref_b,
+            ref_c,
+            v1_bytes,
+            v2_bytes,
+            v1_hash,
+            v2_hash,
+        }
+    }
+
+    #[test]
+    fn writer_packed_versions_restore_and_pass_section7_roundtrip() {
+        // §7 acceptance, run directly: the #8230 standalone
+        // verifier is not landed, so this test IS the §7 procedure
+        // (export hot -> cold with the #8227 writer, restore cold ->
+        // hot with the §6 importer, compare copies against copies).
+        let packed = writer_packed_shard("none");
+        let shard = ColdShard::open(&packed.bytes).expect("writer-packed shard opens");
+        assert_eq!(shard.manifest().shard_id, "shard-writer-1");
+        // §6 step 1 resolves against the landed shard.
+        let shard_ref = resolve_version(std::slice::from_ref(&shard), "7", 1).expect("v1 resolves");
+        assert_eq!(shard_ref.manifest().shard_id, "shard-writer-1");
+
+        let mut store = FakeHotStore::default();
+        for seq in [1u64, 2] {
+            let outcome = shard
+                .restore_version(
+                    &mut store,
+                    "7",
+                    seq,
+                    "embed-v2",
+                    "restore-run-7",
+                    "2026-11-27T00:00:00Z",
+                )
+                .expect("restore proceeds");
+            assert_eq!(outcome, RestoreOutcome::Restored);
+        }
+        assert_eq!(store.inserted.len(), 2);
+        assert_eq!(
+            store.marked_hot,
+            vec![("7".to_string(), 1), ("7".to_string(), 2)]
+        );
+
+        // §7 per version: reconstructed bytes byte-identical to the
+        // hot originals — in aggregate by content_hash ...
+        assert_eq!(store.inserted[0].bytes, packed.v1_bytes);
+        assert_eq!(store.inserted[1].bytes, packed.v2_bytes);
+        assert_eq!(store.inserted[0].content_hash, packed.v1_hash);
+        assert_eq!(store.inserted[1].content_hash, packed.v2_hash);
+        // ... and per span by content hash: each span's bytes hash
+        // to the span_ref that names it.
+        assert_eq!(
+            crate::classify::sha256_hex(&store.inserted[0].bytes[0..6]),
+            packed.ref_a
+        );
+        assert_eq!(
+            crate::classify::sha256_hex(&store.inserted[0].bytes[6..11]),
+            packed.ref_b
+        );
+        assert_eq!(
+            crate::classify::sha256_hex(&store.inserted[1].bytes[0..6]),
+            packed.ref_a
+        );
+        assert_eq!(
+            crate::classify::sha256_hex(&store.inserted[1].bytes[6..7]),
+            packed.ref_c
+        );
+        // §7 vectors bit-identical; the chunk with no embedding
+        // (span-c) restores with no vector — absence is data.
+        assert_eq!(store.inserted[0].vectors.len(), 2);
+        for restored in &store.inserted {
+            for rv in &restored.vectors {
+                let expected: Vec<f32> = if rv.span_ref == packed.ref_a {
+                    vec![1.0, -2.5]
+                } else {
+                    assert_eq!(rv.span_ref, packed.ref_b);
+                    vec![0.5, 3.25]
+                };
+                assert_eq!(
+                    rv.vector.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+                );
+            }
+        }
+        assert_eq!(store.inserted[1].vectors.len(), 1);
+        assert_eq!(store.inserted[1].vectors[0].span_ref, packed.ref_a);
+        // §6 step 6: the shard's model is embed-v1, the hot tier's
+        // is embed-v2 — flagged, not silently mixed.
+        assert!(store.inserted[0].vector_model_mismatch);
+        assert!(store.inserted[1].vector_model_mismatch);
+        // §7 identity: restored under the original (file_id,
+        // version_seq); the writer's u64 file_id normalises to the
+        // reader's string form.
+        assert_eq!(store.inserted[0].file_id, "7");
+        assert_eq!(store.inserted[1].version_seq, 2);
+        assert_eq!(store.inserted[1].path_at_version, "a.txt");
+        // §7 lineage summary survives the writer spelling.
+        assert!(store.inserted[0].lineage.is_none());
+        let lineage = store.inserted[1]
+            .lineage
+            .as_ref()
+            .expect("v2 lineage survives the round trip");
+        assert_eq!(lineage.edge.as_deref(), Some("edit"));
+        assert_eq!(
+            lineage.predecessor.as_ref().map(|p| p.file_id.as_str()),
+            Some("7")
+        );
+        assert_eq!(lineage.predecessor.as_ref().map(|p| p.version_seq), Some(1));
+        // §7 provenance: the §3 export facts preserved, the §6
+        // restore facts added.
+        assert_eq!(
+            store.inserted[1].provenance.source_shard_id,
+            "shard-writer-1"
+        );
+        assert_eq!(store.inserted[1].provenance.export_run_id, "run-7");
+        assert_eq!(store.inserted[1].provenance.restore_run_id, "restore-run-7");
+        assert_eq!(
+            store.inserted[1].provenance.restored_at,
+            "2026-11-27T00:00:00Z"
+        );
+        // §7 retention state survives, read off the writer's
+        // `corpus_class` key.
+        assert_eq!(shard.manifest().retention.corpus_class, "code");
+        assert_eq!(shard.manifest().retention.state, "cold");
+        assert_eq!(
+            shard.manifest().retention.cold_since,
+            "2026-11-20T00:00:00Z"
+        );
+        assert_eq!(
+            shard.manifest().retention.retire_not_before,
+            "2027-02-20T00:00:00Z"
+        );
+        // §6 idempotence on writer-packed bytes: a same-hash
+        // re-restore is a no-op success that writes nothing.
+        let outcome = shard
+            .restore_version(&mut store, "7", 1, "embed-v2", "r2", "t")
+            .expect("re-restore is a success");
+        assert_eq!(outcome, RestoreOutcome::NoopSuccess);
+        assert_eq!(store.inserted.len(), 2, "no-op writes nothing");
+        assert_eq!(store.marked_hot.len(), 2, "no-op marks nothing");
+    }
+
+    #[test]
+    fn writer_packed_zstd_shard_restores_byte_identically() {
+        // The writer's whole-section zstd spelling round-trips
+        // through the reader's decompress-then-apply-offsets path.
+        let packed = writer_packed_shard("zstd");
+        let shard = ColdShard::open(&packed.bytes).expect("writer-packed zstd shard opens");
+        assert_eq!(shard.manifest().span_codec, "zstd");
+        let mut store = FakeHotStore::default();
+        for seq in [1u64, 2] {
+            let outcome = shard
+                .restore_version(&mut store, "7", seq, "embed-v1", "r", "t")
+                .expect("restore proceeds");
+            assert_eq!(outcome, RestoreOutcome::Restored);
+        }
+        assert_eq!(store.inserted[0].bytes, packed.v1_bytes);
+        assert_eq!(store.inserted[1].bytes, packed.v2_bytes);
+        // Same model both sides: no mismatch flag.
+        assert!(!store.inserted[0].vector_model_mismatch);
+        let a_bits: Vec<u32> = store.inserted[0]
+            .vectors
+            .iter()
+            .find(|rv| rv.span_ref == packed.ref_a)
+            .expect("span-a vector")
+            .vector
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        assert_eq!(a_bits, vec![1.0f32.to_bits(), (-2.5f32).to_bits()]);
+    }
+
+    // Gate (#8230, design §10 follow-on 4): the importer's test
+    // suite gates on the standalone §7 verifier — the shared
+    // sample corpus must pass `cold-roundtrip-verify` end to end,
+    // and the §6 step-6 model flag must be reported (not failed)
+    // when the hot tier's current model differs from the shard's.
+    // Oracle: design §7 + §6 step 6.
+    #[test]
+    fn importer_suite_gates_on_cold_roundtrip_verify() {
+        let req = crate::cold_roundtrip::sample_pack_request("zstd");
+        let run = crate::cold_roundtrip::RoundtripRun {
+            restore_run_id: "importer-gate".to_string(),
+            restored_at: "2026-11-27T00:00:00Z".to_string(),
+            current_vector_model: "embed-v2".to_string(),
+        };
+        let report = crate::cold_roundtrip::cold_roundtrip_verify(&req, &run)
+            .expect("writer-packed shards must restore through the §7 verifier");
+        assert_eq!(report.versions.len(), req.versions.len());
+        assert!(
+            report.versions.iter().all(|v| v.vector_model_mismatch),
+            "the shard's embed-v1 vectors flag against the hot tier's embed-v2"
+        );
+    }
+
+    #[test]
+    fn corrupt_writer_packed_shard_is_reported_and_never_partially_imported() {
+        // Flip a byte inside the span section (offset read off the
+        // header's manifest length, so the test does not depend on
+        // fixture internals): the footer's SHA-256 must catch it.
+        let packed = writer_packed_shard("none");
+        let mut bytes = packed.bytes.clone();
+        let manifest_len =
+            u32::from_le_bytes(bytes[10..14].try_into().expect("header length")) as usize;
+        let span_at = 14 + manifest_len;
+        bytes[span_at] ^= 0xFF;
+        let err = ColdShard::open(&bytes).expect_err("corrupt writer-packed shard must abort");
+        assert!(
+            err.to_string().contains("span section"),
+            "error names the divergent section: {err}"
+        );
+        // No `ColdShard` exists for these bytes, so no API on this
+        // module can yield payload from them: nothing is imported.
     }
 }

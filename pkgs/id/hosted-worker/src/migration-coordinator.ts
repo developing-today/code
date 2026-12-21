@@ -29,7 +29,7 @@ import {
   type Jurisdiction,
   type ObjectNamespaceLike,
 } from "./routing.ts";
-import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "./user-do.ts";
+import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey, checkStoredBlob } from "./user-do.ts";
 
 /** What the coordinator needs from the world; production wiring is
  * `workerMigrationPorts`, tests pass fakes. */
@@ -47,7 +47,16 @@ export interface MigrationPorts {
   ): Promise<Response>;
   /** Copy one blob's bytes between the jurisdictions' buckets.
    * Idempotent: copying a blob already there is fine. */
-  copyBlob(bindingId: string, hash: string, cse: boolean, from: Jurisdiction, to: Jurisdiction): Promise<void>;
+  /** Copy one blob's bytes to the target bucket, verified against
+   * its hash and size on both sides (#5523). */
+  copyBlob(
+    bindingId: string,
+    hash: string,
+    size: number,
+    cse: boolean,
+    from: Jurisdiction,
+    to: Jurisdiction,
+  ): Promise<void>;
   now(): number;
 }
 
@@ -88,8 +97,43 @@ async function current(ports: MigrationPorts, subjectKey: string): Promise<Hoste
 export async function driveMigration(ports: MigrationPorts, run: MigrationRun): Promise<HostedAccountRecord> {
   const target = parseJurisdiction(run.targetJurisdiction);
   let lease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
-  const step = async (record: HostedAccountRecord, event: Parameters<PersistentHostedAccountDirectory["transition"]>[1]) => {
+
+  // #15828: a failed or refused run must not keep the lease for the
+  // full TTL — the operator route mints a fresh owner per request, so
+  // a held lease wedges every retry with `lease_held` even though no
+  // driver is running. Release on every throw; releaseLease is a
+  // no-op when another coordinator has already taken the lease over
+  // (owner/token no longer match), so this cannot free a live lease.
+  try {
+    return await driveMigrationLoop(
+      ports,
+      run,
+      target,
+      () => lease,
+      (next) => {
+        lease = next;
+      },
+    );
+  } catch (error) {
+    await ports.directory.releaseLease(run.subjectKey, lease).catch(() => {});
+    throw error;
+  }
+}
+
+async function driveMigrationLoop(
+  ports: MigrationPorts,
+  run: MigrationRun,
+  target: Jurisdiction,
+  getLease: () => MigrationLease,
+  setLease: (lease: MigrationLease) => void,
+): Promise<HostedAccountRecord> {
+  let lease = getLease();
+  const step = async (
+    record: HostedAccountRecord,
+    event: Parameters<PersistentHostedAccountDirectory["transition"]>[1],
+  ) => {
     lease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
+    setLease(lease);
     return ports.directory.transition(record, event, { lease, nowMs: ports.now() });
   };
   const mid = { migration_id: run.migrationId };
@@ -124,7 +168,14 @@ export async function driveMigration(ports: MigrationPorts, run: MigrationRun): 
           "source snapshot",
         )) as unknown as MigrationSnapshot;
         for (const row of snapshot.tables.blobs) {
-          await ports.copyBlob(record.bindingId, String(row.hash), snapshot.client_side_encryption, record.jurisdiction, other);
+          await ports.copyBlob(
+            record.bindingId,
+            String(row.hash),
+            Number(row.size),
+            snapshot.client_side_encryption,
+            record.jurisdiction,
+            other,
+          );
         }
         const imported = await ports.control(
           record,
@@ -140,14 +191,28 @@ export async function driveMigration(ports: MigrationPorts, run: MigrationRun): 
           // and import again.
           await expectOk(await ports.control(record, other, "POST", "/v1/migration/discard", epoch), "target discard");
           await expectOk(
-            await ports.control(record, other, "POST", "/v1/migration/import", snapshot, snapshot.client_side_encryption),
+            await ports.control(
+              record,
+              other,
+              "POST",
+              "/v1/migration/import",
+              snapshot,
+              snapshot.client_side_encryption,
+            ),
             "target import",
           );
         }
-        const status = await expectOk(await ports.control(record, other, "GET", "/v1/migration/target"), "target status");
+        const status = await expectOk(
+          await ports.control(record, other, "GET", "/v1/migration/target"),
+          "target status",
+        );
         const staged = status.staged as StagedTarget | null;
         if (staged === null || staged.migration_id !== run.migrationId || staged.digest !== snapshot.digest) {
-          throw new FailClosed(409, "migration_step_failed", "target check failed: the staged data does not match the source");
+          throw new FailClosed(
+            409,
+            "migration_step_failed",
+            "target check failed: the staged data does not match the source",
+          );
         }
         await step(record, { type: "snapshot-verified", migrationId: run.migrationId });
         break;
@@ -180,10 +245,39 @@ export async function abortMigration(
   ports: MigrationPorts,
   run: Omit<MigrationRun, "targetJurisdiction">,
 ): Promise<HostedAccountRecord> {
-  let lease: MigrationLease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
+  let lease: MigrationLease = await ports.directory.acquireLease(
+    run.subjectKey,
+    run.owner,
+    ports.now(),
+    run.leaseTtlMs,
+  );
+  // #15828: like driveMigration, a refused or failed abort (e.g. the
+  // after-switch refusal below) must release the lease it just took,
+  // or it poisons the account for the full TTL.
+  try {
+    return await abortMigrationBody(ports, run, lease, (next) => {
+      lease = next;
+    });
+  } catch (error) {
+    await ports.directory.releaseLease(run.subjectKey, lease).catch(() => {});
+    throw error;
+  }
+}
+
+async function abortMigrationBody(
+  ports: MigrationPorts,
+  run: Omit<MigrationRun, "targetJurisdiction">,
+  initialLease: MigrationLease,
+  setLease: (lease: MigrationLease) => void,
+): Promise<HostedAccountRecord> {
+  let lease: MigrationLease = initialLease;
   let record = await current(ports, run.subjectKey);
   if (record.phase === "switched") {
-    throw new FailClosed(409, "directory_transition_refused", "cannot abort after the switch; finish the migration instead");
+    throw new FailClosed(
+      409,
+      "directory_transition_refused",
+      "cannot abort after the switch; finish the migration instead",
+    );
   }
   if (record.phase !== "stable") {
     if (record.migrationId !== run.migrationId) {
@@ -199,6 +293,7 @@ export async function abortMigration(
       ["not_staged"],
     );
     lease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
+    setLease(lease);
     record = await ports.directory.transition(
       record,
       { type: "abort", migrationId: run.migrationId },
@@ -244,15 +339,30 @@ export function workerMigrationPorts(
         }),
       );
     },
-    async copyBlob(bindingId, hash, cse, from, to) {
+    async copyBlob(bindingId, hash, size, cse, from, to) {
       const key = blobObjectKey(bindingId, hash, cse);
       const destination = blobsBindingFor(env, to);
-      if ((await destination.head(key)) !== null) return;
-      const object = await blobsBindingFor(env, from).get(key);
-      if (!object) {
-        throw new FailClosed(409, "migration_step_failed", `blob copy failed: ${hash} is missing from the source bucket`);
+      // An existing key is skipped only once its bytes verify; a
+      // wrong object under the key is replaced from the source.
+      if ((await checkStoredBlob(destination, key, hash, size)).ok) return;
+      const source = await checkStoredBlob(blobsBindingFor(env, from), key, hash, size);
+      if (!source.ok) {
+        throw new FailClosed(
+          409,
+          "migration_step_failed",
+          source.problem === "missing"
+            ? `blob copy failed: ${hash} is missing from the source bucket`
+            : `blob copy failed: ${hash} in the source bucket does not match its hash or size`,
+        );
       }
-      await destination.put(key, new Uint8Array(await new Response(object.body).arrayBuffer()));
+      await destination.put(key, source.bytes);
+      if (!(await checkStoredBlob(destination, key, hash, size)).ok) {
+        throw new FailClosed(
+          503,
+          "migration_step_failed",
+          `blob copy failed: ${hash} did not verify in the target bucket after the write`,
+        );
+      }
     },
     now: () => Date.now(),
   };

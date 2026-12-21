@@ -9,7 +9,7 @@
  * collector's existing snapshot landing is the only writer, and
  * these routes issue the same SELECTs the four existing routes
  * already issue. Surfaces whose data is not in these projections
- * (quota, events, digest, reports, /aa, /chat, today) stay on their
+ * (digest, reports, /aa, /chat, today; quota/events have separate snapshot readers) stay on their
  * current stacks until their own wave lands their projection; this
  * module does not fabricate them.
  *
@@ -53,6 +53,53 @@ export function freshnessFromSummaries(summaries: readonly BoardSummary[]): Fres
     null,
   );
   return { latestSnapshotAt, snapshots };
+}
+
+export interface ProgramGroup {
+  /** The canonical Project ref for this Epic, whether or not it is in this pool. */
+  ref: string;
+  /** All pool rows for this Epic; empty when the header is outside the pool. */
+  headers: ProjectPoolItem[];
+  /** Non-Epic pool items whose nearest Epic ancestor is ref, in pool order. */
+  items: ProjectPoolItem[];
+}
+
+export interface ProgramView {
+  /** Epic groups sorted by ref; members preserve the source pool order. */
+  epics: ProgramGroup[];
+  /** Non-Epic items with no Epic ancestor, in source pool order. */
+  unassigned: ProjectPoolItem[];
+}
+
+/** Build the program view from the collector's existing Epic ancestry.
+ * Missing Epic headers remain explicit as empty arrays; the view never infers
+ * membership from titles or invents a source item. */
+export function programFromPool(pool: readonly ProjectPoolItem[]): ProgramView {
+  const groups = new Map<string, ProgramGroup>();
+  const unassigned: ProjectPoolItem[] = [];
+  const groupFor = (ref: string): ProgramGroup => {
+    let group = groups.get(ref);
+    if (!group) {
+      group = { ref, headers: [], items: [] };
+      groups.set(ref, group);
+    }
+    return group;
+  };
+
+  for (const item of pool) {
+    if (item.kind?.toLowerCase() === "epic") {
+      groupFor(item.ref).headers.push(item);
+    } else if (item.epicRef) {
+      groupFor(item.epicRef).items.push(item);
+    } else {
+      unassigned.push(item);
+    }
+  }
+
+  return {
+    epics: [...groups.values()].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)),
+    unassigned,
+  };
 }
 
 const countBy = (pool: readonly ProjectPoolItem[], key: (item: ProjectPoolItem) => string | null) => {
@@ -144,9 +191,7 @@ export function queueFromPool(pool: readonly ProjectPoolItem[]): QueueView {
   }
   return {
     totalOpen: open.length,
-    byStatus: [...groups.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([status, refs]) => ({ status, refs })),
+    byStatus: [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([status, refs]) => ({ status, refs })),
     blocked,
     readyRefs,
     items: open,

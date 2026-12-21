@@ -1,0 +1,25 @@
+=== ISSUE 13259 ===
+TITLE: C4.3 — Day-type and spike-day adjustments for quota forecasts (data-gated)
+STATE: open  ID: 6559474744
+LABELS: status:in-review, kind/feature, priority/normal, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Component of #9572 (C4 quota forecasting), per its design record (doc/2026-11-13T15-12-00Z_design_reporting-architecture-event-driven/c4-forecasting-design.md).
+
+Scope: S2.6 day-type adjustments (same time-of-day on other days, other Fridays, other weekends) and S2.7 spike-day modeling (a week running ~10% light predicts a ~+20% spike day, stated explicitly by the model) as adjustments to the v1 pace forecast.
+
+DATA GATE (from the Stage-3 design §2/§8, which deferred this): at 33 days of store history there were ~4–5 samples of each weekday per window — too thin. This issue first re-measures sample sufficiency per the design's threshold; cells below threshold keep the honesty state `adjustment_unavailable` and the unadjusted forecast stands. No tuned guesses on thin data.
+
+Acceptance:
+- [x] Sample-sufficiency measurement over the live snapshot store, per pool/window/day-type cell, recorded on this issue.
+- [x] Adjustments implemented for cells meeting the threshold, as a named methodology version (methodology-change log entry per the C4 design).
+- [ ] Accuracy compared adjusted vs unadjusted in the S2 harness before any adjustment ships as the published forecast.
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T13:01:32Z dezren39: 🤖 **Criterion 1 record — Lane WF (archer)** · PR [#13290](https://github.com/developing-today/code/pull/13290) merged (`e8237c0b76fc`)  The re-measure is landed as a command (`bun run measure:daytype-sufficiency -- --sto
+2026-11-24T10:35:55Z dezren39: ## Triage verdict (oc-code-07, 2026-11-24)  Fresh state: open. Criterion 1 (sample-sufficiency re-measure, PR #13290, merged e8237c0b76fc) is done: 51 of 2,583 cells admit an adjustment, all at daypart or dayclass-weekda
+2026-11-24T13:25:33Z developing-today-fleet[bot]: ## Criterion 2 record — day-type + spike-day adjustments implemented as shadow records (ITEM-WORK-140, 2026-11-24)  PR [#14357](https://github.com/developing-today/code/pull/14357) merged (`9366787ac46f8739b75bf9ce97ee45
+2026-11-26T23:20:19Z developing-today-fleet[bot]: ## Triage verdict (Lane GJ, archer, 2026-11-26)  Fresh state: **open**. Premise and ownership checked — all comments read, no live competing claim, no held/user label (only `status:in-review`, as on parent #9572), no Dre
+--- BLOCKED_BY ---

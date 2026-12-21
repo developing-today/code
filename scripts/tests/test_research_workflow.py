@@ -61,6 +61,12 @@ class ResearchWorkflowTests(unittest.TestCase):
             "validation_commands": [],
         }
         self.write_profile()
+        subprocess.run(
+            ["git", "init", "-q", str(self.root)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         self.raw = (
             "First § idea: preserve café, typos, and bad TTS??\r\n"
             "\r\n"
@@ -246,6 +252,50 @@ class ResearchWorkflowTests(unittest.TestCase):
             [p["package"] for p in json.loads(result.stdout)["packages"]],
             [str(renamed)],
         )
+
+    def test_unscoped_check_rejects_named_package_missing_workflow_state(self):
+        """Oracle: a timestamped research package with main.md must have one state block."""
+        package = self.init()
+        main = package / "main.md"
+        main.write_text("# Research package without workflow state\n", encoding="utf-8")
+        result = self.cli("check", "--repo-root", self.root, ok=False)
+        self.assertIn("expected exactly one workflow state block", result.stderr)
+
+    def test_unscoped_check_rejects_duplicate_workflow_state_blocks(self):
+        """Oracle: a timestamped research package cannot have duplicate state blocks."""
+        package = self.init()
+        main = package / "main.md"
+        main.write_text(
+            main.read_text(encoding="utf-8") + f"\n{STATE_START}\n{{}}\n{STATE_END}\n",
+            encoding="utf-8",
+        )
+        result = self.cli("check", "--repo-root", self.root, ok=False)
+        self.assertIn("expected exactly one workflow state block", result.stderr)
+
+    def test_unscoped_check_excludes_standalone_research_record(self):
+        """Oracle: a dirname.md record without managed artifacts is not a workflow package."""
+        package = self.root / "docs/requests/2026-10-19T06-09-02Z_research_standalone"
+        package.mkdir()
+        record = package / f"{package.name}.md"
+        record.write_text("# Standalone research record\n", encoding="utf-8")
+        result = self.cli("check", "--repo-root", self.root)
+        self.assertEqual(json.loads(result.stdout)["packages"], [])
+
+    def test_unscoped_check_excludes_readme_only_research_supplement(self):
+        """Oracle: README-only supplements are not managed workflow packages."""
+        package = self.root / (
+            "docs/requests/2026-12-11T08-35-00Z_research_supplement-"
+            "bbs-timesharing-social-ugc"
+        )
+        package.mkdir()
+        (package / "README.md").write_text(
+            "# Research supplement\n\nA standalone research record.\n",
+            encoding="utf-8",
+        )
+        before = self.snapshot()
+        result = self.cli("check", "--repo-root", self.root)
+        self.assertEqual(json.loads(result.stdout)["packages"], [])
+        self.assertEqual(self.snapshot(), before)
 
     def test_explicit_standalone_selection_still_rejects_missing_workflow(self):
         """Oracle: explicit package validation still requires main.md and workflow state."""
@@ -436,6 +486,37 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertIn("'summary' must be a string", result.stderr)
         self.assertEqual(self.snapshot(), before)
 
+    def test_outline_concept_type_is_preserved(self):
+        outline = self.outline()
+        outline["concepts"][0]["type"] = "hint"
+        outline["concepts"][1]["type"] = "constraint"
+        package = self.init(outline=outline)
+        state = self.state(package)
+        self.assertEqual(state["concepts"][0]["type"], "hint")
+        self.assertEqual(state["concepts"][1]["type"], "constraint")
+        self.check(package)
+
+    def test_outline_concept_type_must_be_a_known_type(self):
+        outline = self.outline()
+        outline["concepts"][0]["type"] = "mystery"
+        before = self.snapshot()
+        result = self.init(outline=outline, ok=False)
+        self.assertIn("outline.json", result.stderr)
+        self.assertIn(
+            "'type' must be one of topic, hint, constraint, directive",
+            result.stderr,
+        )
+        self.assertEqual(self.snapshot(), before)
+
+    def test_outline_concept_type_must_be_a_string(self):
+        outline = self.outline()
+        outline["concepts"][0]["type"] = 42
+        before = self.snapshot()
+        result = self.init(outline=outline, ok=False)
+        self.assertIn("outline.json", result.stderr)
+        self.assertIn("'type' must be one of", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
     def test_existing_package_collision_never_overwrites_completed_intake(self):
         self.init()
         before = self.snapshot()
@@ -610,7 +691,11 @@ class ResearchWorkflowTests(unittest.TestCase):
             "--disposition",
             "acknowledged",
             "--target",
-            self.state(package)["concepts"][1]["path"],
+            "main.md#c002",
+            "--by",
+            "notes-reconcile for C002",
+            "--scanned",
+            "origin/main=0123456789abcdef0123456789abcdef01234567",
             "--reason",
             "Kept as an explicit research constraint for the next stage.",
         )
@@ -658,7 +743,11 @@ class ResearchWorkflowTests(unittest.TestCase):
             "--disposition",
             disposition,
             "--target",
-            self.state(package)["concepts"][1]["path"],
+            "main.md#c002",
+            "--by",
+            "notes-reconcile for C002",
+            "--scanned",
+            "origin/main=0123456789abcdef0123456789abcdef01234567",
             "--reason",
             reason,
             ok=ok,
@@ -707,6 +796,42 @@ class ResearchWorkflowTests(unittest.TestCase):
                     result.stderr,
                 )
                 self.assertNotIn("AttributeError", result.stderr)
+
+    def test_note_marker_examples_in_fenced_body_are_ignored_by_check(self):
+        package = self.init()
+        note_path = package / self.create_note(package)
+        content = note_path.read_text(encoding="utf-8")
+        header = re.search(
+            r"(<!-- workflow:note -->\n)(.*?)(\n<!-- /workflow:note -->\n\n)",
+            content,
+            re.S,
+        )
+        metadata = json.loads(header[2])
+        body = (
+            "Example marker follows:\n\n```markdown\n"
+            "<!-- workflow:note -->\n{}\n<!-- /workflow:note -->\n```\n"
+        )
+        metadata["body_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        content = (
+            content[: header.start(2)]
+            + json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True)
+            + content[header.end(2) : header.end()]
+            + body
+        )
+        note_path.write_text(content, encoding="utf-8")
+        self.check(package)
+
+        duplicate = body + "\n<!-- workflow:note -->\n{}\n<!-- /workflow:note -->\n"
+        metadata["body_sha256"] = hashlib.sha256(duplicate.encode("utf-8")).hexdigest()
+        content = (
+            content[: header.start(2)]
+            + json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True)
+            + content[header.end(2) : header.end()]
+            + duplicate
+        )
+        note_path.write_text(content, encoding="utf-8")
+        result = self.check(package, ok=False)
+        self.assertIn("expected exactly one immutable note marker", result.stderr)
 
     def test_every_disposition_passes_require_resolved_via_resolve_note(self):
         # The skill names five dispositions (#492): each one, recorded

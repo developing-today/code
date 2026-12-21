@@ -43,16 +43,21 @@ function freshDirectoryDb(): DatabaseSync {
 
 function tableNames(db: DatabaseSync): string[] {
   const rows = db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    )
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name")
     .all() as { name: string }[];
   return rows.map((r) => r.name);
 }
 
 function columnNames(db: DatabaseSync, table: string): string[] {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  const rows = db.prepare(`PRAGMA table_xinfo(${table})`).all() as { name: string }[];
   return rows.map((r) => r.name);
+}
+
+function assertDirectorySchema(db: DatabaseSync): void {
+  assert.deepEqual(tableNames(db), Object.keys(EXPECTED_TABLE_COLUMNS).sort());
+  for (const [table, expectedColumns] of Object.entries(EXPECTED_TABLE_COLUMNS)) {
+    assert.deepEqual(columnNames(db, table), [...expectedColumns], `${table} schema drifted`);
+  }
 }
 
 // Graph content, journals, blob bytes, and private profile data must
@@ -94,10 +99,27 @@ function neverSharedViolations(columns: [string, string][]): string[] {
 test("hosted-worker migrations create only the explicitly allowlisted tables and columns", () => {
   const db = freshDirectoryDb();
   try {
-    assert.deepEqual(tableNames(db), Object.keys(EXPECTED_TABLE_COLUMNS).sort());
-    for (const [table, expectedColumns] of Object.entries(EXPECTED_TABLE_COLUMNS)) {
-      assert.deepEqual(columnNames(db, table), [...expectedColumns], `${table} schema drifted`);
-    }
+    assertDirectorySchema(db);
+  } finally {
+    db.close();
+  }
+});
+
+test("schema allowlist rejects a non-system table with a sqlite-like name", () => {
+  const db = freshDirectoryDb();
+  try {
+    db.exec("CREATE TABLE sqliteXprivate (private_profile TEXT)");
+    assert.throws(() => assertDirectorySchema(db));
+  } finally {
+    db.close();
+  }
+});
+
+test("schema allowlist rejects generated columns", () => {
+  const db = freshDirectoryDb();
+  try {
+    db.exec("ALTER TABLE hosted_accounts ADD COLUMN private_profile TEXT GENERATED ALWAYS AS (subject_key) VIRTUAL");
+    assert.throws(() => assertDirectorySchema(db));
   } finally {
     db.close();
   }
@@ -106,9 +128,7 @@ test("hosted-worker migrations create only the explicitly allowlisted tables and
 test("no graph, journal, blob, or private-profile column in hosted-worker schemas", () => {
   const db = freshDirectoryDb();
   try {
-    const columns = tableNames(db).flatMap((t) =>
-      columnNames(db, t).map((c) => [t, c] as [string, string]),
-    );
+    const columns = tableNames(db).flatMap((t) => columnNames(db, t).map((c) => [t, c] as [string, string]));
     assert.deepEqual(neverSharedViolations(columns), []);
   } finally {
     db.close();
@@ -159,10 +179,5 @@ test("record constructors expose exactly the allowlisted fields", () => {
     subjectKey: "subject-1",
     bindingId: "0123456789abcdef0123456789abcdef",
   });
-  assert.deepEqual(Object.keys(legacy).sort(), [
-    "bindingId",
-    "classification",
-    "jurisdiction",
-    "subjectKey",
-  ]);
+  assert.deepEqual(Object.keys(legacy).sort(), ["bindingId", "classification", "jurisdiction", "subjectKey"]);
 });

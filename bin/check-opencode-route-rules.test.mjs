@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { checkRouteRules, inspectRouteRules } from './check-opencode-route-rules.mjs';
+import { checkRouteRules, expandD1MediumPool, inspectD1PoolMigration, inspectRouteRules } from './check-opencode-route-rules.mjs';
 
 function configWith(targets = {}) {
   const tierTargets = {
@@ -173,6 +173,35 @@ test('unknown non-inverted window gates are rejected and excluded from coverage'
   assert.ok(result.issues.some((issue) => issue.includes('unknown model-route window "typo-window"')));
 });
 
+test('window class vocabulary and route window bindings (#9378 stage 2)', () => {
+  const config = configWith();
+  config.experimental.model_route_windows = {
+    peak: { daysOfWeek: ['mon'], start: '01:00', end: '04:00', timezone: 'UTC', class: 'peak' },
+    off: { daysOfWeek: ['mon'], start: '04:00', end: '06:00', timezone: 'UTC', class: 'off-peak' },
+    bad: { daysOfWeek: ['mon'], start: '00:00', end: '23:59', timezone: 'UTC', class: 'spicy' },
+  };
+  config.experimental.model_routes.bound = { targets: ['good/model#low'], windows: ['peak', 'off'] };
+  config.experimental.model_routes.badroute = { targets: ['good/model#low'], windows: ['nope'] };
+  config.experimental.model_routes.notalist = { targets: ['good/model#low'], windows: 'peak' };
+  const result = inspectRouteRules(config);
+  assert.ok(
+    result.issues.some((issue) => issue.includes('window "bad"') && issue.includes('unknown class')),
+    `bad class must flag: ${result.issues}`,
+  );
+  assert.ok(
+    result.issues.some((issue) => issue.includes('route "badroute"') && issue.includes('unknown model-route window "nope"')),
+    `unknown binding must flag: ${result.issues}`,
+  );
+  assert.ok(
+    result.issues.some((issue) => issue.includes('route "notalist"') && issue.includes('"windows" must be a list')),
+    `non-list binding must flag: ${result.issues}`,
+  );
+  assert.ok(
+    !result.issues.some((issue) => issue.includes('route "bound"')),
+    `valid binding must not flag: ${result.issues}`,
+  );
+});
+
 test('permanently closed window gates are rejected and excluded from coverage', () => {
   const config = configWith({ scout: [{ model: 'good/model#low', window: 'closed' }] });
   config.experimental.model_route_windows = {
@@ -314,6 +343,7 @@ test('fallback escalation walk fires when the chain loops without reaching speci
 function configWithDesignations() {
   const config = configWith();
   config.model_designations = {
+    model: { purposes: ['chat'] },
     'decision-bot': { purposes: ['decision'] },
     'embed-bot': { purposes: ['embed'] },
     'stt-bot': { purposes: ['transcribe'], capabilities: ['stt', 'audio-in'] },
@@ -650,5 +680,98 @@ test('a mapped model outside the catalog fails, naming the model', () => {
   assert.ok(
     issues.some((issue) => issue.includes('"not-a-model"') && issue.includes('not in the provider')),
     `expected an outside-catalog issue naming not-a-model: ${issues}`,
+  );
+});
+
+// --- D1 pool effort-tier migration (code#20066, D1-S4) ---
+
+function configWithD1Pool({ effort, targets } = {}) {
+  const route = { targets: targets ?? ['good/a#low', 'good/b#high'] };
+  if (effort) route.effort = effort;
+  return {
+    model: 'opencode-route/pool',
+    provider: {
+      good: {
+        models: {
+          a: { variants: { low: {}, medium: {}, high: {} } },
+          b: { variants: { low: {}, medium: {}, high: {} } },
+        },
+      },
+    },
+    experimental: { model_routes: { pool: route } },
+  };
+}
+
+function d1BaselineFor(config) {
+  const { tuples, issues } = expandD1MediumPool(config, 'pool');
+  assert.deepEqual(issues, []);
+  return { sha: 'test-baseline-sha', pools: { pool: tuples } };
+}
+
+test('d1: a selectable pool without an effort block fails tier coverage', () => {
+  const config = configWithD1Pool();
+  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
+  assert.ok(
+    issues.some((issue) => issue.includes('pool "pool" has no effort block')),
+    `expected a missing-tier-coverage issue: ${issues}`,
+  );
+});
+
+test('d1: inherited-medium overlays with default medium resolve low, medium, and high', () => {
+  const config = configWithD1Pool({
+    effort: { default: 'medium', tiers: { low: {}, high: {} } },
+  });
+  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
+  assert.deepEqual(issues, []);
+});
+
+test('d1: a member seated at two native rungs keeps both medium seats (code#21914)', () => {
+  const config = configWithD1Pool({ targets: ['good/a#low', 'good/a#high'] });
+  const { tuples, issues } = expandD1MediumPool(config, 'pool');
+  assert.deepEqual(issues, []);
+  assert.deepEqual(
+    tuples.map((tuple) => [tuple[1], tuple[2], tuple[4]]),
+    [
+      ['good', 'a', 'low'],
+      ['good', 'a', 'high'],
+    ],
+  );
+});
+
+test('d1: medium drift against the captured baseline is a hard failure', () => {
+  const baseline = d1BaselineFor(configWithD1Pool());
+  const drifted = configWithD1Pool({
+    targets: ['good/a#low', 'good/b#low'],
+    effort: { default: 'medium', tiers: { low: {}, high: {} } },
+  });
+  const { issues } = inspectD1PoolMigration(drifted, baseline);
+  assert.ok(
+    issues.some((issue) => issue.includes('medium drift against D1_MEDIUM_BASELINE')),
+    `expected a medium-drift issue: ${issues}`,
+  );
+});
+
+test('d1: operations on a composite pool tier fail closed — tiers must inherit medium', () => {
+  const config = configWithD1Pool({
+    effort: {
+      default: 'medium',
+      tiers: { low: { operations: [{ op: 'set', member: 'good/a', native: 'low', priority: 1, source: 'test' }] }, high: {} },
+    },
+  });
+  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
+  assert.ok(
+    issues.some((issue) => issue.includes('must inherit medium')),
+    `expected an inherited-medium issue: ${issues}`,
+  );
+});
+
+test('d1: a medium slot inside effort.tiers is rejected — medium is the target list', () => {
+  const config = configWithD1Pool({
+    effort: { default: 'medium', tiers: { low: {}, medium: {}, high: {} } },
+  });
+  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
+  assert.ok(
+    issues.some((issue) => issue.includes('unknown effort tier "medium"')),
+    `expected an unknown-tier issue: ${issues}`,
   );
 });

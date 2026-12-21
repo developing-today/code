@@ -22,7 +22,7 @@ use std::io::{Read, Write};
 use fleet_config::Config;
 
 use crate::client::ClientError;
-use crate::tunnel::{connect_tunnel, egress_from_env};
+use crate::tunnel::{connect_tunnel, egress_from_env, tunnel_open_error};
 
 /// Move bytes until EOF or error, in small explicit read/write
 /// steps (see the module docs for why not `io::copy`). Errors end
@@ -55,7 +55,7 @@ pub fn relay_stdio(config: &Config, host: &str, port: u16) -> Result<i32, Client
         let egress = egress_from_env(config.egress_proxy_port()).map_err(ClientError::Transport)?;
         connect_tunnel(Some(&egress), host, port)
     }
-    .map_err(|e| ClientError::Transport(format!("tunnel to {host}:{port}: {e}")))?;
+    .map_err(|e| ClientError::Transport(tunnel_open_error(host, port, &e)))?;
 
     let mut inbound = tunnel
         .try_clone()

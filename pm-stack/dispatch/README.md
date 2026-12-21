@@ -20,6 +20,21 @@ public tunnel hostname (see Public reachability).
 Unauthenticated. `{ ok: true, status: "ok", version: <build version> }`
 (the source commit of the deployed checkout).
 
+### `POST /v1/driver/cycle` — one laptop fallback probe
+
+Loopback/tailnet only. Requires the dedicated laptop driver token in
+`~/.config/fleet/pm-dispatch-laptop-driver-token` (or the path named by
+`PM_DISPATCH_HOSTED_DRIVER_TOKEN_FILE`) as the bearer token. This token is
+separate from `DISPATCH_API_TOKEN` and is scoped to the hosted door's
+`driver:read` and `driver:write` routes.
+
+The request body must be `{}`. The process reads the hosted lease, stands
+down with `409` while another driver holds it, then conditionally claims
+the `laptop` lease, records one zero-count control-plane cycle, and releases
+the lease. It does not read, evaluate, or launch jobs. The response is
+`201` after both the cycle write and release succeed; an uncertain write or
+release returns `502` with the cycle id and observed outcomes.
+
 ### `POST /v1/sessions` — launch now
 
 Launches an OpenCode session on the laptop's standing server
@@ -38,11 +53,20 @@ Body:
   // inside it — anything else is rejected (400) before any side effect
   // (issues #2903, #2664).
   // Bearer callers are scoped by the same containment rule (issue #2664).
-  "priority": "high", // optional: integer 10-90 (number or decimal string), or critical|high|normal|low → 10/20/40/70
+  "priority": "high", // optional: integer 1..=999 (number or decimal string), or critical|high|normal|low → customary anchors 10/20/40/70
   "issue": true, // optional; default true
   "wait": true, // optional; default true
 }
 ```
+
+Callers that may retry a request should send one Idempotency-Key header
+for the entire invocation. The key is scoped to the target repository and
+bound to the canonical request body: a replay returns the original status
+and receipt, while reusing the key with a changed body returns 409.
+Successful receipts are stored under PM_DISPATCH_SESSION_IDEMPOTENCY_DIR
+(default ~/.local/state/pm-dispatch/session-idempotency). A matching key
+whose record is still in progress returns 503 without repeating side
+effects. Requests without the header keep the legacy behavior.
 
 Flow:
 
@@ -76,10 +100,21 @@ the policy shipped with the package and the quota gatherer's
 `~/.local/state/pm-aggregator/quota-current.json`). A refusal is written to
 the dispatcher journal verbatim and fails the pre-commit launch, so the
 existing failure path cancels the queue task and records the reason on its
-issue before any worktree or OpenCode session is created. Requests with no
-model hint or a provider outside the account-specific Go/Zen and ClinePass
-mappings are not covered by this slice; the remaining model-to-pool map is
-still needed for full rollout.
+issue before any worktree or OpenCode session is created. The emitted
+record is written to the dispatcher journal as a `placement-record: {json}`
+line carrying the #4986 record fields (option, rule, pool_read_at,
+supervision) — the OpenChamber dispatcher half of #4986 acceptance item 2
+(#16612). The steward hard-stop registry can be wired with
+`PM_DISPATCH_PLACEMENT_HARD_STOPS`, the same source the queue-claim path
+consumes (#15851): a stopped pool refuses pre-commit exactly like a
+monthly-guard refusal. A request with no model hint is resolved against
+the dispatcher's own default route before the guard runs when
+`PM_DISPATCH_PLACEMENT_DEFAULT_MODEL` ("provider/model") is configured:
+the guard records that route and the session is seated on it, so the
+record names the pool the launch actually draws on. With no default
+configured, no-model requests stay unrecorded (a countable
+`placement-guard: skipped` line in the journal), as do providers whose
+pool is credential-split or otherwise unmapped.
 
 If both fresh quota reads fail but a valid last-known monthly measurement
 exists, `placement-record` records B4 reliance, writes that fallback to the
@@ -251,7 +286,10 @@ thin in-CI wrapper over that entry point:
 
 - `.github/actions/pm-dispatch-start` ("the starter") — POSTs to
   `/v1/sessions`; outputs `task_id`, `session_id`, `issue_number`
-  and `issue_url`.
+  and `issue_url`. A `409` that names a task (a fleet worker claimed
+  it before the launch could) is not a failure: the step succeeds with
+  that `task_id` and an empty `session_id`, since the work runs under
+  the worker that claimed it.
 - `.github/actions/pm-dispatch-queue` ("the queuer") — POSTs to
   `/v1/tasks`, including the `issue` / `issue_number` inputs;
   outputs `task_id`, `issue_number` and `issue_url`.
@@ -550,20 +588,20 @@ touching any caller.
 
 ## Configuration (env)
 
-| Name                                              | Default                                     | Notes                                                                                 |
-| ------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `DISPATCH_HOSTS`                                  | `127.0.0.1`                                 | install.sh renders loopback + the laptop tailnet IP                                   |
-| `DISPATCH_PORT`                                   | `4879`                                      |                                                                                       |
-| `DISPATCH_BUILD_VERSION`                          | `dev`                                       | set by install.sh to the deployed commit                                              |
-| `DISPATCH_API_TOKEN`                              | —                                           | from `~/secrets/dispatch.env`                                                         |
-| `DISPATCH_OIDC_AUDIENCE`                          | `pm-dispatch`                               |                                                                                       |
-| `DISPATCH_REPO_ALLOWLIST`                         | the six fleet repos                         |                                                                                       |
-| `QUEUE_BROKER_URL`                                | `http://100.99.113.103:4801`                | rendered by install.sh (the laptop queue broker, #9028)                               |
-| `QUEUE_BROKER_TOKEN_FILE`                         | `~/.config/queue-broker/token`              | the broker token stays in its own file; dispatch holds no database credential (#9028) |
-| `QUEUE_BROKER_TOKEN`                              | —                                           | inline token override; wins over the token file                                       |
-| `OPENCODE_URL`                                    | `http://127.0.0.1:13420`                    | laptop standing server                                                                |
-| `OPENCODE_AUTH_FILE`                              | `~/.local/state/opencode/service-prod.json` | password read at runtime, never logged                                                |
-| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY_BASE64` | —                                           | rendered by install.sh from `~/secrets/pm-stack.sops.yaml`                            |
+| Name                                              | Default                                     | Notes                                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `DISPATCH_HOSTS`                                  | `127.0.0.1`                                 | install.sh renders loopback + the laptop tailnet IP                                                                   |
+| `DISPATCH_PORT`                                   | `4879`                                      |                                                                                                                       |
+| `DISPATCH_BUILD_VERSION`                          | `dev`                                       | fallback: set by install.sh to the deployed commit; managed: pinned by the Nix package wrapper to `nix-<source-hash>` |
+| `DISPATCH_API_TOKEN`                              | —                                           | from `~/secrets/dispatch.env`                                                                                         |
+| `DISPATCH_OIDC_AUDIENCE`                          | `pm-dispatch`                               |                                                                                                                       |
+| `DISPATCH_REPO_ALLOWLIST`                         | the six fleet repos                         |                                                                                                                       |
+| `QUEUE_BROKER_URL`                                | `http://100.99.113.103:4801`                | rendered by install.sh (the laptop queue broker, #9028)                                                               |
+| `QUEUE_BROKER_TOKEN_FILE`                         | `~/.config/queue-broker/token`              | the broker token stays in its own file; dispatch holds no database credential (#9028)                                 |
+| `QUEUE_BROKER_TOKEN`                              | —                                           | inline token override; wins over the token file                                                                       |
+| `OPENCODE_URL`                                    | `http://127.0.0.1:13420`                    | laptop standing server                                                                                                |
+| `OPENCODE_AUTH_FILE`                              | `~/.local/state/opencode/service-prod.json` | password read at runtime, never logged                                                                                |
+| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY_BASE64` | —                                           | rendered by install.sh from `~/secrets/pm-stack.sops.yaml`                                                            |
 
 GitHub issue creation uses the pm-stack GitHub App (installed on
 developing-today/code and dezren39/darwin-nix — **not** on
@@ -602,7 +640,23 @@ URL, ensures `~/secrets/dispatch.env` exists (generating
 `pm-stack/systemd/pm-dispatch.service` as a user unit, restarts only on
 change, and fails loudly unless `/health` reports the deployed build
 version. On `amd` that unit-install step is superseded by the
-NixOS module; the env rendering is not.
+NixOS module; the env rendering is not. Concretely (#23342): when
+`~/.config/systemd/user/pm-dispatch.service` is a symlink (the
+Home Manager link into the Nix store), install.sh treats the unit
+as Nix-managed — it never copies the hand-written unit through the
+symlink and never runs `systemctl --user enable`. The managed unit
+runs the Nix package (`pkgs/pm-dispatch`), whose wrapper pins
+`DISPATCH_BUILD_VERSION` to `nix-<source-hash>`, so install.sh does
+not copy the source tree or claim a checkout change as deployed:
+it renders `.env` (without a build-version line) and restarts only
+when runtime env inputs (tailnet address, SOPS file, operator
+secrets) change, and a source-only change prints that a
+NixOS/Home Manager activation is required to update the running
+app. The health gate accepts the package version `/health`
+reports as authoritative and never compares it to the checkout
+commit. On a fallback host (regular or absent unit
+file) it installs and enables the hand-written unit as before.
+Both modes are covered by `test/install-managed-unit.sh`.
 
 ## Public reachability
 

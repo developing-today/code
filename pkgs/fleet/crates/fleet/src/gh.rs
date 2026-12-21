@@ -28,6 +28,8 @@
 //!      When the call names a repo or org, that owner's installation
 //!      moves to the front of each App leg — an installation token
 //!      only sees its own installation's scope.
+//!      Additional `[[gh.apps]]` entries follow the built-ins in file
+//!      order, using configured owner lists and named key secrets.
 //!   2. the personal token, LAST (Drew, 2026-11-23, code#13310):
 //!      Drew's `gh` OAuth token, parsed out of the broker secret
 //!      named `github-cli.hosts-yml` (the hosts file itself, stored
@@ -42,16 +44,30 @@
 //!
 //! `fleet gh tiers` (a shadow subcommand; real `gh` has none)
 //! prints every rotation source with its core and GraphQL
-//! rate-limit headroom and exits 3 when any source is down.
+//! rate-limit headroom; `tiers --all` instead enumerates every
+//! installation of every configured App, including owners omitted
+//! from the rotation lists. Both exit 3 when any source is down.
 //!
 //! `fleet gh cache-serve` (also a shadow subcommand) runs the
 //! credential/token cache daemon (code#10742): secret resolutions
 //! (short TTL), App JWTs (within expiry), installation tokens
 //! (until shortly before expiry) and per-App installation lists,
 //! memory-only with single-flight minting. `fleet gh cache-status`
-//! probes the configured daemons. Every normal call resolves through
-//! the localhost daemon, then the laptop daemon, when one answers;
-//! with no daemon it resolves in-process and says so on stderr.
+//! probes the configured tiers.
+//!
+//! The fallback chain (code#16826): every normal call walks the
+//! tiers in order — T1 localhost daemon, T2 the Cloudflare
+//! token endpoint (HTTPS, when `[gh] cache_cf_url` is
+//! configured), T3 laptop daemon (TCP), T4 in-process
+//! resolution —
+//! failing over immediately under a bounded per-tier budget
+//! (connect 2s, daemon request 5s, CF request 8s, mint upstream
+//! 15s; the daemon bounds a single-flight wait at 10s and caches
+//! failures for 30s, and the client negative-caches dead tiers
+//! for 30–60s in `~/.cache/fleet/gh-tier-failures.json`). With
+//! no tier answering, the call resolves in-process and says so
+//! on stderr; when tier 4 also fails, the error names every
+//! tier tried and its failure class — never silently.
 //!
 //! Raw mode — `fleet gh --raw <gh args...>` or FLEET_GH_RAW=1 —
 //! is the first-class bypass (Drew, 2026-11-14): the real `gh`
@@ -78,6 +94,30 @@
 //! the request may have landed, and repeating it could double-post.
 //! Reads repeat on any failure class.
 //!
+//! `fleet git-credential` (a root built-in routed to this module,
+//! code#16577) gives plain git the same failover: it implements the
+//! git credential protocol (`get`/`store`/`erase`) over this
+//! rotation. Upstream `gh auth git-credential` offers the single
+//! credential gh resolves as active, with no rotation and no repo
+//! check — on the laptop that was an App installation token that
+//! cannot see Drew's personal repos, and every plain `git fetch`
+//! died with "Repository not found" while `fleet gh` worked. The
+//! fleet helper instead walks the rotation in order and, when the
+//! credential query names the target repo (the `path` attribute,
+//! sent when git is configured with `credential.useHttpPath`),
+//! skips a candidate whose token provably cannot see that repo
+//! (the repos API answers 404 for it) and offers the next one.
+//! A candidate is skipped only on that proof: an inconclusive
+//! check (transport error, rate limit, 5xx) never skips — the
+//! candidate is offered, as before this helper existed. When no
+//! candidate can be proven to see the repo, the first resolvable
+//! credential is offered anyway, so git surfaces its own truthful
+//! error rather than a fleet invention. `store` and `erase` are
+//! no-ops: fleet keeps no credential store of its own — every
+//! `get` resolves fresh from the rotation. Non-github.com hosts
+//! are declined silently (empty answer), so the helper can sit in
+//! a global git config without disturbing other hosts.
+//!
 //! Tokens are never printed, logged, or written to a file: provider
 //! errors name the source and stage only, never values. Attempts
 //! are silent by default — the final attempt's stdout, stderr and
@@ -88,7 +128,8 @@
 //! (piped), not streamed, because the failure text is what
 //! classifies a failover.
 //!
-//! Controls (environment):
+//! Controls (environment; each beats the same-named persistent
+//! setting in the fleet config file's `[gh]` table, code#10311):
 //!   FLEET_GH_BIN        the `gh` binary to run (default: `gh`)
 //!   FLEET_GH_SHIM_ACTIVE set to 1 on every child `gh` fleet
 //!                       spawns: the gh-fleet shim's recursion
@@ -97,20 +138,28 @@
 //!                       re-entering a second fleet (#14650)
 //!   FLEET_GH_APP_ID     GitHub App ID (default: 5612056)
 //!   FLEET_GH_APP_OWNERS comma list replacing the default App owners
+//!                       (`[gh.owners] app` persists it)
 //!   FLEET_GH_ORDER      comma list fixing the rotation exactly:
-//!                       `personal`, `app:<owner>` (fleet App),
-//!                       `devtoday:<owner>`, `backup:<owner>` entries
+//!                       `personal`, built-in `app:`, `devtoday:`,
+//!                       `backup:` and configured `<slug>:` entries
+//!                       (`[gh] order` persists it)
 //!   FLEET_GH_DEVTODAY_OWNERS / FLEET_GH_BACKUP_OWNERS
 //!                       comma lists replacing those Apps' owners
+//!                       (`[gh.owners] devtoday` / `backup` persist them)
 //!   FLEET_GH_TRACE=1    name each attempt's token source on stderr
 //!   FLEET_GH_RAW=1      raw mode (same as a leading `--raw`):
 //!                       exec the real gh with ambient credentials,
 //!                       no rotation, no token injection
-//!   FLEET_GH_CACHE      comma list of cache-daemon addresses
-//!                       (`host[:port]`, default port 4802),
-//!                       beating fleet config's `[gh]` table
+//!   FLEET_GH_CACHE      comma list of cache-tier entries
+//!                       (`host[:port]`, default port 4802, or an
+//!                       `https://` tier-3 endpoint), beating
+//!                       fleet config's `[gh]` table
 //!   FLEET_GH_CACHE_BIND bind address for `cache-serve`
 //!                       (default 127.0.0.1:4802)
+//!   FLEET_GH_CACHE_CF_URL / FLEET_GH_CACHE_CF_TOKEN_NAME
+//!                       tier-3 endpoint URL / the broker NAME
+//!                       of its bearer, beating `[gh]
+//!                       cache_cf_url` / `cache_cf_token_name`
 //!
 //! Close guard (#9177): `issue close` and `issue edit` with an
 //! `--add-label status:done` are refused when the queue broker has a
@@ -149,6 +198,7 @@
 use crate::gh_cache;
 use crate::gh_closure;
 use crate::gh_content_ledger;
+use crate::gh_content_throttle;
 use crate::gh_guard;
 use crate::gh_metadata;
 use crate::gh_sync;
@@ -190,7 +240,7 @@ const GITHUB_API: &str = "https://api.github.com";
 
 const USAGE: &str = "\
 Usage: fleet gh <gh args...>
-       fleet gh tiers
+       fleet gh tiers [--all]
        fleet gh cache-serve [--bind <addr>]
        fleet gh cache-status
        fleet gh closures [<item>]
@@ -198,7 +248,7 @@ Usage: fleet gh <gh args...>
        fleet gh --raw <gh args...>
 
 Run the real `gh` CLI with every argument passed through unchanged,
-under a token selected from the fleet rotation (the fleet's three
+under a token selected from the fleet rotation (built-in and configured
 GitHub Apps' installation tokens, then the personal token last).
 A rate-limit or
 permission failure fails over to the next token; the caller sees only
@@ -207,16 +257,22 @@ rotation source with its rate-limit headroom. `fleet gh --raw` (or
 FLEET_GH_RAW=1) bypasses the rotation entirely: the real gh runs with
 the caller's ambient credentials, no token injected. See code#8887.
 
-Credential cache (code#10742): token resolution goes through the
-cache daemon when one answers — the localhost daemon first, then the
+Credential cache (code#10742, chain code#16826): token resolution
+walks the fallback chain — the localhost daemon first, then the
+Cloudflare token endpoint when `[gh] cache_cf_url` is configured
+(Drew's order, #17141 item 3; an `https://` entry in the
+FLEET_GH_CACHE list itself keeps its list position), then the
 laptop daemon (fleet config `[gh] cache_local` / `cache_laptop`, or
 FLEET_GH_CACHE as a comma list; an address without a port gets port
-4802). `fleet gh cache-serve` runs the daemon (default bind
-127.0.0.1:4802, `--bind` or FLEET_GH_CACHE_BIND to change it);
-`fleet gh cache-status` probes the configured daemons. `--cache-addr`
-overrides every daemon address for one call; `--no-cache` resolves
-in-process. When no daemon answers, the call resolves in-process and
-says so on stderr — never silently.
+4802), then in-process resolution. Each tier is
+bounded (connect 2s, daemon request 5s, CF request 8s) and a
+failed tier is left immediately for the next. `fleet gh
+cache-serve` runs the daemon (default bind 127.0.0.1:4802,
+`--bind` or FLEET_GH_CACHE_BIND to change it); `fleet gh
+cache-status` probes the configured tiers, CF included.
+`--cache-addr` overrides every tier for one call; `--no-cache`
+resolves in-process. When no tier answers, the call resolves
+in-process and says so on stderr — never silently.
 
 Sync verbs (code#10973, step 2.2 of #9016): the `sync-*` shadow
 verbs are the typed Queue/GitHub sync surface for scripted flows
@@ -231,55 +287,77 @@ JSON; `sync-comment` posts a comment (`--body` or `--body-file`);
 `sync-label-ensure` and `sync-issue-close` (fleet closure reasons)
 cover the issue writes dispatch composes. See gh_sync.rs.";
 
-/// The fleet's GitHub Apps, in rotation order. Each carries its
-/// private key (and, except the fleet App whose ID is a public
-/// constant, its App ID) as broker secrets resolved by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Built-in and config-defined GitHub Apps. Only secret names and
+/// public IDs are configured; private keys resolve through the broker.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum GhApp {
     Fleet,
     DevToday,
     Backup,
+    Configured(String),
 }
 
 impl GhApp {
     const ALL: [GhApp; 3] = [GhApp::Fleet, GhApp::DevToday, GhApp::Backup];
 
     /// The FLEET_GH_ORDER / label prefix for this App's sources.
-    fn slug(&self) -> &'static str {
+    fn slug(&self) -> &str {
         match self {
             GhApp::Fleet => "app",
             GhApp::DevToday => "devtoday",
             GhApp::Backup => "backup",
+            GhApp::Configured(slug) => slug,
         }
     }
 
     /// Parse a slug back to its App (the cache wire names Apps by
     /// slug, so the daemon side resolves them without importing
     /// the rotation's enum spelling twice).
-    fn parse(slug: &str) -> Option<GhApp> {
+    fn parse(slug: &str, config: &Config) -> Option<GhApp> {
         match slug {
             "app" => Some(GhApp::Fleet),
             "devtoday" => Some(GhApp::DevToday),
             "backup" => Some(GhApp::Backup),
-            _ => None,
+            _ => config
+                .gh
+                .apps
+                .iter()
+                .find(|app| app.slug == slug)
+                .map(|app| GhApp::Configured(app.slug.clone())),
         }
     }
 
-    fn key_secret(&self) -> &'static str {
+    fn key_secret<'a>(&self, config: &'a Config) -> &'a str {
         match self {
             GhApp::Fleet => APP_KEY_SECRET_NAME,
             GhApp::DevToday => DEVTODAY_APP_KEY_SECRET_NAME,
             GhApp::Backup => BACKUP_APP_KEY_SECRET_NAME,
+            GhApp::Configured(slug) => {
+                &config
+                    .gh
+                    .apps
+                    .iter()
+                    .find(|app| app.slug == *slug)
+                    .expect("configured gh app")
+                    .key_secret
+            }
         }
     }
 
-    /// The secret carrying the App ID, when the ID is not a public
-    /// constant compiled in (the fleet App's is: 5612056).
-    fn id_secret(&self) -> Option<&'static str> {
+    /// The secret carrying the App ID, unless a public ID is used.
+    fn id_secret<'a>(&self, config: &'a Config) -> Option<&'a str> {
         match self {
             GhApp::Fleet => None,
             GhApp::DevToday => Some(DEVTODAY_APP_ID_SECRET_NAME),
             GhApp::Backup => Some(BACKUP_APP_ID_SECRET_NAME),
+            GhApp::Configured(slug) => config
+                .gh
+                .apps
+                .iter()
+                .find(|app| app.slug == *slug)
+                .expect("configured gh app")
+                .app_id_secret
+                .as_deref(),
         }
     }
 
@@ -288,6 +366,7 @@ impl GhApp {
             GhApp::Fleet => &DEFAULT_APP_OWNERS,
             GhApp::DevToday => &DEVTODAY_DEFAULT_OWNERS,
             GhApp::Backup => &BACKUP_DEFAULT_OWNERS,
+            GhApp::Configured(_) => &[],
         }
     }
 }
@@ -337,13 +416,56 @@ enum FailureClass {
     Other,
 }
 
+/// Drop `gh api --verbose` request echoes from classification input.
+/// Verbose stderr prints the request line, headers and body before the
+/// response; a write payload containing e.g. "rate limit" must not fake
+/// a pre-execution refusal and get a possibly-executed mutation replayed
+/// under another token (#21333). Response lines (`< ...`), the
+/// `* Request took` trailer and anything after them are kept, so genuine
+/// refusal text still classifies. A request echo with no response marker
+/// is dropped to end of input: that classifies Other, which never retries
+/// a write and still retries reads.
+fn strip_verbose_request_echo(output: &str) -> String {
+    fn is_request_line(line: &str) -> bool {
+        let Some(rest) = line.strip_prefix("> ") else {
+            return false;
+        };
+        let method = rest.split_whitespace().next().unwrap_or("");
+        matches!(
+            method,
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        ) && rest.contains(" HTTP/")
+    }
+    let mut kept = Vec::new();
+    let mut in_request = false;
+    for line in output.lines() {
+        if !in_request
+            && (line.starts_with("* Request at ")
+                || line.starts_with("* Request to ")
+                || is_request_line(line))
+        {
+            in_request = true;
+            continue;
+        }
+        if in_request {
+            if line.starts_with("< ") || line.starts_with("* Request took") {
+                in_request = false;
+            } else {
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
 /// Classify a failed attempt from its captured output.
 /// Oracle: the real gh CLI's and GitHub API's refusal strings, as
 /// observed fleet-side (code#8887, code#1408, code#6129) — the same
 /// strings project-reconcile.sh's `is_limit` ladder keys on, widened
 /// with the permission shapes.
 fn classify_failure(output: &str) -> FailureClass {
-    let lower = output.to_lowercase();
+    let lower = strip_verbose_request_echo(output).to_lowercase();
     if lower.contains("rate limit")
         || lower.contains("rate_limit")
         || lower.contains("too many requests")
@@ -490,214 +612,17 @@ fn append_audit_record(path: &std::path::Path, entry: &serde_json::Value) -> std
     written
 }
 
-/// Is this `gh` invocation read-only? Only the shapes the fleet
-/// actually scripts are whitelisted; anything unrecognized is a
-/// write (the safe default: writes repeat only on pre-execution
-/// refusals). Oracle: `gh <verb> --help` — list/view/status verbs
-/// mutate nothing; `api` mutates only when fields or an explicit
-/// non-GET method make it POST-class.
-fn is_read_call(args: &[String]) -> bool {
-    let Some(verb) = args.first().map(|s| s.as_str()) else {
-        return false;
-    };
-    match verb {
-        // A clustered short option such as `-it VALUE` hides which
-        // token is the endpoint and which is a value, so it is never
-        // trusted as a read (#12157 review).
-        "api" if args[1..].iter().any(|a| is_short_option_cluster(a)) => false,
-        "api" if api_endpoint(&args[1..]) == Some("graphql") => is_graphql_read(&args[1..]),
-        "api" => {
-            // gh api: GET unless --method says otherwise or a field
-            // flag (-f/-F/--field/--raw-field/--input) implies POST.
-            let mut i = 1;
-            while i < args.len() {
-                let a = args[i].as_str();
-                // `-fkey=value` / `-Fkey=value` are the same field
-                // flags with the value attached.
-                if a.starts_with("-f")
-                    || a.starts_with("-F")
-                    || a == "--field"
-                    || a == "--raw-field"
-                    || a == "--input"
-                    || a.starts_with("--field=")
-                    || a.starts_with("--raw-field=")
-                    || a.starts_with("--input=")
-                {
-                    return false;
-                }
-                if a == "--method" || a == "-X" {
-                    match args.get(i + 1).map(|s| s.as_str()) {
-                        Some("GET") | Some("HEAD") => {}
-                        _ => return false,
-                    }
-                    i += 1;
-                } else if let Some(m) = a.strip_prefix("--method=").or(a.strip_prefix("-X")) {
-                    if m != "GET" && m != "HEAD" {
-                        return false;
-                    }
-                }
-                i += 1;
-            }
-            true
-        }
-        "list" | "view" | "status" | "search" | "diff" | "checks" => true,
-        "project" | "issue" | "pr" | "repo" | "label" | "release" | "run" | "workflow" | "gist"
-        | "cache" | "ruleset" | "secret" | "variable" | "org" | "alias" | "config" => {
-            matches!(
-                args.get(1).map(|s| s.as_str()),
-                Some("list" | "view" | "status" | "field-list" | "item-list" | "diff" | "checks")
-            )
-        }
-        "auth" => matches!(args.get(1).map(|s| s.as_str()), Some("status" | "token")),
-        _ => false,
-    }
-}
+// ---------------------------------------------------------------------------
+// Read classification: is this `gh` invocation read-only? In the
+// `read_classify` submodule (split for the production-line guard,
+// #16255 slice 20). Re-exported so existing paths are unchanged.
+// ---------------------------------------------------------------------------
 
-/// `gh api` flags that take the next argument as their value
-/// (`gh api --help`), so that value is not mistaken for the endpoint.
-const GH_API_VALUE_FLAGS: [&str; 17] = [
-    "-f",
-    "-F",
-    "--field",
-    "--raw-field",
-    "--input",
-    "-X",
-    "--method",
-    "-H",
-    "--header",
-    "-q",
-    "--jq",
-    "-t",
-    "--template",
-    "-p",
-    "--preview",
-    "--hostname",
-    "--cache",
-];
+mod read_classify;
 
-/// The endpoint argument of a `gh api` call (the first positional),
-/// given the arguments after `api`.
-/// Is `a` several short flags run together, like `-it`? gh api's
-/// short options that take a value (`-f -F -H -X -p -q -t`) may carry
-/// it attached (`-tTEMPLATE`), which is one option, not a cluster.
-/// Any other short option longer than two characters starts with a
-/// boolean flag (`-i`) followed by more flags.
-fn is_short_option_cluster(a: &str) -> bool {
-    let mut chars = a.chars();
-    chars.next() == Some('-')
-        && a.len() > 2
-        && !a.starts_with("--")
-        && !matches!(chars.next(), Some('f' | 'F' | 'H' | 'X' | 'p' | 'q' | 't'))
-}
-
-fn api_endpoint(args: &[String]) -> Option<&str> {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if GH_API_VALUE_FLAGS.contains(&a) {
-            i += 2;
-            continue;
-        }
-        if !a.starts_with('-') {
-            return Some(a);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Is this `gh api graphql` call a query rather than a mutation?
-/// GraphQL always POSTs, so the field flags say nothing; the
-/// operation does. Read-only only when the `query` field is given
-/// inline and its operation is an anonymous `{ ... }` selection or a
-/// named `query`. A query read from a file (`query=@path`) or stdin
-/// (`--input`), or any operation that cannot be told apart, counts
-/// as a write (#12154).
-fn is_graphql_read(args: &[String]) -> bool {
-    let mut query: Option<&str> = None;
-    let mut queries = 0;
-    let mut typed = false;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a == "--input" || a.starts_with("--input=") {
-            return false;
-        }
-        let is_field_flag = a == "-f" || a == "-F" || a == "--field" || a == "--raw-field";
-        if !is_field_flag && GH_API_VALUE_FLAGS.contains(&a) {
-            // Another option's value (a --template, --jq, header...) is
-            // never a field, even when it looks like `-fquery=...`.
-            i += 2;
-            continue;
-        }
-        // `-F`/`--field` values are typed: gh fills `{owner}`, `{repo}`
-        // and `{branch}` in them before sending.
-        let is_typed = a == "-F"
-            || a == "--field"
-            || a.starts_with("--field=")
-            || (a.starts_with("-F") && a.len() > 2);
-        let field = if is_field_flag {
-            i += 1;
-            args.get(i).map(|s| s.as_str())
-        } else {
-            a.strip_prefix("--field=")
-                .or(a.strip_prefix("--raw-field="))
-                .or(a.strip_prefix("-f").filter(|v| !v.is_empty()))
-                .or(a.strip_prefix("-F").filter(|v| !v.is_empty()))
-        };
-        if let Some(v) = field.and_then(|f| f.strip_prefix("query=")) {
-            query = Some(v);
-            typed = is_typed;
-            queries += 1;
-        }
-        i += 1;
-    }
-    let Some(query) = query else {
-        return false;
-    };
-    // Which of several query fields gh sends is not ours to guess.
-    if queries > 1 {
-        return false;
-    }
-    if query.starts_with('@') {
-        return false;
-    }
-    // A typed field's placeholders are expanded by gh, so the text we
-    // see is not the operation gh sends; `{repo}` could become
-    // `mutation`. Treat any expandable placeholder as a write.
-    if typed
-        && ["{owner}", "{repo}", "{branch}"]
-            .iter()
-            .any(|p| query.contains(p))
-    {
-        return false;
-    }
-    // A document can hold several operations and `operationName` picks
-    // one, so a mutation or subscription anywhere in it makes the call
-    // a write. The word scan is coarse on purpose: a `mutation` inside
-    // a string or comment only errs toward treating a read as a write.
-    let has_write_operation = query
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|word| word == "mutation" || word == "subscription");
-    if has_write_operation {
-        return false;
-    }
-    let mut rest = query.trim_start();
-    // Skip leading `#` comments.
-    while let Some(after) = rest.strip_prefix('#') {
-        rest = after
-            .split_once('\n')
-            .map_or("", |(_, tail)| tail)
-            .trim_start();
-    }
-    if rest.starts_with('{') {
-        return true;
-    }
-    match rest.strip_prefix("query") {
-        Some(tail) => !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'),
-        None => false,
-    }
-}
+pub(crate) use read_classify::{
+    GH_API_VALUE_FLAGS, api_endpoint, is_graphql_read, is_read_call, is_short_option_cluster,
+};
 
 /// The owner a call is aimed at, when the arguments name one —
 /// `--repo`/`-R owner/repo`, `--owner org`, an `api repos/<owner>/…`
@@ -719,6 +644,23 @@ fn owner_hint(args: &[String]) -> Option<String> {
             None
         };
         if let Some(v) = value {
+            // `gh -R [HOST/]OWNER/REPO`: strip an optional scheme/host
+            // prefix so `github.com/dezren39/r` yields `dezren39`, not
+            // `github.com` (#21333). GitHub owners contain no dot; hosts do
+            // (or are localhost).
+            let v = match v.split_once("://") {
+                Some((_, rest)) => rest.split_once('/').map(|(_, r)| r).unwrap_or(""),
+                None => {
+                    let first = v.split('/').next().unwrap_or("");
+                    if (first.contains('.') && first != "." && first != "..")
+                        || first == "localhost"
+                    {
+                        v.split_once('/').map(|(_, r)| r).unwrap_or(v)
+                    } else {
+                        v
+                    }
+                }
+            };
             let owner = v.split('/').next().unwrap_or("");
             if !owner.is_empty() && owner != "." && owner != ".." {
                 return Some(owner.to_string());
@@ -744,8 +686,9 @@ fn owner_hint(args: &[String]) -> Option<String> {
     None
 }
 
-/// Per-App owner overrides, from the FLEET_GH_*_OWNERS environment
-/// variables; None for an App means its compiled-in defaults.
+/// Per-App owner overrides: env beats the fleet config file
+/// beats the compiled-in defaults. None for an App means its
+/// compiled-in defaults; Some(empty) disables that App's legs.
 #[derive(Default)]
 struct Owners {
     fleet: Option<Vec<String>>,
@@ -754,27 +697,32 @@ struct Owners {
 }
 
 impl Owners {
-    fn from_env() -> Owners {
-        let parse = |name: &str| {
-            std::env::var(name).ok().map(|list| {
-                list.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-            })
-        };
+    /// Resolve against the fleet config (code#10311 ask (a)): each
+    /// App's env variable wins when set, else the file's
+    /// `[gh.owners]` entry, else the compiled-in default (None).
+    fn from_config(config: &Config) -> Owners {
         Owners {
-            fleet: parse("FLEET_GH_APP_OWNERS"),
-            devtoday: parse("FLEET_GH_DEVTODAY_OWNERS"),
-            backup: parse("FLEET_GH_BACKUP_OWNERS"),
+            fleet: config.gh_owners_for("app"),
+            devtoday: config.gh_owners_for("devtoday"),
+            backup: config.gh_owners_for("backup"),
         }
     }
 
-    fn for_app(&self, app: GhApp) -> Vec<String> {
+    fn for_app(&self, app: &GhApp, config: &Config) -> Vec<String> {
         let over = match app {
             GhApp::Fleet => &self.fleet,
             GhApp::DevToday => &self.devtoday,
             GhApp::Backup => &self.backup,
+            GhApp::Configured(slug) => {
+                return config
+                    .gh
+                    .apps
+                    .iter()
+                    .find(|app| app.slug == *slug)
+                    .expect("configured gh app")
+                    .owners
+                    .clone();
+            }
         };
         over.clone()
             .unwrap_or_else(|| app.default_owners().iter().map(|s| s.to_string()).collect())
@@ -783,22 +731,35 @@ impl Owners {
 
 /// The rotation for one invocation: each App's owners with the
 /// hinted owner (if any) leading each App leg, then the personal
-/// token LAST. `FLEET_GH_ORDER` replaces the whole order when set.
+/// token LAST. The persistent `[gh] order` / `[gh.owners]`
+/// settings (code#10311 ask (a)) select the rotation; the
+/// `FLEET_GH_ORDER` / `FLEET_GH_*_OWNERS` env variables stay
+/// per-process overrides and win when set.
 /// Oracle: code#8887's rotation definition as extended by Drew
 /// 2026-11-12 (personal + all three fleet Apps' installations),
 /// hint-first per the installation-scope fact; personal moved last
 /// by Drew 2026-11-23 (code#13310).
-fn rotation(args: &[String]) -> Vec<TokenSource> {
-    let order_env = std::env::var("FLEET_GH_ORDER").ok();
-    rotation_with(args, order_env.as_deref(), &Owners::from_env())
+fn rotation(args: &[String], config: &Config) -> Vec<TokenSource> {
+    let order = config.gh_rotation_order();
+    rotation_with_config(args, order.as_deref(), &Owners::from_config(config), config)
 }
 
 /// `rotation` with its environment inputs made explicit, so the
 /// order logic is testable without env mutation races.
+#[cfg(test)]
 fn rotation_with(
     args: &[String],
     order_env: Option<&str>,
     owners_env: &Owners,
+) -> Vec<TokenSource> {
+    rotation_with_config(args, order_env, owners_env, &Config::default())
+}
+
+fn rotation_with_config(
+    args: &[String],
+    order_env: Option<&str>,
+    owners_env: &Owners,
+    config: &Config,
 ) -> Vec<TokenSource> {
     if let Some(order) = order_env {
         let parsed: Vec<TokenSource> = order
@@ -806,8 +767,8 @@ fn rotation_with(
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
             .map(|s| {
-                for app in GhApp::ALL {
-                    if let Some(owner) = s.strip_prefix(&format!("{}:", app.slug())) {
+                if let Some((slug, owner)) = s.split_once(':') {
+                    if let Some(app) = GhApp::parse(slug, config) {
                         return TokenSource::app(app, owner);
                     }
                 }
@@ -820,20 +781,114 @@ fn rotation_with(
     }
     let hint = owner_hint(args);
     let mut out = Vec::new();
-    for app in GhApp::ALL {
-        let mut owners = owners_env.for_app(app);
+    let apps = GhApp::ALL.into_iter().chain(
+        config
+            .gh
+            .apps
+            .iter()
+            .map(|app| GhApp::Configured(app.slug.clone())),
+    );
+    for app in apps {
+        let mut owners = owners_env.for_app(&app, config);
         if let Some(hint) = &hint {
             if let Some(pos) = owners.iter().position(|o| o.eq_ignore_ascii_case(hint)) {
                 let owner = owners.remove(pos);
                 owners.insert(0, owner);
             }
         }
-        out.extend(owners.into_iter().map(|o| TokenSource::app(app, &o)));
+        out.extend(
+            owners
+                .into_iter()
+                .map(|o| TokenSource::app(app.clone(), &o)),
+        );
     }
     // Drew 2026-11-23 (code#13310): the personal token is the final
     // fallback, never the first identity tried.
     out.push(TokenSource::Personal);
     out
+}
+
+/// Add a hinted installation that exists live but is not present in
+/// that App's configured owner set. The configured rotation remains
+/// the fallback if an App's installation list could not be read.
+fn add_dynamic_hint_sources(
+    mut sources: Vec<TokenSource>,
+    args: &[String],
+    installations: &[(GhApp, Vec<String>)],
+) -> Vec<TokenSource> {
+    let Some(hint) = owner_hint(args) else {
+        return sources;
+    };
+    for (app, owners) in installations {
+        if sources.iter().any(|source| {
+            matches!(source, TokenSource::AppInstallation { app: source_app, owner }
+                if source_app == app && owner.eq_ignore_ascii_case(&hint))
+        }) {
+            continue;
+        }
+        let Some(owner) = owners
+            .iter()
+            .find(|owner| owner.eq_ignore_ascii_case(&hint))
+        else {
+            continue;
+        };
+        let source = TokenSource::app(app.clone(), owner);
+        let insert_at = sources
+            .iter()
+            .position(|existing| {
+                matches!(existing, TokenSource::AppInstallation { app: source_app, .. }
+                    if source_app == app)
+            })
+            .or_else(|| {
+                sources
+                    .iter()
+                    .position(|s| matches!(s, TokenSource::Personal))
+            })
+            .unwrap_or(sources.len());
+        sources.insert(insert_at, source);
+    }
+    sources
+}
+
+/// The effective rotation for one call: the configured order for
+/// the owners `hint_args` name, expanded — when no explicit order
+/// is configured — with live installations for a hinted owner
+/// outside an App's configured set. Shared by the passthrough
+/// runner and `fleet git-credential`, so plain git and `fleet gh`
+/// walk the same sources in the same order.
+fn rotation_sources(
+    config: &Config,
+    provider: &mut FleetTokenProvider,
+    hint_args: &[String],
+) -> Vec<TokenSource> {
+    let mut sources = rotation(hint_args, config);
+    // An explicit rotation is authoritative. Otherwise, when a call
+    // names an owner outside an App's configured set, consult that
+    // App's cached live installations and add its leg if present.
+    if config.gh_rotation_order().is_none() {
+        if let Some(hint) = owner_hint(hint_args) {
+            let owners_env = Owners::from_config(config);
+            let mut discovered = Vec::new();
+            for app in all_apps(config) {
+                if owners_env
+                    .for_app(&app, config)
+                    .iter()
+                    .any(|owner| owner.eq_ignore_ascii_case(&hint))
+                {
+                    continue;
+                }
+                match provider.installation_owners(&app) {
+                    Ok(owners) => discovered.push((app, owners)),
+                    Err(error) => eprintln!(
+                        "fleet gh: could not check {} installations for owner hint: {error}",
+                        app.slug()
+                    ),
+                }
+            }
+            sources = add_dynamic_hint_sources(sources, hint_args, &discovered);
+        }
+    }
+    sources
 }
 
 /// May this failed attempt be repeated under the next token?
@@ -862,6 +917,13 @@ fn may_retry(class: FailureClass, read_only: bool, attempts_left: bool) -> bool 
 /// with fake identities and a fake `gh` (the oracle tests below).
 trait TokenProvider {
     fn token_for(&mut self, source: &TokenSource) -> Result<String, String>;
+
+    /// Owners with a live installation for this App. The runner uses
+    /// this only when an explicit owner hint is absent from the
+    /// configured owner list; failures leave the existing rotation intact.
+    fn installation_owners(&mut self, _app: &GhApp) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
 }
 
 /// Raw credential operations, with no caching: the
@@ -882,9 +944,15 @@ impl RawMinter {
         // behind a TLS-intercepting egress proxy present the
         // proxy's CA, which only the platform store carries (the
         // sandbox App leg died with UnknownIssuer before this).
+        // Bounded mint (code#16826 design §5/§9): an upstream
+        // api.github.com call gets 15s total, 5s to connect.
+        // This agent serves both the daemon's mint and the
+        // in-process tier-4 mint, so one bound covers both —
+        // before it, a dead egress hung a mint (and every
+        // single-flight waiter behind it) indefinitely.
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(60)))
-            .timeout_connect(Some(std::time::Duration::from_secs(10)))
+            .timeout_global(Some(gh_cache::MINT_UPSTREAM_TIMEOUT))
+            .timeout_connect(Some(gh_cache::MINT_CONNECT_TIMEOUT))
             .http_status_as_error(false)
             .tls_config(
                 ureq::tls::TlsConfig::builder()
@@ -901,31 +969,53 @@ impl RawMinter {
     }
 
     fn resolve_named(&self, name: &str) -> Result<String, String> {
-        Resolver::default_chain(&self.config)
-            .resolve(name)
-            .map(|v| v.expose().to_string())
-            .map_err(|e| format!("secret '{name}' unresolved: {e}"))
+        // The mint runs behind a client's deadline, so the broker
+        // leg gets the short cache budget, not the interactive
+        // 120s one (#20484).
+        Resolver::default_chain_with_broker_budget(
+            &self.config,
+            fleet_secrets::CACHE_BROKER_RETRY_BUDGET,
+        )
+        .resolve(name)
+        .map(|v| v.expose().to_string())
+        .map_err(|e| format!("secret '{name}' unresolved: {e}"))
     }
 
-    /// The App ID for one App: the fleet App's is a public constant
-    /// (FLEET_GH_APP_ID may override it); the other Apps carry
-    /// theirs in the broker next to their keys.
-    fn app_id(&self, app: GhApp) -> Result<String, String> {
+    /// Resolve and memoize an App ID. Configured Apps may use a public
+    /// literal or the same named-secret resolver as the built-in Apps.
+    fn app_id(&self, app: &GhApp) -> Result<String, String> {
+        self.app_id_with(app, |name| self.resolve_named(name))
+    }
+
+    fn app_id_with(
+        &self,
+        app: &GhApp,
+        resolve: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<String, String> {
         if let Some((_, id)) = self
             .app_ids
             .lock()
             .expect("gh app-id lock")
             .iter()
-            .find(|(a, _)| *a == app)
+            .find(|(a, _)| a == app)
         {
             return Ok(id.clone());
         }
-        let id = match app.id_secret() {
-            None => std::env::var("FLEET_GH_APP_ID")
+        let id = match app.id_secret(&self.config) {
+            None if matches!(app, GhApp::Fleet) => std::env::var("FLEET_GH_APP_ID")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_APP_ID.to_string()),
-            Some(name) => self.resolve_named(name)?.trim().to_string(),
+            Some(name) => resolve(name)?.trim().to_string(),
+            None => self
+                .config
+                .gh
+                .apps
+                .iter()
+                .find(|entry| entry.slug == app.slug())
+                .and_then(|entry| entry.app_id)
+                .expect("configured gh app id")
+                .to_string(),
         };
         if id.is_empty() {
             return Err(format!("app id for {} resolved empty", app.slug()));
@@ -933,7 +1023,7 @@ impl RawMinter {
         self.app_ids
             .lock()
             .expect("gh app-id lock")
-            .push((app, id.clone()));
+            .push((app.clone(), id.clone()));
         Ok(id)
     }
 }
@@ -949,9 +1039,10 @@ impl gh_cache::Backend for RawMinter {
     /// The TTL is the JWT's own lifetime minus the cache skew, so
     /// the cache serves it only within expiry.
     fn sign_jwt(&self, app: &str) -> Result<(String, u64), String> {
-        let app = GhApp::parse(app).ok_or_else(|| format!("unknown gh app {app:?}"))?;
-        let app_id = self.app_id(app)?;
-        let key_pem = self.resolve_named(app.key_secret())?;
+        let app =
+            GhApp::parse(app, &self.config).ok_or_else(|| format!("unknown gh app {app:?}"))?;
+        let app_id = self.app_id(&app)?;
+        let key_pem = self.resolve_named(app.key_secret(&self.config))?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "system clock before epoch".to_string())?
@@ -978,39 +1069,11 @@ impl gh_cache::Backend for RawMinter {
     /// fleet-paperwork #7930 break).
     fn list_installations(&self, app: &str) -> Result<Vec<(String, i64)>, String> {
         let (jwt, _) = self.sign_jwt(app)?;
-        let mut pairs: Vec<(String, i64)> = Vec::new();
-        let mut page = 1;
-        loop {
+        let deadline = std::time::Instant::now() + INSTALLATIONS_LIST_BUDGET;
+        collect_installation_pages(INSTALLATIONS_PAGE_CAP, deadline, |page| {
             let url = format!("{GITHUB_API}/app/installations?per_page=100&page={page}");
-            let (status, body) = api_call(&self.agent, "GET", &url, &jwt, None)?;
-            if status != 200 {
-                return Err(format!(
-                    "app installations list failed: HTTP {status} (page {page})"
-                ));
-            }
-            let entries: serde_json::Value =
-                serde_json::from_str(&body).map_err(|_| "installations: unparseable body")?;
-            let Some(list) = entries.as_array() else {
-                return Err("installations: body is not an array".to_string());
-            };
-            let count = list.len();
-            for entry in list {
-                let login = entry
-                    .pointer("/account/login")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if !login.is_empty()
-                    && let Some(id) = entry.get("id").and_then(|v| v.as_i64())
-                {
-                    pairs.push((login.to_string(), id));
-                }
-            }
-            if count < 100 {
-                break;
-            }
-            page += 1;
-        }
-        Ok(pairs)
+            api_call(&self.agent, "GET", &url, &jwt, None)
+        })
     }
 
     /// Mint an installation token for one installation id. The TTL
@@ -1042,59 +1105,229 @@ impl gh_cache::Backend for RawMinter {
 }
 
 /// The production provider: a process-local [`gh_cache::Cache`]
-/// over [`RawMinter`], fronted by the cache daemons when one
-/// answers. Daemon addresses arrive ordered (localhost first, then
-/// the laptop daemon); the first answer wins per request.
+/// over [`RawMinter`], fronted by the fallback chain
+/// (code#16826): the cache tiers in order — local daemon,
+/// Cloudflare token endpoint (HTTPS), laptop daemon (TCP) — then the
+/// process-local cache as tier 4 (direct, in-process). The first
+/// tier that answers wins per request; a tier that fails is left
+/// immediately for the next, and the fallthrough to in-process
+/// is announced on stderr, never silent (code#10742).
 struct FleetTokenProvider {
     cache: gh_cache::Cache<RawMinter>,
-    addrs: Vec<String>,
-    daemon_dead: bool,
+    config: Config,
+    tiers: Vec<chain::CacheTier>,
+    /// The secrets-broker NAME of the tier-3 bearer, from
+    /// `[gh] cache_cf_token_name` / its env override. Name only.
+    cf_token_name: Option<String>,
+    /// In-walk memo (design §6 layer 2): tier indices that
+    /// failed at transport level in this invocation are not
+    /// retried for later rotation candidates.
+    failed_tiers: std::collections::HashSet<usize>,
+    /// Cross-invocation negative cache (design §6 layer 3).
+    neg: chain::NegCache,
+    /// Tier 3 mints ONE fleet-App installation token per
+    /// endpoint; once a walk has consumed it, later candidates
+    /// in this invocation skip tier 3 (re-running `gh` under
+    /// the identical token is a duplicate attempt, and their
+    /// own identities remain reachable via tier 4).
+    cf_used: bool,
     noted: bool,
 }
 
 impl FleetTokenProvider {
-    fn new(config: &Config, addrs: Vec<String>) -> Self {
+    fn new(config: &Config, tiers: Vec<chain::CacheTier>) -> Self {
         FleetTokenProvider {
             cache: gh_cache::Cache::new(RawMinter::new(config)),
-            addrs,
-            daemon_dead: false,
+            config: config.clone(),
+            cf_token_name: config.gh_cache_cf_token_name(),
+            tiers,
+            failed_tiers: std::collections::HashSet::new(),
+            neg: chain::NegCache::load(),
+            cf_used: false,
             noted: false,
         }
     }
 
-    /// Resolve one cache request: the first answering daemon wins;
-    /// when none answers, the process-local cache mints instead —
-    /// with one visible note on stderr, never silence (code#10742).
-    /// A daemon that ANSWERS with an error is authoritative: its
-    /// error is the result, not a cue to mint locally (the local
-    /// mint would fail the same way a moment later).
+    /// One App's live installation list, through the process-local
+    /// cache (the daemon wire has no installations-list op, so this
+    /// always mints in-process; the TTL still applies per call).
+    fn installations(&self, app: &GhApp) -> Result<Vec<(String, i64)>, String> {
+        self.cache.installations(app.slug())
+    }
+
+    /// Record one tier's transport-level failure: memoised for
+    /// the rest of this invocation, and stamped into the
+    /// cross-invocation negative cache when its class is
+    /// stampable (design §6 layers 2–3).
+    fn note_tier_failure(&mut self, idx: usize, tier: &chain::CacheTier, fail: &chain::TierFail) {
+        self.failed_tiers.insert(idx);
+        if fail.stampable() {
+            self.neg.record(tier.key(), fail.class(), chain::now_unix());
+        }
+    }
+
+    /// One tier-3 attempt: resolve the bearer by name through
+    /// the broker (its value goes into the Authorization header
+    /// and nowhere else), then fetch the token. Fleet-App
+    /// candidates name their owner so the Worker mints that
+    /// owner's installation; other candidates take the Worker's
+    /// default installation (design §3: a tier-3 hit satisfies
+    /// the current rotation candidate directly).
+    fn cf_token(&mut self, url: &str, source: &TokenSource) -> Result<String, chain::TierFail> {
+        let Some(name) = self.cf_token_name.clone() else {
+            return Err(chain::TierFail::NotConfigured(
+                "cache_cf_token_name / FLEET_GH_CACHE_CF_TOKEN_NAME unset".to_string(),
+            ));
+        };
+        let bearer = Resolver::default_chain(&self.config)
+            .resolve(&name)
+            .map(|v| v.expose().to_string())
+            .map_err(|_| chain::TierFail::Broker)?;
+        let owner = match source {
+            TokenSource::AppInstallation {
+                app: GhApp::Fleet,
+                owner,
+            } => Some(owner.as_str()),
+            _ => None,
+        };
+        let agent = chain::cf_agent(gh_cache::TIER_CF_TIMEOUT);
+        let token = chain::fetch_cf_token(&agent, url, &bearer, owner, gh_cache::TIER_CF_TIMEOUT)?;
+        self.cf_used = true;
+        Ok(token.token)
+    }
+
+    /// Resolve one cache request by walking the chain. Returns
+    /// the value and whether tier 3 produced it — the caller
+    /// needs that distinction for the `personal` source, whose
+    /// daemon/local value is the hosts.yml SECRET to parse,
+    /// while a tier-3 value is already a finished token.
+    ///
+    /// A daemon that answers with an error payload no longer
+    /// ends the walk (pre-#16826 it was authoritative): its
+    /// error is recorded and the next tier is tried — the
+    /// daemon failure-caches per key, so the re-walk is cheap,
+    /// and another tier may hold a route the daemon lacks.
+    /// When every tier fails, the process-local cache mints
+    /// (tier 4) — with one visible note on stderr, never
+    /// silence; when tier 4 also fails, the error names every
+    /// tier tried and its failure class (design §4 ALL-DOWN).
     fn via(
         &mut self,
         req: serde_json::Value,
+        source: &TokenSource,
         local: impl FnOnce(&gh_cache::Cache<RawMinter>) -> Result<String, String>,
-    ) -> Result<String, String> {
-        if !self.daemon_dead && !self.addrs.is_empty() {
-            match gh_cache::fetch_any(&self.addrs, &req, gh_cache::CONNECT_TIMEOUT) {
-                Ok(resp) => return gh_cache::response_token(&resp),
-                Err(e) => {
-                    self.daemon_dead = true;
-                    if !self.noted {
-                        self.noted = true;
-                        eprintln!(
-                            "fleet gh: no cache daemon answered (tried {}: {e}); resolving in-process",
-                            self.addrs.join(", ")
-                        );
+    ) -> Result<(String, bool), String> {
+        let mut failures: Vec<String> = Vec::new();
+        let tiers = self.tiers.clone();
+        for (idx, tier) in tiers.iter().enumerate() {
+            let label = tier.key().to_string();
+            if self.failed_tiers.contains(&idx) {
+                failures.push(format!("{label}: negative-cached (this invocation)"));
+                continue;
+            }
+            if let Some(class) = self.neg.fresh_failure(&label, chain::now_unix()) {
+                failures.push(format!("{label}: negative-cached ({class})"));
+                continue;
+            }
+            match tier {
+                chain::CacheTier::Tcp(addr) => {
+                    let started = std::time::Instant::now();
+                    match gh_cache::fetch_one(
+                        addr,
+                        &req,
+                        gh_cache::TIER_CONNECT_TIMEOUT,
+                        gh_cache::REQUEST_TIMEOUT,
+                    ) {
+                        Ok(resp) => match gh_cache::response_token(&resp) {
+                            Ok(token) => {
+                                self.neg.clear(&label);
+                                return Ok((token, false));
+                            }
+                            Err(e) => {
+                                // The daemon answered with an
+                                // error: not memoised, not
+                                // stamped (see note_tier_failure's
+                                // contract) — the next tier is
+                                // tried, and the next candidate
+                                // may still hit this daemon.
+                                failures.push(format!("{label}: daemon-error: {e}"));
+                            }
+                        },
+                        Err(e) => {
+                            let fail = classify_daemon_transport(&e, started.elapsed());
+                            failures.push(format!("{label}: {}: {e}", fail.class()));
+                            self.note_tier_failure(idx, tier, &fail);
+                        }
+                    }
+                }
+                chain::CacheTier::Https(url) => {
+                    if self.cf_used {
+                        failures.push(format!(
+                            "{label}: cf token already consumed this invocation"
+                        ));
+                        continue;
+                    }
+                    match self.cf_token(url, source) {
+                        Ok(token) => {
+                            self.neg.clear(&label);
+                            return Ok((token, true));
+                        }
+                        Err(fail) => {
+                            failures.push(format!(
+                                "{label}: {}: {}",
+                                fail.class(),
+                                fail.describe()
+                            ));
+                            self.note_tier_failure(idx, tier, &fail);
+                        }
                     }
                 }
             }
         }
-        local(&self.cache)
+        if !failures.is_empty() && !self.noted {
+            self.noted = true;
+            eprintln!(
+                "fleet gh: no cache tier answered ({}); resolving in-process",
+                failures.join("; ")
+            );
+        }
+        match local(&self.cache) {
+            Ok(value) => Ok((value, false)),
+            Err(e) if !failures.is_empty() => Err(format!(
+                "all cache tiers failed ({}); in-process failed: {e}",
+                failures.join("; ")
+            )),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Classify a daemon transport error string (from
+/// `gh_cache::fetch_one`, whose messages name the stage) into
+/// the chain's failure classes: an explicit connect stage is
+/// `connect`; an error that consumed the whole daemon budget
+/// is a `timeout` whatever io kind the read returned; anything
+/// else keeps its message under `other`.
+fn classify_daemon_transport(error: &str, elapsed: std::time::Duration) -> chain::TierFail {
+    if error.contains("connect failed") {
+        chain::TierFail::Connect
+    } else if elapsed
+        >= gh_cache::TIER_DAEMON_TIMEOUT.saturating_sub(std::time::Duration::from_millis(500))
+    {
+        chain::TierFail::Timeout
+    } else {
+        chain::TierFail::Other(error.to_string())
     }
 }
 
 impl TokenProvider for FleetTokenProvider {
+    fn installation_owners(&mut self, app: &GhApp) -> Result<Vec<String>, String> {
+        FleetTokenProvider::installations(self, app)
+            .map(|pairs| pairs.into_iter().map(|(owner, _)| owner).collect())
+    }
+
     fn token_for(&mut self, source: &TokenSource) -> Result<String, String> {
-        match source {
+        let token = match source {
             TokenSource::Personal => {
                 // The `personal` op resolves the hosts.yml SECRET,
                 // not a finished token: the daemon is a dumb secret
@@ -1110,14 +1343,55 @@ impl TokenProvider for FleetTokenProvider {
                 // repeat only on pre-execution refusals, surfaced
                 // it (2026-11-22).
                 let req = gh_cache::request("personal", None, None, Some(PERSONAL_SECRET_NAME));
-                let hosts = self.via(req, |cache| cache.secret(PERSONAL_SECRET_NAME))?;
-                personal_token(&hosts)
+                let (value, from_cf) =
+                    self.via(req, source, |cache| cache.secret(PERSONAL_SECRET_NAME))?;
+                // A tier-3 hit is already a finished token; a
+                // daemon/local value is the hosts.yml secret and
+                // must be parsed (the distinction `via` returns).
+                if from_cf {
+                    Ok(value)
+                } else {
+                    personal_token(&value)
+                }
             }
             TokenSource::AppInstallation { app, owner } => {
                 let req = gh_cache::request("token", Some(app.slug()), Some(owner), None);
-                self.via(req, |cache| cache.installation_token(app.slug(), owner))
+                let (token, _from_cf) = self.via(req, source, |cache| {
+                    cache.installation_token(app.slug(), owner)
+                })?;
+                Ok(token)
             }
-        }
+        }?;
+        // The shape gate (code#16826): a resolved value that
+        // cannot travel in an Authorization header is a failed
+        // resolution, not a token — erroring here is what makes
+        // every consumer's walk skip this source and try the
+        // next, instead of handing the value on to gh.
+        ensure_header_safe_token(&token)?;
+        Ok(token)
+    }
+}
+
+/// Whether a resolved credential can travel in an `Authorization`
+/// header at all: GitHub tokens are one line of printable ASCII
+/// with no spaces. Anything else a source resolves to — a
+/// hosts.yml body where a token was expected, an error page, the
+/// wrong secret — is not a bad token but a failed resolution, and
+/// classifying it as one (an `Err` from `token_for`) is what makes
+/// the rotation walk continue to the next source. Without the
+/// check the value reached `gh` as `GH_TOKEN` and Go's net/http
+/// refused it at request construction — outside every failover
+/// classification — so no other source was tried (code#16826,
+/// 0640-ET's 2026-11-29 defect record; the 2026-11-22 instance
+/// was fixed by parsing the personal secret, and this gate
+/// covers every resolution path, tier-3's finished tokens and
+/// App mints included). The error is value-free, like every
+/// provider error.
+fn ensure_header_safe_token(token: &str) -> Result<(), String> {
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        Err("resolved credential is not a header-safe token (shape check failed)".to_string())
     }
 }
 
@@ -1143,6 +1417,128 @@ fn parse_hosts_yml_token(hosts_yml: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Hard cap on installation pages read for one listing (#20484).
+/// At 100 per page this is 2000 installations, far past the App's
+/// real count; a listing that still wants more is broken, not big,
+/// and fails naming the cap rather than paging forever.
+const INSTALLATIONS_PAGE_CAP: u32 = 20;
+
+/// Wall-clock budget for one paginated installations listing
+/// (#20484). Each page is already bounded by the upstream timeout;
+/// this bounds the sum, so a slow API cannot stretch a listing
+/// past every caller's budget one page at a time.
+const INSTALLATIONS_LIST_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Ceiling on one `openssl dgst` signing child (#20484). Signing a
+/// JWT takes milliseconds; a child still running after this is
+/// wedged and is killed, so a stuck openssl can no longer hang
+/// every token mint behind it.
+const OPENSSL_SIGN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Page through `/app/installations` with `fetch(page)` returning
+/// `(status, body)`, collecting `(owner_login, id)` pairs. Stops at
+/// the first short page; fails, naming the bound, once `page_cap`
+/// pages were read without a short one or `deadline` passes before
+/// the next page is asked for.
+fn collect_installation_pages(
+    page_cap: u32,
+    deadline: std::time::Instant,
+    mut fetch: impl FnMut(u32) -> Result<(u16, String), String>,
+) -> Result<Vec<(String, i64)>, String> {
+    let mut pairs: Vec<(String, i64)> = Vec::new();
+    for page in 1..=page_cap {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!(
+                "app installations list ran past its {}s budget before page {page}",
+                INSTALLATIONS_LIST_BUDGET.as_secs()
+            ));
+        }
+        let (status, body) = fetch(page)?;
+        if status != 200 {
+            return Err(format!(
+                "app installations list failed: HTTP {status} (page {page})"
+            ));
+        }
+        let entries: serde_json::Value =
+            serde_json::from_str(&body).map_err(|_| "installations: unparseable body")?;
+        let Some(list) = entries.as_array() else {
+            return Err("installations: body is not an array".to_string());
+        };
+        let count = list.len();
+        for entry in list {
+            let login = entry
+                .pointer("/account/login")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !login.is_empty()
+                && let Some(id) = entry.get("id").and_then(|v| v.as_i64())
+            {
+                pairs.push((login.to_string(), id));
+            }
+        }
+        if count < 100 {
+            return Ok(pairs);
+        }
+    }
+    Err(format!(
+        "app installations list still full after the {page_cap}-page cap"
+    ))
+}
+
+/// Wait for `child` at most `timeout`, draining stdout and stderr
+/// on threads so a chatty child cannot fill a pipe and deadlock the
+/// wait; a child still running at the bound is killed and reaped.
+/// The same spawn/poll/kill shape as fleet-secrets'
+/// `run_command_bounded`, for a child whose stdin the caller has
+/// already fed and closed.
+fn wait_child_bounded(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    let mut stdout_pipe = child.stdout.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stdout_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wait failed: {}", e.kind()));
+            }
+        }
+    };
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// One GitHub API call with a bearer token. Returns (status, body);
@@ -1230,9 +1626,8 @@ fn openssl_rs256_sign(key_pem: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(data);
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("openssl sign: wait failed: {e}"))?;
+    let out = wait_child_bounded(child, OPENSSL_SIGN_TIMEOUT)
+        .map_err(|e| format!("openssl sign: {e}"))?;
     if !out.status.success() {
         return Err("openssl sign: signing failed (key shape?)".to_string());
     }
@@ -1271,6 +1666,26 @@ struct Attempt {
     code: i32,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+}
+
+/// Remedy for a `gh` spawn failure (#10311 (d)): the binary is
+/// missing or not executable. Names the fix so the caller is not
+/// left guessing: install `gh`, or point FLEET_GH_BIN at it.
+fn spawn_failure_message(gh_bin: &str, e: &std::io::Error) -> String {
+    format!("failed to run '{gh_bin}': {e} (install gh, or set FLEET_GH_BIN to the gh binary)")
+}
+
+/// Distinct provider errors, first-seen order (#10311 (d)): every
+/// source that fails the same way (e.g. the same broker outage)
+/// reports once, then the summary line.
+fn distinct_errors(errors: &[String]) -> Vec<&str> {
+    let mut seen: Vec<&str> = Vec::new();
+    for e in errors {
+        if !seen.contains(&e.as_str()) {
+            seen.push(e.as_str());
+        }
+    }
+    seen
 }
 
 /// The gh-fleet shim's recursion guard (pkgs/gh-fleet): a child
@@ -1470,9 +1885,11 @@ fn run_with_provider<P: TokenProvider>(
 
 /// run_with_provider, additionally handing back the final attempt's
 /// stdout when `capture_stdout` is set (the Metadata create path
-/// reads the created item's URL from it, #9073). The capture is a
-/// clone taken only on the path that asked for it, so the hot
-/// passthrough pays nothing.
+/// reads the created item's URL from it, #9073) and whether the
+/// final failure was rate-limit class (the content throttle's
+/// breaker recording keys on it, #2227). The capture is a clone
+/// taken only on the path that asked for it, so the hot passthrough
+/// pays nothing.
 fn run_with_provider_capturing<P: TokenProvider>(
     provider: &mut P,
     gh_bin: &str,
@@ -1481,9 +1898,10 @@ fn run_with_provider_capturing<P: TokenProvider>(
     trace: bool,
     capture_stdout: bool,
     stdin_bytes: Option<&[u8]>,
-) -> (i32, Option<Vec<u8>>) {
+) -> (i32, Option<Vec<u8>>, bool) {
     let read_only = is_read_call(args);
     let mut last: Option<Attempt> = None;
+    let mut last_rate_limited = false;
     let mut provider_errors: Vec<String> = Vec::new();
     for (idx, source) in sources.iter().enumerate() {
         let token = match provider.token_for(source) {
@@ -1502,14 +1920,14 @@ fn run_with_provider_capturing<P: TokenProvider>(
         let attempt = match run_gh_once_with_stdin(gh_bin, args, &token, stdin_bytes) {
             Ok(a) => a,
             Err(e) => {
-                eprintln!("fleet gh: failed to run '{gh_bin}': {e}");
-                return (EXIT_UNRESOLVED, None);
+                eprintln!("fleet gh: {}", spawn_failure_message(gh_bin, &e));
+                return (EXIT_UNRESOLVED, None, false);
             }
         };
         if attempt.code == 0 {
             let captured = capture_stdout.then(|| attempt.stdout.clone());
             emit(&attempt);
-            return (EXIT_OK, captured);
+            return (EXIT_OK, captured, false);
         }
         let combined = format!(
             "{}{}",
@@ -1531,12 +1949,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
                     }
                 );
             }
+            last_rate_limited = class == FailureClass::RateLimit;
             last = Some(attempt);
             continue;
         }
         let captured = capture_stdout.then(|| attempt.stdout.clone());
         emit(&attempt);
-        return (attempt.code, captured);
+        return (attempt.code, captured, class == FailureClass::RateLimit);
     }
     // No attempt produced output: either every source failed to
     // resolve, or the last failover had no successor. Prefer showing
@@ -1545,13 +1964,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
         let code = attempt.code;
         let captured = capture_stdout.then(|| attempt.stdout.clone());
         emit(&attempt);
-        return (code, captured);
+        return (code, captured, last_rate_limited);
     }
-    for e in &provider_errors {
+    for e in distinct_errors(&provider_errors) {
         eprintln!("fleet gh: {e}");
     }
     eprintln!("fleet gh: no token source could be resolved");
-    (EXIT_UNRESOLVED, None)
+    (EXIT_UNRESOLVED, None, false)
 }
 
 /// Write an attempt's captured bytes to the real stdout/stderr,
@@ -1566,11 +1985,15 @@ fn emit(attempt: &Attempt) {
 }
 
 const TIERS_USAGE: &str = "\
-Usage: fleet gh tiers
+Usage: fleet gh tiers [--all]
 
-Probe every token-rotation source (the fleet's three GitHub Apps'
+Probe every token-rotation source (built-in and configured GitHub Apps'
 installation tokens, then the personal token) and print each one's
-rate-limit headroom. Takes no arguments.";
+rate-limit headroom.
+
+  --all   List every installation of every configured App instead of
+          the configured rotation, so accounts outside the configured
+          owner lists get a row too.";
 
 const CLOSURES_USAGE: &str = "\
 Usage: fleet gh closures [<item>]
@@ -1583,11 +2006,21 @@ arguments.";
 /// core and GraphQL rate-limit headroom. Labels and numbers only —
 /// token values never leave the provider. Exit 0 when every source
 /// answers, EXIT_UNRESOLVED when any source is down.
-fn run_tiers(config: &Config, addrs: Vec<String>) -> i32 {
+///
+/// With `all`, the source set is every installation of every App
+/// (built-in and configured, resolved live and paginated) plus the
+/// personal token, instead of the configured rotation — so owners
+/// outside the configured owner lists still get a row (#10311 (c)).
+fn run_tiers(config: &Config, tiers: Vec<chain::CacheTier>, all: bool) -> i32 {
     let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
-    let sources = rotation(&[]);
-    let mut provider = FleetTokenProvider::new(config, addrs);
-    let mut any_down = false;
+    let mut provider = FleetTokenProvider::new(config, tiers);
+    let mut listed_down = false;
+    let sources = if all {
+        tiers_all_sources(config, &mut provider, &mut listed_down)
+    } else {
+        rotation(&[], config)
+    };
+    let mut any_down = listed_down;
     for source in &sources {
         let label = source.label();
         let token = match provider.token_for(source) {
@@ -1622,12 +2055,74 @@ fn run_tiers(config: &Config, addrs: Vec<String>) -> i32 {
                 any_down = true;
             }
             Err(e) => {
-                println!("{label}\tDOWN\tfailed to run '{gh_bin}': {e}");
+                println!("{label}\tDOWN\t{}", spawn_failure_message(&gh_bin, &e));
                 any_down = true;
             }
         }
     }
     if any_down { EXIT_UNRESOLVED } else { EXIT_OK }
+}
+
+/// Every App in tiers order: the built-ins, then the configured
+/// Apps in file order (the same order the rotation uses).
+fn all_apps(config: &Config) -> Vec<GhApp> {
+    GhApp::ALL
+        .into_iter()
+        .chain(
+            config
+                .gh
+                .apps
+                .iter()
+                .map(|app| GhApp::Configured(app.slug.clone())),
+        )
+        .collect()
+}
+
+/// The `--all` source set: every installation of every App (live,
+/// paginated, sorted per App for stable output), then the personal
+/// token. A listing failure prints its DOWN row immediately and
+/// sets `listed_down`, so the probe loop below only handles token
+/// and `gh` failures.
+fn tiers_all_sources(
+    config: &Config,
+    provider: &FleetTokenProvider,
+    listed_down: &mut bool,
+) -> Vec<TokenSource> {
+    let mut lists: Vec<(GhApp, Vec<String>)> = Vec::new();
+    for app in all_apps(config) {
+        match provider.installations(&app) {
+            Ok(pairs) => {
+                lists.push((app, pairs.into_iter().map(|(login, _)| login).collect()));
+            }
+            Err(e) => {
+                println!("{}\tDOWN\t{e}", app.slug());
+                *listed_down = true;
+            }
+        }
+    }
+    tiers_all_from_lists(&lists)
+}
+
+/// Pure `--all` builder, so the ordering contract is testable
+/// without network: per-App owners sorted for stable output,
+/// exact duplicates dropped, personal last.
+fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
+    let mut out = Vec::new();
+    for (app, owners) in entries {
+        let mut sorted = owners.clone();
+        sorted.sort();
+        sorted.dedup();
+        out.extend(
+            sorted
+                .into_iter()
+                .map(|owner| TokenSource::AppInstallation {
+                    app: app.clone(),
+                    owner,
+                }),
+        );
+    }
+    out.push(TokenSource::Personal);
+    out
 }
 
 /// Raw-mode split: returns the arguments to hand the real `gh`
@@ -1636,53 +2131,23 @@ fn run_tiers(config: &Config, addrs: Vec<String>) -> i32 {
 /// through the rotation. Only a LEADING `--raw` is ours: later
 /// positions belong to `gh` (its own `--raw-field` family lives
 /// further along the command line, never first).
-fn raw_args(args: &[String], raw_env: bool) -> Option<Vec<String>> {
-    if args.first().is_some_and(|a| a == "--raw") {
-        return Some(args[1..].to_vec());
-    }
-    if raw_env {
-        return Some(args.to_vec());
-    }
-    None
-}
+// ---------------------------------------------------------------------------
+// `fleet git-credential` — the git credential helper (code#16577), in
+// the `git_credential` submodule (split for the production-line guard,
+// #16255 slice 14). Re-exported so existing paths are unchanged.
+// ---------------------------------------------------------------------------
+mod closures;
+use closures::closure_binding;
+mod raw;
+use raw::{raw_args, run_raw};
 
-/// Raw mode: exec the real `gh` with the caller's ambient
-/// environment untouched — no token resolved, none injected, no
-/// failover. Stdio is inherited (not captured) so interactive
-/// `gh` behaves exactly as it does unwrapped; the exit code is
-/// the child's own. The one deliberate exception to "untouched"
-/// is the shim recursion guard (SHIM_GUARD_ENV): without it a
-/// PATH `gh` that is the gh-fleet shim re-enters fleet instead
-/// of reaching the pristine gh raw mode promises (#14650).
-fn run_raw(gh_bin: &str, args: &[String]) -> i32 {
-    match Command::new(gh_bin)
-        .args(args)
-        .env(SHIM_GUARD_ENV, "1")
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-    {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("fleet gh --raw: failed to run '{gh_bin}': {e}");
-            EXIT_UNRESOLVED
-        }
-    }
-}
+mod git_credential;
 
-fn closure_binding(
-    initialize: impl FnOnce() -> Result<Option<String>, String>,
-) -> gh_closure::Binding {
-    let resolved_session_id = match initialize() {
-        Ok(id) => id,
-        Err(error) => {
-            eprintln!("fleet gh: {error}; closure record will omit the session id");
-            return gh_closure::Binding::from_failed_session_resolution();
-        }
-    };
-    gh_closure::Binding::from_resolved_session_id(resolved_session_id)
-}
+pub use git_credential::run_git_credential;
+pub(crate) use git_credential::{
+    CredQuery, CredSelection, HttpRepoVisibility, RepoVisibility, RepoVisibilityCheck, cred_answer,
+    cred_repo, parse_cred_query, select_credential,
+};
 
 pub fn run(config: &Config, args: &[String]) -> i32 {
     // Cache flags come first: leading `--cache-addr` (repeatable)
@@ -1699,7 +2164,16 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     let raw_env = std::env::var("FLEET_GH_RAW").is_ok_and(|v| v == "1");
     if let Some(raw) = raw_args(args, raw_env) {
         let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
-        return run_raw(&gh_bin, &raw);
+        // Raw issue comments pass the content throttle too (#18375).
+        let settings = gh_content_throttle::Settings::from_env();
+        let mut clock = gh_content_throttle::SystemClock;
+        return gh_content_throttle::run_gated(&settings, &mut clock, &raw, || {
+            (run_raw(&gh_bin, &raw), None)
+        })
+        .unwrap_or_else(|r| {
+            eprintln!("fleet gh --raw: {r}");
+            r.exit_code()
+        });
     }
     if args.is_empty()
         || args.first().is_some_and(|a| a == "--help" || a == "-h") && args.len() == 1
@@ -1715,22 +2189,29 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
             println!("{TIERS_USAGE}");
             return EXIT_OK;
         }
-        if args.len() > 1 {
+        if args.len() > 2 || (args.len() == 2 && args[1] != "--all") {
             return usage_error(&format!(
                 "unexpected argument '{}' for 'fleet gh tiers'",
                 args[1]
             ));
         }
-        return run_tiers(config, cache_addrs(config, &flags));
+        let all = args.len() == 2;
+        return match cache_addrs(config, &flags) {
+            Ok(tiers) => run_tiers(config, tiers, all),
+            Err(e) => usage_error(&e),
+        };
     }
     if args.first().is_some_and(|a| a == "cache-serve") {
         return run_cache_serve(config, &args[1..]);
     }
     if args.first().is_some_and(|a| a == "cache-status") {
-        return run_cache_status(&args[1..], &cache_addrs(config, &flags));
+        return match cache_addrs(config, &flags) {
+            Ok(tiers) => run_cache_status(&args[1..], &tiers, config),
+            Err(e) => usage_error(&e),
+        };
     }
     if args.first().is_some_and(|a| a == "closures") {
-        return run_closures(&args[1..]);
+        return closures::run_closures(&args[1..]);
     }
     // Sync verbs (#10973, step 2.2 of #9016): strictly-parsed typed
     // verbs that rewrite to the canonical gh call. The rewrite is
@@ -1799,6 +2280,19 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     // reserves its shared-ledger row BEFORE any GitHub write. The
     // ledger owns the failure mode — a reservation failure refuses
     // the create (exit 5), never an unledgered filing.
+    // Content throttle (code#18375, #2227): a content creation
+    // takes its shared-throttle slot first, before the ledger row
+    // and before any GitHub request; a refusal files nothing.
+    let throttle_settings = gh_content_throttle::Settings::from_env();
+    let mut throttle_clock = gh_content_throttle::SystemClock;
+    let throttle_slot =
+        match gh_content_throttle::gate_with(&throttle_settings, &mut throttle_clock, &call_args) {
+            Ok(slot) => slot,
+            Err(r) => {
+                eprintln!("fleet gh: {r}");
+                return r.exit_code();
+            }
+        };
     let ledger_pending = match gh_content_ledger::start(&call_args) {
         Ok(pending) => pending,
         Err(e) => {
@@ -1833,10 +2327,14 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         return EXIT_USAGE;
     }
     let gh_bin = std::env::var("FLEET_GH_BIN").unwrap_or_else(|_| "gh".to_string());
-    let sources = rotation(&call_args);
+    let tiers = match cache_addrs(config, &flags) {
+        Ok(tiers) => tiers,
+        Err(e) => return usage_error(&e),
+    };
+    let mut provider = FleetTokenProvider::new(config, tiers);
+    let sources = rotation_sources(config, &mut provider, &call_args);
     let trace = std::env::var("FLEET_GH_TRACE").is_ok_and(|v| v == "1");
-    let mut provider = FleetTokenProvider::new(config, cache_addrs(config, &flags));
-    let (code, final_stdout) = run_with_provider_capturing(
+    let (code, final_stdout, rate_limited) = run_with_provider_capturing(
         &mut provider,
         &gh_bin,
         &call_args,
@@ -1861,6 +2359,18 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
                  the create stands, the ledger is short one outcome"
             ),
         }
+    }
+    if let Some(slot) = throttle_slot {
+        let id = slot.id();
+        let now = gh_content_throttle::Clock::now(&gh_content_throttle::SystemClock);
+        // Breaker recording (#2227): a rate-limited failure releases
+        // as `rate_limited` and counts toward the circuit; a created
+        // call resets the count.
+        let outcome = gh_content_throttle::outcome_of_failure(code, rate_limited);
+        if let Err(e) = slot.release(outcome, now) {
+            eprintln!("fleet gh: throttle slot {id} release failed ({e}); it expires on its own");
+        }
+        gh_content_throttle::note_outcome(&throttle_settings, outcome, now);
     }
     // Durable audit trail for App-token writes (#9177 control 3):
     // record the caller/session identity, the call, and its outcome
@@ -1940,240 +2450,18 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     code
 }
 
-/// `fleet gh closures [<item>]`: print closure records, one JSON
-/// object per line, optionally only those for one item number.
-fn run_closures(tail: &[String]) -> i32 {
-    if tail.len() == 1 && matches!(tail[0].as_str(), "--help" | "-h") {
-        println!("{CLOSURES_USAGE}");
-        return EXIT_OK;
-    }
-    if tail.len() > 1 {
-        return usage_error(&format!(
-            "unexpected argument '{}' for 'fleet gh closures'",
-            tail[1]
-        ));
-    }
-    let log = match std::fs::read_to_string(gh_closure::log_path()) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!("fleet gh closures: cannot read the closure log: {e}");
-            return EXIT_UNRESOLVED;
-        }
-    };
-    let item = tail.first().map(|s| s.trim_start_matches('#'));
-    for r in gh_closure::query(&log, item) {
-        println!("{r}");
-    }
-    EXIT_OK
-}
+// ---------------------------------------------------------------------------
+// Cache flags + `cache-serve` / `cache-status` (code#10742), in the
+// `cache_serve` submodule (split for the production-line guard,
+// #16255 slice 14). Re-exported so existing paths are unchanged.
+// ---------------------------------------------------------------------------
 
-/// Leading cache flags (code#10742): `--cache-addr <addr>`
-/// (repeatable, also `--cache-addr=<addr>`) and `--no-cache`.
-/// Parsing stops at the first non-flag, which with everything
-/// after it belongs to `gh` (the `--raw` rule).
-struct CacheFlags {
-    addrs: Vec<String>,
-    no_cache: bool,
-    rest: Vec<String>,
-}
+mod cache_serve;
+mod chain;
 
-fn split_cache_flags(args: &[String]) -> Result<CacheFlags, String> {
-    let mut addrs = Vec::new();
-    let mut no_cache = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--no-cache" => {
-                no_cache = true;
-                i += 1;
-            }
-            "--cache-addr" => {
-                i += 1;
-                let value = args
-                    .get(i)
-                    .ok_or_else(|| "--cache-addr needs an address".to_string())?;
-                if value.trim().is_empty() {
-                    return Err("--cache-addr must not be empty".to_string());
-                }
-                addrs.push(value.clone());
-                i += 1;
-            }
-            arg if arg.starts_with("--cache-addr=") => {
-                let value = arg["--cache-addr=".len()..].to_string();
-                if value.trim().is_empty() {
-                    return Err("--cache-addr must not be empty".to_string());
-                }
-                addrs.push(value);
-                i += 1;
-            }
-            _ => break,
-        }
-    }
-    Ok(CacheFlags {
-        addrs,
-        no_cache,
-        rest: args[i..].to_vec(),
-    })
-}
-
-/// Daemon addresses for one call (code#10742 precedence):
-/// `--cache-addr` flag beats `FLEET_GH_CACHE` beats config beats
-/// defaults (the env/config/default legs live in
-/// [`Config::gh_cache_addrs`]). `--no-cache` empties the route:
-/// in-process resolution only.
-fn cache_addrs(config: &Config, flags: &CacheFlags) -> Vec<String> {
-    if flags.no_cache {
-        return Vec::new();
-    }
-    if !flags.addrs.is_empty() {
-        return flags
-            .addrs
-            .iter()
-            .map(|a| Config::with_default_port(a))
-            .collect();
-    }
-    config.gh_cache_addrs()
-}
-
-const CACHE_SERVE_USAGE: &str = "\
-Usage: fleet gh cache-serve [--bind <addr>]
-
-Run the gh credential/token cache daemon in the foreground (code#10742):
-secret resolutions, App JWTs, installation tokens and per-App
-installation lists, memory-only with single-flight minting. Nothing is
-written to disk; a restart is a cold cache, never a stale one.
-
-The bind address defaults to 127.0.0.1:4802 (FLEET_GH_CACHE_BIND beats
-the default; --bind beats both; a bind without a port gets 4802).";
-
-/// `fleet gh cache-serve`: the cache daemon role. The bind leaf
-/// takes only `--bind` (or help); anything else is a usage error,
-/// never something silently dropped before the socket is bound.
-fn run_cache_serve(config: &Config, tail: &[String]) -> i32 {
-    let mut bind: Option<String> = None;
-    let mut i = 0;
-    while i < tail.len() {
-        match tail[i].as_str() {
-            "--help" | "-h" => {
-                println!("{CACHE_SERVE_USAGE}");
-                return EXIT_OK;
-            }
-            "--bind" => {
-                i += 1;
-                match tail.get(i) {
-                    Some(v) if !v.trim().is_empty() => bind = Some(v.clone()),
-                    _ => {
-                        return usage_error(&format!(
-                            "'--bind' needs an address\n\n{CACHE_SERVE_USAGE}"
-                        ));
-                    }
-                }
-            }
-            arg if arg.starts_with("--bind=") => {
-                let value = arg["--bind=".len()..].to_string();
-                if value.trim().is_empty() {
-                    return usage_error(&format!(
-                        "'--bind' must not be empty\n\n{CACHE_SERVE_USAGE}"
-                    ));
-                }
-                bind = Some(value);
-            }
-            other => {
-                return usage_error(&format!(
-                    "unexpected argument '{other}' for 'fleet gh cache-serve'\n\n{CACHE_SERVE_USAGE}"
-                ));
-            }
-        }
-        i += 1;
-    }
-    let raw = bind
-        .or_else(|| {
-            std::env::var("FLEET_GH_CACHE_BIND")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-        })
-        .unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_GH_CACHE_PORT}"));
-    let bind = Config::with_default_port(&raw);
-    eprintln!("fleet gh cache-serve: listening on {bind}");
-    gh_cache::serve(RawMinter::new(config), &bind)
-}
-
-const CACHE_STATUS_USAGE: &str = "\
-Usage: fleet gh cache-status
-
-Probe the configured cache daemons (code#10742) and print each one's
-snapshot: entry counts by kind, hit/miss counters, and the soonest
-expiry. Key names and values never leave the daemon — counts only.
-Exits 3 when no daemon answered.";
-
-fn run_cache_status(tail: &[String], addrs: &[String]) -> i32 {
-    if tail.first().is_some_and(|a| a == "--help" || a == "-h") {
-        println!("{CACHE_STATUS_USAGE}");
-        return EXIT_OK;
-    }
-    if let Some(extra) = tail.first() {
-        return usage_error(&format!(
-            "unexpected argument '{extra}' for 'fleet gh cache-status'\n\n{CACHE_STATUS_USAGE}"
-        ));
-    }
-    let req = gh_cache::request("status", None, None, None);
-    let mut any_up = false;
-    for addr in addrs {
-        match gh_cache::fetch_one(addr, &req, gh_cache::CONNECT_TIMEOUT) {
-            Ok(resp) => {
-                if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                    any_up = true;
-                    println!("{addr}\tUP\t{}", summarize_status(&resp));
-                } else {
-                    let e = resp
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("reported failure");
-                    println!("{addr}\tDOWN\t{e}");
-                }
-            }
-            Err(e) => println!("{addr}\tDOWN\t{e}"),
-        }
-    }
-    if addrs.is_empty() {
-        println!("no cache daemon configured (--no-cache); nothing to probe");
-    }
-    if any_up { EXIT_OK } else { EXIT_UNRESOLVED }
-}
-
-/// One daemon's status object as a single tab-separated line:
-/// counts by kind, hits/misses, soonest expiry — nothing keyed by
-/// name, per the kind-only status rule.
-fn summarize_status(resp: &serde_json::Value) -> String {
-    let status = &resp["status"];
-    let kinds = status
-        .get("kinds")
-        .and_then(|k| k.as_object())
-        .map(|m| {
-            let mut rows: Vec<String> = m.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            rows.sort();
-            rows.join(" ")
-        })
-        .unwrap_or_default();
-    format!(
-        "entries={} kinds:[{kinds}] hits={} misses={} min_ttl={}s uptime={}s",
-        status
-            .get("live_entries")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        status.get("hits").and_then(|v| v.as_u64()).unwrap_or(0),
-        status.get("misses").and_then(|v| v.as_u64()).unwrap_or(0),
-        status
-            .get("min_ttl_secs")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        status
-            .get("uptime_secs")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-    )
-}
+pub(crate) use cache_serve::{
+    CacheFlags, cache_addrs, run_cache_serve, run_cache_status, split_cache_flags,
+};
 
 // ---------------------------------------------------------------------------
 // Tests. Every test names its oracle (fleet testing doctrine,
@@ -2227,6 +2515,32 @@ mod tests {
 
     use super::*;
 
+    /// Run one ignored test in a fresh process with an explicit
+    /// environment. Tests must not mutate this parallel test process:
+    /// other threads may read the environment while the harness runs.
+    fn run_isolated_test(test_name: &str, env: &[(&str, Option<&str>)]) {
+        let executable = std::env::current_exe().expect("resolve current test executable");
+        let mut command = Command::new(executable);
+        command.args(["--exact", test_name, "--ignored"]);
+        for (key, value) in env {
+            match value {
+                Some(value) => {
+                    command.env(key, value);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
+        let output = command.output().expect("run isolated test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains(&format!("test {test_name} ... ok")),
+            "isolated test {test_name} did not run successfully; stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+
     // oracle: GitHub's refusal strings as observed in fleet logs
     // (code#1408's "Resource not accessible by personal access
     // token", code#6129's rate-limit ladder, gh's INSUFFICIENT_SCOPES
@@ -2267,6 +2581,15 @@ mod tests {
             classify_failure("error connecting to api.github.com"),
             FailureClass::Other
         );
+        // #21333: a --verbose write whose echoed payload contains a
+        // trigger phrase is not a pre-execution refusal, and must not
+        // be retried as if unexecuted.
+        let verbose_write = "* Request at 2026-12-10T00:00:00Z\n* Request to https://api.github.com/repos/o/r/issues/1/comments\n> POST /repos/o/r/issues/1/comments HTTP/1.1\n> Host: api.github.com\n\n{\"body\":\"rate limit bad credentials http 429\"}\n< HTTP/2.0 422 Unprocessable Entity\n* Request took 10ms\ngh: Validation Failed (HTTP 422)";
+        assert_eq!(classify_failure(verbose_write), FailureClass::Other);
+        assert!(!may_retry(classify_failure(verbose_write), false, true));
+        // Genuine response-side refusal after the echo still classifies.
+        let verbose_refused = "* Request at 2026-12-10T00:00:00Z\n> POST /repos/o/r/issues HTTP/1.1\n{\"body\":\"hello\"}\n< HTTP/2.0 429 Too Many Requests\n* Request took 10ms\ngh: API rate limit exceeded (HTTP 429)";
+        assert_eq!(classify_failure(verbose_refused), FailureClass::RateLimit);
     }
 
     // oracle: the #8887 retry-safety rule — writes repeat only on
@@ -2560,6 +2883,21 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(owner_hint(&args).as_deref(), Some("developing-today"));
+        // #21333: host-qualified -R/--repo/--owner values.
+        for a in [
+            vec!["issue", "list", "-R", "github.com/dezren39/private-repo"],
+            vec!["issue", "list", "--repo=github.com/dezren39/private-repo"],
+            vec![
+                "issue",
+                "list",
+                "-R",
+                "https://github.com/dezren39/private-repo",
+            ],
+            vec!["repo", "list", "--owner", "github.com/dezren39"],
+        ] {
+            let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            assert_eq!(owner_hint(&a).as_deref(), Some("dezren39"), "{a:?}");
+        }
         let order = rotation_with(&args, None, &Owners::default());
         assert_eq!(
             order,
@@ -2639,6 +2977,292 @@ mod tests {
         );
     }
 
+    // oracle: code#10311 ask (a) — the persistent `[gh] order` /
+    // `[gh.owners]` settings drive the rotation, and the
+    // `FLEET_GH_*` env variables stay per-process overrides. Each
+    // environment case runs in a child configured before startup, so
+    // the parallel test process never mutates its shared environment.
+    #[test]
+    fn rotation_reads_persistent_config_with_env_override() {
+        const ENV_KEYS: [(&str, Option<&str>); 4] = [
+            ("FLEET_GH_ORDER", None),
+            ("FLEET_GH_APP_OWNERS", None),
+            ("FLEET_GH_DEVTODAY_OWNERS", None),
+            ("FLEET_GH_BACKUP_OWNERS", None),
+        ];
+        run_isolated_test(
+            "gh::tests::rotation_uses_persistent_config_without_env_overrides",
+            &ENV_KEYS,
+        );
+        run_isolated_test(
+            "gh::tests::rotation_honors_order_env_override",
+            &[
+                ENV_KEYS[1],
+                ENV_KEYS[2],
+                ENV_KEYS[3],
+                ("FLEET_GH_ORDER", Some("personal")),
+            ],
+        );
+        run_isolated_test(
+            "gh::tests::rotation_honors_backup_owner_env_override",
+            &[
+                ENV_KEYS[0],
+                ENV_KEYS[1],
+                ENV_KEYS[2],
+                ("FLEET_GH_BACKUP_OWNERS", Some("dezren39")),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_uses_persistent_config_without_env_overrides() {
+        let mut config = Config::default();
+        config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
+        config
+            .gh
+            .owners
+            .insert("backup".to_string(), vec!["layercloud".to_string()]);
+        let order = rotation(&[], &config);
+        assert_eq!(
+            order,
+            vec![
+                TokenSource::app(GhApp::Fleet, "dezren39"),
+                TokenSource::Personal,
+            ]
+        );
+        let owners = Owners::from_config(&config);
+        assert_eq!(owners.backup, Some(vec!["layercloud".to_string()]));
+        assert_eq!(owners.fleet, None);
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_honors_order_env_override() {
+        let mut config = Config::default();
+        config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
+        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_honors_backup_owner_env_override() {
+        let config = Config::default();
+        let owners = Owners::from_config(&config);
+        assert_eq!(owners.backup, Some(vec!["dezren39".to_string()]));
+    }
+
+    #[test]
+    fn dynamic_owner_hint_adds_only_apps_with_a_live_installation() {
+        // Oracle: a hinted owner gets an App leg exactly when the
+        // provider's live-installation list contains that owner; the
+        // personal token remains the final fallback.
+        let args: Vec<String> = ["api", "repos/layercloud/private-repo"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let base = rotation_with_config(&args, None, &Owners::default(), &Config::default());
+        let with_live = add_dynamic_hint_sources(
+            base.clone(),
+            &args,
+            &[
+                (GhApp::Fleet, vec!["LayerCloud".to_string()]),
+                (GhApp::DevToday, vec!["another-org".to_string()]),
+                (GhApp::Backup, vec!["layercloud".to_string()]),
+            ],
+        );
+        assert_eq!(with_live[0], TokenSource::app(GhApp::Fleet, "LayerCloud"));
+        assert!(with_live.contains(&TokenSource::app(GhApp::Backup, "layercloud")));
+        assert!(!with_live.contains(&TokenSource::app(GhApp::DevToday, "layercloud")));
+        assert_eq!(with_live.last(), Some(&TokenSource::Personal));
+
+        let no_match = add_dynamic_hint_sources(
+            base.clone(),
+            &args,
+            &[(GhApp::Fleet, vec!["other-org".to_string()])],
+        );
+        assert_eq!(no_match, base);
+        assert_eq!(
+            add_dynamic_hint_sources(base.clone(), &["api".to_string()], &[]),
+            base
+        );
+    }
+
+    fn configured_apps_fixture() -> Config {
+        let mut config = Config::default();
+        config.gh.apps = vec![
+            fleet_config::GhAppConfig {
+                slug: "extra".to_string(),
+                app_id: Some(123456),
+                app_id_secret: None,
+                key_secret: "github.extra.key".to_string(),
+                owners: vec!["first-org".to_string(), "layercloud".to_string()],
+            },
+            fleet_config::GhAppConfig {
+                slug: "secret-id".to_string(),
+                app_id: None,
+                app_id_secret: Some("github.secret-id.id".to_string()),
+                key_secret: "github.secret-id.key".to_string(),
+                owners: vec!["second-org".to_string()],
+            },
+        ];
+        config
+    }
+
+    // Oracle: #10311 (c) requires every installation, independently
+    // of the configured rotation owner set, in stable App/owner order.
+    #[test]
+    fn tiers_all_lists_every_installation_then_personal() {
+        let config = configured_apps_fixture();
+        let apps = all_apps(&config);
+        assert_eq!(apps.len(), 5);
+        assert_eq!(apps[3].slug(), "extra");
+        assert_eq!(apps[4].slug(), "secret-id");
+
+        let sources = tiers_all_from_lists(&[
+            (GhApp::Fleet, vec!["z-org".into(), "a-org".into()]),
+            (GhApp::Configured("extra".into()), vec!["a-org".into()]),
+        ]);
+        assert_eq!(
+            sources.iter().map(TokenSource::label).collect::<Vec<_>>(),
+            ["app:a-org", "app:z-org", "extra:a-org", "personal"]
+        );
+        assert_eq!(
+            rotation_with_config(&[], None, &Owners::default(), &config)
+                .iter()
+                .map(TokenSource::label)
+                .collect::<Vec<_>>(),
+            [
+                "app:developing-today",
+                "app:developing-today-forks",
+                "app:dezren39",
+                "devtoday:developing-today",
+                "devtoday:dezren39",
+                "backup:developing-today",
+                "extra:first-org",
+                "extra:layercloud",
+                "secret-id:second-org",
+                "personal"
+            ]
+        );
+    }
+
+    // Oracle: #10311's additive App contract: built-ins unchanged,
+    // configured Apps in file order before personal, hint reorders only.
+    #[test]
+    fn configured_apps_rotation_and_order() {
+        let config = configured_apps_fixture();
+        for (hint, expected) in [
+            ("layercloud", vec!["extra:layercloud", "extra:first-org"]),
+            ("LAYERCLOUD", vec!["extra:layercloud", "extra:first-org"]),
+            ("unknown", vec!["extra:first-org", "extra:layercloud"]),
+        ] {
+            let args = vec!["--repo".to_string(), format!("{hint}/repo")];
+            let sources = rotation_with_config(&args, None, &Owners::default(), &config);
+            let builtins = rotation_with(&args, None, &Owners::default());
+            assert_eq!(&sources[..6], &builtins[..6]);
+            assert_eq!(
+                sources[6..8]
+                    .iter()
+                    .map(TokenSource::label)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(sources.last(), Some(&TokenSource::Personal));
+            assert_eq!(sources[8].label(), "secret-id:second-org");
+            assert_eq!(sources.len(), 10);
+        }
+        let fixed = rotation_with_config(
+            &[],
+            Some("secret-id:other,personal,extra:layercloud,app:dezren39"),
+            &Owners::default(),
+            &config,
+        );
+        assert_eq!(
+            fixed.iter().map(TokenSource::label).collect::<Vec<_>>(),
+            [
+                "secret-id:other",
+                "personal",
+                "extra:layercloud",
+                "app:dezren39"
+            ]
+        );
+        let mut no_owners = config.clone();
+        no_owners
+            .gh
+            .apps
+            .iter_mut()
+            .for_each(|app| app.owners.clear());
+        assert_eq!(
+            rotation_with_config(&[], None, &Owners::default(), &no_owners),
+            rotation_with(&[], None, &Owners::default())
+        );
+    }
+
+    // Oracle: cache requests carry only the stable slug; the daemon's
+    // own config must map it back to the same ID/key secret names.
+    #[test]
+    fn configured_apps_cache_slug_and_credentials() {
+        let config = configured_apps_fixture();
+        for entry in &config.gh.apps {
+            let request = gh_cache::request("token", Some(&entry.slug), Some("layercloud"), None);
+            let wire: serde_json::Value = serde_json::from_str(&request.to_string()).unwrap();
+            let app = GhApp::parse(wire["app"].as_str().unwrap(), &config).unwrap();
+            assert_eq!(app.slug(), entry.slug);
+            assert_eq!(app.key_secret(&config), entry.key_secret);
+            assert_eq!(app.id_secret(&config), entry.app_id_secret.as_deref());
+        }
+        assert_eq!(GhApp::parse("absent", &config), None);
+        assert_eq!(GhApp::parse("extra", &Config::default()), None);
+        let minter = RawMinter::new(&config);
+        let literal = GhApp::parse("extra", &config).unwrap();
+        assert_eq!(minter.app_id(&literal).unwrap(), "123456");
+        assert_eq!(minter.app_id(&literal).unwrap(), "123456");
+        assert_eq!(minter.app_ids.lock().unwrap().len(), 1);
+        let secret = GhApp::parse("secret-id", &config).unwrap();
+        assert_eq!(
+            minter
+                .app_id_with(&secret, |name| {
+                    assert_eq!(name, "github.secret-id.id");
+                    Ok(" 789012\n".to_string())
+                })
+                .unwrap(),
+            "789012"
+        );
+        assert_eq!(
+            minter
+                .app_id_with(&secret, |_| panic!("ID must be memoized"))
+                .unwrap(),
+            "789012"
+        );
+        let empty = RawMinter::new(&config);
+        assert_eq!(
+            empty
+                .app_id_with(&secret, |_| Ok(" \n".to_string()))
+                .unwrap_err(),
+            "app id for secret-id resolved empty"
+        );
+    }
+
+    proptest::proptest! {
+        // Oracle: every valid non-reserved configured slug round-trips
+        // through order labels and the existing cache wire's app field.
+        #[test]
+        fn configured_app_slug_round_trip(suffix in "[a-z0-9-]{1,30}") {
+            let mut config = configured_apps_fixture();
+            let slug = format!("custom-{suffix}");
+            config.gh.apps[0].slug = slug.clone();
+            let order = format!("{slug}:layercloud");
+            let sources = rotation_with_config(&[], Some(&order), &Owners::default(), &config);
+            proptest::prop_assert_eq!(sources.len(), 1);
+            proptest::prop_assert_eq!(sources[0].label(), order);
+            let request = gh_cache::request("token", Some(&slug), Some("layercloud"), None);
+            let app = GhApp::parse(request["app"].as_str().unwrap(), &config).unwrap();
+            proptest::prop_assert_eq!(app.slug(), slug.as_str());
+            proptest::prop_assert_eq!(app.key_secret(&config), "github.extra.key");
+        }
+    }
+
     // oracle: gh's hosts.yml shape (user block carrying oauth_token)
     // — the parser takes the token line and nothing else.
     #[test]
@@ -2675,6 +3299,234 @@ mod tests {
         assert_eq!(base64url(b"fo"), "Zm8");
         assert_eq!(base64url(b"foo"), "Zm9v");
         assert_eq!(base64url(b"\xfb\xff"), "-_8");
+    }
+
+    /// A scripted cache backend for the chain-walk tests: the
+    /// daemon it backs mints one known token.
+    struct WalkBackend;
+
+    impl gh_cache::Backend for WalkBackend {
+        fn resolve_secret(&self, _name: &str) -> Result<String, String> {
+            Ok("unused".to_string())
+        }
+        fn sign_jwt(&self, _app: &str) -> Result<(String, u64), String> {
+            Ok(("jwt-walk".to_string(), 400))
+        }
+        fn list_installations(&self, _app: &str) -> Result<Vec<(String, i64)>, String> {
+            Ok(vec![("developing-today".to_string(), 7)])
+        }
+        fn mint_token(&self, _app: &str, _id: i64) -> Result<(String, u64), String> {
+            Ok(("ghs-walk".to_string(), 3500))
+        }
+    }
+
+    /// A provider hermetic to the seat: its negative cache is a
+    /// throwaway stamp file in a per-test temp dir, so test tier
+    /// failures never touch (or read) the real stamp file.
+    fn walk_provider(tiers: Vec<chain::CacheTier>, tag: &str) -> FleetTokenProvider {
+        let mut provider = FleetTokenProvider::new(&Config::default(), tiers);
+        let dir = std::env::temp_dir().join(format!("fleet-gh-walk-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        provider.neg = chain::NegCache::at(Some(dir.join("gh-tier-failures.json")));
+        provider
+    }
+
+    // Oracle: design §4/§10 — the walk tries tiers in order and
+    // a dead first tier (connect refused) fails over to the
+    // live second tier's token; the dead tier is memoised for
+    // the rest of the invocation.
+    #[test]
+    fn walk_fails_over_from_dead_daemon_to_live_daemon() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(WalkBackend, listener);
+        let tiers = vec![
+            chain::CacheTier::Tcp("127.0.0.1:1".to_string()),
+            chain::CacheTier::Tcp(live_addr),
+        ];
+        let mut provider = walk_provider(tiers, "failover");
+        let req = gh_cache::request("token", Some("app"), Some("developing-today"), None);
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let (token, from_cf) = provider
+            .via(req, &source, |_cache| Err("local must not run".to_string()))
+            .unwrap();
+        assert_eq!(token, "ghs-walk");
+        assert!(!from_cf);
+        assert!(
+            provider.failed_tiers.contains(&0),
+            "the dead tier is memoised in-walk"
+        );
+        assert!(
+            provider
+                .neg
+                .fresh_failure("127.0.0.1:1", chain::now_unix())
+                .is_some(),
+            "the connect failure is stamped cross-invocation"
+        );
+    }
+
+    // Oracle: design §4 — a daemon that ANSWERS with an error
+    // does not end the walk: the next tier is tried, and when
+    // every tier fails the tier-4 error names every tier tried
+    // and its failure class (ALL-DOWN is loud).
+    #[test]
+    fn walk_continues_past_a_daemon_error_and_all_down_is_loud() {
+        struct ErrBackend;
+        impl gh_cache::Backend for ErrBackend {
+            fn resolve_secret(&self, _n: &str) -> Result<String, String> {
+                Err("backend down".to_string())
+            }
+            fn sign_jwt(&self, _a: &str) -> Result<(String, u64), String> {
+                Err("backend down".to_string())
+            }
+            fn list_installations(&self, _a: &str) -> Result<Vec<(String, i64)>, String> {
+                Err("backend down".to_string())
+            }
+            fn mint_token(&self, _a: &str, _i: i64) -> Result<(String, u64), String> {
+                Err("backend down".to_string())
+            }
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(ErrBackend, listener);
+        let tiers = vec![
+            chain::CacheTier::Tcp(err_addr.clone()),
+            chain::CacheTier::Tcp("127.0.0.1:1".to_string()),
+        ];
+        let mut provider = walk_provider(tiers, "alldown");
+        let req = gh_cache::request("token", Some("app"), Some("developing-today"), None);
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let err = provider
+            .via(req, &source, |_cache| {
+                Err("in-process mint failed".to_string())
+            })
+            .unwrap_err();
+        assert!(err.contains(&err_addr), "tier 1 named: {err}");
+        assert!(err.contains("daemon-error"), "tier 1 class named: {err}");
+        assert!(err.contains("127.0.0.1:1"), "tier 2 named: {err}");
+        assert!(err.contains("connect"), "tier 2 class named: {err}");
+        assert!(
+            err.contains("in-process failed: in-process mint failed"),
+            "tier 4 named: {err}"
+        );
+        assert!(
+            !provider.failed_tiers.contains(&0),
+            "a daemon error answer is not transport-memoised"
+        );
+    }
+
+    // Oracle: design §5 — a daemon tier that accepts and never
+    // answers fails the walk within the daemon budget and the
+    // walk reaches tier 4 instead of hanging (the 2026-11-29
+    // reproduction, inverted). The budget is the production
+    // TIER_DAEMON_TIMEOUT (5s); slack is scheduling only.
+    #[test]
+    fn walk_reaches_tier4_past_a_hanging_daemon() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hang_addr = listener.local_addr().unwrap().to_string();
+        let hold = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for conn in listener.incoming() {
+                match conn {
+                    Ok(stream) => held.push(stream),
+                    Err(_) => break,
+                }
+            }
+            held
+        });
+        let tiers = vec![chain::CacheTier::Tcp(hang_addr)];
+        let mut provider = walk_provider(tiers, "hang");
+        let req = gh_cache::request("token", Some("app"), Some("developing-today"), None);
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let started = std::time::Instant::now();
+        let (token, from_cf) = provider
+            .via(req, &source, |_cache| Ok("tok-tier4".to_string()))
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(token, "tok-tier4");
+        assert!(!from_cf);
+        assert!(
+            elapsed < gh_cache::TIER_DAEMON_TIMEOUT + std::time::Duration::from_secs(2),
+            "hanging daemon tier failed within budget + slack, took {elapsed:?}"
+        );
+        assert!(
+            provider.failed_tiers.contains(&0),
+            "the timed-out tier is memoised in-walk"
+        );
+        drop(hold);
+    }
+
+    // Oracle: the header shapes Go's net/http accepts for a
+    // credential — GitHub's real token families are one line of
+    // printable ASCII without spaces; every other shape (empty,
+    // multi-line, spaced, control-bearing, non-ASCII) is the
+    // mis-shaped payload of 0640-ET's defect record, never a
+    // token.
+    #[test]
+    fn header_safe_token_shape() {
+        for good in [
+            "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
+            "gho_0123456789abcdefghijklmnopqrstuvwxyz",
+            "ghs_0123456789abcdefghijklmnopqrstuvwxyz",
+            "github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz_0123456789",
+            "tok-tier4",
+        ] {
+            assert!(ensure_header_safe_token(good).is_ok(), "accepts {good}");
+        }
+        for bad in [
+            "",
+            "users:\n    dezren39:\n        oauth_token: <redacted>",
+            "abc def",
+            "abc\ndef",
+            "abc\rdef",
+            "abc\tdef",
+            "tökén",
+            " abc",
+            "abc ",
+        ] {
+            assert!(ensure_header_safe_token(bad).is_err(), "rejects {bad:?}");
+        }
+    }
+
+    /// A daemon backend whose mint returns a hosts.yml-shaped
+    /// body instead of a token — the stale-daemon payload from
+    /// 0640-ET's 2026-11-29 defect record (code#16826).
+    struct BadShapeBackend;
+
+    impl gh_cache::Backend for BadShapeBackend {
+        fn resolve_secret(&self, _name: &str) -> Result<String, String> {
+            Ok("unused".to_string())
+        }
+        fn sign_jwt(&self, _app: &str) -> Result<(String, u64), String> {
+            Ok(("jwt-badshape".to_string(), 400))
+        }
+        fn list_installations(&self, _app: &str) -> Result<Vec<(String, i64)>, String> {
+            Ok(vec![("developing-today".to_string(), 7)])
+        }
+        fn mint_token(&self, _app: &str, _id: i64) -> Result<(String, u64), String> {
+            Ok((
+                "users:\n    dezren39:\n        oauth_token: <redacted>".to_string(),
+                3500,
+            ))
+        }
+    }
+
+    // Oracle: 0640-ET's defect record (code#16826) — a source
+    // resolving to a credential that cannot travel in an
+    // Authorization header is a failed source: token_for errors
+    // (value-free), so the rotation walk moves to the next
+    // source, instead of the value reaching gh as GH_TOKEN and
+    // dying client-side in net/http with no failover attempted.
+    #[test]
+    fn token_for_rejects_a_misshaped_mint() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let _daemon = gh_cache::serve_on(BadShapeBackend, listener);
+        let mut provider = walk_provider(vec![chain::CacheTier::Tcp(addr)], "badshape");
+        let source = TokenSource::app(GhApp::Fleet, "developing-today");
+        let err = provider.token_for(&source).unwrap_err();
+        assert!(err.contains("header-safe"), "shape failure named: {err}");
+        assert!(!err.contains("oauth_token"), "error is value-free: {err}");
     }
 
     /// Fake identities for the runner tests.
@@ -2760,7 +3612,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "fleet-gh-ledger-e2e-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let ledger = dir.join("ledger.sqlite");
@@ -2770,11 +3625,14 @@ mod tests {
              python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); r=c.execute(\"select outcome from events\").fetchall(); assert r == [(\"reserved\",)], r' \"{}\" || exit 91\n\
              touch \"{}\"\n\
              exit 0\n",
-            ledger.display(), probe.display()
+            ledger.display(),
+            probe.display()
         );
         let script_path = place_script(&dir, "ledger-gh", &script);
         let args: Vec<String> = ["issue", "create", "--repo", "owner/repo", "--title", "test"]
-            .iter().map(|s| s.to_string()).collect();
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let pending = gh_content_ledger::start_at(&args, &ledger)
             .expect("reserve succeeds")
             .unwrap();
@@ -2789,7 +3647,10 @@ mod tests {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .unwrap();
-        assert_eq!(outcome, "failed", "empty successful output is not a created item");
+        assert_eq!(
+            outcome, "failed",
+            "empty successful output is not a created item"
+        );
         assert_eq!(detail, "gh exited 0 with empty output");
     }
 
@@ -2870,11 +3731,15 @@ mod tests {
     // (or a second line at all) means the guard was not set.
     #[test]
     fn run_gh_once_does_not_reenter_fleet_through_the_shim() {
-        // The guard must start absent from the ambient environment,
-        // or the child would inherit it and the test could not tell
-        // whether run_gh_once set it. Nothing else in this crate
-        // reads the variable, so clearing it cannot race a reader.
-        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
+        run_isolated_test(
+            "gh::tests::run_gh_once_does_not_reenter_fleet_through_the_shim_isolated",
+            &[(SHIM_GUARD_ENV, None)],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked with the shim guard removed before process startup"]
+    fn run_gh_once_does_not_reenter_fleet_through_the_shim_isolated() {
         let (dir, shim) = shim_world("once");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
@@ -2902,7 +3767,15 @@ mod tests {
     // captured output) is the evidence.
     #[test]
     fn run_raw_does_not_reenter_fleet_through_the_shim() {
-        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
+        run_isolated_test(
+            "gh::tests::run_raw_does_not_reenter_fleet_through_the_shim_isolated",
+            &[(SHIM_GUARD_ENV, None)],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked with the shim guard removed before process startup"]
+    fn run_raw_does_not_reenter_fleet_through_the_shim_isolated() {
         let (dir, shim) = shim_world("raw");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
@@ -3043,7 +3916,7 @@ mod tests {
             TokenSource::Personal,
             TokenSource::app(GhApp::Fleet, "developing-today"),
         ];
-        let (code, _) = run_with_provider_capturing(
+        let (code, _, _) = run_with_provider_capturing(
             &mut provider,
             &script,
             &args,
@@ -3152,6 +4025,233 @@ mod tests {
         assert_eq!(calls.lines().count(), 2, "both tokens attempted: {calls}");
     }
 
+    /// Fake repo-visibility for the credential-helper tests:
+    /// keyed on the fake token strings FakeProvider mints
+    /// (`tok-<label>`), so a test names exactly which identities
+    /// cannot see the target repo. Unlisted tokens are Visible;
+    /// `unknown` tokens answer Unknown (an inconclusive check).
+    struct FakeVisibility {
+        not_visible: Vec<String>,
+        unknown: Vec<String>,
+        calls: usize,
+    }
+
+    impl FakeVisibility {
+        fn new(not_visible: &[&str]) -> Self {
+            FakeVisibility {
+                not_visible: not_visible.iter().map(|s| s.to_string()).collect(),
+                unknown: Vec::new(),
+                calls: 0,
+            }
+        }
+    }
+
+    impl RepoVisibilityCheck for FakeVisibility {
+        fn visibility(&mut self, token: &str, _owner: &str, _repo: &str) -> RepoVisibility {
+            self.calls += 1;
+            if self.unknown.iter().any(|t| t == token) {
+                RepoVisibility::Unknown
+            } else if self.not_visible.iter().any(|t| t == token) {
+                RepoVisibility::NotVisible
+            } else {
+                RepoVisibility::Visible
+            }
+        }
+    }
+
+    // oracle: the git credential protocol as git sends it
+    // (gitcredentials(7)): key=value lines, a blank-line
+    // terminator, `path` present only with useHttpPath, and a
+    // `url` attribute standing in for the components.
+    #[test]
+    fn cred_query_parse_and_repo() {
+        let q = parse_cred_query(
+            b"protocol=https\nhost=github.com\npath=dezren39/hatch-personal.git\n\n",
+        );
+        assert!(q.is_github());
+        assert_eq!(
+            cred_repo(&q),
+            Some(("dezren39".to_string(), "hatch-personal".to_string()))
+        );
+        let q = parse_cred_query(b"protocol=https\nhost=github.com\n\n");
+        assert!(q.is_github());
+        assert_eq!(cred_repo(&q), None);
+        let q = parse_cred_query(b"url=https://github.com/developing-today/code.git\n\n");
+        assert!(q.is_github());
+        assert_eq!(
+            cred_repo(&q),
+            Some(("developing-today".to_string(), "code".to_string()))
+        );
+        let q = parse_cred_query(b"protocol=https\nhost=example.com\npath=o/r\n\n");
+        assert!(!q.is_github());
+        // CRLF line endings and a missing blank-line terminator.
+        let q = parse_cred_query(b"protocol=https\r\nhost=github.com\r\npath=o/r");
+        assert_eq!(cred_repo(&q), Some(("o".to_string(), "r".to_string())));
+        // A path that is not a plain owner/repo is not checkable.
+        let q = parse_cred_query(b"protocol=https\nhost=github.com\npath=ow ner/re po\n\n");
+        assert_eq!(cred_repo(&q), None);
+    }
+
+    // oracle: code#16577's invariant — a credential that cannot
+    // see the target repo is never the one offered while a later
+    // candidate can see it. The rotation order is the fleet's
+    // standing one (App installations first, personal last).
+    #[test]
+    fn git_credential_skips_credential_that_cannot_see_the_repo() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        // The developing-today installation token cannot see
+        // dezren39/hatch-personal (the laptop failure); the
+        // dezren39 installation token can.
+        let mut visibility = FakeVisibility::new(&["tok-app:developing-today"]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::app(GhApp::Fleet, "dezren39"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Chosen { label, token } => {
+                assert_eq!(label, "app:dezren39");
+                assert_eq!(token, "tok-app:dezren39");
+            }
+            _ => panic!("expected the dezren39 installation to be chosen"),
+        }
+        assert_eq!(
+            visibility.calls, 2,
+            "checked until the first that can see it"
+        );
+    }
+
+    // oracle: code#16577 — without a repo in the query there is
+    // nothing to check: the first resolvable credential is
+    // offered and the visibility check never runs.
+    #[test]
+    fn git_credential_without_repo_offers_first_resolvable() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let mut visibility = FakeVisibility::new(&[]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        match select_credential(&mut provider, &mut visibility, &sources, None, false) {
+            CredSelection::Chosen { label, .. } => {
+                assert_eq!(label, "app:developing-today")
+            }
+            _ => panic!("expected the first source to be chosen"),
+        }
+        assert_eq!(visibility.calls, 0);
+    }
+
+    // oracle: code#16577 — an inconclusive visibility check
+    // (transport error, rate limit) never skips a credential:
+    // the candidate is offered on the evidence available.
+    #[test]
+    fn git_credential_inconclusive_check_never_skips() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let mut visibility = FakeVisibility::new(&[]);
+        visibility.unknown = vec!["tok-app:developing-today".to_string()];
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Chosen { label, .. } => {
+                assert_eq!(label, "app:developing-today")
+            }
+            _ => panic!("expected the first source to be offered despite the inconclusive check"),
+        }
+    }
+
+    // oracle: code#16577 — when every candidate provably cannot
+    // see the repo, the first resolvable credential is the
+    // fallback answer, so git surfaces the refusal itself
+    // instead of the helper inventing an error.
+    #[test]
+    fn git_credential_all_invisible_falls_back_to_first_resolvable() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let mut visibility = FakeVisibility::new(&["tok-app:developing-today", "tok-personal"]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Fallback { label, token } => {
+                assert_eq!(label, "app:developing-today");
+                assert_eq!(token, "tok-app:developing-today");
+            }
+            _ => panic!("expected the fallback answer"),
+        }
+    }
+
+    // oracle: code#16577 — a source that cannot even resolve is
+    // skipped like the passthrough runner skips it; when none
+    // resolve, the selection is Unresolved with the provider
+    // errors, never an invented credential.
+    #[test]
+    fn git_credential_unresolved_when_no_source_resolves() {
+        let mut provider = FakeProvider {
+            fail_sources: vec!["app:developing-today".to_string(), "personal".to_string()],
+        };
+        let mut visibility = FakeVisibility::new(&[]);
+        let sources = vec![
+            TokenSource::app(GhApp::Fleet, "developing-today"),
+            TokenSource::Personal,
+        ];
+        let target = ("dezren39".to_string(), "hatch-personal".to_string());
+        match select_credential(
+            &mut provider,
+            &mut visibility,
+            &sources,
+            Some(&target),
+            false,
+        ) {
+            CredSelection::Unresolved { errors } => assert_eq!(errors.len(), 2),
+            _ => panic!("expected Unresolved"),
+        }
+    }
+
+    // oracle: the credential answer's shape — the chosen token
+    // travels as the password under `x-access-token`, with the
+    // query's protocol and host echoed, blank-line terminated
+    // (gitcredentials(7); the username shape is upstream gh's
+    // environment-token answer).
+    #[test]
+    fn cred_answer_shape() {
+        let q = parse_cred_query(b"protocol=https\nhost=github.com\npath=o/r\n\n");
+        assert_eq!(
+            cred_answer(&q, "tok-fake"),
+            "protocol=https\nhost=github.com\nusername=x-access-token\npassword=tok-fake\n\n"
+        );
+    }
+
     // oracle: Drew's 2026-11-14 raw-mode contract — a LEADING
     // `--raw` is fleet's and is stripped; `--raw` anywhere else
     // is gh's own argument and must not trigger the bypass;
@@ -3191,6 +4291,55 @@ mod tests {
             format!("{ambient}\n"),
             "exactly one call, with no token injected: {calls:?}"
         );
+    }
+
+    // oracle: #10311 (d) — a missing `gh` binary must name the
+    // remedy (install gh, or set FLEET_GH_BIN); the spawn-error
+    // path returns exit 3 with no attempt made.
+    #[test]
+    fn missing_gh_error_names_the_remedy() {
+        let e = std::io::Error::new(std::io::ErrorKind::NotFound, "No such file or directory");
+        let msg = spawn_failure_message("gh", &e);
+        assert!(msg.contains("install gh"), "no install remedy: {msg}");
+        assert!(
+            msg.contains("FLEET_GH_BIN"),
+            "no FLEET_GH_BIN remedy: {msg}"
+        );
+        assert!(msg.contains("'gh'"), "binary name lost: {msg}");
+    }
+
+    #[test]
+    fn missing_gh_spawn_returns_unresolved() {
+        let mut provider = FakeProvider {
+            fail_sources: vec![],
+        };
+        let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
+        let sources = vec![TokenSource::Personal];
+        let code = run_with_provider(
+            &mut provider,
+            "/nonexistent/fleet-gh-test-gh",
+            &args,
+            &sources,
+            false,
+        );
+        assert_eq!(code, EXIT_UNRESOLVED, "spawn failure must exit 3");
+    }
+
+    // oracle: #10311 (d) — the no-credentials path prints each
+    // distinct provider error once, first-seen order.
+    #[test]
+    fn provider_errors_printed_once() {
+        let errors = vec![
+            "broker unreachable".to_string(),
+            "broker unreachable".to_string(),
+            "cache daemon down".to_string(),
+            "broker unreachable".to_string(),
+        ];
+        assert_eq!(
+            distinct_errors(&errors),
+            vec!["broker unreachable", "cache daemon down"]
+        );
+        assert!(distinct_errors(&[]).is_empty());
     }
 }
 
@@ -3331,5 +4480,109 @@ mod graphql_read_props {
             };
             prop_assert!(!is_read_call(&args), "ambiguous call classified as read: {args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod mint_bounds {
+    use super::{collect_installation_pages, wait_child_bounded};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn page_of(n: usize, offset: usize) -> String {
+        let items: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"id":{},"account":{{"login":"o{}"}}}}"#,
+                    offset + i,
+                    offset + i
+                )
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+
+    // Oracle: a short page ends the listing; pairs from every page
+    // read are kept in order.
+    #[test]
+    fn a_short_page_ends_the_listing() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let pairs = collect_installation_pages(20, far, |page| {
+            Ok((
+                200,
+                if page == 1 {
+                    page_of(100, 0)
+                } else {
+                    page_of(3, 100)
+                },
+            ))
+        })
+        .unwrap();
+        assert_eq!(pairs.len(), 103);
+        assert_eq!(pairs[102], ("o102".to_string(), 102));
+    }
+
+    // Oracle: an API that always returns full pages stops at the cap
+    // and the error names the cap, instead of paging forever.
+    #[test]
+    fn an_endless_listing_stops_at_the_page_cap() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let mut asked = 0;
+        let err = collect_installation_pages(3, far, |page| {
+            asked = page;
+            Ok((200, page_of(100, 0)))
+        })
+        .unwrap_err();
+        assert_eq!(asked, 3);
+        assert!(err.contains("3-page cap"), "{err}");
+    }
+
+    // Oracle: a deadline already past refuses before asking for a
+    // page, so a slow API cannot stretch the listing.
+    #[test]
+    fn a_spent_budget_asks_for_no_more_pages() {
+        let past = Instant::now();
+        let mut asked = false;
+        let err = collect_installation_pages(20, past, |_| {
+            asked = true;
+            Ok((200, page_of(1, 0)))
+        })
+        .unwrap_err();
+        assert!(!asked);
+        assert!(err.contains("budget"), "{err}");
+    }
+
+    // Oracle: a child that never exits is killed at the bound; the
+    // wait returns an error naming it well before the child's own
+    // 30s would have run out.
+    #[test]
+    fn a_never_exiting_child_is_killed_at_the_bound() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let err = wait_child_bounded(child, Duration::from_millis(300)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(err.contains("timed out"), "{err}");
+    }
+
+    // Oracle: a child that finishes in time hands back its output.
+    #[test]
+    fn a_prompt_child_returns_its_output() {
+        let child = Command::new("sh")
+            .args(["-c", "printf signed; printf warn >&2"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = wait_child_bounded(child, Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"signed");
+        assert_eq!(out.stderr, b"warn");
     }
 }

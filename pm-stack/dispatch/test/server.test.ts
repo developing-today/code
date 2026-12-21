@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { OpenCodeClient } from "../src/opencode.ts";
+import { QueueError } from "../src/queue.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = publicKey.export({ format: "jwk" }) as unknown as Record<string, unknown>;
@@ -128,28 +129,46 @@ describe("POST /v1/agent-wake", () => {
     const createSession = spyOn(OpenCodeClient.prototype, "createSession").mockResolvedValue({ id: "ses_wake_1" });
     const sendPrompt = spyOn(OpenCodeClient.prototype, "sendPrompt").mockResolvedValue(undefined);
     try {
-      const response = await handler(new Request("http://x/v1/agent-wake", {
-        method: "POST",
-        headers: { authorization: "Bearer dispatch-wake-test-token", "content-type": "application/json" },
-        body: JSON.stringify({
-          event: "message.created",
-          address: "agent:agent-next-20-local",
-          message_ids: [42],
-          kind: "instruction",
-          from: ["drew"],
-          text: "bridge summary that must not become a task prompt",
+      const response = await handler(
+        new Request("http://x/v1/agent-wake", {
+          method: "POST",
+          headers: { authorization: "Bearer dispatch-wake-test-token", "content-type": "application/json" },
+          body: JSON.stringify({
+            event: "message.created",
+            address: "agent:agent-next-20-local",
+            message_ids: [42],
+            kind: "instruction",
+            from: ["drew"],
+            text: "bridge summary that must not become a task prompt",
+          }),
         }),
-      }));
+      );
 
       expect(response.status).toBe(202);
-      expect(await response.json()).toEqual({ agent: "agent-next-20-local", session_id: "ses_wake_1", status: "started" });
+      expect(await response.json()).toEqual({
+        agent: "agent-next-20-local",
+        session_id: "ses_wake_1",
+        status: "started",
+      });
       expect(createSession).toHaveBeenCalledWith({
         directory: "/home/user/git/code",
         title: "Fleet wake: agent-next-20-local",
         model: null,
       });
-      expect(sendPrompt).toHaveBeenCalledWith("ses_wake_1", expect.stringContaining("fleet agent next --agent agent-next-20-local"));
+      expect(sendPrompt).toHaveBeenCalledWith(
+        "ses_wake_1",
+        expect.stringContaining("fleet agent next --agent agent-next-20-local"),
+      );
       expect(sendPrompt.mock.calls[0]?.[1]).not.toContain("bridge summary that must not become a task prompt");
+      // #16811: an empty draw must start the keep-scanning ladder, never
+      // end the session — the prompt carries the shortlist/scan procedure
+      // and no stop-on-empty instruction.
+      const prompt = sendPrompt.mock.calls[0]?.[1] ?? "";
+      expect(prompt).not.toContain("report that and stop");
+      expect(prompt).toContain("never a reason to stop");
+      expect(prompt).toContain("fleet agent shortlist fill");
+      expect(prompt).toContain("200 at a time");
+      expect(prompt).toContain("at least 3 real-work PRs");
     } finally {
       createSession.mockRestore();
       sendPrompt.mockRestore();
@@ -157,13 +176,17 @@ describe("POST /v1/agent-wake", () => {
   });
 
   test("rejects channel and malformed addresses without starting a session", async () => {
-    const createSession = spyOn(OpenCodeClient.prototype, "createSession").mockResolvedValue({ id: "ses_wake_invalid" });
+    const createSession = spyOn(OpenCodeClient.prototype, "createSession").mockResolvedValue({
+      id: "ses_wake_invalid",
+    });
     try {
-      const response = await handler(new Request("http://x/v1/agent-wake", {
-        method: "POST",
-        headers: { authorization: "Bearer dispatch-wake-test-token", "content-type": "application/json" },
-        body: JSON.stringify({ event: "message.created", address: "channel:chatgpt", message_ids: [42] }),
-      }));
+      const response = await handler(
+        new Request("http://x/v1/agent-wake", {
+          method: "POST",
+          headers: { authorization: "Bearer dispatch-wake-test-token", "content-type": "application/json" },
+          body: JSON.stringify({ event: "message.created", address: "channel:chatgpt", message_ids: [42] }),
+        }),
+      );
       expect(response.status).toBe(400);
       expect(createSession).not.toHaveBeenCalled();
     } finally {
@@ -393,6 +416,75 @@ describe("launch-path request logging (#6992)", () => {
     }
   });
 
+  test("LaunchLog reports the broker HTTP status separately from the dispatch status", () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const log = new LaunchLog();
+      log.leg("enqueue");
+      log.fail(new QueueError('queue broker /enqueue failed (HTTP 404): {"error":"not found"}', 404, false, 404));
+      log.done("POST", "/v1/sessions", 502);
+      const line = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(line).toContain("status=502");
+      expect(line).toContain("upstream_status=404");
+      expect(line).toContain('error="queue broker /enqueue failed (HTTP 404): {"error":"not found"}"');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("LaunchLog completion line names the failure once fail() records it", () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const log = new LaunchLog();
+      log.leg("session");
+      log.fail(new Error("queue broker /claim-flow unreachable:\n  The operation timed out"));
+      log.done("POST", "/v1/sessions", 502, 26176);
+      const line = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(line).toContain("status=502");
+      // The error rides the completion line, collapsed to one line so
+      // the journal entry stays a single greppable record.
+      expect(line).toContain('error="queue broker /claim-flow unreachable: The operation timed out"');
+      expect(line).not.toContain("\n  The operation");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("LaunchLog caps the recorded failure at 200 chars and omits error= when none was recorded", () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const capped = new LaunchLog();
+      capped.fail(new Error("x".repeat(500)));
+      capped.done("POST", "/v1/sessions", 502);
+      const cappedLine = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(cappedLine).toContain(`error="${"x".repeat(200)}"`);
+      expect(cappedLine).not.toContain("x".repeat(201));
+
+      const clean = new LaunchLog();
+      clean.done("POST", "/v1/sessions", 201, 42, "ses_abc");
+      const cleanLine = String(spy.mock.calls[1]?.[0] ?? "");
+      expect(cleanLine).not.toContain("error=");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("POST /v1/sessions failure completion line names the queue error (502 while unconfigured)", async () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const res = await handler(sessionsRequest(signOidc("developing-today/code"), base));
+      expect(res.status).toBe(502);
+      const line = spy.mock.calls
+        .map((c) => String(c[0] ?? ""))
+        .find((l) => l.includes("[dispatch-request] POST /v1/sessions"));
+      expect(line).toBeDefined();
+      expect(line).toContain('error="');
+      expect(line).toContain("queue unavailable");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test("POST /v1/sessions logs its completion line with the enqueue leg (502 while the queue is unconfigured)", async () => {
     const spy = spyOn(console, "info").mockImplementation(() => {});
     try {
@@ -426,6 +518,9 @@ describe("launch-path request logging (#6992)", () => {
       expect(line).toBeDefined();
       expect(line).toContain("status=502");
       expect(line).toContain("enqueue=");
+      // Oracle: an enqueue failure's concrete message is present in the one-line
+      // completion record, so the service journal identifies the responding hop.
+      expect(line).toMatch(/error="[^"]*queue unavailable"/);
     } finally {
       spy.mockRestore();
     }

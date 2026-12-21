@@ -26,6 +26,7 @@ in
       "services/pm-stack"
       "services/lab-tunnel"
       "services/sandbox-link-tunnel"
+      "services/iroh-pilot"
       "services/pm-apps"
       "services/power-guard"
       "services/openai-cred-watchdog"
@@ -61,6 +62,18 @@ in
     ];
     modules = [
       {
+        # Stamp the running system with the flake revision it was built
+        # from so `nixos-version --json` reports configurationRevision
+        # (absent by default on NixOS 26.11) and the drift census's
+        # laptop plane can observe a converged match (#15926).
+        # agent-rebuild builds from github:developing-today/code/main#amd,
+        # so self.rev is exactly the commit the census compares against.
+        system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
+      }
+      # U3 (#14134): source the laptop CLI, Fleet brokers, and their
+      # active user-service consumers from the root flake package.
+      ../home/fleet-runtime.nix
+      {
         services.id-mail = {
           transport = "worker";
           workerUrl = "https://mail.security.cab";
@@ -69,7 +82,13 @@ in
       {
         # PM dashboard stack (aggregator + projector, git-sync and
         # quota-gatherer timers) as NixOS-managed user services.
-        services.pm-stack.enable = true;
+        services.pm-stack = {
+          enable = true;
+          projectorSocketActivation = true;
+          aggregatorSocketActivation = true;
+          aggregatorDeployManaged = true;
+          dispatchSocketActivation = true;
+        };
       }
       {
         # Lab cluster Cloudflare Tunnel (code#6455): connector +
@@ -87,9 +106,12 @@ in
         # PM app servers (code#1752): Kaneo + PostgreSQL, Grist, and
         # Pad as oci-containers, ready-for-agent as a user service —
         # the last hand-run servers, now flake-declared.
-        services.pm-apps.enable = true;
-        # Power guard (code#1687): confirm critical battery readings
-        # before UPower can hybrid-sleep the machine.
+        services.pm-apps = {
+          enable = true;
+          readyForAgentSocketActivation = true;
+        };
+        # Power guard (code#1687): neutralize UPower's direct critical
+        # action and confirm sustained battery readings before sleep.
         services.power-guard.enable = true;
       }
       {
@@ -144,6 +166,9 @@ in
         # beside the sandbox seat's watermark puller that the cutover
         # decision waits on.
         services.archer-slack-collector.enable = true;
+        # Alignment request responder (code#6651): consume the collector
+        # event store and respond only in the written #alignment scope.
+        services.alignment-handler.enable = true;
       }
       {
         # Laptop backups (code#1516, dezren39/nix#976): the dashboard
@@ -155,6 +180,18 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
+          # The class-B mesh timer is installed on the laptop; report its
+          # latest cohort result independently of the incomplete restore matrix.
+          services.laptop-backups.watchdog.meshClassBEnable = true;
+        };
+      }
+      {
+        # Twice-weekly ID restore drills (#13744): run as the data owner,
+        # only after the host data root has been initialized.
+        home-manager.users.user = {
+          imports = [ ../home/id-host-drill.nix ];
+          services.id-host-drill.enable = true;
+          services.id-host-drill.package = inputs.self.packages.x86_64-linux.id-web;
         };
       }
       {
@@ -189,6 +226,15 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-repo-keeper.nix ];
           services.laptop-repo-keeper.enable = true;
+        };
+      }
+      {
+        # Queue coverage reconciliation (code#7016, #14929): report
+        # uncovered issues and ready PRs hourly; the first runs are
+        # observe-only until the import mode file is explicitly set.
+        home-manager.users.user = {
+          imports = [ ../home/queue-coverage-reconcile.nix ];
+          services.queue-coverage-reconcile.enable = true;
         };
       }
       {
@@ -244,12 +290,14 @@ in
         };
       }
       {
-        # Dashboard backup, laptop leg (code#1459) — the older
-        # ~/tools job, distinct from pm-dashboard-backup above.
-        # Folded into the flake 2026-11-01 (code#3720).
+        # Dashboard backup: consolidated into pm-dashboard-backup
+        # (code#21059, option A). The older dashboard-backup job
+        # (code#1459) wrote the same archive at the same 04:30 minute;
+        # its sole extra coverage (meta-quota-export journal) now
+        # rides pm-dashboard-backup, so it is no longer enabled here.
         home-manager.users.user = {
           imports = [ ../home/dashboard-backup.nix ];
-          services.dashboard-backup.enable = true;
+          services.dashboard-backup.enable = false;
         };
       }
       {

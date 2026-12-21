@@ -1,8 +1,8 @@
 package observability
 
 import (
+	"charm.land/ssh"
 	"github.com/charmbracelet/log"
-	"github.com/charmbracelet/ssh"
 	"github.com/developing-today/code/src/identity/auth"
 )
 

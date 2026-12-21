@@ -24,6 +24,10 @@
 # entry.
 
 name: pm-store-migrate
+# The store is in each run's title: GitHub's run list does not return a
+# run's inputs, and the console's Stores section reads the last run per
+# store by this title (pm-stack/console/src/store-migrate.ts).
+run-name: pm-store-migrate ${{ inputs.store }}
 
 on:
   workflow_dispatch:
@@ -54,8 +58,8 @@ jobs:
     if: inputs.store == 'stand-in'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.x"
       - name: Migration test suite
@@ -71,7 +75,11 @@ jobs:
           first = json.load(open("verdict-first.json"))
           second = json.load(open("verdict-second.json"))
           assert first["failed"] is None, first
-          assert len(first["applied"]) == 4, first
+          # Count-agnostic (#18042): the migration set grows as migrations
+          # land; the proof is that the first apply applied a non-empty set
+          # and the second apply is a no-op over exactly that set (asserted
+          # below), not any hard-coded count.
+          assert len(first["applied"]) >= 1, first
           assert second["failed"] is None, second
           assert second["applied"] == [], second
           assert second["already_applied"] == first["applied"], second
@@ -97,7 +105,9 @@ jobs:
           import json
           verdict = json.load(open("verdict-broken.json"))
           assert verdict["failed"]["migration"] == "99999999_0001_broken", verdict
-          assert len(verdict["applied"]) == 4, verdict
+          # Count-agnostic (#18042): every real migration applies before the
+          # broken one fails; the set grows as migrations land.
+          assert len(verdict["applied"]) >= 1, verdict
           print("NEGATIVE_CONTROL_OK", verdict["failed"])
           EOF
 
@@ -107,8 +117,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: pm-store-migrations
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.x"
       - name: The store name must be repeated to run against a real store
@@ -149,7 +159,7 @@ jobs:
             --store "$STORE" | tee verdict.json
       - name: Upload the verdict
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: migrate-verdict-${{ inputs.store }}
           path: verdict.json

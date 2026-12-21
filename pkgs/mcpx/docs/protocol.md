@@ -15,7 +15,7 @@ mcpx speaks all five revisions of MCP and sits in the middle of two of
 everything: two eras, two directions, two mechanisms for the same question.
 The rules that hold it together are short, and this document is mostly the
 table that falls out of them. The per-revision detail and its tests are in
-[`spec/`](spec/README.md); what the specification itself asks, independent of
+[`spec/`](spec/); what the specification itself asks, independent of
 mcpx, is [`spec/server-obligations.md`](spec/server-obligations.md) and
 [`spec/client-obligations.md`](spec/client-obligations.md).
 

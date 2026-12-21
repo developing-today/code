@@ -10,7 +10,8 @@ import { OpError } from "./errors.ts";
 import type { Ops } from "./ops.ts";
 import { laterPacket, Plan } from "./plan.ts";
 import type { Push } from "./push.ts";
-import { ASK_INTENTS, type AskIntent, promptPacket, type Work } from "./work.ts";
+import { filingOptions } from "./filing.ts";
+import { ASK_INTENTS, type AskIntent, type Filer, fileWaiting, promptPacket, type Work } from "./work.ts";
 
 type Args = Record<string, unknown>;
 export interface Action {
@@ -22,6 +23,11 @@ export interface Action {
   /** What the audit log keeps of the arguments. */
   audit: (args: Args) => Args;
 }
+
+/** How a queue packet is handed over. Given by whoever runs these
+ * actions, so that the edge can file it without a machine's fleet
+ * binary while a machine goes on running `fleet queue enqueue`. */
+export type Enqueue = Filer;
 
 const ids =
   (...keys: string[]) =>
@@ -72,6 +78,7 @@ export function actions(
   push?: Push,
   devices?: Devices,
   plan: Plan = new Plan(ops, work),
+  enqueue: Enqueue = (packet) => ops.enqueue(packet),
 ): Record<string, Action> {
   return {
     ...ownActions(push, devices),
@@ -80,7 +87,8 @@ export function actions(
     // not written to the record of what was done.
     "intake.send": {
       run: (a) => plan.intake(a),
-      touch: [],
+      // Its task is in the queue as it answers, so the board has it.
+      touch: ["board"],
       audit: (a) => ({
         kind: a.kind,
         area: a.area ?? null,
@@ -130,12 +138,27 @@ export function actions(
         if (a.intent !== undefined && !ASK_INTENTS.includes(a.intent as AskIntent)) {
           throw new OpError(400, `intent: one of ${ASK_INTENTS.join(", ")}`);
         }
+        // What he chose when he sent it, checked again like the rest: it
+        // is filed where he said, waiting for what he named.
+        const options = filingOptions(a, ops.cfg.repo);
         // A failed enqueue is thrown, not answered as "not queued": this
         // runs late, so nobody is listening for the answer, and a
         // `queued: false` would be recorded done and the held prompt
         // acknowledged as sent with no queue task behind it.
-        const queued = await ops.enqueue(
-          promptPacket(ops.cfg.repo, ops.cfg.queue, issue, a.text, a.at, (a.intent as AskIntent | undefined) ?? "task"),
+        const queued = await fileWaiting(
+          ops,
+          enqueue,
+          promptPacket(
+            ops.cfg.repo,
+            ops.cfg.queue,
+            issue,
+            a.text,
+            a.at,
+            (a.intent as AskIntent | undefined) ?? "task",
+            options,
+          ),
+          options,
+          new Date(),
         );
         if (queued.code !== 0) {
           throw new OpError(
@@ -204,6 +227,9 @@ export function actions(
       touch: [],
       audit: ids("operation", "database", "secret_name"),
     },
+    // Start a store migration in its workflow (#14256). The audit keeps
+    // the store's name only.
+    "store.migrate": { run: (a) => ops.storeMigrate(a), touch: [], audit: ids("store") },
     "unit.act": {
       run: (a) => ops.serviceAct(a.unit, a.action),
       touch: ["services"],

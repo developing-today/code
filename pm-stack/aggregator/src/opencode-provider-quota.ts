@@ -5,6 +5,12 @@ export interface OpenCodeServerAuth {
   password: string;
 }
 
+/** The managed-store keeper is compatibility maintenance only: once the
+ * server answers, its provider-owned credential is authoritative. */
+export function shouldRunOpenDesignRenewal(serverQuota: QuotaProviderResult | null): boolean {
+  return serverQuota === null;
+}
+
 export interface OpenCodeProviderQuotaOptions {
   baseUrl: string;
   auth: OpenCodeServerAuth;
@@ -55,9 +61,15 @@ export async function fetchOpenCodeProviderQuota(
     typeof data.configured !== "boolean" ||
     typeof data.fetchedAt !== "number" ||
     !(data.usage === null || isRecord(data.usage)) ||
-    (data.error !== undefined && typeof data.error !== "string")
+    (data.error !== undefined && data.error !== null && typeof data.error !== "string")
   ) {
     return null;
+  }
+  // The server schema uses null for no error; our internal result uses an
+  // optional string. Normalize at the boundary rather than leaking null.
+  if (data.error === null) {
+    const { error: _error, ...result } = data;
+    return result as unknown as QuotaProviderResult;
   }
   return data as unknown as QuotaProviderResult;
 }

@@ -1,0 +1,68 @@
+## Compute zero-based page windows for bounded and virtualized lists.
+Page := {}.{
+    Window := { page : U64, pages : U64, start : U64, end : U64 }.{}
+
+    ## Clamp stale page requests after deletion. The end offset is exclusive.
+    window : U64, U64, U64 -> Try(Window, [ZeroSize])
+    window = |total, size, requested| {
+        if size == 0 {
+            Err(ZeroSize)
+        } else if total == 0 {
+            Ok({ page: 0, pages: 0, start: 0, end: 0 })
+        } else {
+            last = (total - 1) / size
+            page = if requested > last { last } else { requested }
+            start = page * size
+            end = if size > total - start { total } else { start + size }
+            Ok({ page, pages: last + 1, start, end })
+        }
+    }
+
+    ## Reveal a focused row, clamping a stale row to the final page.
+    reveal : U64, U64, U64 -> Try(Window, [ZeroSize])
+    reveal = |total, size, row| {
+        if size == 0 { Err(ZeroSize) } else { Page.window(total, size, row / size) }
+    }
+    ## Resize a previously displayed window. Prefer focus only when it
+    ## was already visible and still exists; otherwise anchor its first row.
+    reflow : U64, U64, Window, [NoFocus, At(U64)] -> Try(Window, [ZeroSize])
+    reflow = |total, size, prior, focus| {
+        row_to_keep = match focus {
+            NoFocus => prior.start
+            At(row) => if row >= prior.start and row < prior.end and row < total { row } else { prior.start }
+        }
+        reveal(total, size, row_to_keep)
+    }
+
+    ## Number of rows currently visible in the window.
+    count : Window -> U64
+    count = |w| if w.end >= w.start { w.end - w.start } else { 0 }
+
+    ## Whether a preceding page exists before this window.
+    has_prev : Window -> Bool
+    has_prev = |w| w.page > 0
+
+    ## Whether another page exists after this window.
+    has_next : Window -> Bool
+    has_next = |w| w.pages > 0 and w.page + 1 < w.pages
+
+    ## Whether a zero-based row index falls inside this window.
+    contains : Window, U64 -> Bool
+    contains = |w, row| row >= w.start and row < w.end
+
+}
+
+expect match Page.window(0, 10, 0) {
+    Ok(w) => Page.count(w) == 0 and !Page.has_prev(w) and !Page.has_next(w) and !Page.contains(w, 0)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 1) {
+    Ok(w) => Page.count(w) == 10 and Page.has_prev(w) and Page.has_next(w) and Page.contains(w, 10) and !Page.contains(w, 20)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 99) {
+    Ok(w) => w.page == 2 and Page.count(w) == 5 and Page.has_prev(w) and !Page.has_next(w)
+    Err(_) => Bool.False
+}
