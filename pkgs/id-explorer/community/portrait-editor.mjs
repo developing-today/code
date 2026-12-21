@@ -36,7 +36,7 @@ export function presetGallery(id, generatedName, chooseName) {
   const grid = el("div");
   const traits = portraitFor(id), hue = trueColor(id) % 360;
   for (const [value, title, caption, alias] of [
-    ["", "Portrait · v2", traits.base + " · " + traits.hat, generatedName],
+    [encodePortrait(traits), "Portrait · v2", traits.base + " · " + traits.hat, generatedName],
     ["p1", "Pattern · v1", "Original ID mark", legacyAlias(trueColor(id))],
   ]) {
     const tile = el("div"), icon = el("i", "", "id-swatch");
@@ -50,7 +50,9 @@ export function presetGallery(id, generatedName, chooseName) {
     grid.append(tile);
   }
   details.append(el("summary", "ID presets"), grid,
-    el("small", "These generated names and pictures come from the public ID. Customizing a profile keeps both presets available."));
+    el("small", "Launchpad generates these presets from the public account ID. Changing a photo or editing a portrait keeps both originals available."),
+    el("small", "V2 preset code · " + encodePortrait(traits)));
+  if (chooseName) details.append(el("small", "Choose “Keep my v2 preset” in the portrait editor to keep this look when a new default arrives."));
   return details;
 }
 

@@ -51,7 +51,10 @@ fn initial_rejection_closes_session_and_pre_eval_errors_keep_round() {
     ));
     assert!(matches!(
         neg.offer(offer("peer-a", 1, &["id/2.0"], &["sig"])),
-        Err(NegotiationError::StaleRound { expected: 0, found: 1 })
+        Err(NegotiationError::StaleRound {
+            expected: 0,
+            found: 1
+        })
     ));
     assert!(matches!(
         neg.offer(offer("peer-a", 0, &["bad-ver"], &["sig"])),
@@ -62,7 +65,8 @@ fn initial_rejection_closes_session_and_pre_eval_errors_keep_round() {
 
     // Below-floor initial offer consumes round 0 and permanently closes session.
     assert_eq!(
-        neg.offer(offer("peer-a", 0, &["id/1.0"], &["sig"])).unwrap_err(),
+        neg.offer(offer("peer-a", 0, &["id/1.0"], &["sig"]))
+            .unwrap_err(),
         NegotiationError::VersionBelowFloor {
             best: "id/1.0".to_owned(),
             floor: "id/2.0".to_owned(),
@@ -71,7 +75,8 @@ fn initial_rejection_closes_session_and_pre_eval_errors_keep_round() {
     assert!(neg.is_closed());
     assert_eq!(neg.next_round(), 1);
     assert_eq!(
-        neg.offer(offer("peer-a", 1, &["id/2.1"], &["sig"])).unwrap_err(),
+        neg.offer(offer("peer-a", 1, &["id/2.1"], &["sig"]))
+            .unwrap_err(),
         NegotiationError::SessionClosed
     );
 }
@@ -97,7 +102,10 @@ fn established_session_binds_transcript_accepts_upgrades_and_rejects_downgrades(
         Err(NegotiationError::SessionDowngrade(_))
     ));
     assert!(!neg.is_closed());
-    assert_eq!(neg.established().unwrap().version, ProtocolVersion::parse("id/2.0").unwrap());
+    assert_eq!(
+        neg.established().unwrap().version,
+        ProtocolVersion::parse("id/2.0").unwrap()
+    );
 
     // Renegotiation upgrading version and adding optional capability succeeds.
     let upgraded = neg
@@ -114,12 +122,17 @@ fn established_session_binds_transcript_accepts_upgrades_and_rejects_downgrades(
 
     // Missing required capability or no common version also rejects without closing established session.
     assert_eq!(
-        neg.offer(offer("peer-a", 4, &["id/2.1"], &["opt-a"])).unwrap_err(),
+        neg.offer(offer("peer-a", 4, &["id/2.1"], &["opt-a"]))
+            .unwrap_err(),
         NegotiationError::RequiredCapabilityMissing("sig".to_owned())
     );
     assert_eq!(
-        neg.offer(offer("peer-a", 5, &["other/1.0"], &["sig"])).unwrap_err(),
+        neg.offer(offer("peer-a", 5, &["other/1.0"], &["sig"]))
+            .unwrap_err(),
         NegotiationError::NoCommonVersion
     );
-    assert_eq!(neg.established().unwrap().version, ProtocolVersion::parse("id/2.1").unwrap());
+    assert_eq!(
+        neg.established().unwrap().version,
+        ProtocolVersion::parse("id/2.1").unwrap()
+    );
 }

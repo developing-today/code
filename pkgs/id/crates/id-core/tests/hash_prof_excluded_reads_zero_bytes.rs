@@ -9,7 +9,9 @@ struct PanicReader;
 
 impl Read for PanicReader {
     fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
-        Err(io::Error::other("reader must not be touched for excluded profile"))
+        Err(io::Error::other(
+            "reader must not be touched for excluded profile",
+        ))
     }
 }
 

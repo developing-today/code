@@ -66,6 +66,7 @@
 //! path; SSO never rebinds an id key (#2060).
 
 pub mod account;
+pub mod atomic_write;
 pub mod audit;
 pub mod authorization_details;
 pub mod avro_lint;
@@ -127,6 +128,8 @@ pub mod panic_abort_catch_unwind_lint;
 
 pub mod passkeys;
 pub mod paxos_faults;
+pub mod pg_event_trigger_lint;
+pub mod pg_matview_lint;
 pub mod pg_migration_lint;
 pub mod pg_replication_slots_lint;
 pub mod pg_stat_wal_lint;
@@ -163,15 +166,18 @@ pub mod session;
 pub mod signing;
 pub mod stepup;
 pub mod storageclass_lint;
+pub mod syslog_framing;
 pub mod time_source_lint;
 pub mod tls_alpn_conformance;
 pub mod tls_fallback_lint;
 pub mod tls_legacy_renegotiation_lint;
 pub mod toml_conformance_lint;
+pub mod totp;
 pub mod traffic_distribution;
 
 pub mod upstream;
 pub mod uri_template_policy;
+pub mod uuid_v7;
 pub mod vap_lint;
 pub mod vecdeque_ring;
 pub mod verify;

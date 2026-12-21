@@ -25,6 +25,7 @@ const shell = [
   'node() { [[ "$1" == --input-type=module && "$2" == -e ]] || return 80; command node "$1" "$2" "$STUB_FETCH $3"; }',
   'gh() {',
   '  [[ "$*" == "api repos/owner/repo/compare/$LIVE...$GITHUB_SHA?per_page=1 --jq .status" ]] || return 81',
+  '  if [[ "$COMPARE_RESPONSE" == unavailable ]]; then echo "comparison unavailable" >&2; return 1; fi',
   '  if git -C "$HISTORY" merge-base --is-ancestor "$LIVE" "$GITHUB_SHA"; then echo ahead;',
   '  elif git -C "$HISTORY" merge-base --is-ancestor "$GITHUB_SHA" "$LIVE"; then echo behind;',
   '  else echo diverged; fi',
@@ -46,7 +47,7 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   }
-  git("init", "--quiet", history);
+  git("init", "--quiet", "--initial-branch=main", history);
   function commit(file, body) {
     writeFileSync(join(history, file), body);
     git("-C", history, "add", file);
@@ -61,13 +62,16 @@ function fixture(t) {
   const a = make(commit("app", "first"));
   const b = make(commit("app", "second"));
   const docs = commit("README.md", "docs-only push");
+  git("-C", history, "switch", "--quiet", "--create", "side", base.revision);
+  const divergent = make(commit("app", "different release history"));
+  git("-C", history, "switch", "--quiet", "main");
 
   const output = join(root, "gate-output");
   const readback = join(root, "readback.json");
   let live = base;
   let alias = base.image;
 
-  function arrive(candidate, { unavailable = false, malformed = false } = {}) {
+  function arrive(candidate, { unavailable = false, malformed = false, unordered = false, compareUnavailable = false } = {}) {
     // Even a stale build can change a mutable tag before the publisher gate.
     alias = candidate.image;
     writeFileSync(output, "");
@@ -76,12 +80,15 @@ function fixture(t) {
         ...fixtureEnv, HOME: root, HISTORY: history, GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: join(root, "summary"), GITHUB_EVENT_NAME: "push",
         GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: candidate.revision, LIVE: live.revision,
+        COMPARE_RESPONSE: compareUnavailable ? "unavailable" : "valid",
         LIVE_RESPONSE: unavailable ? "unavailable" : malformed ? "malformed" : "valid",
         STUB_FETCH: 'globalThis.fetch = async url => { if (url !== "https://id-launchpad.developing-today.workers.dev/version") throw Error("unexpected request"); if (process.env.LIVE_RESPONSE === "unavailable") return new Response(null, {status:503}); return Response.json({version:process.env.LIVE_RESPONSE === "malformed" ? "not-a-sha" : process.env.LIVE}); };',
       },
     });
-    if (unavailable || malformed) {
+    if (unavailable || malformed || unordered || compareUnavailable) {
       assert.equal(result.status, 1, result.stderr);
+      if (unordered) assert.match(result.stdout, /Cannot establish release order/);
+      if (compareUnavailable) assert.match(result.stderr, /comparison unavailable/);
       assert.equal(readFileSync(output, "utf8"), "");
       return "blocked";
     }
@@ -102,9 +109,13 @@ function fixture(t) {
     const result = spawnSync("python3", [inspector, expected.revision, expected.image,
       expected.catalog, readback], { encoding: "utf8", env: fixtureEnv });
     assert.equal(result.status, status, result.stderr);
+    if (status === 2) {
+      assert.equal(result.stdout, "");
+      return result.stderr.trim();
+    }
     return JSON.parse(result.stdout);
   }
-  return { a, b, docs, arrive, check };
+  return { a, b, docs, divergent, arrive, check };
 }
 
 test("first release remains eligible after a newer docs-only commit, then advances", t => {
@@ -146,5 +157,37 @@ test("the release gate refuses unavailable or malformed live revisions, then rec
     assert.equal(prior.alias_matches_pinned_image, false);
   }
   assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).match, true);
+});
+
+test("the automatic release gate refuses divergent history and allows an exact retry", t => {
+  const { b, divergent, arrive, check } = fixture(t);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(arrive(divergent, { unordered: true }), "blocked");
+  const unchanged = check(b);
+  assert.equal(unchanged.match, true);
+  assert.equal(unchanged.alias_matches_pinned_image, false);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).match, true);
+  assert.equal(check(b).alias_matches_pinned_image, true);
+});
+
+test("no release decision is written if ancestry comparison is temporarily unavailable", t => {
+  const { a, b, arrive, check } = fixture(t);
+  assert.equal(arrive(a), "publish=true");
+  assert.equal(arrive(b, { compareUnavailable: true }), "blocked");
+  const unchanged = check(a);
+  assert.equal(unchanged.match, true);
+  assert.equal(unchanged.alias_matches_pinned_image, false);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).match, true);
+});
+
+test("a matching mutable alias cannot stand in for the running image digest", t => {
+  const { b, arrive, check } = fixture(t);
+  assert.equal(arrive(b), "publish=true");
+  assert.equal(check(b).alias_matches_pinned_image, true);
+  assert.match(check(b, { image_ref: "local.invalid/explorer:v1" }, 2), /digest-pinned image/);
+  assert.match(check(b, { image_ref: undefined }, 2), /incomplete release readback/);
   assert.equal(check(b).match, true);
 });

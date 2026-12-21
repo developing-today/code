@@ -13,6 +13,46 @@ Entities := {}.{
     count : Registry -> U64
     count = |registry| registry.alive_count
 
+    ## Configured maximum number of slots in this registry.
+    capacity : Registry -> U64
+    capacity = |registry| registry.limit
+
+    ## Whether no entities are currently live.
+    is_empty : Registry -> Bool
+    is_empty = |registry| registry.alive_count == 0
+
+    ## Number of retired slots available for immediate generational reuse.
+    recycled_count : Registry -> U64
+    recycled_count = |registry| List.len(registry.recycled)
+
+    ## Number of slots permanently exhausted at the U64 generation ceiling.
+    exhausted_count : Registry -> U64
+    exhausted_count = |registry| {
+        List.fold(registry.slots, 0, |acc, slot| match slot {
+            Slot.Exhausted => acc + 1
+            _ => acc
+        })
+    }
+
+    ## Remaining spawnable slots (both recycled and unallocated) before Full.
+    remaining_capacity : Registry -> U64
+    remaining_capacity = |registry| {
+        allocated = List.len(registry.slots)
+        unallocated = if allocated < registry.limit { registry.limit - allocated } else { 0 }
+        List.len(registry.recycled) + unallocated
+    }
+
+    ## Whether the next spawn call will fail with Full.
+    is_full : Registry -> Bool
+    is_full = |registry| remaining_capacity(registry) == 0
+
+    ## Current live generation for a raw slot ID, or NotLive if absent/retired/exhausted.
+    generation_of : Registry, U64 -> Try(U64, [NotLive])
+    generation_of = |registry, id| match List.get(registry.slots, id) {
+        Ok(Slot.Alive(generation)) => Ok(generation)
+        _ => Err(NotLive)
+    }
+
     is_live : Registry, Handle -> Bool
     is_live = |registry, handle| match List.get(registry.slots, handle.id) {
         Ok(Slot.Alive(current)) => current == handle.generation
@@ -121,4 +161,31 @@ expect {
         (Ok(handles), Err(OverBudget)) => List.is_empty(handles)
         _ => Bool.False
     }
+}
+
+expect {
+    reg0 = Entities.empty(2) ?? crash "valid limit"
+    s1 = Entities.spawn(reg0) ?? crash "first spawn"
+    s2 = Entities.spawn(s1.registry) ?? crash "second spawn"
+    after_retire = Entities.retire(s2.registry, s1.handle) ?? crash "retire first"
+    Entities.capacity(reg0) == 2
+        and Entities.is_empty(reg0)
+        and !Entities.is_full(reg0)
+        and Entities.remaining_capacity(reg0) == 2
+        and Entities.is_full(s2.registry)
+        and Entities.remaining_capacity(s2.registry) == 0
+        and Entities.recycled_count(after_retire) == 1
+        and Entities.remaining_capacity(after_retire) == 1
+        and Entities.exhausted_count(after_retire) == 0
+        and Entities.generation_of(after_retire, s2.handle.id) == Ok(1)
+        and Entities.generation_of(after_retire, s1.handle.id) == Err(NotLive)
+}
+
+expect match Entities.retire(exhaustion_fixture, { id: 0, generation: 18446744073709551615 }) {
+    Err(_) => Bool.False
+    Ok(released) =>
+        Entities.exhausted_count(released) == 1
+            and Entities.recycled_count(released) == 0
+            and Entities.remaining_capacity(released) == 0
+            and Entities.is_full(released)
 }

@@ -114,6 +114,9 @@ The browser verifies the graph bytes and hashes. The pure Roc code checks the re
 | `Sprites.tint_rows(theme, width, frame)` | Two terminal columns per pixel and one text row per pixel row |
 | `Sprites.icon_rows(theme, width, frame)` | One column per pixel, two pixel rows per text row |
 | `Sprites.rows(width, frame)`, `Sprites.thumbnails(width, frame)` | Full or compact terminal rows with the default theme |
+| `Sprites.resolve_slot(pack, slot, base)` | Apply a festival/event `ThemePack` override via `skin`, preserving `base` if incompatible |
+| `Sprites.label_for(pack, item, fallback)` | Look up a festival/event display label with a safe fallback |
+| `Sprites.encode_slot_manifest(assets)` | Emit canonical slot geometry/hash JSON for host theme binding (`resolveThemeManifest`) |
 
 Each frame contains `ms` and row-major `pixels`. Read the palette by index for full RGB output, or send the rows to `Screen.render_rows_json` for xterm-256 rendering. `shift` cycles an inclusive palette band, leaving transparency intact. Keep hit boxes and action schedules in the game model. If the game's animation depends on exact timing, compare frame durations before accepting a replacement.
 

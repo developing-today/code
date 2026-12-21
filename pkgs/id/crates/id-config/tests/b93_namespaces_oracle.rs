@@ -7,7 +7,10 @@ use id_config::namespaces::{
 
 #[test]
 fn registry_ref_parses_builtin_server_and_handle_and_round_trips() {
-    assert_eq!(RegistryRef::parse(BUILTIN_NAMESPACE_REGISTRY).unwrap(), RegistryRef::Builtin);
+    assert_eq!(
+        RegistryRef::parse(BUILTIN_NAMESPACE_REGISTRY).unwrap(),
+        RegistryRef::Builtin
+    );
     assert_eq!(RegistryRef::Builtin.to_string(), "builtin");
 
     let srv = RegistryRef::parse("server:home-01").unwrap();
