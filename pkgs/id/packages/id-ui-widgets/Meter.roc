@@ -26,4 +26,21 @@ Meter := {}.{
                 whole_segments: position / capacity, partial_bps: (position % capacity) * 10_000 / capacity, segments })
         }
     }
+    Segmented := { meter : Projection, fills : List(U64) }.{}
+
+    ## Renderer-ready basis points per segment, in fill order.
+    ## Return exactly the requested number of segments after validation.
+    project_segments : U64, U64, Thresholds, U64 -> Try(Segmented, Failure)
+    project_segments = |value, capacity, limits, segments| match project(value, capacity, limits, segments) {
+        Err(reason) => Err(reason)
+        Ok(meter) => {
+            fills = List.map_with_index(List.repeat(Bool.True, meter.segments), |_, index|
+                if index < meter.whole_segments { 10_000 }
+                else if index == meter.whole_segments { meter.partial_bps }
+                else { 0 }
+            )
+            Ok({ meter, fills })
+        }
+    }
+
 }
