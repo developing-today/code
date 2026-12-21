@@ -70,6 +70,32 @@ Arrangement := {}.{
         } }
     }
 
+    StretchFailure := [InvalidFactor, InvalidInput(Failure), OutputTooLong].{}
+
+    ## Scale starts, durations and silence by a bounded whole-number factor.
+    ## The result stays on exact ticks and preserves every MIDI pitch.
+    stretch : Track.Timeline, U64 -> Try(Track.Timeline, StretchFailure)
+    stretch = |phrase, factor| {
+        if factor < 1 or factor > 128 { Err(StretchFailure.InvalidFactor) }
+        else if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            Err(StretchFailure.InvalidInput(Failure.InvalidPhrase))
+        } else { match validate(phrase) {
+            Err(reason) => Err(StretchFailure.InvalidInput(reason))
+            Ok(_) => {
+                length = phrase.length_ticks * factor
+                if length > 12288 { Err(StretchFailure.OutputTooLong) }
+                else {
+                    events = List.map(phrase.events, |note| {
+                        adjusted : Track.NoteEvent
+                        adjusted = { ..note, start_tick: note.start_tick * factor, duration_ticks: note.duration_ticks * factor }
+                        adjusted
+                    })
+                    Ok({ length_ticks: length, events })
+                }
+            }
+        } }
+    }
+
     Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
     TempoFailure := [InvalidTempo, TooManyTempos, InvalidArrangement(Failure)].{}
 
