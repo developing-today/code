@@ -110,6 +110,24 @@ CivilDay := {}.{
         }
     }
 
+    MonthPosition := { row : U64, column : U64 }.{}
+
+    ## Zero-based position of a valid date in its own month display grid.
+    month_position : Recurrence.Date, Recurrence.Weekday -> Try(MonthPosition, [InvalidDate, Outside])
+    month_position = |date, first_weekday| {
+        if !Recurrence.is_valid_date(date) { Err(InvalidDate) }
+        else { match month_grid(date.year, date.month, first_weekday) {
+            Err(err) => Err(err)
+            Ok(grid) => match days_between(grid.first, date) {
+                Err(err) => Err(err)
+                Ok(span) => {
+                    offset = I64.to_u64_wrap(span)
+                    Ok({ row: offset / 7, column: offset % 7 })
+                }
+            }
+        } }
+    }
+
 }
 
 collect_cells : U64, U64, U64 -> List(CivilDay.MonthCell)

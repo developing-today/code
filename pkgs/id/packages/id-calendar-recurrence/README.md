@@ -79,3 +79,8 @@ that would extend outside years 1–9999.
 display order, seven per row. Check `in_month` to distinguish padding
 days before or after the requested month. It uses the same error rules as
 `month_grid`.
+
+`CivilDay.month_position(date, first_weekday)` locates a date in its own
+month's display grid. Row and column are zero-based; the column counts
+from the requested first weekday. Invalid dates and incomplete boundary
+grids return errors.
