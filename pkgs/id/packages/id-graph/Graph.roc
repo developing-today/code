@@ -334,4 +334,56 @@ Graph := {}.{
             "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${flag}}"
         }
     }
+
+    ## True when a frame is a projection reset signal.
+    is_reset_frame : GraphFrame -> Bool
+    is_reset_frame = |frame| match frame {
+        Reset => Bool.True
+        _ => Bool.False
+    }
+
+    ## Byte cost charged against payload budgets for a single frame.
+    frame_payload_bytes : GraphFrame -> U64
+    frame_payload_bytes = |frame| match frame {
+        RowAdded(encoded) => List.len(encoded)
+        RowRemoved(id) => Str.count_utf8_bytes(id)
+        Reset => 0
+    }
+
+    ## True when a page carries zero frames (for example, a filtered cursor advance).
+    is_empty_page : GraphPage -> Bool
+    is_empty_page = |page| List.is_empty(page.frames)
+
+    ## Width of a page's watermark interval; returns 0 when inverted or empty.
+    page_span : GraphPage -> U64
+    page_span = |page| if page.through > page.prior { page.through - page.prior } else { 0 }
+
+    ## Stable lowercase kind tag for an operation proposal.
+    operation_kind : Operation -> Str
+    operation_kind = |op| match op {
+        Document(_, _) => "document"
+        Link(_, _, _, _, _) => "link"
+        TextProperty(_, _, _) => "text_property"
+        IntProperty(_, _, _) => "int_property"
+        BoolProperty(_, _, _) => "bool_property"
+    }
 }
+
+expect Graph.is_reset_frame(Graph.GraphFrame.Reset) and
+    !Graph.is_reset_frame(Graph.GraphFrame.RowAdded([1, 2])) and
+    !Graph.is_reset_frame(Graph.GraphFrame.RowRemoved("n1"))
+
+expect Graph.frame_payload_bytes(Graph.GraphFrame.Reset) == 0 and
+    Graph.frame_payload_bytes(Graph.GraphFrame.RowAdded([10, 20, 30])) == 3 and
+    Graph.frame_payload_bytes(Graph.GraphFrame.RowRemoved("node-1")) == 6
+
+expect Graph.is_empty_page({ prior: 4, through: 9, frames: [] }) and
+    !Graph.is_empty_page({ prior: 4, through: 9, frames: [Graph.GraphFrame.Reset] }) and
+    Graph.page_span({ prior: 4, through: 9, frames: [] }) == 5 and
+    Graph.page_span({ prior: 9, through: 4, frames: [] }) == 0
+
+expect Graph.operation_kind(Graph.Operation.Document("title", "body")) == "document" and
+    Graph.operation_kind(Graph.Operation.Link("a", "rel", "b", "", Bool.False)) == "link" and
+    Graph.operation_kind(Graph.Operation.TextProperty("s", "k", "v")) == "text_property" and
+    Graph.operation_kind(Graph.Operation.IntProperty("s", "k", 42)) == "int_property" and
+    Graph.operation_kind(Graph.Operation.BoolProperty("s", "k", Bool.True)) == "bool_property"
