@@ -139,6 +139,12 @@ echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
 echo "=== Twin-Stick Arena (#26060) ==="
 roc test apps/twinstick-arena/game/main.roc
+echo "=== Rogue FOV Dungeon (#26009) ==="
+roc test apps/rogue-fov-dungeon/game/main.roc
+echo "=== Sonar Hunt (#26106) ==="
+roc test apps/sonar-hunt/game/main.roc
+echo "=== Defender Scroll (#26047) ==="
+roc test apps/defender-scroll/game/main.roc
 echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="
