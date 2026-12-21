@@ -15,7 +15,7 @@ fn empty_authority_and_userinfo_at_sign_are_rejected() {
     for bad in [
         "id://",
         "id:///objects/abc",
-        "id://?view=raw",
+        "id://?via=raw",
         "id://#frag",
         "id://user@node.example/objects/abc",
         "id://user:pass@node.example/objects/abc",

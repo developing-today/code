@@ -15,7 +15,7 @@ fn all_forbidden_capability_query_keys_are_rejected_case_insensitively() {
         "admin_token",
         "ADMIN_TOKEN",
     ] {
-        let with_val = format!("id://node.example/obj?view=1&{key}=abc");
+        let with_val = format!("id://node.example/obj?via=1&{key}=abc");
         assert_eq!(
             IdUriV2::parse(&with_val),
             Err(IdUriV2Error::CapabilityInUri(key.to_owned())),

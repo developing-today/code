@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use id_core::content_id::ContentIdError;
-use id_core::id_shape::{HashProfile, IdShapeError};
+use id_core::id_shape::{HashProfile, IdShape, IdShapeError};
 
 #[test]
 fn content_id_error_classes_display_and_from_conversions_are_stable() {
@@ -25,10 +25,16 @@ fn content_id_error_classes_display_and_from_conversions_are_stable() {
     let unsupported_shape = ContentIdError::from(IdShapeError::UnsupportedShape { tag: 99 });
     assert_eq!(unsupported_shape.class(), "unsupported_shape");
 
-    let unsupported_version = ContentIdError::from(IdShapeError::UnsupportedVersion { version: 2 });
+    let unsupported_version = ContentIdError::from(IdShapeError::UnsupportedVersion {
+        shape: IdShape::Content,
+        version: 2,
+    });
     assert_eq!(unsupported_version.class(), "unsupported_shape");
 
-    let resource_limit = ContentIdError::from(IdShapeError::ResourceLimit { detail: "too big" });
+    let resource_limit = ContentIdError::from(IdShapeError::ResourceLimit {
+        limit: "encoded_bytes",
+        actual: 2_000_000,
+    });
     assert_eq!(resource_limit.class(), "resource_limit");
 
     let malformed = ContentIdError::from(IdShapeError::Malformed {

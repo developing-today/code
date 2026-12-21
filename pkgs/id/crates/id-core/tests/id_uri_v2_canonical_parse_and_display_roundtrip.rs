@@ -8,8 +8,8 @@ fn canonical_v2_uris_roundtrip_through_display() {
         "id://node.example",
         "id://node.example/objects/abc123",
         "id://node.example/objects/abc123/bytes/0-0",
-        "id://node.example/objects/abc123/bytes/0-9?view=raw#sec1",
-        "id://peer1/a/b/c?flag&k=v#frag",
+        "id://node.example/objects/abc123/bytes/0-9?via=raw#sec1",
+        "id://peer1/a/b/c?via&via=v#frag",
     ];
 
     for raw in cases {
@@ -22,10 +22,10 @@ fn canonical_v2_uris_roundtrip_through_display() {
 
 #[test]
 fn parsed_fields_populate_segments_range_query_and_fragment() {
-    let uri = IdUriV2::parse("id://node.example/ns/item/bytes/10-20?mode=full#top").unwrap();
+    let uri = IdUriV2::parse("id://node.example/ns/item/bytes/10-20?via=relay#top").unwrap();
     assert_eq!(uri.authority, "node.example");
     assert_eq!(uri.segments, vec!["ns", "item"]);
     assert_eq!(uri.byte_range, Some(ByteRange { start: 10, end: 20 }));
-    assert_eq!(uri.query, vec![("mode".to_owned(), "full".to_owned())]);
+    assert_eq!(uri.query, vec![("via".to_owned(), "relay".to_owned())]);
     assert_eq!(uri.fragment.as_deref(), Some("top"));
 }
