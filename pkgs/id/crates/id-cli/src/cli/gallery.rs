@@ -90,4 +90,16 @@ pub enum GalleryCommand {
         /// The tags, in the portable form (lower-case letters, digits, `-`).
         tags: Vec<String>,
     },
+    /// Verify and apply a signed program tombstone JSON file.
+    Tombstone {
+        /// Path to a JSON-encoded `SignedProgramTombstone`.
+        file: PathBuf,
+    },
+    /// Show all verified signed program tombstones held by this gallery.
+    Tombstones,
+    /// Sync verified signed program tombstones from another gallery directory.
+    SyncTombstones {
+        /// Source gallery directory containing `operator/tombstones.jsonl`.
+        from_dir: PathBuf,
+    },
 }

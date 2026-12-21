@@ -42,6 +42,23 @@ after 30 minutes or when empty. Reusing an empty room link starts a fresh sessio
 Peer runs end on disconnect. Only the solo best score is saved locally.
 
 See the [live template and native host guide](../id/book/development/app-development.md).
+
+## Development
+
+Run the package's node test suites (the `test/*.test.mjs` files, starting
+with the store suite) with:
+
+```sh
+npm test
+```
+
+That is `node --test test/*.test.mjs` from this directory; it exits
+non-zero when any suite fails. Install the package dependencies first
+(`npm install` or `bun install`) — several suites import the declared
+dependencies. The live suites are included but skip their Wasm cases
+unless `LIVE_WASM` is set, as described below; the browser checks below
+need extra setup and are not part of `npm test`.
+
 After staging the apps, run the compiled course and room checks with
 `LIVE_WASM=built/try/live/driftline.wasm node --test test/live-*.test.mjs`.
 With local Wrangler and Playwright, run
@@ -248,9 +265,10 @@ storage from the online edition.
 
 ### Browsing and publishing
 
-Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
-from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+Open [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/)
+to browse without signing in. If you already use the Access-protected
+Explorer, its **App store** opens a separate catalog. Search by title,
+namespace, capability or alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
 in this store. They are private to the account. A browser-only save from an
 earlier version stays local until you choose **Sync this save**. Guest saves
 stay separate. The library follows the publisher's listing even if a default

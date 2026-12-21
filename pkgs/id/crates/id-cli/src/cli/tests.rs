@@ -425,7 +425,15 @@ fn test_cli_parse_serve_world_min_tick_ms() {
         assert_eq!(args.world_cap_policy, "deny");
         assert!(args.world_caps.is_empty());
     }
-    for value in ["0", "39", "60001", "-1", "50.5", "NaN", "18446744073709551616"] {
+    for value in [
+        "0",
+        "39",
+        "60001",
+        "-1",
+        "50.5",
+        "NaN",
+        "18446744073709551616",
+    ] {
         let args = host.into_iter().chain(["--world-min-tick-ms", value]);
         assert!(try_parse_on_big_stack(args).is_err(), "{value} must fail");
     }
@@ -967,6 +975,7 @@ fn test_cli_parse_peers_default() {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -982,6 +991,7 @@ fn test_cli_parse_peers_default() {
             assert!(!no_default_topic);
             assert!(!no_relay);
             assert!(!no_mdns);
+            assert!(!dht);
             assert!(node.is_none());
             assert!(!abuse);
         }
@@ -1966,6 +1976,26 @@ fn test_cli_parse_peers_no_mdns() {
     match cli.command {
         Some(Command::Peers { no_mdns, .. }) => {
             assert!(no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_peers_dht() {
+    // Oracle: S5.16 — DHT is strictly opt-in (false by default, true only with --dht).
+    let default_cli = parse_on_big_stack(["id", "peers"]);
+    match default_cli.command {
+        Some(Command::Peers { dht, no_mdns, .. }) => {
+            assert!(!dht);
+            assert!(!no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+    let dht_cli = parse_on_big_stack(["id", "peers", "--dht"]);
+    match dht_cli.command {
+        Some(Command::Peers { dht, .. }) => {
+            assert!(dht);
         }
         _ => panic!("Expected Peers command"),
     }
@@ -3178,6 +3208,39 @@ fn test_world_client_commands_never_dispatch_serve() {
             "--client-only",
         ])
         .is_err()
+    );
+}
+
+#[test]
+fn world_announce_accepts_complete_pre_join_facts_inputs() {
+    let node = "ab".repeat(32);
+    let parsed = Cli::try_parse_from([
+        "id",
+        "world",
+        "announce",
+        "--key-file",
+        "world.key",
+        "--node",
+        &node,
+        "--name",
+        "Harbor",
+        "--ruleset",
+        "harbor-rules-v1",
+        "--capability",
+        "chat.say",
+        "--capability",
+        "players.list",
+        "--persistence-policy",
+        "local-durable",
+        "--platform",
+        "roc-world",
+        "--facts-epoch",
+        "2",
+    ]);
+
+    assert!(
+        parsed.is_ok(),
+        "pre-join facts flags should parse: {parsed:?}"
     );
 }
 

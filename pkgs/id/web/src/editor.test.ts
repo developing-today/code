@@ -100,7 +100,8 @@ describe("inline HTML mark provenance", () => {
   it("keeps native Rich-mode mark changes authoritative", () => {
     // Oracle: native Node.mark replaces membership without stale mark attrs.
     const atom = richSchema.nodes.html_inline.create({
-      html: "<span>", markdownMarksKnown: true,
+      html: "<span>",
+      markdownMarksKnown: true,
     });
     const marked = atom.mark([richSchema.marks.em.create()]);
     expect(marked.toJSON().marks).toEqual([{ type: "em" }]);
@@ -111,7 +112,8 @@ describe("inline HTML mark provenance", () => {
   it("preserves known-empty provenance through clipboard DOM", () => {
     // Oracle: schema DOMSerializer/DOMParser round trip keeps native membership.
     const atom = richSchema.nodes.html_inline.create({
-      html: "<span>", markdownMarksKnown: true,
+      html: "<span>",
+      markdownMarksKnown: true,
     });
     const host = document.createElement("div");
     host.append(DOMSerializer.fromSchema(richSchema).serializeNode(atom));

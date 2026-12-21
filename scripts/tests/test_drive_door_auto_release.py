@@ -17,7 +17,9 @@ WRAPPER = ROOT / ".github/workflows/drive-door-deploy.yml"
 
 class DriveDoorAutoReleaseContractTest(unittest.TestCase):
     def test_in_service_worker_uses_its_main_push_wrapper(self):
-        worker = next(item for item in WORKERS["workers"] if item["name"] == "drive-door")
+        worker = next(
+            item for item in WORKERS["workers"] if item["name"] == "drive-door"
+        )
         self.assertEqual(worker["state"], "in service")
         self.assertEqual(worker["deploy"], "actions")
         self.assertEqual(worker["workflow"], "drive-door-deploy.yml")
@@ -27,7 +29,9 @@ class DriveDoorAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("branches: [main]", wrapper)
         self.assertIn('"pkgs/fleet/drive-door/**"', wrapper)
         self.assertIn('".github/workflows/drive-door-deploy.yml"', wrapper)
-        self.assertIn("uses: ./.github/workflows/cf-worker-versions-release.yml", wrapper)
+        self.assertIn(
+            "uses: ./.github/workflows/cf-worker-versions-release.yml", wrapper
+        )
         self.assertIn("worker: drive-door", wrapper)
         self.assertIn("operation: deploy", wrapper)
         self.assertIn("record_workflow: drive-door-deploy.yml", wrapper)

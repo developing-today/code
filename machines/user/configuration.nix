@@ -25,7 +25,10 @@
     script = lib.mkForce ''
       ${pkgs.bash}/bin/bash ${../../scripts/zerotier-identity-source.sh} ${../../sops/secrets/user-zerotier-identity-secret/secret} ${../../vars/shared/zerotier-network-zerotier/network-id/value} "$out"
     '';
-    runtimeInputs = lib.mkForce [ pkgs.bash pkgs.sops ];
+    runtimeInputs = lib.mkForce [
+      pkgs.bash
+      pkgs.sops
+    ];
   };
 
   nix.settings.experimental-features = [

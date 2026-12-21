@@ -48,6 +48,8 @@ try {
   await device.waitFor();
   assert.match(await device.innerText(),/^Sign in with device ID · [0-9a-f]{8}$/);
   assert.ok(await page.locator("#android-begin").isVisible());
+  assert.match(await page.innerText("#android-begin"),/Google/);
+  assert.equal(await page.locator("#android-google").count(),0);
   assert.match(await page.innerText("#device-info"),/permanently remove access/);
   assert.deepEqual(commands,[]);
   assert.equal((await actor()).guest,true);
@@ -125,6 +127,33 @@ try {
   assert.deepEqual(errors,[]);
   console.log("Verified in-app device ID creation, retry, non-exportable key, logout, sign-in and Chat session");
 
+  // The new Android client intercepts only a direct tap on this exact
+  // fixed link. Never ask the WebView to load GIS or to hold a Google ID token.
+  const native=await browser.newPage({userAgent:userAgent+" IDGoogle/1",ignoreHTTPSErrors:true,
+    viewport:{width:320,height:640},isMobile:true,hasTouch:true});
+  native.setDefaultTimeout(12000);
+  native.on("request",r=>{
+    if (/accounts\.google\.com|google\.mjs/.test(r.url())) external.push(r.url());
+  });
+  await native.goto(home+"?account=1");
+  const google=native.locator("#android-google");
+  await google.waitFor();
+  assert.equal(await google.getAttribute("href"),"/try/store/?native-google=1");
+  assert.equal(await google.locator("img").getAttribute("alt"),"Sign in with Google");
+  await native.waitForFunction(()=>document.querySelector("#android-google img")?.naturalWidth===540);
+  assert.ok(await google.evaluate(a=>a.getBoundingClientRect().height>=48 && a.getBoundingClientRect().bottom<=innerHeight));
+  assert.ok(await native.locator("#modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await native.locator("#device-id:enabled").waitFor();
+  await native.goto(home+"?account=1&pair=1");
+  await native.locator("#android-code").waitFor();
+  const destination=await native.getAttribute("#android-open","href");
+  assert.match(destination,/^\/try\/store\/\?android=[a-f0-9]{64}$/);
+  assert.deepEqual(external,[]);
+  await native.tap("#android-back");
+  await google.waitFor();
+  await native.close();
+  console.log("Verified native account entry, recovery, and WebView provider isolation");
+
   // A different app storage partition cannot silently reuse this identity.
   const other=await browser.newPage({userAgent,ignoreHTTPSErrors:true});
   other.setDefaultTimeout(15000);
@@ -151,6 +180,13 @@ try {
   web.setDefaultTimeout(15000);
   web.on("pageerror",e=>errors.push(e.message));
   await web.goto(new URL(ticket,origin).href);
+  await web.locator("#device-id:enabled").waitFor();
+  // A background bookmark restore used to lose the ticket during reload.
+  await web.evaluate(()=>history.replaceState(null,"","?id=irc"));
+  await web.click("#device-id:enabled");
+  await web.fill("#android-pin",code);
+  await web.click("#android-change");
+  await web.locator("#device-id:enabled").waitFor();
   await web.click("#device-id:enabled");
   await web.fill("#android-pin",code);
   const webId=await web.evaluate(async()=>(await (await fetch("/try/store/api")).json()).actor.id);
@@ -175,9 +211,38 @@ try {
   assert.deepEqual((await linked(web)).peers,[first.id]);
   assert.deepEqual((await linked(reopened)).peers,[webId]);
   assert.equal((await linked(reopened)).id,first.id);
+  // A signed-in app can choose a different browser login. A dropped
+  // profile read must retry the confirmation, never the consumed grant.
+  await reopened.click("#other-signin");
+  await reopened.click("#android-begin");
+  const request=await reopened.getAttribute("#android-open","href");
+  const pin=await reopened.textContent("#android-code");
+  assert.equal((await linked(reopened)).id,first.id);
+  await web.goto(new URL(request,origin).href);
+  await web.fill("#android-pin",pin);
+  await web.click("#android-approve");
+  await web.getByText("Android connected").waitFor();
+  let finishes=0;
+  reopened.on("request",r=>{
+    if (r.url()===home+"auth" && r.postDataJSON()?.op==="android-finish") finishes++;
+  });
+  await reopened.route(origin+"/try/player/profile",route=>route.abort("internetdisconnected"),{times:1});
+  await reopened.click("#android-finish");
+  await reopened.getByRole("button",{name:"Check signed-in account"}).click();
+  await reopened.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+  assert.equal(finishes,1);
+  assert.equal((await linked(reopened)).id,webId);
+  assert.equal(await reopened.evaluate(async()=>"u-"+await (await import("/try/store/device-id.mjs")).deviceID()),first.id);
+  console.log("Verified non-destructive Android account replacement and confirmation retry");
   await web.goto(home+"?account=1");
   await Promise.all([web.waitForEvent("load"),web.click("#switch-1")]);
   assert.equal((await linked(web)).id,first.id);
+  await web.goto(new URL(destination,origin).href);
+  await web.locator("#android-change").waitFor();
+  await web.click("#android-change");
+  await web.locator("#device-id:enabled").waitFor();
+  assert.equal((await linked(web)).id,first.id);
+  await web.click("#close");
   await web.click("#account");
   await web.locator("#account").filter({hasText:"Sign in"}).waitFor();
   assert.equal(await web.evaluate(async()=>"u-"+await (await import("/try/store/device-id.mjs")).deviceID()),webId);

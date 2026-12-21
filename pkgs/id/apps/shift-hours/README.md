@@ -7,3 +7,12 @@ Use 24-hour start and end times in HH:MM form. An earlier end falls on the next 
 The calculation uses whole wall-clock minutes. It sums those minutes before rounding each displayed decimal to the nearest hundredth of an hour. Clocks changing, pay rules and overtime are outside its scope.
 
 The WebAssembly, world and line hosts use the same Roc logic. `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form. The app uses no network services or device clock.
+
+## Workspace commands
+
+- `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets` — manage named presets.
+- `history`, `history clear` — list recent calculations (newest first) or clear history.
+- `pin a`, `pin b`, `compare` — pin calculations to A/B slots and compare them side by side.
+- `undo`, `redo` — step backward and forward through committed calculations.
+- `export csv`, `export md`, `export json`, `export graph` — export workspace state.
+

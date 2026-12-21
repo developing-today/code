@@ -18,13 +18,22 @@ it("binds opt-in motion to actions without carrying gestures across lost data or
     },
     addLifecycleListeners: (stop) => {
       deactivate = stop;
-      return () => { deactivate = undefined; };
+      return () => {
+        deactivate = undefined;
+      };
     },
   });
   const actions: TiltNavigationAction[] = [];
-  const dispose = bindTiltNavigation(provider, {
-    triggerRadS: 1, neutralRadS: 0.1, maxGapUs: 50_000,
-  }, () => angle, (action) => actions.push(action));
+  const dispose = bindTiltNavigation(
+    provider,
+    {
+      triggerRadS: 1,
+      neutralRadS: 0.1,
+      maxGapUs: 50_000,
+    },
+    () => angle,
+    (action) => actions.push(action),
+  );
   const send = (x: number, y: number | null) => {
     now += 5;
     for (const listener of listeners) listener({ rotationRate: { alpha: 0, beta: x, gamma: y } });
@@ -72,7 +81,9 @@ it("keeps fresh lifecycle listeners if a discontinuity subscriber reactivates", 
     addLifecycleListeners: (stop) => {
       const listener = () => stop();
       lifecycle.add(listener);
-      return () => { lifecycle.delete(listener); };
+      return () => {
+        lifecycle.delete(listener);
+      };
     },
   });
 
