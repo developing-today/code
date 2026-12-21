@@ -891,11 +891,23 @@ mod assurance_tests {
             AssuredDecision::Allow
         );
 
-        let mut mismatched = valid;
-        mismatched[0].placement_evidence.resource = ResourceId("different-relay".into());
+        // Here each hop's resource is derived from its claim. The relay
+        // below is still bound to its own evidence, but is not allow-listed.
+        // The separate wrong_resource_binding_denied test covers a Hop
+        // whose independently supplied resource disagrees with its evidence.
+        let mut other_relay = valid[0].clone();
+        other_relay.placement_evidence.resource = ResourceId("different-relay".into());
         assert_eq!(
-            evaluate_transport_hops(&decl, &mismatched, 50, &OKV),
-            AssuredDecision::Deny(vec![DenyReason::BindingMismatch(Plane::Transport)])
+            evaluate_transport_hops(&decl, std::slice::from_ref(&other_relay), 50, &OKV),
+            AssuredDecision::Deny(vec![DenyReason::OutOfPolicy(Plane::Transport)])
+        );
+
+        // A permitted relay cannot excuse another controlled hop.
+        let mut mixed = valid;
+        mixed.push(other_relay);
+        assert_eq!(
+            evaluate_transport_hops(&decl, &mixed, 50, &OKV),
+            AssuredDecision::Deny(vec![DenyReason::OutOfPolicy(Plane::Transport)])
         );
     }
 

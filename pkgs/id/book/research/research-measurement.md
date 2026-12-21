@@ -42,6 +42,21 @@ Each pilot below has one primary comparison, a fixed upper bound and an independ
 
 [#13083 generator](https://github.com/developing-today/code/issues/13083) · [#13084 historical item-specific hold](https://github.com/developing-today/code/issues/13084#issuecomment-7097341046) · [#13085 frame](https://github.com/developing-today/code/issues/13085) · [#13086 memory](https://github.com/developing-today/code/issues/13086) · [#13087 full 10×](https://github.com/developing-today/code/issues/13087) · [#13088 full 100×](https://github.com/developing-today/code/issues/13088)
 
+## December 14 journal acknowledgement measurements
+
+The [closed-loop pilot](https://github.com/developing-today/fleet/actions/runs/49279748650/job/151619227825) compared individually synced records and explicit batches of 32 under the same synchronous acknowledgement policy. Each of three fresh test processes reopened the exact 1,024-record stream in both modes. On that Linux runner, singles took 222–343 ms to complete the stream, while batches took 13.5–14.9 ms. A batch call acknowledged 32 records together. Dividing total time per record does not give a writer's acknowledgement latency.
+
+In the separate [fixed-offer pilot](https://github.com/developing-today/fleet/actions/runs/49286709217/job/151643254097), an independent producer scheduled arrivals every 250 µs in both modes, again three fresh processes with exact 1,024-record readback each time. These measurements start the latency clock at the actual offer, not the scheduled timestamp:
+
+| Sync write shape | Offer-to-acknowledgement p95 | Queue and batch fill p95 |
+| --- | ---: | ---: |
+| One record | 0.232–0.236 ms | 0.008–0.009 ms |
+| Explicit batch of 32 | 7.829–7.901 ms | about 7.507 ms |
+
+Waiting to assemble 32 scheduled records can span 7.75 ms even before a write begins. The fixed-offer results show why faster completion of a prefilled stream is not a reason to batch latency-sensitive interactions by default. Scheduler slip p95 was about 0.06 ms in both modes on this one runner.
+
+The [process interruption witness](https://github.com/developing-today/fleet/actions/runs/49283261886/job/151631518070) stopped a disposable child only after it reported having acknowledged 64 ordered records. A new journal handle recovered that exact prefix for both shapes. It did not test uncertain writes or host power loss. No result here covers the different deferred acknowledgement mode, an independently repeated host, or a production capacity bound.
+
 ## Storage conformance, retained data and deployment
 
 At the inspected main revision, the shared record-port fixture contains 25 vectors and the IndexedDB row remains reserved. The prior #10213 prototype reports Chromium conformance against that script and a separate reference model. Closing and reopening a database handle inside one process does not exercise browser restart, power loss, origin eviction or live provider behavior. The research edition recommends adopting the bounded request-batch profile. The recorded handoff at #9082 leaves the owning issue to decide the profile’s disposition. Evaluate conformance at the declared interface, then establish any stronger claim with a separately named test. [Port fixture](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/tests/fixtures/port-v1.json) · [Chromium conformance](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/browser/test/indexeddb_conformance.test.ts) · [Recorded parent handoff](https://github.com/developing-today/code/issues/9082#issuecomment-7099653272) · [IndexedDB transaction model](https://www.w3.org/TR/IndexedDB-3/) · [WHATWG Storage Standard](https://storage.spec.whatwg.org/)

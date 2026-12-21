@@ -648,7 +648,6 @@ fn a_node_restarts_with_what_it_had() {
     });
 }
 
-
 // Only the in-process link schedule is simulated. Each delivered envelope
 // goes through the same signed replica receive path as anti-entropy transfer.
 #[test]
@@ -681,15 +680,20 @@ fn seeded_directional_partition_heals_signed_replicas() {
                 2 => {
                     assert_eq!(event.outcome, Outcome::Delivered);
                     let envelope = b.envelope(&edit_b.event).unwrap();
-                    a.receive(IngressPath::Internal, envelope, b.name(), when).unwrap();
+                    a.receive(IngressPath::Internal, envelope, b.name(), when)
+                        .unwrap();
                 }
                 3 => {
                     assert_eq!(event.outcome, Outcome::Delivered);
                     assert!((10..=12).contains(&event.arrival));
-                    assert_eq!(read(&b, &edit_a.address("node-b")), Err(Unreadable::NotHeld));
+                    assert_eq!(
+                        read(&b, &edit_a.address("node-b")),
+                        Err(Unreadable::NotHeld)
+                    );
                     assert_eq!(read(&a, &edit_b.address("node-a")).unwrap(), edit_b.signed);
                     let envelope = a.envelope(&edit_a.event).unwrap();
-                    b.receive(IngressPath::Internal, envelope, a.name(), when).unwrap();
+                    b.receive(IngressPath::Internal, envelope, a.name(), when)
+                        .unwrap();
                 }
                 id => panic!("unexpected synthetic packet {id}"),
             }

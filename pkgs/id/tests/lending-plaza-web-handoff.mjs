@@ -19,6 +19,11 @@ if (process.argv[2] === "--produce") {
   assert.deepEqual(snapshotLoans(plaza), expectedLoan);
   assert.equal(deskRecords(plaza).active_loan_count, 1);
   process.stdout.write(plaza.snapshot());
+} else if (process.argv[2] === "--produce-web") {
+  const web = await open({ web: await moduleAt("web/lending-web.wasm") }, "web", 12);
+  web.update(1, checkout);
+  assert.deepEqual(snapshotLoans(web), expectedLoan);
+  process.stdout.write(web.snapshot());
 } else {
   const source = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--produce"], {
     encoding: "utf8", timeout: 20_000, maxBuffer: 1024 * 1024,
@@ -58,4 +63,32 @@ if (process.argv[2] === "--produce") {
   assert.doesNotMatch(JSON.stringify(publicView), /borrower|BORROWER/i);
   assert.deepEqual(JSON.parse(source.stdout).loans, expectedLoan);
   console.log("LENDING_PLAZA_WEB_ONCE_OK");
+  // Reopen the same portable state in the opposite direction. Use a
+  // separate producer process and a fresh Plaza after the valid return.
+  const webSource = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--produce-web"], {
+    encoding: "utf8", timeout: 20_000, maxBuffer: 1024 * 1024,
+  });
+  if (webSource.error) throw webSource.error;
+  assert.equal(webSource.status, 0, webSource.stderr);
+  assert.deepEqual(JSON.parse(webSource.stdout).loans, expectedLoan);
+  const plazaBytes = { plaza: await moduleAt("program/lending.wasm") };
+  const receivingPlaza = await open(plazaBytes, "plaza", 31);
+  receivingPlaza.restore(webSource.stdout);
+  assert.equal(receivingPlaza.snapshot(), webSource.stdout);
+  receivingPlaza.update(1, "return DRILL-01 BORROWER-BOB");
+  assert.equal(deskRecords(receivingPlaza).ok, false);
+  assert.match(deskRecords(receivingPlaza).message, /borrower code does not match/);
+  assert.equal(receivingPlaza.snapshot(), webSource.stdout);
+  receivingPlaza.update(1, correctReturn);
+  assert.equal(deskRecords(receivingPlaza).ok, true);
+  assert.deepEqual(snapshotLoans(receivingPlaza), []);
+  const plazaReturned = receivingPlaza.snapshot();
+  const secondPlaza = await open(plazaBytes, "plaza", 32);
+  secondPlaza.restore(plazaReturned);
+  secondPlaza.update(1, correctReturn);
+  assert.equal(deskRecords(secondPlaza).ok, false);
+  assert.match(deskRecords(secondPlaza).message, /already available/);
+  assert.equal(secondPlaza.snapshot(), plazaReturned);
+  console.log("LENDING_WEB_PLAZA_ONCE_OK");
+
 }

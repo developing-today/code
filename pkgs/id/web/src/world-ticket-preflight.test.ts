@@ -46,11 +46,7 @@ describe("browser ticket join preflight", () => {
     expect(panel.querySelector("h2")?.textContent).toBe("Ticket join compatibility");
     const messages = Array.from(panel.querySelectorAll("p"), (paragraph) => paragraph.textContent);
     const preflight = browserTicketJoinPreflight();
-    expect(messages).toEqual([
-      preflight.nativeTransport,
-      preflight.browserTransport,
-      preflight.performanceDisclosure,
-    ]);
+    expect(messages).toEqual([preflight.nativeTransport, preflight.browserTransport, preflight.performanceDisclosure]);
     const control = panel.querySelector("button");
     expect(control?.type).toBe("button");
     expect(control?.disabled).toBe(true);

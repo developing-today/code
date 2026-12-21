@@ -74,6 +74,27 @@ function rowToRef(row: Record<string, unknown>): BlobRef {
   };
 }
 
+const DEFAULT_BATCH_CHUNK_SIZE = 100;
+
+/** Result summary of a batched insert into `blob_refs`. `created` and `present`
+ * are `null` only when the D1 binding omitted per-statement result rows. */
+export interface BlobRefBatchResult {
+  created: number | null;
+  present: number | null;
+  submitted: number;
+}
+
+function isD1StatementResult(entry: unknown): entry is { results?: unknown[]; meta?: { changes?: number } } {
+  if (typeof entry !== "object" || entry === null) return false;
+  const row = entry as { results?: unknown; meta?: { changes?: unknown } };
+  return Array.isArray(row.results) || typeof row.meta?.changes === "number";
+}
+
+function d1ResultInserted(entry: { results?: unknown[]; meta?: { changes?: number } }): boolean {
+  if (Array.isArray(entry.results)) return entry.results.length > 0;
+  return typeof entry.meta?.changes === "number" && entry.meta.changes > 0;
+}
+
 export class D1BlobRefStore {
   constructor(private readonly db: D1Binding) {
     if (!db || typeof db.prepare !== "function") {
@@ -89,16 +110,54 @@ export class D1BlobRefStore {
 
   /** Record a reference. Content-addressed: a second record of the same
    * hash keeps the first row, as the UserDO insert does, and reports
-   * whether this call created it. */
+   * whether this call created it atomically in a single D1 round-trip. */
   async record(ref: BlobRef): Promise<{ created: boolean }> {
     checkRef(ref);
-    const prior = await this.get(ref.hash);
-    if (prior !== null) return { created: false };
-    await this.db
-      .prepare("INSERT INTO blob_refs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING")
+    const inserted = await this.db
+      .prepare(
+        "INSERT INTO blob_refs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING RETURNING hash",
+      )
       .bind(ref.hash, ref.size, ref.owner, ref.created_at)
-      .run();
-    return { created: true };
+      .first<{ hash: string }>();
+    return { created: inserted !== null };
+  }
+
+  /** Record multiple references using chunked `D1.batch()` calls.
+   * Content-addressed: existing hashes keep their first row. Every ref
+   * is validated before any batch executes. */
+  async recordBatch(refs: readonly BlobRef[], chunkSize = DEFAULT_BATCH_CHUNK_SIZE): Promise<BlobRefBatchResult> {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      throw new Error("batch chunk size must be a positive safe integer");
+    }
+    for (const ref of refs) checkRef(ref);
+    if (refs.length === 0) return { created: 0, present: 0, submitted: 0 };
+
+    let created = 0;
+    let exactResults = true;
+    for (let i = 0; i < refs.length; i += chunkSize) {
+      const chunk = refs.slice(i, i + chunkSize);
+      const statements = chunk.map((ref) =>
+        this.db
+          .prepare(
+            "INSERT INTO blob_refs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING RETURNING hash",
+          )
+          .bind(ref.hash, ref.size, ref.owner, ref.created_at),
+      );
+      const results = await this.db.batch<unknown>(statements);
+      if (results.length !== chunk.length || !results.every(isD1StatementResult)) {
+        exactResults = false;
+        continue;
+      }
+      if (exactResults) {
+        for (const entry of results) {
+          if (d1ResultInserted(entry)) created++;
+        }
+      }
+    }
+    if (!exactResults) {
+      return { created: null, present: null, submitted: refs.length };
+    }
+    return { created, present: refs.length - created, submitted: refs.length };
   }
 
   async get(hash: string): Promise<BlobRef | null> {
@@ -109,12 +168,15 @@ export class D1BlobRefStore {
     return row === null ? null : rowToRef(row);
   }
 
-  /** Remove a reference. The R2 bytes are untouched: other tenants may
-   * reference the same content, and reclamation is the GC's job. */
+  /** Remove a reference atomically in a single D1 round-trip. The R2
+   * bytes are untouched: other tenants may reference the same content,
+   * and reclamation is the GC's job. */
   async remove(hash: string): Promise<{ removed: boolean }> {
-    if ((await this.get(hash)) === null) return { removed: false };
-    await this.db.prepare("DELETE FROM blob_refs WHERE hash = ?").bind(hash).run();
-    return { removed: true };
+    const deleted = await this.db
+      .prepare("DELETE FROM blob_refs WHERE hash = ? RETURNING hash")
+      .bind(hash)
+      .first<{ hash: string }>();
+    return { removed: deleted !== null };
   }
 
   /** Every reference, ordered by hash. */
@@ -131,16 +193,21 @@ export class D1BlobRefStore {
  * dropped, and rows whose size or owner differ are replaced. Each list
  * is ordered by hash. */
 export function reconcileServingIndex(record: readonly BlobRef[], index: readonly BlobRef[]): ServingIndexPlan {
-  const inIndex = new Map(index.map((r) => [r.hash, r]));
-  const inRecord = new Map(record.map((r) => [r.hash, r]));
+  const inIndex = new Map<string, BlobRef>();
+  for (const r of index) inIndex.set(r.hash, r);
+  const inRecord = new Map<string, BlobRef>();
+  for (const r of record) inRecord.set(r.hash, r);
   const add: BlobRef[] = [];
   const fix: BlobRef[] = [];
-  for (const ref of record) {
+  for (const ref of inRecord.values()) {
     const served = inIndex.get(ref.hash);
     if (served === undefined) add.push(ref);
     else if (served.size !== ref.size || served.owner !== ref.owner) fix.push(ref);
   }
-  const drop = index.filter((r) => !inRecord.has(r.hash)).map((r) => r.hash);
+  const drop: string[] = [];
+  for (const r of inIndex.values()) {
+    if (!inRecord.has(r.hash)) drop.push(r.hash);
+  }
   const byHash = (a: BlobRef, b: BlobRef) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0);
   return { add: add.sort(byHash), drop: drop.sort(), fix: fix.sort(byHash) };
 }
@@ -177,8 +244,20 @@ export interface BlobRefRehomeReport {
  * and `reconcileServingIndex` adds them. Bytes never move. Running it
  * again is harmless: rows already present are counted, not rewritten. */
 export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRefStore): Promise<BlobRefRehomeReport> {
-  for (const ref of index) checkRef(ref);
-  const before = new Map((await record.list()).map((r) => [r.hash, r]));
+  const byHash = new Map<string, BlobRef>();
+  for (const ref of index) {
+    checkRef(ref);
+    const existing = byHash.get(ref.hash);
+    if (existing !== undefined && (existing.size !== ref.size || existing.owner !== ref.owner)) {
+      throw new BlobRefRehomeError(
+        "rehome_blob_ref_conflict",
+        `blob-reference rehome refused: the serving index contains conflicting duplicate entries for ${ref.hash}`,
+      );
+    }
+    byHash.set(ref.hash, ref);
+  }
+  const before = new Map<string, BlobRef>();
+  for (const r of await record.list()) before.set(r.hash, r);
   const conflicts = index.filter((r) => {
     const held = before.get(r.hash);
     return held !== undefined && (held.size !== r.size || held.owner !== r.owner);
@@ -189,22 +268,36 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
       `blob-reference rehome refused: the D1 record holds ${conflicts.length} reference(s) with a different size or owner (first ${conflicts[0].hash})`,
     );
   }
-  let recorded = 0;
   let present = 0;
+  const seenMissing = new Set<string>();
+  const missing: BlobRef[] = [];
   for (const ref of index) {
-    if (before.has(ref.hash)) {
+    if (before.has(ref.hash) || seenMissing.has(ref.hash)) {
       present++;
       continue;
     }
-    if ((await record.record(ref)).created) recorded++;
-    else present++;
+    seenMissing.add(ref.hash);
+    missing.push(ref);
   }
-  const plan = reconcileServingIndex(await record.list(), index);
+  // When every serving-index ref is already present in `before` with matching
+  // size and owner, no write is needed and a second full-table `list()` scan is redundant.
+  if (missing.length === 0) {
+    return { recorded: 0, present };
+  }
+  const batch = await record.recordBatch(missing);
+  const after = await record.list();
+  const plan = reconcileServingIndex(after, index);
   if (plan.drop.length > 0 || plan.fix.length > 0) {
     throw new BlobRefRehomeError(
       "rehome_blob_ref_mismatch",
       `blob-reference rehome did not verify: ${plan.drop.length} reference(s) missing from the D1 record, ${plan.fix.length} differing`,
     );
   }
-  return { recorded, present };
+  if (batch.created !== null) {
+    return {
+      recorded: batch.created,
+      present: present + (missing.length - batch.created),
+    };
+  }
+  return { recorded: missing.length, present };
 }

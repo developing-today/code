@@ -33,6 +33,7 @@ try {
     "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"]});
   owner = await mobile();
   writer = await mobile();
+  await owner.setViewportSize({width:390,height:844});
   const collaborator = await writer.locator("#active-profile .id-person").getAttribute("title");
   await owner.locator('a[href="/try/pages/"]').first().tap();
   await owner.locator("#new-page:enabled").tap();
@@ -44,6 +45,40 @@ try {
   await edit(owner).waitFor();
   const url = owner.url();
   assert.ok(url.startsWith(pages+"?id="));
+  await owner.evaluate(() => window.scrollTo(0, 0));
+  const geometry = await owner.evaluate(() => {
+    const editor = document.querySelector(".ProseMirror[contenteditable=true]")?.getBoundingClientRect();
+    const toolbar = document.querySelector(".page-tools")?.getBoundingClientRect();
+    return {
+      width: innerWidth,
+      height: innerHeight,
+      scrollY,
+      editorTop: editor?.top,
+      toolbarBottom: toolbar?.bottom,
+    };
+  });
+  assert.equal(geometry.width, 390, "the page-editor oracle uses the requested mobile viewport");
+  assert.equal(geometry.scrollY, 0, "visibility is measured before scrolling the page");
+  assert.ok(geometry.editorTop >= geometry.toolbarBottom && geometry.editorTop < geometry.height,
+    "the editable area begins below the collapsed toolbar within the 390px viewport");
+  for (const label of ["Bold", "Italic", "Insert image"]) {
+    assert.ok(await owner.getByRole("button", {name:label}).isVisible(), `${label} remains in the first toolbar row`);
+  }
+  const more = owner.getByRole("button", {name:"More formatting"});
+  const extraButtons = owner.locator(".page-extra button");
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+  assert.ok(await extraButtons.count() > 0, "the collapsed formatting group contains commands");
+  await more.tap();
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  const extraGeometry = await extraButtons.evaluateAll(buttons => buttons.map(button => {
+    const rect = button.getBoundingClientRect();
+    return {label:button.getAttribute("aria-label"),width:rect.width,height:rect.height,top:rect.top,bottom:rect.bottom};
+  }));
+  assert.ok(extraGeometry.every(button => button.label && button.width > 0 && button.height > 0 &&
+    button.top >= 0 && button.bottom <= innerHeight),
+  "one More tap exposes every formatting command within the 390px viewport");
+  await more.tap();
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
   await edit(owner).tap();
   await owner.keyboard.type("## ");
   await owner.keyboard.type("Spring migration");
@@ -77,7 +112,6 @@ try {
     g.fillStyle="#acead9";g.fillText("Field sketch",22,30);
     return c.toDataURL().split(",")[1];
   });
-  const more=owner.getByRole("button",{name:"More formatting"});
   await more.tap();
   await owner.getByRole("button",{name:"Bullet list",exact:true}).waitFor();
   await more.tap();
@@ -115,6 +149,41 @@ try {
   await writer.locator("#search-pages").fill("Flight");
   await writer.locator("[data-page-id]").first().waitFor();
   assert.equal(await writer.locator("[data-page-id]").count(),1);
+  // Hold the writer's request until the owner has widened the audience.
+  // Back/Close must report pending work. Nobody else may see this text yet.
+  await owner.locator("#edit-access").tap();
+  await owner.locator("#individual-access summary").tap();
+  await owner.locator("#page-writers").fill(collaborator);
+  await owner.locator("#save-page").tap();
+  await owner.locator("#page-options").waitFor({state:"hidden"});
+  await writer.goto(url);
+  await edit(writer).waitFor();
+  let unblock, sent;
+  const held=new Promise(done=>unblock=done), waiting=new Promise(done=>sent=done);
+  await writer.route("**/try/pages/api",async route=>{
+    if (route.request().postDataJSON().steps?.length) { sent(); await held; }
+    await route.continue();
+  });
+  await edit(writer).focus();
+  await writer.keyboard.press("Control+End");
+  await writer.keyboard.insertText(" Private note.");
+  await Promise.race([waiting,new Promise((_,fail)=>setTimeout(()=>fail(Error("Writer did not send edits")),10000).unref())]);
+  assert.equal(await writer.evaluate(()=>window.launchpadHasPendingEdits()),true);
+  await owner.locator("#edit-access").tap();
+  await owner.locator("#page-scope").selectOption("public");
+  await owner.locator("#save-page").tap();
+  await owner.locator("#page-options").waitFor({state:"hidden"});
+  unblock();
+  const confirm=writer.getByRole("button",{name:"Save to public page",exact:true});
+  await confirm.waitFor();
+  assert.equal(await writer.evaluate(()=>window.launchpadFlushEdits()),false);
+  await guest.reload();
+  await hasText(guest,"Spring migration");
+  assert.equal((await guest.locator(".ProseMirror").innerText()).includes("Private note."),false);
+  await confirm.tap();
+  await hasText(guest,"Private note.");
+  await saved(writer);
+  assert.equal(await writer.evaluate(()=>window.launchpadFlushEdits()),true);
   assert.deepEqual(errors,[]);
   console.log("Verified Pages creation, Markdown heading, presence, concurrent convergence, image sync, fork, revocation, reload and search.");
 } catch (error) {

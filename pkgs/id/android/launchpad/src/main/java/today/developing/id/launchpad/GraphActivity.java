@@ -80,7 +80,7 @@ public final class GraphActivity extends Activity {
             history.clear();
             show(graph.nodes.get(LaunchGraph.ROOT));
         }));
-        Button account = button("Sign in", () -> HostedActivity.open(this, HostedActivity.ACCOUNT));
+        Button account = button("Sign in", () -> badge.openAccount());
         account.setTextColor(MINT);
         account.setTextSize(13);
         bar.addView(account);
@@ -91,7 +91,7 @@ public final class GraphActivity extends Activity {
                 item.setMinimumWidth(dp(56));
             }
         }
-        badge = new AccountBadge(this, account, null);
+        badge = new AccountBadge(this, account);
         page.addView(bar);
         search = new EditText(this);
         search.setHint("Find an app, ID or #room");
@@ -266,12 +266,14 @@ public final class GraphActivity extends Activity {
         retryOlder = older;
         failed = false;
         render(false);
+        java.io.File cacheDir = getCacheDir();
         io.execute(() -> {
             try {
                 if (request != ticket) return;
                 byte[] bytes = read(path, pack ? (8 << 20) + 32 : 2 << 20);
                 JSONObject page = pack ? LaunchGraph.readPack(bytes) :
                         new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                if (!pack && !older) LaunchGraph.savePageCache(cacheDir, n.key, page);
                 runOnUiThread(() -> {
                     if (ticket != request) return;
                     try {
@@ -285,10 +287,20 @@ public final class GraphActivity extends Activity {
                     render(false);
                 });
             } catch (Exception unavailable) {
+                JSONObject cached = (!pack && !older) ? LaunchGraph.loadPageCache(cacheDir, n.key) : null;
                 runOnUiThread(() -> {
                     if (ticket != request) return;
+                    if (cached != null) {
+                        try {
+                            graph.addPage(n, cached, false);
+                            failed = false;
+                        } catch (Exception malformed) {
+                            failed = true;
+                        }
+                    } else {
+                        failed = true;
+                    }
                     fetching = false;
-                    failed = true;
                     render(false);
                 });
             }
@@ -380,12 +392,18 @@ public final class GraphActivity extends Activity {
         int start = 0;
         String heading = searching ? "Results" : "Connections";
         body.addView(label(heading + "  ·  " + links.size(), 14, MINT));
+        int previousNodeId = View.NO_ID;
         if (!searching && links.size() >= 2) {
             start = Math.min(links.size(), 4);
-            body.addView(new MapCard(current, links.subList(0, start)));
+            MapCard map = new MapCard(current, links.subList(0, start));
+            body.addView(map);
+            previousNodeId = map.lastNodeId();
         }
-        for (int i = start; i < Math.min(links.size(), limit); ++i)
-            body.addView(edgeButton(links.get(i)));
+        for (int i = start; i < Math.min(links.size(), limit); ++i) {
+            Button target = edgeButton(links.get(i), previousNodeId);
+            body.addView(target);
+            previousNodeId = target.getId();
+        }
         if (links.size() > limit) body.addView(button("Show more", () -> {
             limit += PAGE;
             render(false);
@@ -416,11 +434,46 @@ public final class GraphActivity extends Activity {
         private final Paint lines = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final List<View> targets = new ArrayList<>();
         private final TextView center;
+        private final Button zoomLabel;
+        private final LinearLayout canvasBox;
+        private final android.view.ScaleGestureDetector scaler;
+        private float scale = 1.0f, panX = 0f, panY = 0f, lastX = 0f, lastY = 0f;
+        private boolean dragging = false;
 
         MapCard(Node current, List<Edge> edges) {
             super(GraphActivity.this);
             setOrientation(VERTICAL);
+            setClipChildren(true);
+            setClipToPadding(true);
             lines.setStrokeWidth(dp(2));
+
+            LinearLayout bar = row();
+            bar.setPadding(0, 0, 0, dp(6));
+            zoomLabel = button("100%", () -> setScaleAndPan(1.0f, 0f, 0f));
+            zoomLabel.setContentDescription("Reset map zoom");
+            Button zoomOut = button("−", () -> setScaleAndPan(scale - 0.25f, panX, panY));
+            zoomOut.setContentDescription("Zoom out graph map");
+            Button zoomIn = button("+", () -> setScaleAndPan(scale + 0.25f, panX, panY));
+            zoomIn.setContentDescription("Zoom in graph map");
+            bar.addView(zoomOut, slot());
+            bar.addView(zoomLabel, slot());
+            bar.addView(zoomIn, slot());
+            addView(bar);
+
+            canvasBox = new LinearLayout(GraphActivity.this) {
+                @Override protected void dispatchDraw(Canvas canvas) {
+                    lines.setColor(NativeAppearance.link(GraphActivity.this));
+                    float x = getWidth() / 2f, y = (center.getTop() + center.getBottom()) / 2f;
+                    Rect bounds = new Rect();
+                    for (View target : targets) {
+                        target.getDrawingRect(bounds);
+                        offsetDescendantRectToMyCoords(target, bounds);
+                        canvas.drawLine(x, y, bounds.exactCenterX(), bounds.exactCenterY(), lines);
+                    }
+                    super.dispatchDraw(canvas);
+                }
+            };
+            canvasBox.setOrientation(VERTICAL);
             center = label(current.kind, 14, MINT);
             center.setGravity(Gravity.CENTER);
             center.setTypeface(Typeface.DEFAULT_BOLD);
@@ -429,34 +482,94 @@ public final class GraphActivity extends Activity {
             for (int i = 0; i < edges.size(); i += 2) {
                 LinearLayout pair = row();
                 for (int j = i; j < Math.min(i + 2, edges.size()); ++j) {
-                    Button target = edgeButton(edges.get(j));
+                    Button target = edgeButton(edges.get(j), lastNodeId());
                     pair.addView(target, slot());
                     targets.add(target);
                 }
-                addView(pair);
+                canvasBox.addView(pair);
                 if (i == 0) {
                     LayoutParams params = new LayoutParams(-2, -2);
                     params.gravity = Gravity.CENTER_HORIZONTAL;
                     params.setMargins(0, dp(18), 0, dp(18));
-                    addView(center, params);
+                    canvasBox.addView(center, params);
                 }
             }
+            addView(canvasBox);
+
+            scaler = new android.view.ScaleGestureDetector(GraphActivity.this,
+                    new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                        @Override public boolean onScale(android.view.ScaleGestureDetector detector) {
+                            setScaleAndPan(scale * detector.getScaleFactor(), panX, panY);
+                            return true;
+                        }
+                    });
         }
 
-        @Override protected void dispatchDraw(Canvas canvas) {
-            lines.setColor(NativeAppearance.link(GraphActivity.this));
-            float x = getWidth() / 2f, y = (center.getTop() + center.getBottom()) / 2f;
-            Rect bounds = new Rect();
-            for (View target : targets) {
-                target.getDrawingRect(bounds);
-                offsetDescendantRectToMyCoords(target, bounds);
-                canvas.drawLine(x, y, bounds.exactCenterX(), bounds.exactCenterY(), lines);
+        private void setScaleAndPan(float nextScale, float nextX, float nextY) {
+            scale = Math.max(0.6f, Math.min(3.0f, nextScale));
+            float limitX = Math.max(0f, (canvasBox.getWidth() * Math.max(scale - 1f, 0f)) * 0.6f);
+            float limitY = Math.max(0f, (canvasBox.getHeight() * Math.max(scale - 1f, 0f)) * 0.6f);
+            panX = scale <= 1.01f ? 0f : Math.max(-limitX, Math.min(limitX, nextX));
+            panY = scale <= 1.01f ? 0f : Math.max(-limitY, Math.min(limitY, nextY));
+            canvasBox.setPivotX(canvasBox.getWidth() / 2f);
+            canvasBox.setPivotY(0f);
+            canvasBox.setScaleX(scale);
+            canvasBox.setScaleY(scale);
+            canvasBox.setTranslationX(panX);
+            canvasBox.setTranslationY(panY);
+            zoomLabel.setText(Math.round(scale * 100f) + "%");
+        }
+
+        @Override public boolean onInterceptTouchEvent(android.view.MotionEvent ev) {
+            scaler.onTouchEvent(ev);
+            if (ev.getPointerCount() >= 2) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
             }
-            super.dispatchDraw(canvas);
+            if (scale > 1.01f && ev.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                if (Math.hypot(ev.getX() - lastX, ev.getY() - lastY) > dp(10)) {
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+            }
+            if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                lastX = ev.getX();
+                lastY = ev.getY();
+                dragging = false;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent ev) {
+            scaler.onTouchEvent(ev);
+            int action = ev.getActionMasked();
+            if (ev.getPointerCount() >= 2) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                lastX = ev.getX();
+                lastY = ev.getY();
+                dragging = true;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE && (dragging || scale > 1.01f)) {
+                if (scale > 1.01f) {
+                    setScaleAndPan(scale, panX + (ev.getX() - lastX), panY + (ev.getY() - lastY));
+                }
+                lastX = ev.getX();
+                lastY = ev.getY();
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+            }
+            return true;
+        }
+
+        int lastNodeId() {
+            return targets.isEmpty() ? View.NO_ID : targets.get(targets.size() - 1).getId();
         }
     }
 
-    private Button edgeButton(Edge edge) {
+    private Button edgeButton(Edge edge, int previousNodeId) {
         Node target = edge.target;
         String title = target.key.startsWith("post:") && !target.detail.isEmpty() ? target.detail : target.title;
         if (title.length() > 180) title = title.substring(0, 180) + "…";
@@ -466,7 +579,9 @@ public final class GraphActivity extends Activity {
         b.setMinHeight(dp(68));
         b.setMaxLines(3);
         b.setEllipsize(TextUtils.TruncateAt.END);
-        b.setContentDescription(edge.label + ", " + target.kind + ", " + title);
+        b.setId(View.generateViewId());
+        if (previousNodeId != View.NO_ID) b.setAccessibilityTraversalAfter(previousNodeId);
+        b.setContentDescription(edge.accessibilityLabel(title));
         return b;
     }
 

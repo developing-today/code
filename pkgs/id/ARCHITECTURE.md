@@ -264,6 +264,13 @@ semantics, and an adapter-specific API stays behind its own port boundary.
 | sync  | `id-sync` — `crates/id-sync/src/envelope_outbox.rs`, `crates/id-sync/src/log_sync.rs` | `Outbox`, `SyncProtocol`                                                             | append-only outbox journal file, replayed on open                                                                   | pending envelope delivery only; no stored-data authority   |
 | record | `id-store` — `crates/id-store/src/port_adapter.rs`; browser adapter — `browser/src/indexeddb_store.ts` | `StoreProfile` (`redb_profile()`, `turso_profile()`); `IndexedDbStore` | Rust capability declarations; browser IndexedDB namespace object stores and operation-ID metadata | record-store transaction/retry declarations; browser namespace-scoped keyed records |
 | message-stream | `id-transport-nats` — `crates/id-transport-nats/src/lib.rs` | `NatsStream` | in-memory NATS JetStream-shaped contract model | ordered message delivery and per-consumer acknowledgement |
+| transport | `id-sync` — `crates/id-sync/src/protocol.rs` | `MetaProtocol` | authenticated Iroh meta request handler, exercised independently of QUIC | request dispatch and request-scoped failures; no storage ownership |
+
+The Iroh meta request handler (`id-sync::protocol::MetaProtocol`) is the
+concrete request/response seam: it owns authenticated request dispatch and
+scoped failures, not blob/tag, event, or world data. Its handler can be
+exercised independently of QUIC, so this mapping makes no claim that it owns
+the network endpoint.
 
 Non-authority is part of the boundary: the event store decides nothing
 about blob bytes, the world journal decides nothing about event-log

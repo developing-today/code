@@ -23,7 +23,9 @@
   "name": "id-explorer",
   "private": true,
   "scripts": {
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.mjs super/*.test.mjs player/run-trail.test.mjs",
+    "test:super": "node --test test/super*.test.mjs test/cabinet-cache.test.mjs super/*.test.mjs player/run-trail.test.mjs"
   },
   "version": "0.1.0"
 }

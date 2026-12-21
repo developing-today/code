@@ -1,5 +1,7 @@
 import { personBadge } from "../community/people.mjs";
-import { mountEditor } from "./editor.mjs";
+import { createAtlasEmbedCard, mountEditor, parseAtlasEmbed, renderAtlasEmbedHTML } from "./editor.mjs";
+
+export { createAtlasEmbedCard, parseAtlasEmbed, renderAtlasEmbedHTML };
 
 const $ = (id) => document.getElementById(id);
 const pageURL = (id) => "/try/pages/?id=" + encodeURIComponent(id);
@@ -15,6 +17,7 @@ const scopeInput = $("page-scope");
 const writeInput = $("page-write");
 const groupInput = $("page-group");
 let viewer, page, editor, groups, editing, busy = false;
+let knownPages = [];
 let filter = "", next = null, searchTimer, request = 0;
 
 async function api(body) {
@@ -58,7 +61,7 @@ function setViewer(id) {
   viewer = id;
   $("new-page").disabled = false;
   if (id) {
-    $("viewer").replaceChildren(personBadge(id, viewer));
+    $("viewer").replaceChildren(personBadge(id, viewer, "pages"));
   } else {
     const signIn = el("a", "Sign in", "pg-btn button");
     signIn.href = "/try/store/?account=1";
@@ -89,7 +92,7 @@ function pageRow(item) {
   link.href = pageURL(item.id);
   link.dataset.pageId = item.id;
   link.append(scopeTag(item.scope), title);
-  row.append(link, personBadge(item.owner, viewer), time);
+  row.append(link, personBadge(item.owner, viewer, "pages"), time);
   return row;
 }
 
@@ -122,6 +125,8 @@ async function listPages(before = null) {
     if (before && result.viewer !== viewer) return listPages();
     setViewer(result.viewer);
     groups = result.groups;
+    if (!before) knownPages = result.pages.map((p) => ({ id: p.id, title: p.title }));
+    else for (const p of result.pages) if (!knownPages.some((k) => k.id === p.id)) knownPages.push({ id: p.id, title: p.title });
     list.append(...result.pages.map(pageRow));
     next = result.next;
     $("more-pages").hidden = !next;
@@ -151,7 +156,7 @@ function showAccess(updated) {
     $("doc-title").textContent = page.title;
     document.title = page.title + " · Pages";
   }
-  if (previous?.owner !== page.owner) $("owner").replaceChildren(personBadge(page.owner, viewer));
+  if (previous?.owner !== page.owner) $("owner").replaceChildren(personBadge(page.owner, viewer, "pages"));
   if (previous?.scope !== page.scope) $("scope-tag").replaceChildren(scopeTag(page.scope));
   $("edit-access").hidden = !page.canManage;
   $("mode").textContent = page.canEdit ? "Editing" : "Read only";
@@ -208,7 +213,7 @@ function showPeers(peers) {
   $("peer-count").textContent = String(ids.length);
   $("neighbors").replaceChildren(...ids.map((id) => {
     const row = el("div");
-    row.append(personBadge(id, viewer));
+    row.append(personBadge(id, viewer, "pages"));
     if (id === viewer) row.append(el("small", "You"));
     return row;
   }));
@@ -226,8 +231,15 @@ async function openPage() {
     showPeers(result.peers || []);
     $("workspace").hidden = false;
     $("presence").open = $("about-page").open = matchMedia("(min-width: 62rem)").matches;
+    knownPages = [{ id: result.page.id, title: result.page.title }];
+    api({ op: "list" }).then((listData) => {
+      if (listData?.pages?.length && page?.id === result.page.id) {
+        knownPages = listData.pages.map((p) => ({ id: p.id, title: p.title }));
+      }
+    }).catch(() => { /* Offline fallback keeps current page title. */ });
     editor = mountEditor({
       mount: $("editor"), page, doc: result.doc, viewer, api,
+      localPages: () => knownPages,
       onStatus: (text, level) => message("save-status", text, level),
       onPeers: showPeers,
       onAccess: (updated, state) => updated ? showAccess(updated) : lostAccess(state?.dirty),
@@ -296,7 +308,7 @@ function individualAccess() {
         individualAccess();
         input.focus();
       };
-      row.append(personBadge(id, viewer), remove);
+      row.append(personBadge(id, viewer, "pages"), remove);
       return row;
     }));
   }
@@ -472,15 +484,21 @@ for (const tab of tabs) tab.onclick = () => {
 function hasUnsavedWork() {
   return editor?.dirty() || !!$("editor").querySelector(".page-recovery");
 }
+// Only return save state to the Android WebView. Never expose document text.
+window.launchpadHasPendingEdits = () => busy || hasUnsavedWork();
+window.launchpadFlushEdits = async () => {
+  const active = editor;
+  if (busy || (active?.dirty() && !await active.flush())) return false;
+  return editor === active && !window.launchpadHasPendingEdits();
+};
 // Android WebViews can navigate without a beforeunload confirmation.
 // Drain pending edits before following the in-app navigation links.
 for (const link of document.querySelectorAll(".pg-bar a, #source-page")) {
   link.addEventListener("click", async (event) => {
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey ||
-        event.shiftKey || event.altKey || link.target === "_blank" || !editor?.dirty()) return;
+        event.shiftKey || event.altKey || link.target === "_blank" || !hasUnsavedWork()) return;
     event.preventDefault();
-    const active = editor;
-    if (await active.flush() && editor === active && !active.dirty()) location.assign(link.href);
+    if (await window.launchpadFlushEdits()) location.assign(link.href);
     else if (page) message("action-status", "Some changes haven’t saved yet. Check the save status before leaving.", "error");
   });
 }

@@ -109,6 +109,7 @@ let jwksCache: { keys: AccessJwk[]; fetchedAt: number } | null = null;
 const JWKS_TTL_MS = 10 * 60 * 1000;
 
 function b64urlToBytes(text: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new Error("invalid base64url");
   const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
   const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
   const bin = atob(padded);
@@ -126,7 +127,10 @@ async function accessKeys(teamDomain: string): Promise<AccessJwk[]> {
   if (jwksCache && now - jwksCache.fetchedAt < JWKS_TTL_MS) {
     return jwksCache.keys;
   }
-  const res = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`);
+  const res = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(8000),
+  });
   if (!res.ok) throw new Error(`access certs fetch: HTTP ${res.status}`);
   const body = (await res.json()) as { keys?: AccessJwk[] };
   if (!body.keys || body.keys.length === 0) {
@@ -145,9 +149,11 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
   const [head, payloadText, signature] = parts;
   let header: Record<string, unknown>;
   let payload: Record<string, unknown>;
+  let sigBytes: Uint8Array;
   try {
     header = b64urlToJson(head);
     payload = b64urlToJson(payloadText);
+    sigBytes = b64urlToBytes(signature);
   } catch {
     return null;
   }
@@ -162,7 +168,7 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
     .catch(() => null);
   if (!key) return null;
   const signed = new TextEncoder().encode(`${head}.${payloadText}`);
-  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlToBytes(signature), signed).catch(() => false);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sigBytes, signed).catch(() => false);
   if (!ok) return null;
 
   if (payload.iss !== `https://${teamDomain}`) return null;
@@ -322,6 +328,16 @@ export default {
     headers.delete("cf-access-authenticated-user-email");
     headers.delete("cf-access-client-id");
     headers.delete("cf-access-client-secret");
+    const rawCookie = headers.get("cookie");
+    if (rawCookie) {
+      const filtered = rawCookie
+        .split(";")
+        .map((c) => c.trim())
+        .filter((c) => c && !/^CF_(?:Authorization|AppSession)=/i.test(c))
+        .join("; ");
+      if (filtered) headers.set("cookie", filtered);
+      else headers.delete("cookie");
+    }
     const proxied = new Request(request, { headers });
 
     // One singleton node behind the name "main".

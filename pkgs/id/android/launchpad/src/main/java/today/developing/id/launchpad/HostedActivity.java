@@ -12,11 +12,12 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -33,7 +34,6 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Toast;
-import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayInputStream;
 import java.net.URI;
@@ -50,15 +50,20 @@ public final class HostedActivity extends Activity {
     private ProgressBar loading;
     private ValueCallback<Uri[]> pending;
     private boolean picking, multiple;
-    private String current;
+    private volatile String current; // Also read by shouldInterceptRequest on the WebView IO thread.
+    private AlertDialog leaveDialog;
     private AccountBadge badge;
     private ViewerControls viewer;
     private GoogleSignIn signIn;
+    private LaunchpadAudio audio;
+    private AudioBridge audioBridge;
+    private GamepadBridge gamepad;
+    private Object backCallback;
     static final String ACCOUNT = Catalog.STORE + "?account=1";
 
-    static void google(Context context) {
+    static void openAccount(Context context, boolean returning) {
         start(context, new Intent(context, HostedActivity.class)
-                .putExtra(PAGE, ACCOUNT).putExtra("google", true));
+                .putExtra(PAGE, ACCOUNT).putExtra("returning", returning));
     }
 
     public static boolean open(Context context, String url) {
@@ -130,9 +135,8 @@ public final class HostedActivity extends Activity {
         ViewerControls.action(bar, "Back", 1, this::back);
         Button account = ViewerControls.action(bar, "Sign in", 1.75f, this::account);
         account.setTextColor(0xff70e1c2);
-        badge = new AccountBadge(this, account, null);
+        badge = new AccountBadge(this, account);
         ViewerControls.action(bar, "Full", 1, () -> viewer.expand()).setContentDescription("Full screen");
-        ViewerControls.action(bar, "Browser", 1.45f, this::browser).setContentDescription("Open in browser");
         ViewerControls.action(bar, "More", 1, this::more);
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -147,6 +151,9 @@ public final class HostedActivity extends Activity {
         }
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         viewer = new ViewerControls(this, root, bar, web);
+        audio = new LaunchpadAudio(this);
+        audioBridge = new AudioBridge(this, audio);
+        gamepad = new GamepadBridge(web);
         WebSettings settings = web.getSettings();
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
@@ -155,45 +162,48 @@ public final class HostedActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1 IDGoogle/1");
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new LocalPages());
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener((url, agent, disposition, type, length) -> download());
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
-        }
+        backCallback = ViewerControls.registerBackCallback(this, this::back);
         signIn = new GoogleSignIn(this, () -> {
-            if (web != null) web.loadUrl(ACCOUNT + "&connected=1");
+            if (web != null) leavePage(() -> web.loadUrl(ACCOUNT + "&connected=1"));
         }, () -> {
-            if (web != null) web.loadUrl(ACCOUNT + "&pair=1");
+            if (web != null) leavePage(() -> web.loadUrl(ACCOUNT + "&pair=1"));
         });
         web.loadUrl(current);
         if (HostedLinks.player(current)) viewer.openPlayer();
-        if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("google", false)) {
-            signIn.start();
+        if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("returning", false)) {
+            signIn.offerReturning();
         }
     }
 
     private void account() {
         if (web == null) return;
-        if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) web.loadUrl(ACCOUNT);
-        else open(this, ACCOUNT);
+        leavePage(() -> {
+            if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) web.loadUrl(ACCOUNT);
+            else badge.openAccount();
+        });
     }
 
     private void more() {
         new AlertDialog.Builder(this).setTitle(badge.description())
                 .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
-                        "View settings", "Sign-in help", "Close page"}, (dialog, which) -> {
+                        "Sound & music", "View settings", "Sign-in help", "Open in browser", "Close page"},
+                        (dialog, which) -> {
                     switch (which) {
                         case 0: share(); break;
-                        case 1: open(this, HostedLinks.PROFILE); break;
-                        case 2: open(this, HostedLinks.PAGES); break;
-                        case 3: open(this, HostedLinks.APPEARANCE); break;
-                        case 4: viewer.settings(); break;
-                        case 5: signInHelp(); break;
-                        case 6: finish(); break;
+                        case 1: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PROFILE)); break;
+                        case 2: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PAGES)); break;
+                        case 3: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.APPEARANCE)); break;
+                        case 4: viewer.audioSettings(audioBridge, audio); break;
+                        case 5: viewer.settings(); break;
+                        case 6: signInHelp(); break;
+                        case 7: browser(); break;
+                        case 8: leavePage(this::finish); break;
                     }
                 }).setNegativeButton("Cancel", null).show();
     }
@@ -216,10 +226,58 @@ public final class HostedActivity extends Activity {
 
     private void back() {
         if (viewer != null && viewer.exit()) return;
-        if (web != null && web.canGoBack()) web.goBack();
-        else finish();
+        leavePage(() -> {
+            if (web != null && web.canGoBack()) web.goBack();
+            else finish();
+        });
     }
 
+    private final PageExit pageExit = new PageExit(new PageExit.Host() {
+        @Override public void evaluate(String script, java.util.function.Consumer<String> result) {
+            web.evaluateJavascript(script, result::accept);
+        }
+
+        @Override public void later(int delayMillis, Runnable task) {
+            web.postDelayed(task, delayMillis);
+        }
+
+        @Override public void confirm(Runnable leave, Runnable stay) {
+            leaveDialog = new AlertDialog.Builder(HostedActivity.this)
+                    .setTitle("Leave this page?")
+                    .setMessage("Some edits may not be saved. Stay to retry or copy your changes.")
+                    .setNegativeButton("Stay", (d, w) -> stay.run())
+                    .setPositiveButton("Leave anyway", (d, w) -> leave.run())
+                    .setOnCancelListener(d -> stay.run())
+                    .show();
+        }
+    });
+
+    private void leavePage(Runnable action) {
+        if (web != null && HostedLinks.pages(current)) pageExit.leave(action);
+        else action.run();
+    }
+
+    private void cancelExit() {
+        pageExit.cancel();
+        if (leaveDialog != null) {
+            leaveDialog.dismiss();
+            leaveDialog = null;
+        }
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (gamepad != null && web != null && gamepad.handleKeyEvent(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (gamepad != null && web != null && gamepad.handleMotionEvent(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
+    @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
     private void share() {
@@ -256,6 +314,11 @@ public final class HostedActivity extends Activity {
             String url = request.getUrl().toString();
             boolean tap = request.isForMainFrame() && request.hasGesture() && !request.isRedirect()
                     && "GET".equals(request.getMethod());
+            if (url.startsWith("id:")) {
+                String store = tap ? HostedLinks.compact(url) : null;
+                if (store != null) leavePage(() -> view.loadUrl(store));
+                return true;
+            }
             if ((Catalog.STORE + "?native-google=1").equals(url)) {
                 if (HostedLinks.google(view.getUrl(), url, tap)) signIn.start();
                 return true;
@@ -265,7 +328,18 @@ public final class HostedActivity extends Activity {
                 if (tap && HostedLinks.accountPage(view.getUrl())) launchBrowser(HostedActivity.this, url);
                 return true;
             }
-            if (HostedLinks.page(url)) return false;
+            String destination = HostedLinks.canonical(url);
+            if (destination != null) {
+                if (url.equals(destination) && (!request.isForMainFrame() || request.isRedirect()
+                        || !HostedLinks.pages(current))) return false;
+                // Only replay GETs in the top frame. An alias must never turn
+                // into a sign-in action or a browser handoff after normalization.
+                if (request.isForMainFrame() && "GET".equals(request.getMethod())
+                        && !HostedLinks.handoff(destination) && !(Catalog.STORE + "?native-google=1").equals(destination)) {
+                    leavePage(() -> view.loadUrl(destination));
+                }
+                return true;
+            }
             if (tap) {
                 URI uri = HostedLinks.https(url);
                 if (uri != null && !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) external(uri);
@@ -278,6 +352,8 @@ public final class HostedActivity extends Activity {
             String url = request.getUrl().toString();
             // Only the public host serves code, APIs and frames. Never render
             // Google authentication or an Android handoff inside the WebView.
+            if (HostedLinks.embeddedImage(current, url, request.isForMainFrame())
+                    || HostedLinks.irohRelayPing(current, url)) return null;
             if (!HostedLinks.handoff(url) && (request.isForMainFrame()
                     ? HostedLinks.page(url) : HostedLinks.resource(url))) return null;
             return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
@@ -288,11 +364,15 @@ public final class HostedActivity extends Activity {
             if (web == view && HostedLinks.page(url) && !HostedLinks.handoff(url)) {
                 NativeAppearance.read(web);
                 badge.refresh();
+                if (audioBridge != null) audioBridge.attach(web, url);
             }
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            cancelExit();
             completePick(null);
+            if (audioBridge != null) audioBridge.detach();
+            if (gamepad != null) gamepad.resetMotionCache();
             if (!HostedLinks.player(url)) viewer.exit();
             if (HostedLinks.page(url) && !HostedLinks.handoff(url)) current = url;
         }
@@ -302,11 +382,30 @@ public final class HostedActivity extends Activity {
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (!request.isForMainFrame() || isFinishing()) return;
-            new AlertDialog.Builder(HostedActivity.this).setTitle("Could not open this page")
+            if (!request.isForMainFrame() || isDestroyed() || isFinishing() || web == null) return;
+            String offlineApp = null;
+            try {
+                if (HostedLinks.player(current)) {
+                    java.util.Map<String, String> params = Catalog.parameters(URI.create(current));
+                    String candidate = params == null ? null : params.get("app");
+                    if (PlayerActivity.available(HostedActivity.this, candidate)) offlineApp = candidate;
+                }
+            } catch (Exception ignored) {}
+            AlertDialog.Builder prompt = new AlertDialog.Builder(HostedActivity.this)
+                    .setTitle("Could not open this page")
                     .setMessage("Check your connection, or return to the catalog and choose Launch on an installed app.")
-                    .setPositiveButton("Retry", (d, w) -> view.loadUrl(current))
-                    .setNegativeButton("Back", (d, w) -> back()).show();
+                    .setPositiveButton("Retry", (d, w) -> {
+                        if (web != null && !isDestroyed() && !isFinishing()) view.loadUrl(current);
+                    })
+                    .setNegativeButton("Back", (d, w) -> back());
+            if (offlineApp != null) {
+                final String appId = offlineApp;
+                prompt.setNeutralButton("Open Offline", (d, w) -> {
+                    PlayerActivity.open(HostedActivity.this, appId);
+                    finish();
+                });
+            }
+            prompt.show();
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -408,6 +507,9 @@ public final class HostedActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        cancelExit();
+        if (audio != null) audio.pause();
+        if (gamepad != null) gamepad.resetMotionCache();
         if (badge != null) badge.pause();
         if (web != null) {
             NativeAppearance.read(web);
@@ -419,6 +521,7 @@ public final class HostedActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (web != null) {
             web.onResume();
@@ -428,7 +531,10 @@ public final class HostedActivity extends Activity {
     }
 
     private void destroyView() {
+        cancelExit();
         completePick(null);
+        if (audioBridge != null) audioBridge.detach();
+        if (gamepad != null) gamepad.setWebView(null);
         if (web == null) return;
         viewer.exit();
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
@@ -437,6 +543,9 @@ public final class HostedActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        ViewerControls.unregisterBackCallback(this, backCallback);
+        backCallback = null;
+        if (audio != null) audio.release();
         if (badge != null) badge.close();
         if (signIn != null) signIn.close();
         destroyView();

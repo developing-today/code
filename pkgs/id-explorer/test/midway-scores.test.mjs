@@ -63,3 +63,19 @@ test("oracle: only terminal human totals qualify, including a zero or a shared w
   assert.deepEqual(f("honey-run",{},"harvested",136),[136]);
   assert.deepEqual(finalScores("wrong",record("quarry-four",{})),[]);
 });
+
+test("Pacifism personal bests keep distinct score cohorts",()=>{
+  const book=readBook(null);
+  const run=(walls,curve,mode,score)=>({phase:"lost",mode,initial:{walls,curve},
+    app_result:{app_id:"pacifism",outcome:"game_over",result_kind:"score",score}});
+  assert.equal(recordBest(book,"pacifism",run("classic","ramp-v1","pacifism",50)),true);
+  assert.equal(recordBest(book,"pacifism",run("safe","ramp-v1","pacifism",80)),true);
+  assert.equal(recordBest(book,"pacifism",run("classic",undefined,"pacifism",30)),true);
+  assert.equal(recordBest(book,"pacifism",run("classic","ramp-v1","shepard",40)),true);
+  assert.equal(recordBest(book,"pacifism",run("classic","future","pacifism",999)),false);
+  assert.equal(recordBest(book,"pacifism",{...run("classic","ramp-v1","pacifism",999),phase:"playing"}),false);
+  const restored=readBook(JSON.stringify(book));
+  for (const [cohort,score] of [[21,50],[22,80],[23,30],[25,40]])
+    assert.deepEqual(standings(restored,"pacifism",cohort).map(r=>r.score),[score]);
+  for (const cohort of [2,24,26,27,28]) assert.deepEqual(standings(restored,"pacifism",cohort),[]);
+});
