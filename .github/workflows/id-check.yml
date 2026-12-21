@@ -318,11 +318,11 @@ jobs:
       # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
       # #1372 shape): heartbeat every 5 minutes naming the phase,
       # output tee'd to flake-check.log (uploaded below even when the
-      # job is cancelled), step timeout 330 < job timeout 360 so the
-      # always() upload still runs and an overrun concludes as a named
+      # job is cancelled), step timeout 350 < job timeout 360 so the
+      # always() upload still has time to run and an overrun concludes as a named
       # failure of this step, not a silent job cancellation.
       - name: Run full nix flake check
-        timeout-minutes: 330
+        timeout-minutes: 350
         run: |
           set -uo pipefail
           set +e

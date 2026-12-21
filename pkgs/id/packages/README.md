@@ -232,16 +232,20 @@ it. A passing starter smoke test does not exercise your app, Android WebView,
 or the hosted room deployment.
 
 Run `python3 scripts/test_roc_kit_catalog.py` for qualified names, source-only
-discovery and JSON error behavior. For browser checks, build all three HTML
-files above from a checkout with Explorer. On a runner with Playwright
-1.56.1 and Chromium available, run the following from `pkgs/id`. Set
-`ROC_KIT_SCREENSHOTS` to an output directory for desktop and phone captures.
-To check every form and its restored values, also set `ROC_KIT_EVERYDAY`
-to a directory containing the 14 built HTML files named by app ID.
+discovery and JSON error behavior. For browser checks, install the `pkgs/id/e2e` Playwright package and
+Chromium, then run the app-specific verifier from `pkgs/id/e2e`:
 
 ```sh
-node scripts/test_roc_kit_web.mjs examples/field-notes/dist/field-notes.html bill-split.html recipe-scaler.html
+bun install --frozen-lockfile
+bunx playwright install chromium
+bash ../apps/stitch-row-counter/verify-browser.sh
 ```
+
+That verifier builds Field Notes, Bill Split, Recipe Scaler and Stitch & Row
+Counter, then runs `scripts/test_roc_kit_web.mjs` on desktop, phone and narrow
+dark viewports. Set `ROC_KIT_SCREENSHOTS` to save captures. To check every
+form and its restored values, set `ROC_KIT_EVERYDAY` to a directory containing
+the 14 built HTML files named by app ID.
 
 Search the source catalogue with `python3 scripts/roc-kit.py list` from
 `pkgs/id`. JSON normally retains every signature of each matching module.

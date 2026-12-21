@@ -52,6 +52,29 @@ Cooldown := {}.{
             Ok({ ..result.state, remaining })
         }
     }
+
+    ## Return Bool.True iff the cooldown state is valid and has at least one ready charge.
+    can_spend : State -> Bool
+    can_spend = |state| valid(state) and state.ready > 0
+
+    ## Return Bool.True iff the cooldown state is valid and at full capacity.
+    is_full : State -> Bool
+    is_full = |state| valid(state) and state.ready == state.capacity
+
+    ## Return Bool.True iff the cooldown state is valid and has zero ready charges.
+    is_empty : State -> Bool
+    is_empty = |state| valid(state) and state.ready == 0
+
+    ## Number of charges currently recharging.
+    missing_charges : State -> U64
+    missing_charges = |state| if state.ready <= state.capacity { state.capacity - state.ready } else { 0 }
+
+    ## Restore a valid cooldown to full capacity with zero remaining delay.
+    reset : State -> Try(State, Failure)
+    reset = |state| {
+        if !valid(state) { Err(Failure.BadState) }
+        else { Ok({ ..state, ready: state.capacity, remaining: 0 }) }
+    }
 }
 
 valid : Cooldown.State -> Bool
@@ -60,4 +83,38 @@ valid = |state| {
         and state.ready <= state.capacity and
         (if state.ready == state.capacity { state.remaining == 0 }
          else { state.remaining > 0 and state.remaining <= state.delay })
+}
+
+expect {
+    full = Cooldown.start(2, 10) ?? crash "valid cooldown"
+    s1 = Cooldown.spend(full) ?? crash "first charge"
+    s2 = Cooldown.spend(s1) ?? crash "second charge"
+    match (Cooldown.ticks_until(s2, 1), Cooldown.ticks_until(s2, 2)) {
+        (Ok(t1), Ok(t2)) =>
+            Cooldown.is_full(full)
+                and Cooldown.can_spend(full)
+                and !Cooldown.is_empty(full)
+                and Cooldown.missing_charges(full) == 0
+                and Cooldown.is_empty(s2)
+                and !Cooldown.can_spend(s2)
+                and Cooldown.missing_charges(s2) == 2
+                and t1 == 10
+                and t2 == 20
+        _ => Bool.False
+    }
+}
+
+expect {
+    full = Cooldown.start(2, 10) ?? crash "valid cooldown"
+    s1 = Cooldown.spend(full) ?? crash "first charge"
+    s2 = Cooldown.spend(s1) ?? crash "second charge"
+    half = Cooldown.advance(s2, 10) ?? crash "valid advance"
+    refilled = Cooldown.reset(s2) ?? crash "valid reset"
+    match (Cooldown.spend(s2), Cooldown.ticks_until(s2, 3)) {
+        (Err(Cooldown.Failure.NoCharge), Err(Cooldown.ForecastFailure.AboveCapacity)) =>
+            Cooldown.can_spend(half)
+                and Cooldown.missing_charges(half) == 1
+                and Cooldown.is_full(refilled)
+        _ => Bool.False
+    }
 }

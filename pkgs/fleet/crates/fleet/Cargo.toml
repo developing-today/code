@@ -102,7 +102,7 @@ unicode-segmentation = { version = "1.13", optional = true }
 # The relay-aware ID proxy and Fleet's native identity adapter use iroh
 # 1.6.0. Keep the exact version here: SecretKey serialization/signatures are
 # the interoperability contract for both surfaces.
-iroh = { version = "=1.6.0", optional = true }
+iroh = { version = "=1.7.0", optional = true }
 # Slice 3 (#15435, design §4.4): postcard-native framing for the
 # mode-3 initiator. Same major version as id-sync; `alloc` only, no
 # std-dependent features beyond what fleet already links.
@@ -126,7 +126,7 @@ tokio = { version = "1", features = [
 url = { version = "2", optional = true }
 # The gh domain's Metadata store (code#9073): #9074's pm_metadata
 # schema over SQLite. Same pin as fleet-queue.
-rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 # Direct dep for the SIGPIPE disposition reset in main (#5569);
 # already in the workspace lockfile as a transitive dependency.
 [target.'cfg(unix)'.dependencies]
@@ -310,4 +310,4 @@ tools = ["dep:ureq", "dep:base64"]
 # doctrine), the same proptest version the other fleet crates use.
 proptest = "1.12"
 # Local relay fixture used by the mode-2 CONNECT-proxy integration test.
-iroh = { version = "=1.6.0", features = ["test-utils"] }
+iroh = { version = "=1.7.0", features = ["test-utils"] }

@@ -34,3 +34,8 @@ In terminal practice, `undo` reverts the latest accepted order, including
 sealing a valve, evacuation, or the last turn before timeout. Refusals do
 not enter history. You can undo after loading a checkpoint; the next
 checkpoint reflects the shortened history. Undo does not submit a score.
+
+Ask for `hint` in practice to see only the first order in one shortest
+remaining rescue plan. It does not advance the flood or change a checkpoint.
+If no route fits before the deadline, use `undo` or `restart` to try again.
+`orders` still lists all immediately legal choices without solving the map.

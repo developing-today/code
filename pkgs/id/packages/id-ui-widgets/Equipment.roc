@@ -43,7 +43,81 @@ Equipment := {}.{
             }
         }
     }
+
+    ## Return Bool.True iff the projected slot currently has equipped gear.
+    is_equipped : Row -> Bool
+    is_equipped = |row| match row.occupant {
+        Occupant.Equipped(_) => Bool.True
+        Occupant.Empty => Bool.False
+    }
+
+    ## Return Bool.True iff at least one unequipped alternative exists for this slot.
+    has_alternatives : Row -> Bool
+    has_alternatives = |row| !List.is_empty(row.alternatives)
+
+    ## Count projected rows that currently hold equipped gear.
+    equipped_count : List(Row) -> U64
+    equipped_count = |rows| List.fold(rows, 0, |count, row| if is_equipped(row) { count + 1 } else { count })
+
+    ## Count projected rows that are currently empty.
+    empty_slot_count : List(Row) -> U64
+    empty_slot_count = |rows| List.fold(rows, 0, |count, row| if is_equipped(row) { count } else { count + 1 })
+
+    ## Look up a projected row by its slot ID.
+    find_row : List(Row), Str -> Try(Row, [NotFound])
+    find_row = |rows, slot_id| match List.find_first(rows, |row| row.slot.id == slot_id) {
+        Ok(row) => Ok(row)
+        Err(_) => Err(NotFound)
+    }
 }
 
 valid_text : Str, U64 -> Bool
 valid_text = |text, cap| List.len(Str.to_utf8(text)) <= cap and Str.trim(text) != ""
+
+expect {
+    slots = [
+        { id: "head", label: "Head" },
+        { id: "hand", label: "Hand" },
+    ]
+    inventory = [
+        { id: "helm", label: "Iron Helm", slot: "head" },
+        { id: "hood", label: "Cloth Hood", slot: "head" },
+        { id: "blade", label: "Short Blade", slot: "hand" },
+    ]
+    assignments = [{ slot: "head", gear: "helm" }]
+    match Equipment.project(slots, inventory, assignments) {
+        Err(_) => Bool.False
+        Ok(rows) => match (
+            Equipment.find_row(rows, "head"),
+            Equipment.find_row(rows, "hand"),
+            Equipment.find_row(rows, "feet"),
+        ) {
+            (Ok(head_row), Ok(hand_row), Err(NotFound)) =>
+                Equipment.equipped_count(rows) == 1
+                    and Equipment.empty_slot_count(rows) == 1
+                    and Equipment.is_equipped(head_row)
+                    and Equipment.has_alternatives(head_row)
+                    and !Equipment.is_equipped(hand_row)
+                    and Equipment.has_alternatives(hand_row)
+            _ => Bool.False
+        }
+    }
+}
+
+expect {
+    slots = [{ id: "head", label: "Head" }, { id: "hand", label: "Hand" }]
+    dup_slots = [{ id: "head", label: "Head" }, { id: "head", label: "Head 2" }]
+    gear = [{ id: "helm", label: "Iron Helm", slot: "head" }]
+    dup_gear = [
+        { id: "helm", label: "Iron Helm", slot: "head" },
+        { id: "helm", label: "Steel Helm", slot: "head" },
+    ]
+    match (
+        Equipment.project(dup_slots, [], []),
+        Equipment.project(slots, dup_gear, []),
+        Equipment.project(slots, gear, [{ slot: "hand", gear: "helm" }]),
+    ) {
+        (Err(Equipment.Failure.DuplicateSlot), Err(Equipment.Failure.DuplicateGear), Err(Equipment.Failure.InvalidAssignment)) => Bool.True
+        _ => Bool.False
+    }
+}

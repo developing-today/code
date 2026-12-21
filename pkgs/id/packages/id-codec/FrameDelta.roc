@@ -29,14 +29,14 @@ FrameDelta := {}.{
         if size > limit or count > limit { Err(Failure.OverBudget) }
         else if count > size { Err(Failure.Malformed) }
         else {
-            checked = List.fold(edits, Ok(0.U64), |prior, edit| match prior {
-                Err(reason) => Err(reason)
+            checked = List.fold_until(edits, Ok(0.U64), |prior, edit| match prior {
+                Err(reason) => Break(Err(reason))
                 Ok(next_index) => {
-                    if edit.index < next_index or edit.index >= size { Err(Failure.Malformed) }
+                    if edit.index < next_index or edit.index >= size { Break(Err(Failure.Malformed)) }
                     else { match List.get(old, edit.index) {
-                        Err(_) => Err(Failure.Malformed)
-                        Ok(previous) => if previous == edit.byte { Err(Failure.Malformed) }
-                            else { Ok(edit.index + 1) }
+                        Err(_) => Break(Err(Failure.Malformed))
+                        Ok(previous) => if previous == edit.byte { Break(Err(Failure.Malformed)) }
+                            else { Continue(Ok(edit.index + 1)) }
                     } }
                 }
             })
@@ -111,6 +111,56 @@ FrameDelta := {}.{
         } }
     }
 
+    ## Wire byte length of an encoded envelope holding `edits`.
+    encoded_len : List(Edit) -> U64
+    encoded_len = |edits| 5 + List.len(edits) * 3
+
+    ## True when a delta carries no byte replacements.
+    is_noop : List(Edit) -> Bool
+    is_noop = |edits| List.is_empty(edits)
+
+    ## Number of byte replacements in a delta.
+    changed_count : List(Edit) -> U64
+    changed_count = |edits| List.len(edits)
+
+    ## Compute the exact inverse delta against `old` so callers can rewind
+    ## an applied frame without retaining a full copy of `old`.
+    invert : List(U8), List(Edit), U64 -> Try(List(Edit), Failure)
+    invert = |old, edits, max_bytes| {
+        limit = budget(max_bytes)
+        size = List.len(old)
+        count = List.len(edits)
+        if size > limit or count > limit { Err(Failure.OverBudget) }
+        else if count > size { Err(Failure.Malformed) }
+        else {
+            built = List.fold_until(edits, Ok({ next_index: 0.U64, inverted: List.with_capacity(count) }), |prior, edit| match prior {
+                Err(reason) => Break(Err(reason))
+                Ok(acc) => {
+                    if edit.index < acc.next_index or edit.index >= size { Break(Err(Failure.Malformed)) }
+                    else { match List.get(old, edit.index) {
+                        Err(_) => Break(Err(Failure.Malformed))
+                        Ok(previous) => if previous == edit.byte { Break(Err(Failure.Malformed)) }
+                            else { Continue(Ok({
+                                next_index: edit.index + 1,
+                                inverted: List.append(acc.inverted, { index: edit.index, byte: previous }),
+                            })) }
+                    } }
+                }
+            })
+            match built {
+                Err(reason) => Err(reason)
+                Ok(acc) => Ok(acc.inverted)
+            }
+        }
+    }
+
+    ## Compute and encode the sparse frame delta between `old` and `next` in one step.
+    encode_between : List(U8), List(U8), U64 -> Try(List(U8), Failure)
+    encode_between = |old, next, max_bytes| match between(old, next, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(edits) => encode({ size: List.len(old), edits }, max_bytes)
+    }
+
 }
 
 budget : U64 -> U64
@@ -127,13 +177,35 @@ canonical_offsets : U64, List(FrameDelta.Edit) -> Bool
 canonical_offsets = |size, edits| {
     if List.len(edits) > size { Bool.False }
     else {
-        checked = List.fold(edits, Ok(0.U64), |prior, edit| match prior {
-            Err(_) => Err(Invalid)
-            Ok(next) => if edit.index < next or edit.index >= size { Err(Invalid) } else { Ok(edit.index + 1) }
+        checked = List.fold_until(edits, Ok(0.U64), |prior, edit| match prior {
+            Err(_) => Break(Err(Invalid))
+            Ok(next) => if edit.index < next or edit.index >= size { Break(Err(Invalid)) } else { Continue(Ok(edit.index + 1)) }
         })
         match checked {
             Ok(_) => Bool.True
             Err(_) => Bool.False
         }
     }
+}
+
+expect FrameDelta.is_noop([]) == Bool.True
+expect FrameDelta.encoded_len([]) == 5
+expect FrameDelta.encoded_len([{ index: 1, byte: 9 }, { index: 3, byte: 7 }]) == 11
+expect FrameDelta.changed_count([{ index: 1, byte: 9 }]) == 1
+expect match FrameDelta.between([1, 2, 3, 4], [1, 9, 3, 7], 64) {
+    Ok(edits) => match FrameDelta.invert([1, 2, 3, 4], edits, 64) {
+        Ok(rev) => match FrameDelta.apply([1, 9, 3, 7], rev, 64) {
+            Ok(out) => out == [1, 2, 3, 4]
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
+}
+expect match FrameDelta.encode_between([10, 20, 30], [10, 25, 30], 64) {
+    Ok(wire) => List.len(wire) == 8 and match FrameDelta.decode_and_apply([10, 20, 30], wire, 64) {
+        Ok(out) => out == [10, 25, 30]
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
 }

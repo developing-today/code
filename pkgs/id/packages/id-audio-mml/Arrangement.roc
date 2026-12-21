@@ -99,6 +99,56 @@ Arrangement := {}.{
     Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
     TempoFailure := [InvalidTempo, TooManyTempos, InvalidArrangement(Failure)].{}
 
+    StretchScoreFailure := [InvalidTempoMap, InvalidStretch(StretchFailure)].{}
+
+    ## Stretch a score's note and tempo-change positions together, while
+    ## preserving each tempo's BPM so the phrase really lasts longer.
+    stretch_with_tempos : Track.Timeline, List(TempoMap.Change), U64 -> Try(Score, StretchScoreFailure)
+    stretch_with_tempos = |phrase, tempos, factor| match stretch(phrase, factor) {
+        Err(reason) => Err(StretchScoreFailure.InvalidStretch(reason))
+        Ok(timeline) => match TempoMap.at(tempos, 0) {
+            Err(_) => Err(StretchScoreFailure.InvalidTempoMap)
+            Ok(_) => if List.any(tempos, |change| change.tick > phrase.length_ticks) {
+                Err(StretchScoreFailure.InvalidTempoMap)
+            } else {
+                shifted = List.map(tempos, |change| {
+                    adjusted : TempoMap.Change
+                    adjusted = { tick: change.tick * factor, bpm: change.bpm }
+                    adjusted
+                })
+                Ok({ timeline, tempos: shifted })
+            }
+        }
+    }
+
+    ## Join two scores. The left tempo carries through a gap, and the
+    ## right opening tempo wins when both scores share a boundary tick.
+    concat_with_tempos : Score, Score, U64 -> Try(Score, TempoFailure)
+    concat_with_tempos = |left, right, gap| match concat(left.timeline, right.timeline, gap) {
+        Err(reason) => Err(TempoFailure.InvalidArrangement(reason))
+        Ok(timeline) => match (TempoMap.at(left.tempos, 0), TempoMap.at(right.tempos, 0)) {
+            (Ok(_), Ok(_)) => {
+                offset = left.timeline.length_ticks + gap
+                invalid_left = List.any(left.tempos, |change| change.tick > left.timeline.length_ticks)
+                invalid_right = List.any(right.tempos, |change| change.tick > right.timeline.length_ticks)
+                if invalid_left or invalid_right { Err(TempoFailure.InvalidTempo) }
+                else {
+                    kept = List.keep_if(left.tempos, |change| change.tick < offset)
+                    if List.len(kept) + List.len(right.tempos) > 128 { Err(TempoFailure.TooManyTempos) }
+                    else {
+                        shifted = List.map(right.tempos, |change| {
+                            moved : TempoMap.Change
+                            moved = { tick: change.tick + offset, bpm: change.bpm }
+                            moved
+                        })
+                        Ok({ timeline, tempos: List.concat(kept, shifted) })
+                    }
+                }
+            }
+            _ => Err(TempoFailure.InvalidTempo)
+        }
+    }
+
     ## Restart at the original tempo for each new copy. At a shared
     ## tick the new copy wins over the preceding phrase's final tempo.
     repeat_with_tempos : Track.Timeline, List(TempoMap.Change), U64, U64 -> Try(Score, TempoFailure)
@@ -132,6 +182,77 @@ Arrangement := {}.{
         }
     }
 
+    ## Maximum valid repeat count in 0..=128 that fits the 12,288-tick and 128-event bounds.
+    ## Returns 0 if the phrase or gap is invalid or exceeds bounds.
+    max_repeats : Track.Timeline, U64 -> U64
+    max_repeats = |phrase, gap| {
+        length = phrase.length_ticks
+        events = List.len(phrase.events)
+        if gap > 12288 or length > 12288 or events > 128 { 0 }
+        else { match validate(phrase) {
+            Err(_) => 0
+            Ok(_) => {
+                by_events = if events == 0 { 128 } else { 128 / events }
+                stride = length + gap
+                by_length = if stride == 0 { 128 } else { (12288 + gap) / stride }
+                cap = if by_events < by_length { by_events } else { by_length }
+                if cap > 128 { 128 } else { cap }
+            }
+        } }
+    }
+
+    ## Maximum safe upward and downward semitone shifts before hitting MIDI 0..=127.
+    ## A valid silent phrase has full headroom (127 up and 127 down).
+    transpose_headroom : Track.Timeline -> Try({ up : U64, down : U64 }, Failure)
+    transpose_headroom = |phrase| {
+        if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            Err(Failure.InvalidPhrase)
+        } else { match validate(phrase) {
+            Err(reason) => Err(reason)
+            Ok(_) => match List.get(phrase.events, 0) {
+                Err(_) => Ok({ up: 127, down: 127 })
+                Ok(first) => {
+                    bounds = List.fold(phrase.events, { low: first.midi, high: first.midi }, |acc, note| {
+                        low: if note.midi < acc.low { note.midi } else { acc.low },
+                        high: if note.midi > acc.high { note.midi } else { acc.high },
+                    })
+                    Ok({ up: 127 - bounds.high, down: bounds.low })
+                }
+            }
+        } }
+    }
+
+    ## Join two validated phrases with an optional silent gap between them.
+    concat : Track.Timeline, Track.Timeline, U64 -> Try(Track.Timeline, Failure)
+    concat = |first, second, gap| {
+        if gap > 12288 { Err(Failure.InvalidGap) }
+        else if first.length_ticks > 12288 or List.len(first.events) > 128
+            or second.length_ticks > 12288 or List.len(second.events) > 128 {
+            Err(Failure.InvalidPhrase)
+        } else if first.length_ticks + gap + second.length_ticks > 12288 {
+            Err(Failure.OutputTooLong)
+        } else if List.len(first.events) + List.len(second.events) > 128 {
+            Err(Failure.TooManyEvents)
+        } else { match validate(first) {
+            Err(reason) => Err(reason)
+            Ok(_) => match validate(second) {
+                Err(reason) => Err(reason)
+                Ok(_) => {
+                    offset = first.length_ticks + gap
+                    shifted = List.map(second.events, |note| {
+                        moved : Track.NoteEvent
+                        moved = { ..note, start_tick: note.start_tick + offset }
+                        moved
+                    })
+                    Ok({
+                        length_ticks: offset + second.length_ticks,
+                        events: List.concat(first.events, shifted),
+                    })
+                }
+            }
+        } }
+    }
+
 }
 
 validate : Track.Timeline -> Try(U64, Arrangement.Failure)
@@ -146,4 +267,32 @@ validate = |phrase| {
             } else { Ok(start + note.duration_ticks) }
         }
     })
+}
+expect {
+    phrase : Track.Timeline
+    phrase = { length_ticks: 16, events: [{ start_tick: 0, duration_ticks: 8, midi: 60 }, { start_tick: 8, duration_ticks: 8, midi: 72 }] }
+    Arrangement.max_repeats(phrase, 0) == 64
+        and Arrangement.max_repeats(phrase, 12289) == 0
+        and Arrangement.max_repeats({ length_ticks: 4000, events: [] }, 2000) == 2
+}
+
+expect {
+    phrase : Track.Timeline
+    phrase = { length_ticks: 16, events: [{ start_tick: 0, duration_ticks: 8, midi: 60 }, { start_tick: 8, duration_ticks: 8, midi: 72 }] }
+    match (Arrangement.transpose_headroom(phrase), Arrangement.transpose_headroom({ length_ticks: 8, events: [] })) {
+        (Ok(h), Ok(silent)) => h.up == 55 and h.down == 60 and silent.up == 127 and silent.down == 127
+        _ => Bool.False
+    }
+}
+
+expect {
+    a : Track.Timeline
+    a = { length_ticks: 12, events: [{ start_tick: 0, duration_ticks: 4, midi: 60 }] }
+    b : Track.Timeline
+    b = { length_ticks: 8, events: [{ start_tick: 2, duration_ticks: 4, midi: 64 }] }
+    match Arrangement.concat(a, b, 4) {
+        Ok(joined) => joined.length_ticks == 24
+            and List.map(joined.events, |n| (n.start_tick, n.duration_ticks, n.midi)) == [(0, 4, 60), (18, 4, 64)]
+        Err(_) => Bool.False
+    }
 }
