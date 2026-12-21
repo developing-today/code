@@ -203,13 +203,11 @@ mod ship {
 }
 
 mod pair {
-    use flecs_ecs::core::query_builder::QueryCacheKind;
+    use flecs_ecs::core::c_types::QueryCacheKind;
     use flecs_ecs::prelude::*;
 
-    use super::{
-        Action, Body, QueryCache, QueryLifetime, QueryPlan, Row, Store, finish_dense_export,
-        write_dense_row,
-    };
+    use super::{Action, Body, QueryPlan, Row, Store, finish_dense_export, write_dense_row};
+    use crate::{QueryCache, QueryLifetime};
 
     #[derive(Component, Clone, Copy)]
     struct Data(Body);
