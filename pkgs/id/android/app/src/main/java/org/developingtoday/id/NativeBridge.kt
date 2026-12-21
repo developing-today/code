@@ -20,6 +20,9 @@ class NativeBridge {
 
     external fun nativeStop(sessionId: Long)
 
+    /** Canonically parse an ID URI; null means malformed input. */
+    external fun nativeValidateIdUri(candidate: String): String?
+
     /**
      * Queue one raw touch sample for the live session's gesture
      * translator (#1831 slice S3d). [action] is one of the TOUCH_*
@@ -29,4 +32,9 @@ class NativeBridge {
      * Returns true when the sample was queued for a live session.
      */
     external fun nativeTouch(sessionId: Long, action: Int, pointerId: Int, x: Int, y: Int): Boolean
+
+    /** Release-only fling: signed surface cells/second, not device pixels.
+     * Native conversion clamps velocity and emits a finite FIFO pan batch.
+     */
+    external fun nativeFling(sessionId: Long, x: Int, y: Int, vx: Double, vy: Double): Boolean
 }

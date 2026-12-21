@@ -94,7 +94,10 @@ function asR2Bucket(backend: MapBackend): R2ListableBucket {
       await backend.put(key, value instanceof Uint8Array ? value : new Uint8Array(value));
     },
     delete: (key: string) => backend.delete(key),
-    list: (prefix: string) => backend.list(prefix),
+    list: async ({ prefix }) => ({
+      objects: (await backend.list(prefix)).map((key) => ({ key })),
+      truncated: false,
+    }),
   };
 }
 
@@ -277,7 +280,11 @@ function workerEnv(world: ReturnType<typeof publicPlaneWorld>, withPlane = true)
   } as never;
 }
 
-function call(env: never, path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
+function call(
+  env: never,
+  path: string,
+  init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<Response> {
   return worker.fetch(
     new Request(`https://hosted.test${path}`, {
       method: init.method ?? "POST",
@@ -286,6 +293,7 @@ function call(env: never, path: string, init: { method?: string; body?: unknown 
         authorization: `Bearer ${CALLER_TOKEN}`,
         "x-binding-id": PUBLISHER,
         "x-jurisdiction": "us",
+        ...(init.headers ?? {}),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     }),
@@ -345,10 +353,23 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   await verifyReadCapability(KEY, contentId, US_PUBLIC, capability, new Date().toISOString());
 
   // Read through the route: bytes served via the publication
-  // reference alone.
+  // reference alone, with revalidating cache headers and ETag.
   const readRes = await call(env, `/v1/publications/read/${contentId}`, { method: "GET" });
   assert.equal(readRes.status, 200);
+  assert.equal(readRes.headers.get("cache-control"), "public, max-age=60, must-revalidate");
+  assert.equal(readRes.headers.get("x-content-type-options"), "nosniff");
+  const expectedEtag = `"${contentId}"`;
+  assert.equal(readRes.headers.get("etag"), expectedEtag);
   assert.deepEqual(new Uint8Array(await readRes.arrayBuffer()), PAYLOAD);
+
+  // Conditional GET returns 304 while the publication is live.
+  const notMod = await call(env, `/v1/publications/read/${contentId}`, {
+    method: "GET",
+    headers: { "if-none-match": expectedEtag },
+  });
+  assert.equal(notMod.status, 304);
+  assert.equal(notMod.headers.get("etag"), expectedEtag);
+  assert.equal((await notMod.arrayBuffer()).byteLength, 0);
 
   // The R2 adapter declares no CDN-eligible replica class, so the
   // CDN-path route on this plane refuses explicitly (409) — the
@@ -358,12 +379,17 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   assert.equal(cdnRes.status, 409, await cdnRes.clone().text());
   assert.equal(((await cdnRes.json()) as { error: string }).error, "cdn_not_eligible");
 
-  // Unpublish through the route: new minting stops at once.
+  // Unpublish through the route: new minting and conditional reads stop at once.
   const unpublishRes = await call(env, "/v1/publications/unpublish", {
     body: { publication_id: published.publication_id },
   });
   assert.equal(unpublishRes.status, 200, await unpublishRes.clone().text());
   assert.equal(((await unpublishRes.json()) as { removed: boolean }).removed, true);
+  const afterUnpub = await call(env, `/v1/publications/read/${contentId}`, {
+    method: "GET",
+    headers: { "if-none-match": expectedEtag },
+  });
+  assert.equal(afterUnpub.status, 403);
   const remintRes = await call(env, "/v1/publications/mint", { body: { content_id: contentId } });
   assert.equal(remintRes.status, 403);
   assert.equal(((await remintRes.json()) as { error: string }).error, "not_published");

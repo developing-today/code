@@ -300,11 +300,11 @@ pub struct ArmReport {
     /// The §4.1 corpus digest for this arm's partitioning.
     pub corpus_digest: String,
     /// Cold (first-repetition) caller latency; present when the
-    /// spec's cache mode reports cold.
+    /// spec's cache mode reports cold and samples were measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cold: Option<LatencySummary>,
     /// Warm (later-repetition) caller latency; present when the
-    /// spec's cache mode reports warm.
+    /// spec's cache mode reports warm and samples were measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warm: Option<LatencySummary>,
     /// Per-shard latency summaries (warm repetitions), keyed by
@@ -342,7 +342,8 @@ pub struct BenchReport {
     pub arms: Vec<ArmReport>,
     /// The §4.4 winner: among eligible arms the lowest warm p95
     /// (cold p95 when the spec reports cold only); ties go to
-    /// fewer shards. `None` when no arm is eligible.
+    /// fewer shards. `None` when no eligible arm has measurements
+    /// for the selected cache mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner: Option<String>,
     /// The recorded modelling assumptions and honesty boundary.
@@ -544,14 +545,10 @@ pub fn run_bench(
             },
             shard_count: count,
             corpus_digest: digest,
-            cold: match spec.cache_mode {
-                CacheMode::Warm => None,
-                _ => Some(summarise(&cold)),
-            },
-            warm: match spec.cache_mode {
-                CacheMode::Cold => None,
-                _ => Some(summarise(&warm)),
-            },
+            cold: (spec.cache_mode != CacheMode::Warm && !cold.is_empty())
+                .then(|| summarise(&cold)),
+            warm: (spec.cache_mode != CacheMode::Cold && !warm.is_empty())
+                .then(|| summarise(&warm)),
             per_shard: per_shard
                 .into_iter()
                 .map(|(k, v)| (k, summarise(&v)))
@@ -582,9 +579,11 @@ pub fn run_bench(
     // shard order, so a strict < scan keeps the earliest tie).
     let p95 = |arm: &ArmReport| -> f64 {
         match spec.cache_mode {
-            CacheMode::Cold => arm.cold.map(|s| s.p95_micros),
-            _ => arm.warm.map(|s| s.p95_micros),
+            CacheMode::Cold => arm.cold,
+            _ => arm.warm,
         }
+        .filter(|summary| summary.count > 0)
+        .map(|summary| summary.p95_micros)
         .unwrap_or(f64::INFINITY)
     };
     let mut winner: Option<String> = None;
@@ -619,6 +618,7 @@ pub fn run_bench(
 mod tests {
     use super::*;
     use crate::eval::{EvalData, Qrel, QueryRec, Run};
+    use proptest::prelude::*;
 
     fn tiny_set() -> EvalData {
         let queries: Vec<QueryRec> = (0..4)
@@ -748,6 +748,111 @@ mod tests {
         // Raw samples are preserved for recompute: 4 queries ×
         // 2 repetitions of caller samples per arm.
         assert_eq!(monolith.raw_samples_micros.len(), 8);
+    }
+
+    fn single_repetition_report(cache_mode: CacheMode) -> BenchReport {
+        let mut s = spec();
+        s.repetitions = 1;
+        s.cache_mode = cache_mode;
+        run_bench(
+            &s,
+            &BenchArms {
+                fanout_shard_counts: vec![2],
+            },
+            &tiny_set(),
+            None,
+        )
+        .expect("single-repetition smoke runs remain valid")
+    }
+
+    #[test]
+    fn single_repetition_warm_has_no_summary_or_winner() {
+        // Oracle: the first repetition is cold; no warm measurement exists.
+        let report = single_repetition_report(CacheMode::Warm);
+        for arm in &report.arms {
+            assert!(arm.cold.is_none());
+            assert!(arm.warm.is_none());
+            assert!(arm.per_shard.is_empty());
+            assert_eq!(arm.raw_samples_micros.len(), 4);
+        }
+        assert!(report.winner.is_none());
+    }
+
+    #[test]
+    fn single_repetition_both_does_not_use_cold_as_warm_winner() {
+        // Oracle: Both selects warm p95, never a missing warm measurement
+        // or a fallback to the measured cold samples.
+        let report = single_repetition_report(CacheMode::Both);
+        for arm in &report.arms {
+            assert_eq!(arm.cold.expect("cold was measured").count, 4);
+            assert!(arm.warm.is_none());
+        }
+        assert!(report.winner.is_none());
+    }
+
+    #[test]
+    fn single_repetition_cold_selects_a_measured_winner() {
+        // Oracle: Cold selects an eligible arm with actual cold samples;
+        // elapsed times may be zero, so no latency threshold is asserted.
+        let report = single_repetition_report(CacheMode::Cold);
+        let winner = report
+            .winner
+            .as_ref()
+            .expect("cold samples select a winner");
+        let arm = report.arms.iter().find(|arm| &arm.arm == winner).unwrap();
+        assert!(arm.eligible);
+        assert_eq!(arm.cold.expect("winner has cold samples").count, 4);
+        assert!(arm.warm.is_none());
+    }
+
+    proptest! {
+        #[test]
+        fn summaries_and_winners_require_samples(
+            repetitions in 1u32..5,
+            mode in 0u8..3,
+        ) {
+            // Oracle: sample-count model: four queries in the first (cold)
+            // repetition, four per later (warm) repetition. A winner must
+            // have a nonempty summary for the selected mode, independent of
+            // elapsed-time values and which arm happens to run fastest.
+            let mut s = spec();
+            s.repetitions = repetitions;
+            s.cache_mode = match mode {
+                0 => CacheMode::Warm,
+                1 => CacheMode::Cold,
+                _ => CacheMode::Both,
+            };
+            let report = run_bench(
+                &s,
+                &BenchArms { fanout_shard_counts: vec![2] },
+                &tiny_set(),
+                None,
+            ).expect("bench runs");
+            for arm in &report.arms {
+                let cold_count = if s.cache_mode == CacheMode::Warm { 0 } else { 4 };
+                let warm_count = if s.cache_mode == CacheMode::Cold {
+                    0
+                } else {
+                    4 * (repetitions - 1) as usize
+                };
+                prop_assert_eq!(arm.cold.map(|summary| summary.count),
+                    (cold_count > 0).then_some(cold_count));
+                prop_assert_eq!(arm.warm.map(|summary| summary.count),
+                    (warm_count > 0).then_some(warm_count));
+            }
+            let selected_count = if s.cache_mode == CacheMode::Cold {
+                4
+            } else {
+                4 * (repetitions - 1) as usize
+            };
+            prop_assert_eq!(report.winner.is_some(), selected_count > 0);
+            if let Some(winner) = &report.winner {
+                let arm = report.arms.iter().find(|arm| &arm.arm == winner).unwrap();
+                let selected = if s.cache_mode == CacheMode::Cold { arm.cold } else { arm.warm };
+                prop_assert!(arm.eligible);
+                prop_assert_eq!(selected.map(|summary| summary.count), Some(selected_count));
+            }
+        }
     }
 
     #[test]

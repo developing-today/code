@@ -12,9 +12,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -59,7 +58,10 @@ impl PrepareHook for AnnotatePrepare {
         self.ns
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        self.order.lock().unwrap().push(self.id.as_str().to_string());
+        self.order
+            .lock()
+            .unwrap()
+            .push(self.id.as_str().to_string());
         let ann = Annotation::new(self.ns, "hook", self.id.as_str().as_bytes().to_vec()).unwrap();
         PrepareDecision::Annotate(vec![ann])
     }
@@ -199,7 +201,13 @@ fn prepare_hooks_execute_in_deterministic_id_order_and_outbox_retries_cleanly() 
     let env = carrier(&ev);
 
     let out = adm
-        .admit(&mut store, OperationId::new("op-hooks-1").unwrap(), &env, &ctx(), 0)
+        .admit(
+            &mut store,
+            OperationId::new("op-hooks-1").unwrap(),
+            &env,
+            &ctx(),
+            0,
+        )
         .unwrap();
     let EventsAdmissionOutcome::Committed {
         annotations,
@@ -218,7 +226,7 @@ fn prepare_hooks_execute_in_deterministic_id_order_and_outbox_retries_cleanly() 
 
     // Clearing the transient failure and retrying drains the pending outbox.
     fail_outbox.store(false, Ordering::SeqCst);
-    let remaining = adm.pipeline().retry_outbox();
+    let remaining = adm.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
 }
@@ -248,7 +256,13 @@ fn prepare_veto_blocks_store_commit_and_outbox() {
     let env = carrier(&ev);
 
     let err = adm
-        .admit(&mut store, OperationId::new("op-veto").unwrap(), &env, &ctx(), 0)
+        .admit(
+            &mut store,
+            OperationId::new("op-veto").unwrap(),
+            &env,
+            &ctx(),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(deliveries.load(Ordering::SeqCst), 0);

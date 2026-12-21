@@ -26,7 +26,8 @@ Worked examples live in `pkgs/id/examples/`. Each app is a directory holding its
 | `examples/rust-orbit/`                           | A Rust Plaza arcade guest for `orbit-arcade/edge-descent` (#13606). Queue one steer/fire order per tick, advance the single logical clock with manual `Tick` inputs, and clear the wave before the formation reaches the cannon row. Its Wasm oracle and the `ORBIT_WASM` host test replay the literal vector.   |
 | `examples/rust-colony/`                          | A Rust Plaza hauling guest for `colony/two-deliveries` (#13605). Mine adjacent ore one at a time, walk it to the stockpile and deposit it until two ore are delivered; a full pack refuses mining. Its Wasm oracle and the `COLONY_WASM` host test replay the literal vector.                                    |
 | `examples/rust-sketch/`                          | Not Roc: the `sketch/redo-as-new-stroke` guest (#13608) on `plaza_sdk` — draft vertices stay transient, confirmed strokes are immutable, undo leaves a tombstone, and copy assigns a fresh ID with provenance. Its host load/play fixture is `tests/sketch_host_play.rs` (#13656); `just test-sketch` runs both. |
-| `apps/tic-tac-toe/`                              | One of the 42 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                               |
+| `apps/tic-tac-toe/`                              | One of the 234 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                               |
+| `examples/tutorials/notes-wall/`                 | The App development tutorial app: one pure `core/` package with `program/`, `web/` and `stdio/` shims, a sidecar `specializations.toml`, and `verify.sh`, which builds it and runs it on stdio, web Wasm, HTTP, Gemini and telnet. Walked through in [App development: start with a portable guest](app-development.md). |
 
 ## Scaffold a new app
 
@@ -48,7 +49,8 @@ Start from the scaffold, or copy `examples/roc-counter/` when the new app is clo
 
 Every Roc guest builds against the one shared platform package in `examples/roc-world/`:
 
-- `platform.roc` is the platform definition. It exposes exactly six pure-Roc modules to apps: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap` and `RocText`, each a `.roc` file beside it in the same directory. A second platform file, `platform-no-caps.roc`, exposes the platform with no capability module; it exists so the import gate's negative tests have a platform under which a capability-dependent library must fail to compile.
+- `platform.roc` is the platform definition. It exposes nine pure-Roc modules to apps: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui` and `Line`, each a `.roc` file beside it in the same directory. `Ui` builds the portable `semantic/1` view document that every shell lowers; `Line` parses line commands and formats escape-free text. A second platform file, `platform-no-caps.roc`, exposes the platform with no capability module; it exists so the import gate's negative tests have a platform under which a capability-dependent library must fail to compile. A third, `platform-pure.roc`, drops `RocCap` and the `wants` entry point for apps that request no capabilities.
+- `package.roc` exposes the same modules as a plain Roc package, so app logic can be written once and compiled against several platforms (see the next section).
 - `host/` holds the freestanding Zig host adapter: `host/src/host.zig`, `host/src/native_worker.zig` and the generated `host/src/roc_platform_abi.zig`. `build-host.sh` and `build-native.sh` at the package root build it.
 - `ABI.md` in the same directory is the written Plaza ABI v1 contract.
 - The app readmes pin the Roc toolchain as `nightly-2026-10-04-130536d` and the host's Zig as `0.16`. The host-side compiler lookup honours the `ID_ROC_BIN` and `ID_ROC_PLATFORM` environment variables and the matching serve and world flags; their defaults and fallbacks are in [Configuration and environment](../reference/configuration.md).
@@ -68,6 +70,16 @@ A guest program provides all eight entry points the platform requires. Some may 
 
 `update` and `view` are pure. The platform requires no `Task`, and the guest has no host functions to call: all effects go through the capability protocol below.
 
+## One app, several platforms
+
+Most packaged apps under `apps/` are no longer a single `program/main.roc`. They follow a split layout, with `apps/qotd/` as the smallest packaged example:
+
+- `core/main.roc` is a Roc `package` that depends on `examples/roc-world/package.roc`; `core/App.roc` holds the model, `update`, the `Ui` view, `records`, `snapshot` and `restore`, and exports `App.program` (the eight entry points) and `App.stdio_program` (`init`, a two-argument `update`, and an escape-free text `view`).
+- Thin shims, each about ten lines, bind that package to a platform: `program/main.roc` → `examples/roc-world/platform.roc` (Plaza Wasm, served by `id serve` over the web, HTML, Gopher, Gemini, telnet and SSH shells), `web/main.roc` → `examples/roc-web-wasm/platform.roc` (a standalone browser module driven by `examples/roc-web-wasm/web/runtime.mjs`), and `stdio/main.roc` → `examples/roc-stdio/platform.roc` (a native `x64musl` line-mode binary). Each shim has its own `build.sh`; build outputs (`*.wasm`, `*-stdio`) are gitignored.
+- `app.toml` gains a `[platforms]` table: `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity` and `permissions`. The shipped parser (`id-cli/src/app_manifest.rs`) rejects unknown tables, so designed extensions such as specialization declarations stay in a sidecar file until the parser learns them.
+
+The protocol shells lower the same `Ui` document through `id-render` (`lower_semantic_html`, `lower_semantic_terminal`, `lower_semantic_gopher`, `lower_semantic_gemini`); the matching Roc reference platforms are `examples/roc-{html,gopher,gemini,telnet,ssh}/`. Run `roc test core/main.roc` (the package, not `core/App.roc` alone) to execute an app's expects. The walk-through, with a runnable verifier, is [App development: start with a portable guest](app-development.md).
+
 ## The Plaza ABI v1 contract
 
 The compiled module is import-free WebAssembly: no WASI, no filesystem, network, clock or randomness imports. The module exports `memory` plus the `plaza_*` exports defined in `ABI.md`. The required exports are `memory`, `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view` and `plaza_out_len`. The optional exports are `plaza_abi_version` (returns `1`), `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot` and `plaza_restore` — the last two are a pair, both present or both absent — and `plaza_error_ptr` / `plaza_error_len` for diagnostics, at most 4096 bytes.
@@ -79,6 +91,51 @@ The host runner is `id_worlds::sandbox::{Sandbox, WorldInstance}` on wasmtime. F
 Effects are requested, never performed directly. `plaza_wants` — surfaced in Roc as the guest's `wants` entry point — returns a JSON document of the form `{"v":1, "subscribe":[...], "requests":[{"id":"r1","cap":"time.now","args":{}}]}`. The document is at most 64 KiB, with at most 64 subscriptions, at most 64 requests and at most 4 distinct tick intervals. The host answers each request with a participant-`0` `update` event carrying a `cap` result: `ok` with a value, or not `ok` with one of the stable error codes `cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`, `outside_ceiling` and `result_too_large`. Host events are journaled, so a replay feeds the same events back through `update` in the same order.
 
 In Roc, do not build these documents by hand. `RocCap` is the client library: it allocates request ids (`r0`, `r1`, …), tracks which requests are outstanding, and routes result events back to the caller. It provides request builders including `chat_request`, `now_request`, `players_request`, `world_request`, `history_request`, `records_request`, `schedule_at_request` and `schedule_cancel_request`. The provider catalog itself — capability names, argument schemas and bounds — is owned by `id_caps::world_caps`; a request for a capability the world was not granted returns a refusal event, never a silent execution.
+
+### Generate typed capability declarations
+
+To inspect a declared interface before putting it in a guest, run this example
+from `pkgs/id` in the pinned development environment. In this repository,
+dispatch the build and compiler checks through Fleet. The declaration file
+below is a standalone v1 requirements document, not an `app.toml`.
+
+```sh
+# roc-cap-declarations-recipe
+work=$(mktemp -d)
+cat > "$work/clock-and-random.toml" <<'EOF'
+schema_version = 1
+required = { op = "all_of", items = [{ cap = "time.now" }, { cap = "random.u64" }] }
+EOF
+cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --pair unscoped_impure "$work/clock-and-random.toml" > "$work/capability-declarations.txt"
+
+cat > "$work/http-request.toml" <<'EOF'
+schema_version = 1
+required = { cap = "http.fetch" }
+EOF
+cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --requests unscoped_impure "$work/http-request.toml" > "$work/http-request-declaration.txt"
+if cargo run --locked --quiet -p id-caps --example roc_cap_decls -- \
+  --pair unscoped_impure "$work/http-request.toml" > "$work/unsupported-pair.txt"; then
+  printf 'Unexpected typed result for this provider.\n' >&2
+  exit 1
+fi
+test ! -s "$work/unsupported-pair.txt"
+
+test "$(roc version)" = "Roc compiler version $(cat nix/roc-version)"
+mkdir "$work/roc-fixtures"
+ID_ROC_PINNED="$(command -v roc)" ID_ROC_FIXTURE_DIR="$work/roc-fixtures" \
+  cargo test --locked -p id-caps --test roc_capreq_compiler -- --ignored
+printf 'Generated declarations: %s\n' "$work"
+```
+
+The paired output has a closed `CapReq` and `CapResult`, including `Refused`.
+This example knows the time and random scalar success shapes. HTTP can produce a
+request declaration, but not a typed result here. The paired command refuses
+rather than printing half a declaration. The compiler suite checks that a
+consumer cannot omit the refusal branch. These declarations describe types;
+generating them neither decodes a live response nor grants clock, random or
+network access.
 
 ## Verify offline: the dev loop
 
@@ -95,7 +152,7 @@ Four commands check a guest without a network, a running serve or a second parti
 
 A guest is verified when all of the following hold:
 
-1. `just roc-test` passes — the recipe runs the Roc library `expect` tests for `RocJson`, `Screen` and `Key` with the pinned Roc compiler.
+1. `just roc-test` passes — the recipe runs `scripts/roc-test.sh`: the Roc library `expect` tests for `RocJson`, `Screen`, `Key` and `Term`, the key-parity and term-parity corpora, the `roc-cap-demo` positive and negative builds, and (with cargo present) the `roc-import-policy` matrix, all with the pinned Roc compiler. An app split into `core/` plus shims also passes `roc test core/main.roc`.
 2. `id world dev` over the app directory reports no failure, including its fuzz cases.
 3. A recorded session fixture replays clean under `id world replay`, and `id world verify` finds no divergence between its two replays.
 4. The checked-in `.wasm` build in the app directory is the build of the current source. The host conformance suites load that file; a stale `.wasm` tests the previous version of the app.

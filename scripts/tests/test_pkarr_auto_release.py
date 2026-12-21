@@ -42,6 +42,17 @@ class PkarrAutoReleaseContract(unittest.TestCase):
         )
         self.assertIn("node --test gha-publish.test.mjs", workflow)
         self.assertIn("wrangler@4.169.1", workflow)
+        toolchain = json.loads(
+            (ROOT / "pkgs/pkarr-worker/gha-toolchain/package.json").read_text()
+        )
+        self.assertIn(
+            f'test "$(./node_modules/.bin/cf --version)" = {toolchain["devDependencies"]["cf"]}',
+            workflow,
+        )
+        self.assertIn(
+            f"require('./node_modules/wrangler/package.json').version\")\" = {toolchain['devDependencies']['wrangler']}",
+            workflow,
+        )
         self.assertIn("working-directory: .", workflow)
         self.assertIn("record-worker-deploy.sh", workflow)
         self.assertIn("Cloudflare-Workers-Version-Overrides", helper)

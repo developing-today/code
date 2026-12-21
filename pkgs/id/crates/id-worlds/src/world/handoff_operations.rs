@@ -44,8 +44,10 @@
 //!   completes, rolls back, or re-routes anything (design §4/§5).
 
 use super::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, HandoffStage, STUCK_THRESHOLD_MS,
+    ActiveHandoff, Coordinator, CoordinatorError, CoordinatorJournalEntry, EntityInTransit,
+    EntityOwner, ExportDispatchPermit, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
 };
+use crate::host::WorldRecord;
 
 /// Whether a client operation reads or writes entity data. In transit
 /// both fail closed (design #2818 §4); the distinction exists so the
@@ -189,6 +191,47 @@ pub struct HandoffOperations {
 }
 
 impl HandoffOperations {
+    /// Create the handoff surface from the world's catalog record.
+    /// The coordinator jurisdiction comes from that record, so callers
+    /// cannot bind this operations surface using request metadata.
+    /// Handoffs remain disabled until explicitly enabled.
+    pub fn new_for_world(
+        world: &WorldRecord,
+        region_map_epoch: u64,
+    ) -> Result<Self, CoordinatorError> {
+        let jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        Ok(Self::new(Coordinator::new_for_world(
+            world,
+            jurisdiction,
+            region_map_epoch,
+        )?))
+    }
+
+    /// Recover the handoff surface using the jurisdiction in the
+    /// world's catalog record. Each initial owner assignment must carry
+    /// the matching catalog-derived jurisdiction. The labels do not
+    /// prove the journal or owner-map identity. The feature gate remains
+    /// disabled after recovery.
+    pub fn recover_for_world(
+        world: &WorldRecord,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
+    ) -> Result<Self, CoordinatorError> {
+        let jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        Ok(Self::new(Coordinator::recover_for_world(
+            world,
+            jurisdiction,
+            journal,
+            region_map_epoch,
+            owners,
+        )?))
+    }
+
     /// A surface over `coordinator` with the feature gate **off**:
     /// handoffs are disabled by default (design §8 packet 5) until an
     /// operator explicitly enables them after the acceptance suite
@@ -254,18 +297,56 @@ impl HandoffOperations {
         payload_schema: &str,
         requested_at: u64,
     ) -> Result<(), OpsError> {
-        if !self.handoffs_enabled {
-            return Err(OpsError::HandoffsDisabled);
-        }
-        self.coordinator.start_handoff(
+        self.begin_handoff_in_jurisdiction(
             handoff_id,
             entity_ref,
             target_region,
+            None,
+            program_module_hash,
+            payload_schema,
+            requested_at,
+        )
+    }
+
+    /// Begin with an explicit catalog-derived destination jurisdiction. The
+    /// feature gate takes precedence; enabled bound coordinators then require
+    /// exact jurisdiction equality before journaling. Region names convey no
+    /// authority; the caller must authenticate the destination catalog record.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_handoff_in_jurisdiction(
+        &mut self,
+        handoff_id: &str,
+        entity_ref: &str,
+        target_region: &str,
+        destination_jurisdiction: Option<&str>,
+        program_module_hash: &str,
+        payload_schema: &str,
+        requested_at: u64,
+    ) -> Result<(), OpsError> {
+        if !self.handoffs_enabled {
+            return Err(OpsError::HandoffsDisabled);
+        }
+        self.coordinator.start_handoff_in_jurisdiction(
+            handoff_id,
+            entity_ref,
+            target_region,
+            destination_jurisdiction,
             program_module_hash,
             payload_schema,
             requested_at,
         )?;
         Ok(())
+    }
+
+    /// Journal the source-export dispatch boundary before enqueueing the
+    /// actor request. The returned opaque permit is required by
+    /// `WorldHandle::export_entity`. The feature gate does not block progress
+    /// on a handoff that was already started.
+    pub fn mark_export_dispatched(
+        &mut self,
+        handoff_id: &str,
+    ) -> Result<ExportDispatchPermit, OpsError> {
+        Ok(self.coordinator.mark_export_dispatched(handoff_id)?)
     }
 
     /// The status-only in-transit response for an entity, or `None`
@@ -389,8 +470,71 @@ mod tests {
     const SCHEMA: &str = "entity-payload/v1";
     const DIGEST: &str = "digest-1";
 
+    #[test]
+    fn destination_jurisdiction_operations_gate_and_forwarding() {
+        // Oracle: disabled gate precedes authority checks; enabled calls use
+        // exact catalog-label equality and preserve all state on refusal.
+        let mut host = crate::host::HostFile::empty(std::path::Path::new("/srv/id-worlds"));
+        host.worlds
+            .insert("arena".to_owned(), crate::host::WorldRecord::default());
+        host.bind_jurisdiction("arena", "us").unwrap();
+        let mut c = Coordinator::new_for_world(&host.worlds["arena"], "us", 3).unwrap();
+        c.register_owner_in_jurisdiction("entity-1", "region-a", 7, Some("us"))
+            .unwrap();
+        let mut ops = HandoffOperations::new(c);
+        let before = ops.coordinator().clone();
+        for label in [None, Some("eu"), Some("us")] {
+            assert_eq!(
+                ops.begin_handoff_in_jurisdiction(
+                    "h1", "entity-1", "region-b", label, MODULE, SCHEMA, 100
+                ),
+                Err(OpsError::HandoffsDisabled)
+            );
+            assert_eq!(ops.coordinator(), &before);
+        }
+        ops.set_enabled(true);
+        assert_eq!(
+            ops.begin_handoff("h1", "entity-1", "us", MODULE, SCHEMA, 100),
+            Err(OpsError::Coordinator(
+                CoordinatorError::WorldJurisdictionUnassigned
+            ))
+        );
+        assert_eq!(
+            ops.begin_handoff_in_jurisdiction(
+                "h1",
+                "entity-1",
+                "region-b",
+                Some("eu"),
+                MODULE,
+                SCHEMA,
+                100
+            ),
+            Err(OpsError::Coordinator(CoordinatorError::PartitionMismatch))
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.begin_handoff_in_jurisdiction(
+            "h1",
+            "entity-1",
+            "region-b",
+            Some("us"),
+            MODULE,
+            SCHEMA,
+            100,
+        )
+        .unwrap();
+        assert_eq!(
+            ops.coordinator()
+                .active_handoff("entity-1")
+                .unwrap()
+                .destination_jurisdiction
+                .as_deref(),
+            Some("us")
+        );
+    }
+
     fn export_receipt(handoff_id: &str, entity_ref: &str) -> ExportReceipt {
         ExportReceipt {
+            destination_jurisdiction: None,
             handoff_id: handoff_id.to_string(),
             entity_ref: entity_ref.to_string(),
             source_region: "region-a".to_string(),
@@ -404,6 +548,7 @@ mod tests {
 
     fn import_receipt(handoff_id: &str, entity_ref: &str) -> ImportReceipt {
         ImportReceipt {
+            destination_jurisdiction: None,
             handoff_id: handoff_id.to_string(),
             entity_ref: entity_ref.to_string(),
             source_region: "region-a".to_string(),
@@ -484,6 +629,58 @@ mod tests {
         assert_eq!(snap.entries.len(), 1);
         assert_eq!(snap.entries[0].reason, "awaiting_source_export");
         assert_eq!(snap.entries[0].age_ms, 500);
+    }
+
+    #[test]
+    fn delayed_export_after_cancel_attempt_stays_tracked_and_recoverable() {
+        let mut ops = surface();
+        ops.begin_handoff("h1", "entity-1", "region-b", MODULE, SCHEMA, 1_000)
+            .unwrap();
+        let _dispatch_permit = ops.mark_export_dispatched("h1").unwrap();
+
+        // The export request is delayed and the source query still reports no
+        // committed export. Cancellation must nevertheless refuse because the
+        // request may already be queued at the source actor.
+        assert_eq!(
+            ops.coordinator_mut().cancel("h1", "operator", false),
+            Err(CoordinatorError::ExportAlreadyCommitted)
+        );
+        assert_eq!(
+            route(&ops, "entity-1", OperationKind::Write),
+            RouteDecision::Serve {
+                region: "region-a".to_string(),
+                owner_epoch: 7,
+            }
+        );
+
+        let recovered = Coordinator::recover(
+            ops.coordinator().journal().to_vec(),
+            3,
+            [(
+                "entity-1".to_string(),
+                EntityOwner {
+                    region: "region-a".to_string(),
+                    owner_epoch: 7,
+                },
+            )],
+        )
+        .unwrap();
+        ops = HandoffOperations::with_gate(recovered, true);
+        assert_eq!(
+            ops.coordinator_mut().cancel("h1", "operator", false),
+            Err(CoordinatorError::ExportAlreadyCommitted)
+        );
+
+        // Deliver the delayed request's receipt: it remains attached to the
+        // active coordinator handoff, so routing moves to tracked transit
+        // rather than leaving an unowned source export behind.
+        ops.coordinator_mut()
+            .observe_export(&export_receipt("h1", "entity-1"), 2_000)
+            .unwrap();
+        assert!(matches!(
+            route(&ops, "entity-1", OperationKind::Write),
+            RouteDecision::InTransit(_)
+        ));
     }
 
     #[test]
@@ -799,6 +996,7 @@ mod model_tests {
         target: String,
         epoch: u64,
         stage: HandoffStage,
+        export_dispatched: bool,
         digest: Option<String>,
         requested_at: u64,
         last_progress_at: u64,
@@ -923,6 +1121,7 @@ mod model_tests {
 
     fn export_receipt(active: &MActive, entity: &str, digest: String) -> ExportReceipt {
         ExportReceipt {
+            destination_jurisdiction: None,
             handoff_id: active.id.clone(),
             entity_ref: entity.to_string(),
             source_region: active.source.clone(),
@@ -936,6 +1135,7 @@ mod model_tests {
 
     fn import_receipt(active: &MActive, entity: &str, digest: String) -> ImportReceipt {
         ImportReceipt {
+            destination_jurisdiction: None,
             handoff_id: active.id.clone(),
             entity_ref: entity.to_string(),
             source_region: active.source.clone(),
@@ -950,6 +1150,7 @@ mod model_tests {
 
     fn dummy_export(id: &str) -> ExportReceipt {
         ExportReceipt {
+            destination_jurisdiction: None,
             handoff_id: id.to_string(),
             entity_ref: "e0".to_string(),
             source_region: "region-a".to_string(),
@@ -963,6 +1164,7 @@ mod model_tests {
 
     fn dummy_import(id: &str) -> ImportReceipt {
         ImportReceipt {
+            destination_jurisdiction: None,
             handoff_id: id.to_string(),
             entity_ref: "e0".to_string(),
             source_region: "region-a".to_string(),
@@ -1030,7 +1232,7 @@ mod model_tests {
 
         #[test]
         fn handoff_operations_model_sequences(
-            ops_seq in proptest::collection::vec((0u8..8, 0u8..8, 0u8..8, 0u8..8), 0..48)
+            ops_seq in proptest::collection::vec((0u8..9, 0u8..8, 0u8..8, 0u8..8), 0..48)
         ) {
             let mut ops = live_ops();
             let mut m = Model::new();
@@ -1084,6 +1286,7 @@ mod model_tests {
                                         target: target.to_string(),
                                         epoch,
                                         stage: HandoffStage::Started,
+                                        export_dispatched: false,
                                         digest: None,
                                         requested_at: t,
                                         last_progress_at: t,
@@ -1185,7 +1388,7 @@ mod model_tests {
                         let id = IDS[(*x as usize) % IDS.len()];
                         let export_exists = z % 2 == 0;
                         let found = m.active_by_id(id).map(|(e, a)| (e.clone(), a.clone()));
-                        let ok = matches!(&found, Some((_, a)) if a.stage == HandoffStage::Started)
+                        let ok = matches!(&found, Some((_, a)) if a.stage == HandoffStage::Started && !a.export_dispatched)
                             && !export_exists;
                         let result = ops.coordinator_mut().cancel(id, "prop", export_exists);
                         prop_assert_eq!(result.is_ok(), ok, "cancel outcome: {}", ctx);
@@ -1232,6 +1435,19 @@ mod model_tests {
                             "replay changed snapshot: {}",
                             ctx
                         );
+                    }
+                    7 => {
+                        // Dispatch is journaled before the source request is
+                        // enqueued. A later cancellation cannot trust a stale
+                        // no-export query once this request may be in flight.
+                        let id = IDS[(*x as usize) % IDS.len()];
+                        let found = m.active_by_id(id).map(|(e, a)| (e.clone(), a.clone()));
+                        let eligible = matches!(&found, Some((_, a)) if a.stage == HandoffStage::Started);
+                        let result = ops.mark_export_dispatched(id);
+                        prop_assert_eq!(result.is_ok(), eligible, "dispatch boundary outcome: {}", ctx);
+                        if eligible {
+                            m.active.get_mut(&found.unwrap().0).unwrap().export_dispatched = true;
+                        }
                     }
                     _ => {
                         // Correlate garbage: a receipt whose schema
@@ -1290,6 +1506,7 @@ mod model_tests {
                     target: "region-b".to_string(),
                     epoch,
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     digest: None,
                     requested_at: 1_000,
                     last_progress_at: 1_000,
@@ -1340,6 +1557,7 @@ mod model_tests {
                     target: "region-c".to_string(),
                     epoch,
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     digest: None,
                     requested_at: 5_000,
                     last_progress_at: 5_000,
@@ -1373,6 +1591,7 @@ mod model_tests {
                     target: "region-c".to_string(),
                     epoch,
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     digest: None,
                     requested_at: 7_000,
                     last_progress_at: 7_000,

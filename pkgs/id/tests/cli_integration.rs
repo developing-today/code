@@ -40,6 +40,9 @@ fn get_binary_path() -> PathBuf {
     if let Ok(path) = std::env::var("ID_BINARY") {
         return PathBuf::from(path);
     }
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_id") {
+        return PathBuf::from(path);
+    }
     // CARGO_BIN_EXE_id is set by cargo for integration tests and always
     // points to the correct binary path regardless of target triple or
     // build profile (works in both local dev and Nix sandbox builds).
@@ -599,6 +602,32 @@ mod cli_tests {
         assert!(output.status.success());
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("id"));
+    }
+
+    /// Oracle: an out-of-policy tick interval is a usage error. The real
+    /// binary rejects it before opening any world data or module.
+    #[test]
+    fn test_serve_world_min_tick_ms_rejected_before_startup() {
+        let tmp = TempDir::new().unwrap();
+        let output = run_cmd(
+            &[
+                "--data-dir",
+                "node",
+                "serve",
+                "--world",
+                "--world-admin-token",
+                "fixture",
+                "--world-module",
+                "absent.wasm",
+                "--world-min-tick-ms",
+                "39",
+            ],
+            tmp.path(),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("--world-min-tick-ms"), "{stderr}");
+        assert!(!tmp.path().join("node").exists());
     }
 
     /// Item 9-7 of the #796 verification-debt inventory: `--world-source-only`
@@ -1233,18 +1262,36 @@ mod find_search_tests {
     }
 
     #[test]
-    fn test_find_no_match() {
+    fn test_no_match_keeps_distinct_listing_and_retrieval_behavior() {
         let tmp = TempDir::new().unwrap();
+        let output = run_cmd_success_stdout(&["search", "missing-item"], tmp.path());
+        assert_eq!(output.trim(), "no matches found for: missing-item");
+        let retrieval = run_cmd(&["find", "missing-item"], tmp.path());
+        assert!(!retrieval.status.success());
+        assert!(String::from_utf8_lossy(&retrieval.stderr).contains("no matches found"));
+    }
 
-        // Search for something that doesn't exist - should succeed but find nothing
-        let output = run_cmd(&["search", "nonexistent12345xyz"], tmp.path());
-        // Command succeeds but prints "no matches found"
-        let combined = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(combined.contains("no matches") || output.status.success());
+    #[test]
+    fn test_empty_count_is_numeric_after_filtering_and_never_downloads() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("count-only.txt");
+        fs::write(&file, b"sample").unwrap();
+        run_cmd_success(&["put", file.to_str().unwrap()], tmp.path());
+        fs::remove_file(&file).unwrap();
+
+        for command in ["find", "search"] {
+            // Oracle: a successful --count writes exactly one decimal line.
+            for (query, expected) in [("missing-item", "0\n"), ("count-only", "1\n")] {
+                let output = run_cmd_success_stdout(&[command, "--count", query], tmp.path());
+                assert_eq!(output, expected);
+            }
+            let excluded = run_cmd_success_stdout(
+                &[command, "--count", "--exclude", ".TXT", "count-only"],
+                tmp.path(),
+            );
+            assert_eq!(excluded, "0\n");
+            assert!(!file.exists());
+        }
     }
 
     #[test]
@@ -1905,6 +1952,16 @@ mod serve_tests {
     /// Lock file name (must match `SERVE_LOCK` in lib.rs)
     const SERVE_LOCK: &str = ".iroh-serve.lock";
 
+    /// The module hash a join names for the raw module at `path`. A
+    /// host with an active module admits only joins that name it
+    /// (#19253), and a raw module has no signed release for
+    /// `id world join` to verify, so the tests pass `--module-hash`.
+    fn module_hash_of(path: impl AsRef<std::path::Path>) -> String {
+        // Use the raw Iroh blob ID as an independent wire-format oracle.
+        // The CLI test target also builds without the world-state adapter.
+        iroh_blobs::Hash::new(&fs::read(path).unwrap()).to_string()
+    }
+
     /// Timeout for waiting for server to start
     const SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -1972,8 +2029,13 @@ mod serve_tests {
             args.extend(["--no-relay", "--no-gossip", "--no-mdns"]);
             args.extend(extra_args);
 
-            let mut process = StdCommand::new(get_binary_path())
-                .args(&args)
+            let mut command = StdCommand::new(get_binary_path());
+            command.args(&args);
+            Self::spawn_command(work_dir, command)
+        }
+
+        fn spawn_command(work_dir: &std::path::Path, mut command: StdCommand) -> Self {
+            let mut process = command
                 .current_dir(work_dir)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -2487,6 +2549,10 @@ mod serve_tests {
             "module install failed: {}",
             String::from_utf8_lossy(&installed.stderr)
         );
+        let module_hash = String::from_utf8(installed.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
 
         // Program installation changes the world state; mint the join
         // capability after that transition so this test exercises the
@@ -2510,7 +2576,14 @@ mod serve_tests {
             .to_owned();
 
         let mut joined = world
-            .command(&["join", &world.node, "--capability", &capability])
+            .command(&[
+                "join",
+                &world.node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &module_hash,
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2539,6 +2612,8 @@ mod serve_tests {
             &capability,
             "--seconds",
             "1",
+            "--module-hash",
+            &module_hash,
         ]);
         assert!(
             logs.status.success(),
@@ -2641,6 +2716,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("roc-counter/counter.wasm");
+        let module_hash = module_hash_of(&module);
         let mut server = ServerHandle::spawn_persistent(
             server_dir.path(),
             &[
@@ -2683,13 +2759,22 @@ mod serve_tests {
 
         // Tail the world's events with `logs` while another guest
         // commits one: the tailed event frame is the verb's output.
-        let mut logs = world(&["logs", &node, "--capability", &tail, "--seconds", "5"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut logs = world(&[
+            "logs",
+            &node,
+            "--capability",
+            &tail,
+            "--seconds",
+            "5",
+            "--module-hash",
+            &module_hash,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let logs_stdout = logs.stdout.take().unwrap();
         let (logs_tx, logs_rx) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
@@ -2701,13 +2786,20 @@ mod serve_tests {
         });
 
         // One committed event for `logs` to tail.
-        let mut joined = world(&["join", &node, "--capability", &ann])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &ann,
+            "--module-hash",
+            &module_hash,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -2797,6 +2889,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("roc-counter/counter.wasm");
+        let module_hash = module_hash_of(&module);
         let mut server = ServerHandle::spawn_persistent(
             server_dir.path(),
             &[
@@ -2835,13 +2928,20 @@ mod serve_tests {
         let ann = ann.trim().to_owned();
 
         // One committed event, so stats has a non-zero sequence to report.
-        let mut joined = world(&["join", &node, "--capability", &ann])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &ann,
+            "--module-hash",
+            &module_hash,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -3037,13 +3137,20 @@ mod serve_tests {
         assert_eq!(installed_hash.len(), 64);
 
         // Joining yields a snapshot and a view from the authoritative Roc guest.
-        let mut joined = world(&["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &capability,
+            "--module-hash",
+            &installed_hash,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let first = lines.next().expect("snapshot line").unwrap();
@@ -3071,12 +3178,19 @@ mod serve_tests {
         drop(stdin);
         assert!(joined.wait().unwrap().success());
 
-        // A forged capability is told "join denied".
+        // A forged capability is told "join denied": by the release
+        // check's module query, before any join is sent.
         let forged = world(&["join", &node, "--capability", &"0".repeat(64)])
             .stdin(Stdio::null())
             .output_within(PROCESS_TIMEOUT)
             .unwrap();
-        assert!(String::from_utf8_lossy(&forged.stdout).contains("join denied"));
+        assert!(!forged.status.success());
+        let refusal = format!(
+            "{}{}",
+            String::from_utf8_lossy(&forged.stdout),
+            String::from_utf8_lossy(&forged.stderr)
+        );
+        assert!(refusal.contains("join denied"), "{refusal}");
 
         server.stop();
     }
@@ -3383,13 +3497,20 @@ mod serve_tests {
         );
 
         // X plays 0, O 3, X 1, O 4, X 2: X wins the top row.
-        let mut joined = world(&["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &capability,
+            "--module-hash",
+            &module_hash_of(module),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let first = lines.next().expect("snapshot line").unwrap();
@@ -3433,6 +3554,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = apps_dir().join("tic-tac-toe/program/tic-tac-toe.wasm");
+        let module_hash = module_hash_of(&module);
         let module = module.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -3455,13 +3577,23 @@ mod serve_tests {
         };
         // Join, play each hex-encoded cell, return the last view line.
         let play = |node: &str, addr: &str, capability: &str, cells: &[&str]| {
-            let mut joined = world(addr, &["join", node, "--capability", capability])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map(KillOnDrop)
-                .unwrap();
+            let mut joined = world(
+                addr,
+                &[
+                    "join",
+                    node,
+                    "--capability",
+                    capability,
+                    "--module-hash",
+                    &module_hash,
+                ],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(KillOnDrop)
+            .unwrap();
             let mut stdin = joined.stdin.take().unwrap();
             let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
             let _snapshot = lines.next().unwrap().unwrap();
@@ -3544,8 +3676,10 @@ mod serve_tests {
         let client_dir = TempDir::new().unwrap();
         let examples = examples_dir();
         let counter = examples.join("roc-counter/counter.wasm");
+        let counter_hash = module_hash_of(&counter);
         let counter = counter.to_str().unwrap();
         let tictactoe = apps_dir().join("tic-tac-toe/program/tic-tac-toe.wasm");
+        let tictactoe_hash = module_hash_of(&tictactoe);
         let tictactoe = tictactoe.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -3579,7 +3713,20 @@ mod serve_tests {
         // Join `world_name`, send each hex input, and return the last view.
         let play =
             |node: &str, addr: &str, world_name: Option<&str>, cap: &str, inputs: &[&str]| {
-                let mut args = vec!["join", node, "--capability", cap];
+                // The default world runs the counter, "arena" tic-tac-toe.
+                let module_hash = if world_name.is_some() {
+                    &tictactoe_hash
+                } else {
+                    &counter_hash
+                };
+                let mut args = vec![
+                    "join",
+                    node,
+                    "--capability",
+                    cap,
+                    "--module-hash",
+                    module_hash,
+                ];
                 if let Some(name) = world_name {
                     args.extend(["--world", name]);
                 }
@@ -3816,13 +3963,23 @@ mod serve_tests {
         assert_eq!(hash.len(), 64, "{hash}");
 
         // The compiled program runs: the same counter, from source text.
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -3930,14 +4087,28 @@ mod serve_tests {
             "{}",
             String::from_utf8_lossy(&compiled.stderr)
         );
+        let hash = String::from_utf8(compiled.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
 
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -4013,13 +4184,23 @@ mod serve_tests {
             .trim()
             .to_owned();
         assert_eq!(hash.len(), 64);
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -4038,13 +4219,23 @@ mod serve_tests {
         let mut server = ServerHandle::spawn_persistent(server_dir.path(), &serve_args);
         let node = server.wait_ready();
         let addr = lock_ipv4_addr(&server.lock_file_path());
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
         let view = lines.next().unwrap().unwrap();
@@ -4075,6 +4266,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("lounge/lounge.wasm");
+        let module_hash = module_hash_of(&module);
         let module = module.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -4112,13 +4304,23 @@ mod serve_tests {
         // (views, events) texts. The reader runs on its own thread so a
         // quiet world cannot block the collection.
         let join_and_collect = |node: &str, addr: &str, cap: &str| {
-            let mut joined = world(addr, &["join", node, "--capability", cap])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map(KillOnDrop)
-                .unwrap();
+            let mut joined = world(
+                addr,
+                &[
+                    "join",
+                    node,
+                    "--capability",
+                    cap,
+                    "--module-hash",
+                    &module_hash,
+                ],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(KillOnDrop)
+            .unwrap();
             let mut stdin = joined.stdin.take().unwrap();
             let stdout = joined.stdout.take().unwrap();
             let (sender, receiver) = std::sync::mpsc::channel::<String>();
@@ -4298,6 +4500,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("roc-counter/counter.wasm");
+        let module_hash = module_hash_of(&module);
         let module = module.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -4320,13 +4523,24 @@ mod serve_tests {
         };
         // Join, send `inputs` increments, and return every printed line.
         let session = |node: &str, addr: &str, capability: &str, inputs: usize, expect: usize| {
-            let mut joined = world(node, addr, &["join", node, "--capability", capability])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map(KillOnDrop)
-                .unwrap();
+            let mut joined = world(
+                node,
+                addr,
+                &[
+                    "join",
+                    node,
+                    "--capability",
+                    capability,
+                    "--module-hash",
+                    &module_hash,
+                ],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(KillOnDrop)
+            .unwrap();
             let mut stdin = joined.stdin.take().unwrap();
             let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
             let mut seen = Vec::new();
@@ -4701,6 +4915,48 @@ mod serve_tests {
             node_id1, node_id2,
             "Same key file should produce same node ID"
         );
+    }
+
+    #[test]
+    fn test_search_uses_the_running_server_store() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("disk-only.txt");
+        fs::write(&file, b"stored").unwrap();
+        run_cmd_success(&["put", file.to_str().unwrap()], tmp.path());
+        let args = ["search", "--count", "disk-only"];
+        // Oracle: the ephemeral server cannot see the persistent store.
+        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
+        let mut server = ServerHandle::spawn(tmp.path());
+        server.wait_ready();
+        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "0\n");
+        // The running collection is independent of disk. Exercise two
+        // query groups, overlapping results and global limits over QUIC.
+        for name in ["rank-fixture-a", "rank-fixture-b", "rank-fixture-c"] {
+            let path = tmp.path().join(name);
+            fs::write(&path, name).unwrap();
+            run_cmd_success(&["put", path.to_str().unwrap()], tmp.path());
+        }
+        let search = |args: &[&str]| run_cmd_success_stdout(args, tmp.path());
+        let rows = search(&["search", "--last", "2", "rank-fixture", "rank-fixture-a"]);
+        assert!(rows.contains("rank-fixture-c") && rows.contains("rank-fixture-a"));
+        assert!(!rows.contains("rank-fixture-b"));
+        assert_eq!(
+            search(&[
+                "search",
+                "--first",
+                "2",
+                "--count",
+                "rank-fixture",
+                "rank-fixture-a"
+            ]),
+            "2\n"
+        );
+        assert_eq!(
+            search(&["search", "--count", "rank-fixture", "rank-fixture-a"]),
+            "4\n"
+        );
+        server.stop();
+        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
     }
 
     #[test]
@@ -5700,6 +5956,52 @@ mod serve_tests {
         );
 
         server.stop();
+    }
+
+    /// Oracle: a real server with a child-only soft limit below the documented
+    /// 128-FD baseline still starts, but emits the limit, estimate, and remedy.
+    #[test]
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    fn test_serve_low_nofile_warning() {
+        use std::os::unix::process::CommandExt as _;
+
+        let tmp = TempDir::new().unwrap();
+        let mut command = StdCommand::new(get_binary_path());
+        command.args([
+            "serve",
+            "--ephemeral",
+            "--no-relay",
+            "--no-gossip",
+            "--no-mdns",
+        ]);
+        // SAFETY: runs only in the forked child, touches stack storage and
+        // async-signal-safe libc resource-limit calls, and never alters the
+        // test runner's limits (other tests run concurrently).
+        unsafe {
+            command.pre_exec(|| {
+                let mut limit = std::mem::zeroed::<libc::rlimit>();
+                if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                limit.rlim_cur = 64;
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut server = ServerHandle::spawn_command(tmp.path(), command);
+        server.wait_ready();
+        server.stop();
+        // Join the drain before inspecting stderr so there is no logging race.
+        server._stderr_thread.take().unwrap().join().unwrap();
+        let stderr = server.captured_stderr();
+        assert!(stderr.contains("RLIMIT_NOFILE"), "{stderr}");
+        assert!(stderr.contains("soft limit 64"), "{stderr}");
+        assert!(stderr.contains("estimated FD budget 128"), "{stderr}");
+        assert!(stderr.contains("ulimit -n"), "{stderr}");
+        assert!(stderr.contains("LimitNOFILE"), "{stderr}");
     }
 
     /// Test that a stale lock file (dead PID) is overwritten by a new server.

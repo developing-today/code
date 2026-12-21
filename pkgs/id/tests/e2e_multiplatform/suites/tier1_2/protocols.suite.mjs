@@ -71,7 +71,13 @@ export function getTests() {
           'html-viewer clean semantic HTML',
         );
 
-        // 3. Real headless Chrome CDP DOM inspection
+        // 3. Real headless Chrome CDP DOM inspection + 4. Embedded <roc-wasm-app> upgrade
+        const embedRes = await safeHttp(ctx, `${baseUrl}/apps/html-viewer/embed`);
+        ctx.assert.assertEqual(embedRes.status, 200, 'HTML viewer embed page HTTP 200');
+        ctx.assert.assertIncludes(embedRes.text, '/static/roc-web-wasm/embed.mjs', 'Embed page loads embed.mjs');
+        const embedAudit = ctx.probes.http.assertWasmInHtmlEmbed(embedRes.text, 'html-viewer');
+        ctx.assert.assertEqual(embedAudit.ok, true, 'Embedded <roc-wasm-app> validated');
+
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/apps/html-viewer?doc=clean`, { width: 1280, height: 800 });
@@ -80,15 +86,42 @@ export function getTests() {
           ctx.assert.assertIncludes(info.text, 'Clean Article', 'Sanitized article text rendered in Chrome DOM');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page errors in Chrome');
           ctx.assert.assertEqual(page.getConsoleErrors().length, 0, 'Zero console errors in Chrome');
+
+          const embedPage = await browser.openPage(`${baseUrl}/apps/html-viewer/embed`, { width: 1280, height: 800 });
+          const embedState = await embedPage.evaluate(`new Promise((resolve, reject) => {
+            const t0 = performance.now();
+            const poll = () => {
+              const el = document.querySelector('roc-wasm-app');
+              if (el && el.sessionState === 'ready') {
+                const stage = el.shadowRoot ? el.shadowRoot.querySelector('.roc-stage') : null;
+                return resolve({
+                  defined: Boolean(customElements.get('roc-wasm-app')),
+                  sessionState: el.sessionState,
+                  hasShadowRoot: Boolean(el.shadowRoot),
+                  stageVisible: Boolean(stage && !stage.hidden),
+                  stageText: stage ? String(stage.textContent || '').trim() : '',
+                });
+              }
+              if (el && el.sessionState === 'error') {
+                return reject(new Error('roc-wasm-app entered error state'));
+              }
+              if (performance.now() - t0 > 8000) {
+                return reject(new Error('Timed out waiting for <roc-wasm-app> ready'));
+              }
+              setTimeout(poll, 25);
+            };
+            poll();
+          })`);
+          ctx.assert.assertEqual(embedState.defined, true, 'roc-wasm-app custom element registered');
+          ctx.assert.assertEqual(embedState.sessionState, 'ready', 'html-viewer embed session reached ready');
+          ctx.assert.assertEqual(embedState.hasShadowRoot, true, 'roc-wasm-app attached Shadow DOM');
+          ctx.assert.assertEqual(embedState.stageVisible, true, 'roc-wasm-app .roc-stage visible');
+          ctx.assert.assert(embedState.stageText.length > 0, 'roc-wasm-app rendered non-empty Shadow DOM view');
+          ctx.assert.assertEqual(embedPage.getPageErrors().length, 0, 'Zero page errors on html-viewer embed');
+          ctx.assert.assertEqual(embedPage.getConsoleErrors().length, 0, 'Zero console errors on html-viewer embed');
         } finally {
           await browser.close();
         }
-
-        // 4. Embedded WASM widget containment + closed <noscript> fallback
-        const embedRes = await safeHttp(ctx, `${baseUrl}/apps/html-viewer/embed`);
-        ctx.assert.assertEqual(embedRes.status, 200, 'HTML viewer embed page HTTP 200');
-        const embedAudit = ctx.probes.http.assertWasmInHtmlEmbed(embedRes.text, 'html-viewer');
-        ctx.assert.assertEqual(embedAudit.ok, true, 'Embedded <roc-wasm-app> validated');
       },
     },
 
@@ -376,39 +409,66 @@ export function getTests() {
         requireAppTarget(ctx, 'html-viewer');
         const baseUrl = requireEndpoint(ctx, 'viewersHttp');
 
-        // 1. Raw HTTP check on untrusted XSS document
-        const xssRes = await safeHttp(ctx, `${baseUrl}/apps/html-viewer?doc=xss`);
-        ctx.assert.assertEqual(xssRes.status, 200, 'XSS doc sanitized HTTP 200');
+        // 1. Raw HTTP check on real untrusted hostile HTML passed via ?html=...
+        const hostileHtml = [
+          '<a id="bad-js" href="javascript:window.__xss=1">JS Link</a>',
+          '<a id="bad-vbs" href="vbscript:msgbox(1)">VBS Link</a>',
+          '<a id="bad-data" href="data:text/html,<script>window.__xss=2</script>">Data Link</a>',
+          '<a id="bad-proto" href="//evil.invalid/phish">ProtoRel Link</a>',
+          '<a id="bad-slash" href="/\\evil.invalid/phish">Backslash Link</a>',
+          '<a id="bad-ent" href="&#106;avascript:window.__xss=9">Entity JS Link</a>',
+          '<a id="safe-docs" href="/apps/docs-viewer">Safe Docs</a>',
+          '<button id="bad-btn" onclick="window.__xss=3" onmouseover=window.__xss=10>Click</button>',
+          '<img src=x onerror="window.__xss=5" alt=">">',
+          '<svg onload="window.__xss=6"><script>window.__xss=7</script></svg>',
+          '<iframe src="javascript:window.__xss=8"></iframe>',
+          '<script>window.__xss=4;</script>',
+          '<p>Safe <strong>content</strong></p>',
+        ].join('\n');
+        const htmlViewerUrl = `${baseUrl}/apps/html-viewer?html=${encodeURIComponent(hostileHtml)}`;
+        const xssRes = await safeHttp(ctx, htmlViewerUrl);
+        ctx.assert.assertEqual(xssRes.status, 200, 'Hostile HTML sanitized HTTP 200');
+        const cspHeader = String(xssRes.headers['content-security-policy'] ?? '');
+        ctx.assert.assertIncludes(cspHeader, "script-src 'none'", 'HTML viewer MUST enforce strict script-src none CSP');
         const lowerHtml = xssRes.text.toLowerCase();
         ctx.assert.assertNotIncludes(lowerHtml, 'javascript:', 'javascript: neutralized in HTTP');
         ctx.assert.assertNotIncludes(lowerHtml, 'vbscript:', 'vbscript: neutralized in HTTP');
         ctx.assert.assertNotIncludes(lowerHtml, 'data:text/html', 'data:text/html neutralized in HTTP');
         ctx.assert.assertNotIncludes(lowerHtml, '<script', '<script> stripped in HTTP');
+        ctx.assert.assertNotIncludes(lowerHtml, '<svg', '<svg> stripped in HTTP');
+        ctx.assert.assertNotIncludes(lowerHtml, '<iframe', '<iframe> stripped in HTTP');
         ctx.assert.assertNotIncludes(lowerHtml, 'onclick=', 'Inline onclick stripped in HTTP');
+        ctx.assert.assertNotIncludes(lowerHtml, 'onerror=', 'Inline onerror stripped in HTTP');
+        ctx.assert.assertNotIncludes(lowerHtml, 'onload=', 'Inline onload stripped in HTTP');
         ctx.assert.assertNotIncludes(lowerHtml, 'href="//', 'Protocol-relative // neutralized');
         ctx.assert.assertNotIncludes(lowerHtml, 'href="/\\', 'Backslash /\\ URL neutralized');
+        ctx.assert.assertIncludes(xssRes.text, '<p>Safe <strong>content</strong></p>', 'Safe semantic markup preserved');
+        ctx.assert.assertIncludes(xssRes.text, 'href="/apps/docs-viewer"', 'Safe relative href preserved');
 
         // 2. Real headless Chrome CDP verification of sanitized DOM
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
-          const page = await browser.openPage(`${baseUrl}/apps/html-viewer?doc=xss`, { width: 1280, height: 800 });
+          const page = await browser.openPage(htmlViewerUrl, { width: 1280, height: 800 });
           const domCheck = await page.evaluate(`(() => {
             const links = Array.from(document.querySelectorAll('#viewer-root a')).map(a => a.getAttribute('href') || '');
             const scripts = document.querySelectorAll('#viewer-root script').length;
             const badBtn = document.getElementById('bad-btn');
+            const safeDocs = document.getElementById('safe-docs');
             return {
               xssFlag: window.__xss ?? null,
               links,
               scripts,
               hasOnclick: badBtn ? badBtn.hasAttribute('onclick') : false,
+              safeDocsHref: safeDocs ? safeDocs.getAttribute('href') : null,
             };
           })()`);
           ctx.assert.assertEqual(domCheck.xssFlag, null, 'No XSS payload executed in Chrome CDP');
           ctx.assert.assertEqual(domCheck.scripts, 0, 'Zero <script> nodes in sanitized Chrome DOM');
           ctx.assert.assertEqual(domCheck.hasOnclick, false, 'Zero onclick handlers in Chrome DOM');
+          ctx.assert.assertEqual(domCheck.safeDocsHref, '/apps/docs-viewer', 'Safe Docs anchor preserved in Chrome DOM');
           ctx.assert.assert(
-            Array.isArray(domCheck.links) && domCheck.links.length >= 5,
-            `Sanitized DOM MUST retain >= 5 sanitized anchor elements (got ${domCheck.links?.length ?? 0})`,
+            Array.isArray(domCheck.links) && domCheck.links.length >= 6,
+            `Sanitized DOM MUST retain >= 6 sanitized anchor elements (got ${domCheck.links?.length ?? 0})`,
           );
           for (const href of domCheck.links) {
             ctx.assert.assert(!/^javascript:|^vbscript:|^data:text\/html|^\/\/|^\/\\/i.test(href), `DOM href safe: ${href}`);
@@ -709,6 +769,12 @@ export function getTests() {
         ctx.assert.assertEqual(spoofed.json().error, 'spoofed_carrier_identity_rejected', 'Spoofed carrier identity rejected');
 
         // 3. Receipt-time revocation: store-and-forward capability revoked before receipt MUST fail
+        const revSetup = await safeHttp(ctx, `${baseUrl}/api/transport/revoke`, {
+          method: 'POST',
+          body: { cap_token: 'cap-revoked-after-send' },
+        });
+        ctx.assert.assertEqual(revSetup.status, 200, 'Revoking capability via /api/transport/revoke returns HTTP 200');
+
         const revoked = await safeHttp(ctx, `${baseUrl}/api/transport/dispatch`, {
           method: 'POST',
           body: {

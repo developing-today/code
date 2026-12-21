@@ -19,6 +19,14 @@
 //!   is never silently dropped and never grafted onto the wrong thread.
 //! - Every post is `authored-by` the key that signed it.
 //!
+//! Forks (#5833 §3.3–4) are derived lineage nodes, keyed by the stable
+//! note and branch-start revision. Each points `forked-from` its source
+//! **version**, `authored-by` its branch signer, and `edited-as` the versions
+//! in its maximal unbranched path. `history-for-object(note)` keeps every
+//! version; walking a source version's history discovers its forks, whose
+//! history then lists their versions. Merges are not forks, and do not erase
+//! the fork nodes of the lineages they join. No persisted identity is added.
+//!
 //! A post on a note this reader may not read never enters the graph. A
 //! superseded post stays a node: the talk record keeps the original listed.
 
@@ -152,6 +160,7 @@ pub fn project_navigation_subgraph(
                 id: note_id(note.id),
                 kind: NodeKind::Note,
                 created_at: receipt_times[&note.id],
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
 
@@ -169,6 +178,7 @@ pub fn project_navigation_subgraph(
                     id: version_id(revision.id),
                     kind: NodeKind::Version,
                     created_at,
+                    disputed: false,
                 })
                 .map_err(NoteGraphError::Graph)?;
         }
@@ -188,6 +198,7 @@ pub fn project_navigation_subgraph(
                 id: actor_id(&author),
                 kind: NodeKind::Actor,
                 created_at,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }
@@ -200,6 +211,8 @@ pub fn project_navigation_subgraph(
                 from: note_id(note),
                 to: version.clone(),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
         graph
@@ -208,8 +221,14 @@ pub fn project_navigation_subgraph(
                 from: version,
                 to: actor_id(&author),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
+    }
+
+    for note in visible_notes.values() {
+        project_fork_lineages(&mut graph, note, &receipt_times)?;
     }
 
     // The v1 graph models a relationship, not every authored occurrence.
@@ -227,6 +246,8 @@ pub fn project_navigation_subgraph(
             from: from.clone(),
             to: to.clone(),
             created_at: receipt_times[&link.id],
+            part_anchor: None,
+            disputed: false,
         };
         reference_edges
             .entry((from, to))
@@ -242,6 +263,85 @@ pub fn project_navigation_subgraph(
     }
     project_talk_threads(&mut graph, &visible_posts, &receipt_times)?;
     Ok(graph)
+}
+
+/// Projects the branch-start lineages of #5833 §3.3–4 without introducing
+/// signed events or note identities. Count children from the whole DAG, not
+/// its heads: merging does not erase a historical fork. A merge starts a new
+/// lineage, but is not a fork. Receipt order never determines DAG shape.
+fn project_fork_lineages(
+    graph: &mut NavGraph,
+    note: &NoteRecord,
+    receipt_times: &BTreeMap<Hash, u64>,
+) -> Result<(), NoteGraphError> {
+    let revisions: BTreeMap<_, _> = note.revisions.iter().map(|r| (r.id, r)).collect();
+    let mut children = BTreeMap::<Hash, BTreeSet<Hash>>::new();
+    for revision in revisions.values() {
+        for parent in &revision.parents {
+            children.entry(*parent).or_default().insert(revision.id);
+        }
+    }
+    for start in revisions.values() {
+        let [source] = start.parents.as_slice() else {
+            // The create and merges are not branching revisions.
+            continue;
+        };
+        if children.get(source).is_none_or(|next| next.len() < 2) {
+            continue;
+        }
+        let fork = fork_id(note.id, start.id);
+        let created_at = receipt_times[&start.id];
+        graph
+            .insert_node(Node {
+                id: fork.clone(),
+                kind: NodeKind::Fork,
+                created_at,
+                disputed: false,
+            })
+            .map_err(NoteGraphError::Graph)?;
+        for (kind, to) in [
+            (EdgeKind::ForkedFrom, version_id(*source)),
+            (EdgeKind::AuthoredBy, actor_id(&start.author)),
+        ] {
+            graph
+                .insert_edge(Edge {
+                    kind,
+                    from: fork.clone(),
+                    to,
+                    created_at,
+                    part_anchor: None,
+                    disputed: false,
+                })
+                .map_err(NoteGraphError::Graph)?;
+        }
+        // EditedAs exposes the maximal unbranched path from the conceptual
+        // fork. Stop before a merge or another branch-start, preserving the
+        // partition defined by §3.3. The stable note still owns every version.
+        let mut revision = *start;
+        loop {
+            graph
+                .insert_edge(Edge {
+                    kind: EdgeKind::EditedAs,
+                    from: fork.clone(),
+                    to: version_id(revision.id),
+                    created_at: receipt_times[&revision.id],
+                    part_anchor: None,
+                    disputed: false,
+                })
+                .map_err(NoteGraphError::Graph)?;
+            let Some(next) = children.get(&revision.id).filter(|next| next.len() == 1) else {
+                break;
+            };
+            let Some(child) = next.first().and_then(|id| revisions.get(id)) else {
+                break;
+            };
+            if child.parents.len() != 1 {
+                break;
+            }
+            revision = child;
+        }
+    }
+    Ok(())
 }
 
 /// Adds the talk-page threads to `graph` (see the module documentation).
@@ -266,6 +366,7 @@ fn project_talk_threads(
                 id: talk_id(&key.1),
                 kind,
                 created_at: receipt_times[&post.event],
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }
@@ -277,12 +378,16 @@ fn project_talk_threads(
                 from: talk_id(&key.1),
                 to: note_id(post.note),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             },
             Some(root) => Edge {
                 kind: EdgeKind::Contains,
                 from: talk_id(&root.1),
                 to: talk_id(&key.1),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             },
         };
         graph.insert_edge(edge).map_err(NoteGraphError::Graph)?;
@@ -292,6 +397,8 @@ fn project_talk_threads(
                 from: talk_id(&key.1),
                 to: actor_id(&post.author),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }
@@ -337,6 +444,12 @@ fn note_id(hash: Hash) -> NodeId {
 
 fn version_id(revision: Hash) -> NodeId {
     NodeId::new(format!("version:{}", revision.to_hex()))
+}
+
+// Fixed-width hashes and a distinct namespace encode the ordered pair
+// unambiguously; this is a derived navigation ID, never a persisted identity.
+fn fork_id(note: Hash, branch_start: Hash) -> NodeId {
+    NodeId::new(format!("fork:{}:{}", note.to_hex(), branch_start.to_hex()))
 }
 
 fn actor_id(author: &[u8; 32]) -> NodeId {
@@ -396,6 +509,213 @@ mod tests {
                 parents: vec![hash(parent)],
                 proposal: None,
             },
+        }
+    }
+
+    // Oracle: #5833 §3.3–4: both children start persistent fork lineages;
+    // a merge starts a lineage but is not itself a fork. IDs deliberately do
+    // not follow causal order. All receipts tie (#5831 deterministic cursors).
+    fn fork_fixture() -> Vec<NoteRecord> {
+        let mut merge = revise(4, 1, 4, 2);
+        if let NoteOp::Revise { parents, .. } = &mut merge.op {
+            *parents = vec![hash(2), hash(3)];
+        }
+        fold_notes(&[
+            create(1, 1),
+            revise(9, 1, 2, 1),
+            revise(3, 1, 3, 1),
+            revise(2, 1, 2, 9),
+            merge,
+            revise(5, 1, 4, 4),
+        ])
+        .unwrap()
+    }
+
+    fn expected_fork(note: u8, start: u8) -> NodeId {
+        NodeId::new(format!(
+            "fork:{}:{}",
+            hash(note).to_hex(),
+            hash(start).to_hex()
+        ))
+    }
+
+    #[test]
+    fn fork_history_preserves_branch_lineages_after_merge_and_walks_tied_receipts() {
+        let notes = fork_fixture();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(7), &|_| true).unwrap();
+        let mut request = Request::new(version_id(hash(1)), 1);
+        let mut forks = Vec::new();
+        loop {
+            let page = history_for_object(&graph, &request, &|_| true, &Bounds::default()).unwrap();
+            assert!(page.truncated.is_none());
+            for step in page.items {
+                assert_eq!(step.node.kind, NodeKind::Fork);
+                assert_eq!(step.node.created_at, 7);
+                assert_eq!(step.edge.kind, EdgeKind::ForkedFrom);
+                assert_eq!(step.edge.to, version_id(hash(1)));
+                forks.push(step.node.id);
+            }
+            match page.next {
+                Some(cursor) => request = request.after(cursor),
+                None => break,
+            }
+        }
+        assert_eq!(forks, vec![expected_fork(1, 3), expected_fork(1, 9)]);
+        assert!(graph.node(&expected_fork(1, 4)).is_none());
+        assert!(graph.node(&expected_fork(1, 5)).is_none());
+        // The stable object's existing version history stays unchanged. Clients
+        // discover forks by walking a source version in that canonical history.
+        let history = history_for_object(
+            &graph,
+            &Request::new(note_id(hash(1)), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(history.items.len(), 6);
+        let lineage = history_for_object(
+            &graph,
+            &Request::new(expected_fork(1, 9), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        let versions: BTreeSet<_> = lineage
+            .items
+            .iter()
+            .map(|step| step.node.id.clone())
+            .collect();
+        assert_eq!(
+            versions,
+            BTreeSet::from([version_id(hash(9)), version_id(hash(2))])
+        );
+        let authors = neighbors(
+            &graph,
+            &Request::new(expected_fork(1, 9), 10)
+                .with_edge_kinds([EdgeKind::AuthoredBy])
+                .with_direction(Direction::Out),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(authors.items[0].node.id, actor_id(&author(2)));
+    }
+
+    #[test]
+    fn concurrent_heads_are_forks_but_single_child_edits_are_not() {
+        // Oracle: #5833 §3.3–5: no winner is chosen between concurrent heads.
+        let events = [create(1, 1), revise(9, 1, 2, 1), revise(3, 1, 3, 1)];
+        let notes = fold_notes(&events).unwrap();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(8), &|_| true).unwrap();
+        assert_eq!(
+            graph.node(&expected_fork(1, 9)).unwrap().kind,
+            NodeKind::Fork
+        );
+        assert_eq!(
+            graph.node(&expected_fork(1, 3)).unwrap().kind,
+            NodeKind::Fork
+        );
+        let notes = fold_notes(&events[..2]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(8), &|_| true).unwrap();
+        assert!(graph.node(&expected_fork(1, 9)).is_none());
+    }
+
+    #[test]
+    fn nested_branch_stops_the_prior_fork_lineage() {
+        // Oracle: #5833 §3.3 partitions at every branching parent, even when
+        // another child is a merge; merge revisions themselves are not forks.
+        let mut merge = revise(4, 1, 4, 2);
+        if let NoteOp::Revise { parents, .. } = &mut merge.op {
+            *parents = vec![hash(2), hash(3)];
+        }
+        let notes = fold_notes(&[
+            create(1, 1),
+            revise(9, 1, 2, 1),
+            revise(3, 1, 3, 1),
+            revise(2, 1, 2, 9),
+            revise(6, 1, 3, 2),
+            revise(7, 1, 4, 2),
+            merge,
+        ])
+        .unwrap();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(7), &|_| true).unwrap();
+        let lineage = history_for_object(
+            &graph,
+            &Request::new(expected_fork(1, 9), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(lineage.items.len(), 2);
+        let forks = history_for_object(
+            &graph,
+            &Request::new(version_id(hash(2)), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            forks
+                .items
+                .iter()
+                .map(|step| step.node.id.clone())
+                .collect::<Vec<_>>(),
+            vec![expected_fork(1, 6), expected_fork(1, 7)]
+        );
+        assert!(graph.node(&expected_fork(1, 4)).is_none());
+    }
+
+    #[test]
+    fn unreadable_forks_need_no_receipts_and_reveal_no_identifiers() {
+        // Oracle: #5831 visibility invariant: filter before deriving anything.
+        let notes = fork_fixture();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| None, &|_| false).unwrap();
+        assert_eq!(graph.node_count(), 0);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn fork_projection_ignores_revision_order_and_receipt_order(seed: u64) {
+            // Oracle: #5833 pure DAG partition, #5831 stable IDs/receipt ordering.
+            let mut notes = fork_fixture();
+            let shift = (seed % notes[0].revisions.len() as u64) as usize;
+            notes[0].revisions.rotate_left(shift);
+            if seed & 1 == 1 { notes[0].revisions.reverse(); }
+            let links = project_links(&notes, &[]).unwrap();
+            let graph = project_note_subgraph(&notes, &links, &|id| Some(u64::from(id.to_hex().as_bytes()[1]) ^ seed), &|_| true).unwrap();
+            for start in [3, 9] {
+                let fork = expected_fork(1, start);
+                let expected_time = u64::from(hash(start).to_hex().as_bytes()[1]) ^ seed;
+                let node = graph.node(&fork).unwrap();
+                prop_assert_eq!(node.kind, NodeKind::Fork);
+                prop_assert_eq!(node.created_at, expected_time);
+                let source = neighbors(&graph, &Request::new(fork.clone(), 20)
+                    .with_edge_kinds([EdgeKind::ForkedFrom]).with_direction(Direction::Out),
+                    &|_| true, &Bounds::default()).unwrap();
+                prop_assert_eq!(source.items.len(), 1);
+                prop_assert_eq!(source.items[0].edge.created_at, expected_time);
+                prop_assert_eq!(&source.items[0].node.id, &version_id(hash(1)));
+                let versions = history_for_object(&graph, &Request::new(fork, 20),
+                    &|_| true, &Bounds::default()).unwrap();
+                for step in versions.items {
+                    prop_assert_eq!(step.edge.created_at, step.node.created_at);
+                }
+            }
+            prop_assert!(graph.node(&expected_fork(1, 4)).is_none());
+            prop_assert_eq!(fork_id(hash(1), hash(9)), expected_fork(1, 9));
+            prop_assert_ne!(fork_id(hash(1), hash(9)), fork_id(hash(10), hash(9)));
+            let baseline = project_note_subgraph(&fork_fixture(), &links, &|id| Some(u64::from(id.to_hex().as_bytes()[1]) ^ seed), &|_| true).unwrap();
+            for target in [note_id(hash(1)), version_id(hash(1)), expected_fork(1, 3), expected_fork(1, 9)] {
+                let request = Request::new(target, 20);
+                prop_assert_eq!(
+                    history_for_object(&graph, &request, &|_| true, &Bounds::default()).unwrap(),
+                    history_for_object(&baseline, &request, &|_| true, &Bounds::default()).unwrap()
+                );
+            }
         }
     }
 

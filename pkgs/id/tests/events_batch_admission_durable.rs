@@ -162,7 +162,9 @@ fn durable_batch_persists_only_valid_commits_across_restart() {
 fn durable_shared_batch_records_policy_epoch_across_restart() {
     let dir = tempfile::tempdir().unwrap();
     let epoch_path = dir.path().join("policy-epoch");
-    FilePolicyEpochSource::new(&epoch_path).advance_to(11).unwrap();
+    FilePolicyEpochSource::new(&epoch_path)
+        .advance_to(11)
+        .unwrap();
 
     let storage = MemStorage::default();
     let store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();

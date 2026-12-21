@@ -18,6 +18,7 @@ import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-
 import { decodeBatch, encodeBatch } from "../src/bridge-session.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -113,7 +114,9 @@ function storage() {
     };
     const env: Record<string, unknown> = { BLOBS_US: bucket, ...extra };
     if (tenantDb) env.TENANT_DB = tenantDb;
-    return new UserDO(state as never, env as never);
+    const doA = new UserDO(state as never, env as never);
+    installEmptyB02Snapshot(sql, A);
+    return doA;
   };
   return { sql, open };
 }
@@ -262,11 +265,106 @@ test("after the switch an append is admitted against the D1 plane's ceiling", as
   assert.match(body.message, /tenant D1 storage ceiling exceeded/);
   assert.equal((await new D1BridgeStore(db).syncEntries()).length, 2, "nothing was written");
 
-  const roomy = open(db, { TENANT_D1_CEILING_BYTES: String(held * 10) });
-  assert.deepEqual(await push(roomy, peer, [events[2]]), ["accepted"]);
-
+  // A malformed ceiling fails closed. Checked while events[2] is still
+  // new: a resent event that is already held writes nothing, so it
+  // never reaches the ceiling check.
   const broken = open(db, { TENANT_D1_CEILING_BYTES: "lots" });
   const refused = await bridge(broken, peer, "push", encodeBatch([events[2].bytes]));
   assert.equal(refused.status, 500);
   assert.equal(((await refused.json()) as { error: string }).error, "ceiling_misconfigured");
+  assert.equal((await new D1BridgeStore(db).syncEntries()).length, 2, "nothing was written");
+
+  const roomy = open(db, { TENANT_D1_CEILING_BYTES: String(held * 10) });
+  assert.deepEqual(await push(roomy, peer, [events[2]]), ["accepted"]);
+});
+
+test("D1 usage drives the tenant step, refuses DO growth, and preserves append and export", async () => {
+  // Oracle: #15538's dual-plane budget criterion and #5868 decisions 3–5;
+  // D1 bytes must drive the tenant step, while its reserve and exit paths survive.
+  const { db, userDo, open, peer, author } = await setup();
+  assert.equal((await userDo.fetch(routed("/v1/kv/recover", { method: "PUT", body: "reclaimable" }))).status, 200);
+  const filler = await chainOf(author, 64);
+  assert.deepEqual(await push(userDo, peer, filler.slice(2)), Array(62).fill("accepted"));
+  assert.equal((await migrate(userDo, "/v1/migration/rehome-d1")).status, 200);
+  assert.equal((await migrate(userDo, "/v1/migration/event-log/serve-d1")).status, 200);
+
+  const d1Used = await new D1BridgeStore(db).storedBytes();
+  const d1Ceiling = Math.max(d1Used + 1, Math.floor(d1Used / 0.9));
+  const metered = open(db, {
+    USER_CEILING_BYTES: "100000",
+    TENANT_D1_CEILING_BYTES: String(d1Ceiling),
+  });
+
+  const usageRes = await metered.fetch(routed("/v1/usage"));
+  assert.equal(usageRes.status, 200);
+  const usage = (await usageRes.json()) as {
+    budget_step: string;
+    budget_planes: { do: { step: string }; d1: { step: string; used: number; ceiling: number } };
+  };
+  assert.equal(usage.budget_step, "refused", "the tenant reports the worse plane");
+  assert.equal(usage.budget_planes.do.step, "normal");
+  assert.equal(usage.budget_planes.d1.step, "refused");
+  assert.equal(usage.budget_planes.d1.used, d1Used);
+  assert.equal(usage.budget_planes.d1.ceiling, d1Ceiling);
+
+  const denied = await metered.fetch(routed("/v1/kv/growth", { method: "PUT", body: "x" }));
+  assert.equal(denied.status, 413);
+  const refusal = (await denied.json()) as { error: string; refusal: { backend: string; step: string } };
+  assert.equal(refusal.error, "budget_refused");
+  assert.equal(refusal.refusal.backend, "d1", "the refusal names the plane that shed the write");
+  assert.equal(refusal.refusal.step, "refused");
+
+  assert.equal((await metered.fetch(routed("/v1/kv/recover", { method: "DELETE" }))).status, 200, "reclaim stays available");
+  assert.equal((await metered.fetch(routed("/v1/export"))).status, 200, "the exit path stays available");
+  const append = await signEvent(author, {
+    seq: 64,
+    backlink: filler[63].idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("reserved append"),
+  });
+  const appended = await bridge(metered, peer, "push", encodeBatch([append.bytes]));
+  assert.equal(appended.status, 200, await appended.clone().text());
+  assert.deepEqual(
+    ((await appended.json()) as { outcomes: { kind: string }[] }).outcomes.map((o) => o.kind),
+    ["accepted"],
+    "journal append reserve survives the D1 refused step",
+  );
+});
+
+test("DO usage independently drives the tenant step while D1 journal append remains available", async () => {
+  // Oracle: #15538's dual-plane budget criterion and #5868 decision 3;
+  // a refused DO plane must not consume the D1 journal append reserve.
+  const { db, userDo, open, peer, author, events } = await setup();
+  assert.equal(
+    (await userDo.fetch(routed("/v1/kv/large", { method: "PUT", body: "d".repeat(8_192) }))).status,
+    200,
+  );
+  assert.equal((await migrate(userDo, "/v1/migration/rehome-d1")).status, 200);
+  assert.equal((await migrate(userDo, "/v1/migration/event-log/serve-d1")).status, 200);
+
+  const measured = open(db, { TENANT_D1_CEILING_BYTES: "1000000" });
+  const baseline = (await (await measured.fetch(routed("/v1/usage"))).json()) as { storage_bytes: number };
+  const doCeiling = Math.max(baseline.storage_bytes + 1, Math.floor(baseline.storage_bytes / 0.9));
+  const metered = open(db, {
+    USER_CEILING_BYTES: String(doCeiling),
+    TENANT_D1_CEILING_BYTES: "1000000",
+  });
+  const usage = (await (await metered.fetch(routed("/v1/usage"))).json()) as {
+    budget_step: string;
+    budget_planes: { do: { step: string }; d1: { step: string } };
+  };
+  assert.equal(usage.budget_step, "refused");
+  assert.equal(usage.budget_planes.do.step, "refused");
+  assert.equal(usage.budget_planes.d1.step, "normal");
+
+  const denied = await metered.fetch(routed("/v1/kv/blocked", { method: "PUT", body: "x" }));
+  assert.equal(denied.status, 413);
+  assert.equal((await metered.fetch(routed("/v1/export"))).status, 200);
+  const append = await signEvent(author, {
+    seq: 2,
+    backlink: events[1].idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("reserved append"),
+  });
+  assert.deepEqual(await push(metered, peer, [append]), ["accepted"], "a refused DO plane reserves capacity for D1 journal writes");
 });

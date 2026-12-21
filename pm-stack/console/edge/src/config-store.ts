@@ -154,9 +154,7 @@ export class ConfigStore {
    * hosted→tunnel fall in the same durable routes key that /health
    * reads; writes and unknown surfaces are no-ops by the state rules. */
   async routeReadFailure(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as
-      | { surface?: unknown; method?: unknown; at?: unknown }
-      | null;
+    const body = (await req.json().catch(() => null)) as { surface?: unknown; method?: unknown; at?: unknown } | null;
     if (
       !body ||
       typeof body.surface !== "string" ||

@@ -206,6 +206,13 @@ fn region_hash(name: &str) -> u64 {
 pub struct MetricsSnapshot {
     /// Actor commands handled since the world opened.
     pub commands_total: u64,
+    /// Actor commands refused before any world work: chats a
+    /// participant's abuse bucket refused (#20616) and delegations
+    /// refused before minting (#20622). Not part of `commands_total` or the command
+    /// latency, so a refused flood does not read as world load. Absent
+    /// (0) in snapshots from binaries before #20616.
+    #[serde(default)]
+    pub commands_refused_total: u64,
     /// Time spent handling actor commands.
     pub command_latency: HistogramSnapshot,
     /// Journal entries appended (each append fsyncs before returning).
@@ -489,6 +496,7 @@ fn merge_histogram(total: &mut HistogramSnapshot, part: &HistogramSnapshot) {
 #[derive(Debug)]
 struct Inner {
     commands_total: AtomicU64,
+    commands_refused_total: AtomicU64,
     command_latency: Histogram,
     journal_appends_total: AtomicU64,
     journal_append_latency: Histogram,
@@ -511,6 +519,7 @@ impl Default for Inner {
     fn default() -> Self {
         Self {
             commands_total: AtomicU64::new(0),
+            commands_refused_total: AtomicU64::new(0),
             command_latency: Histogram::default(),
             journal_appends_total: AtomicU64::new(0),
             journal_append_latency: Histogram::default(),
@@ -585,6 +594,16 @@ impl WorldMetrics {
     pub fn record_command(&self, latency: Duration) {
         self.inner.commands_total.fetch_add(1, Ordering::Relaxed);
         self.inner.command_latency.observe(latency);
+    }
+
+    /// Record one actor command refused before any world work (#20616,
+    /// #20622). It stays out of
+    /// `commands_total` and the latency histogram, which feed the
+    /// command-rate hotness signal and the host overload controller.
+    pub fn record_refused_command(&self) {
+        self.inner
+            .commands_refused_total
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// Record one journal append (the append includes its fsync).
@@ -687,6 +706,7 @@ impl WorldMetrics {
     pub fn snapshot_with_participants(&self, sessions: u64, participants: u64) -> MetricsSnapshot {
         let mut snapshot = MetricsSnapshot {
             commands_total: self.inner.commands_total.load(Ordering::Relaxed),
+            commands_refused_total: self.inner.commands_refused_total.load(Ordering::Relaxed),
             command_latency: self.inner.command_latency.snapshot(),
             journal_appends_total: self.inner.journal_appends_total.load(Ordering::Relaxed),
             journal_append_latency: self.inner.journal_append_latency.snapshot(),

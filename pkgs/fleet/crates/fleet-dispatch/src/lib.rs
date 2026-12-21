@@ -346,6 +346,7 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>)> {
         }
     };
     let mut body: Vec<u8> = raw[header_end..].to_vec();
+    let mut completed_chunked = None;
     // Fill the body per its framing. `Connection: close` was sent,
     // so EOF terminates an unframed body; for a declared length or
     // a chunked stream, EOF first is truncation, not completion.
@@ -353,7 +354,12 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>)> {
         match framing {
             Framing::Length(n) if body.len() >= n => break,
             Framing::Chunked => match parse_chunked(&body) {
-                Ok(Some(_)) => break,
+                // Reuse the decoded body: parsing again after the loop would
+                // rescan the full response and allocate the same output twice.
+                Ok(Some(decoded)) => {
+                    completed_chunked = Some(decoded);
+                    break;
+                }
                 Ok(None) => {}
                 Err(e) => return Err(e),
             },
@@ -384,7 +390,9 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>)> {
         }
     }
     let body = match framing {
-        Framing::Chunked => parse_chunked(&body)?.unwrap_or_default(),
+        Framing::Chunked => completed_chunked.ok_or_else(|| {
+            transport_err("pm-dispatch chunked response completed without a decoded body")
+        })?,
         Framing::Length(n) => body[..n].to_vec(),
         Framing::Eof => body,
     };

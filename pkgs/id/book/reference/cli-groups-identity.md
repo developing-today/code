@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
 
-This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
+This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset`, `setup` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
 
 Two global flags place the stores (see [The id command line](cli.md) and [Configuration and environment](configuration.md)):
 
@@ -73,6 +73,10 @@ Failures: an unknown group fails the command, exit `1`.
 ### `group list`
 
 Lists the groups in the log, one line each, or one JSON array with `--json`.
+
+The local [`/groups` page](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/groups.rs) reports member-count tiers at 96, 128 and 1,000. These are advisory thresholds, not a device inventory or an admission cap. For example, a group at 128 current members enters the 128 tier; that alone does not block admitting another member. A group’s separately configured `--max` policy can still impose a limit.
+
+The [local warning evaluator](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-groups/src/groups/warnings.rs) tracks re-adds separately. It warns at four re-adds in a rolling 24-hour window and re-arms at two or fewer. This is not a re-add count in the `/groups` page or a shared cross-node limit.
 
 ```
 id group list
@@ -511,7 +515,7 @@ A talk page is the signed discussion attached to one object, where an object is 
 
 Visibility is the only gate. This node may post on, and list, the talk page of an object it can see: an event its store has applied, and, when that event belongs to a group, one whose group this node's key is a member of. An object it cannot see and an object it does not hold are refused with the same message, `the object is not visible to this node`, so the refusal never confirms that an object exists.
 
-Post IDs are content IDs in their text form, `content/raw-blake3-256.<HEX>`. `--reply-to` and `--supersedes` take them as `talk list` prints them.
+For `<OBJECT>`, use the object's event ID (64 hex characters) from the same event store. For `--reply-to` and `--supersedes`, use the `post` field from `talk post` or `talk list`, including the `content/raw-blake3-256.` prefix. The `event` field identifies the signed event that carries the post and is not the post ID.
 
 ### `talk post`
 
@@ -531,11 +535,13 @@ id talk post <OBJECT> <BODY> [--reply-to <POST>] [--supersedes <POST>]
 
 Behaviour: prints `post object= post= author= authored_at= [reply_to=] [supersedes=] event= body=`. A superseded post is not changed: `talk list` keeps listing it and marks it `superseded_by=` the correction.
 
-Example — a post, then a correction of it:
+For example, set `OBJECT_ID` to the event ID of an object you can see.
+Post once, then copy the returned `post` value into `POST_ID` before
+sending the correction:
 
-```
-$ id talk post toy-document-event-id "teh wording"
-$ id talk post toy-document-event-id "the wording" --supersedes toy-post-id
+```sh
+id talk post "$OBJECT_ID" "teh wording" --json
+id talk post "$OBJECT_ID" "the wording" --supersedes "$POST_ID"
 ```
 
 Failures: an object this node cannot see, a `--reply-to` or `--supersedes` post that is not on the page, a `--supersedes` post by another author, and an empty or oversized body are refused, exit `1`.
@@ -558,7 +564,7 @@ Behaviour: one line per post, with the fields `talk post` prints and no command 
 Example:
 
 ```
-$ id talk list toy-document-event-id --json
+id talk list "$OBJECT_ID" --json
 ```
 
 Failures: an object this node cannot see is refused, exit `1`.
@@ -1264,13 +1270,13 @@ Read-only: sends `GET /login/bindings` to the authorizer and prints the ID key b
 id login binding --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) [--json]
 ```
 
-| Flag             | Argument   | Default  | Meaning                                                                 |
-| ---------------- | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                |
-| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.               |
-| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.               |
-| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| Flag             | Argument   | Default  | Meaning                                                       |
+| ---------------- | ---------- | -------- | ------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host. |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                      |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.     |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.     |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).          |
 
 One account form is required: `--opaque`, or the `--oidc-issuer` / `--oidc-subject` pair together.
 
@@ -1284,31 +1290,69 @@ $ id login binding --server https://login.example \
 
 Failures: an account with no binding is an answer, not an error — the command reports it as unbound.
 
+### `login enrol`
+
+Binds this node's ID key to a login account after a password or OIDC login, by signing the account's first `id/login-binding/v1` statement and enrolling it with the login's single-use session (`POST /login/session/bindings`). An account that is already bound is refused by the server: a login never replaces a binding.
+
+With `--opaque`, prompts for the password once and runs an OPAQUE login; the wrapped key the password opens must be this node's ID key, or the enrolment is refused. With `--oidc`, asks the authorizer to start a login with its OIDC provider (`POST /login/oidc/start`, authorization code with PKCE), prints the provider's URL, and reads back the URL the browser was sent to after the login. Its `state` must be the one this login started; any other is refused before the code is sent (`POST /login/oidc/finish`). The account is the `(iss, sub)` pointer the provider's ID Token names.
+
+```
+id login enrol --server <URL> (--opaque <ACCOUNT_ID> | --oidc) --recovery-commitment <HEX> [--custody <PROFILE>] [--client] [--json]
+```
+
+| Flag                    | Argument   | Default       | Meaning                                                                                 |
+| ----------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------- |
+| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                           |
+| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                  |
+| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                       |
+| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                       |
+| `--custody`             | profile    | `b-user-held` | The custody profile the identity was set up under (`a-service-held`, `b-user-held`, …). |
+| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                         |
+| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                    |
+
+Exactly one of `--opaque` and `--oidc` is required.
+
+Examples:
+
+```
+$ id login enrol --server https://login.example --opaque alice \
+    --recovery-commitment 5f1c…e2 --custody b-user-held
+$ id login enrol --server https://login.example --oidc --recovery-commitment 5f1c…e2
+```
+
+Failures: a provider URL that is neither https nor loopback http, a returned URL whose `state` is another login's, a returned URL that carries an `error`, or an already-bound account fails the command, exit `1`.
+
 ### `login prove`
 
 Proves to an authorizer that this node's ID key is the one bound to a login account. Asks for a fresh login challenge (`POST /login/challenges`), signs it with the local ID key and sends the answer back (`POST /login/challenges/verify`). The challenge is signed only if it is a login challenge for the named account and the `--audience` you expect, so a server cannot pass on another relying party's challenge. Nothing is enrolled or changed; the key never leaves this machine.
 
+With `--device-key` and `--scope`, the challenge is a new-device enrolment instead: the bound key signs a challenge naming the new device's public key and the pseudo-login scope it requests, and nothing else is signed. The proof does not itself grant the scope.
+
 ```
-id login prove --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) --audience <AUDIENCE> [--client] [--json]
+id login prove --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) --audience <AUDIENCE> [--device-key <HEX> --scope <ENTRY>...] [--client] [--json]
 ```
 
-| Flag             | Argument   | Default  | Meaning                                                                 |
-| ---------------- | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                |
-| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.               |
-| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.               |
-| `--audience`     | string     | required | The relying party the challenge must name; any other is refused unsigned. |
-| `--client`       | switch     | off      | Sign with the client key instead of the server key.                     |
-| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| Flag             | Argument   | Default  | Meaning                                                                                   |
+| ---------------- | ---------- | -------- | ----------------------------------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.                             |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                                  |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.                                 |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.                                 |
+| `--audience`     | string     | required | The relying party the challenge must name; any other is refused unsigned.                 |
+| `--device-key`   | hex        | none     | Prove a new-device enrolment for this device public key (64 hex digits); needs `--scope`. |
+| `--scope`        | entry      | none     | A pseudo-login scope entry the new device requests; repeat for several.                   |
+| `--client`       | switch     | off      | Sign with the client key instead of the server key.                                       |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                                      |
 
 Example:
 
 ```
 $ id login prove --server https://login.example --audience id-login --opaque alice
+$ id login prove --server https://login.example --audience id-login --opaque alice \
+    --device-key <64 hex digits> --scope world:alpha:read --scope world:alpha:post
 ```
 
-Failures: a challenge that names another account or another audience is refused unsigned.
+Failures: a challenge that names another account, another audience or another purpose (a different device or scope) is refused unsigned.
 
 ### `login register`
 
@@ -1318,13 +1362,13 @@ Sets up (or changes) the password login for an OPAQUE account. Prompts for the p
 id login register --server <URL> --opaque <ACCOUNT_ID> [--audience <AUDIENCE>] [--client] [--json]
 ```
 
-| Flag         | Argument   | Default  | Meaning                                                                 |
-| ------------ | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server`   | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque`   | account ID | required | The OPAQUE (password) account identifier.                               |
+| Flag         | Argument   | Default  | Meaning                                                                                         |
+| ------------ | ---------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `--server`   | URL        | required | The authorizer's base URL: https, or http on a loopback host.                                   |
+| `--opaque`   | account ID | required | The OPAQUE (password) account identifier.                                                       |
 | `--audience` | string     | none     | The relying party a password-replacement challenge must name; needed once the account is bound. |
-| `--client`   | switch     | off      | Wrap the client key instead of the server key.                          |
-| `--json`     | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| `--client`   | switch     | off      | Wrap the client key instead of the server key.                                                  |
+| `--json`     | switch     | off      | Print JSON instead of lines (the family-level flag).                                            |
 
 Examples:
 
@@ -1343,12 +1387,12 @@ Logs in with a password and saves the ID key the authorizer holds for the accoun
 id login unlock --server <URL> --opaque <ACCOUNT_ID> [--client] [--json]
 ```
 
-| Flag       | Argument   | Default  | Meaning                                                                 |
-| ---------- | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server` | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque` | account ID | required | The OPAQUE (password) account identifier.                               |
-| `--client` | switch     | off      | Save to the client key file instead of the server key file.             |
-| `--json`   | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| Flag       | Argument   | Default  | Meaning                                                       |
+| ---------- | ---------- | -------- | ------------------------------------------------------------- |
+| `--server` | URL        | required | The authorizer's base URL: https, or http on a loopback host. |
+| `--opaque` | account ID | required | The OPAQUE (password) account identifier.                     |
+| `--client` | switch     | off      | Save to the client key file instead of the server key file.   |
+| `--json`   | switch     | off      | Print JSON instead of lines (the family-level flag).          |
 
 Examples:
 
@@ -1361,28 +1405,92 @@ Failures: none specific to this subcommand beyond the common exit behaviour.
 
 ### `login serve`
 
-Runs a login authorizer: serves the login routes for one audience over HTTP. Built only with the `web` feature. Keeps its binding and OPAQUE account database and its OPAQUE server secrets under `--dir`; the secrets file is created owner-only on first start and reused after, so passwords registered once keep working across restarts. OIDC login is not configured here. The listener speaks plain HTTP: clients accept it only on a loopback address, so put an HTTPS proxy in front of any other bind.
+Runs a login authorizer: serves the login routes for one audience over HTTP. Built only with the `web` feature. Keeps its binding and OPAQUE account database and its OPAQUE server secrets under `--dir`; the secrets file is created owner-only on first start and reused after, so passwords registered once keep working across restarts.
+
+With `--oidc-issuer`, it also takes OIDC logins (authorization code with PKCE) from that provider. Its authorization, token and JWKS endpoints are discovered from `<ISSUER>/.well-known/openid-configuration` at start, and the document must name the same issuer. Every provider URL must be https, or http on a loopback host. If the provider issued a client secret, it is read from `--oidc-client-secret-file` and sent to the token endpoint as HTTP Basic; it is never taken on the command line and never printed.
+
+The listener speaks plain HTTP: clients accept it only on a loopback address, so put an HTTPS proxy in front of any other bind.
 
 ```
-id login serve --audience <AUDIENCE> [--bind <ADDR>] [--dir <DIR>] [--ttl <SECONDS>] [--json]
+id login serve --audience <AUDIENCE> [--bind <ADDR>] [--dir <DIR>] [--ttl <SECONDS>]
+    [--oidc-issuer <ISSUER> --oidc-client-id <CLIENT_ID> --oidc-redirect-uri <URI>
+     [--oidc-client-secret-file <FILE>] [--oidc-leeway <SECONDS>]] [--json]
 ```
 
-| Flag         | Argument | Default          | Meaning                                                                 |
-| ------------ | -------- | ---------------- | ----------------------------------------------------------------------- |
-| `--bind`     | address  | `127.0.0.1:8787` | The address to listen on.                                               |
-| `--audience` | string   | required         | The relying-party name every challenge names; clients refuse to sign any other. |
-| `--dir`      | path     | `.id-login`      | The directory holding the login database and the OPAQUE server secrets. |
-| `--ttl`      | seconds  | `300`            | Seconds a challenge, a pending login and a login session stay valid.    |
-| `--json`     | switch   | off              | Print JSON instead of lines (the family-level flag).                    |
+| Flag                        | Argument  | Default          | Meaning                                                                         |
+| --------------------------- | --------- | ---------------- | ------------------------------------------------------------------------------- |
+| `--bind`                    | address   | `127.0.0.1:8787` | The address to listen on.                                                       |
+| `--audience`                | string    | required         | The relying-party name every challenge names; clients refuse to sign any other. |
+| `--dir`                     | path      | `.id-login`      | The directory holding the login database and the OPAQUE server secrets.         |
+| `--ttl`                     | seconds   | `300`            | Seconds a challenge, a pending login and a login session stay valid.            |
+| `--oidc-issuer`             | URL       | none             | Also take OIDC logins from this provider (its exact issuer).                    |
+| `--oidc-client-id`          | string    | none             | The client id registered with the provider; needed with `--oidc-issuer`.        |
+| `--oidc-redirect-uri`       | URL       | none             | The redirect URI registered with the provider; needed with `--oidc-issuer`.     |
+| `--oidc-client-secret-file` | file path | none             | A file holding the provider's client secret, for providers that issue one.      |
+| `--oidc-leeway`             | seconds   | `60`             | Clock skew allowed when checking an ID Token's times.                           |
+| `--json`                    | switch    | off              | Print JSON instead of lines (the family-level flag).                            |
 
 Examples:
 
 ```
 $ id login serve --audience id-login
 $ id login serve --audience id-login --bind 127.0.0.1:8787 --dir /var/lib/id-login
+$ id login serve --audience id-login --oidc-issuer https://accounts.google.com \
+    --oidc-client-id 1234.apps.googleusercontent.com \
+    --oidc-redirect-uri https://login.example/callback \
+    --oidc-client-secret-file /etc/id-login/oidc-secret
 ```
 
-Failures: none specific to this subcommand beyond the common exit behaviour.
+Failures: with `--oidc-issuer`, a provider that cannot be discovered, a discovery document for another issuer, an endpoint that is neither https nor loopback http, or an unreadable or empty secret file stops the start, exit `1`.
+
+## `setup`
+
+Creates a native ID through the setup ceremony (#5884 §7, #20411). It generates a fresh Ed25519 key into its own key file (32 secret bytes, owner-only), records the custody variant you chose, shows the ten recovery codes once under the #5888 §7.1 disclosure, asks you to type one of them back, then signs and publishes the genesis record. The ID is not presented as created until that record is published.
+
+```
+id setup --variant <b|c|d-ready> [--key-file PATH] [--journal DIR] [--resume]
+id setup --abort [--key-file PATH] [--journal DIR]
+```
+
+| Flag         | Argument | Default          | Meaning                                                                                                  |
+| ------------ | -------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `--variant`  | variant  | none             | Custody variant to attest: `b`, `c` or `d-ready`. Needed unless aborting. `a` is refused.                |
+| `--key-file` | path     | `.id-native-key` | The native ID key file. Separate from the node keys `.iroh-key` and `.iroh-key-client`.                  |
+| `--journal`  | dir      | `.id-genesis`    | Directory the public genesis record is written to, as `<identity hex>.genesis`.                          |
+| `--resume`   | switch   | off              | Finish an incomplete setup with the key it already holds. New codes are shown.                           |
+| `--abort`    | switch   | off              | Delete the key file of an incomplete setup. Refused once the ID is published. Conflicts with `--resume`. |
+
+Variant `a`, service custody, starts only through a service's own enrolment, so a local setup refuses it at parse time.
+
+Example (codes elided: they are secret values, and only their shape is documented here):
+
+```
+$ id setup --variant c
+Keep these ten codes: they can get you back in if you lose access to your current key.
+...
+  Code 1 of 10   XXXX-XXXX-XXXX-XXXX-XXXX
+  ...
+  Code 10 of 10  XXXX-XXXX-XXXX-XXXX-XXXX
+
+Print or write these down. ...
+
+To check you can read them back, type Code 8 of 10: (typed code)
+Your ID is created: <64 hex characters>
+```
+
+The typed code may be in any case, with or without dashes and spaces. A wrong code may be retried three times.
+
+States and resumption:
+
+- No key file: setup generates a key, then runs the ceremony.
+- A key file whose ID has a published genesis: setup prints `This ID already exists` and changes nothing.
+- A key file with no published genesis is an incomplete setup. Plain `id setup` refuses to continue and names `--resume` and `--abort`. Setup never generates a second key over it.
+- If setup stops before publication (input ends, three wrong codes, a publication failure), the key file stays and nothing is published. Codes shown in that run are never used: `--resume` shows a new set.
+
+Limitations: the key file needs a Unix filesystem with owner-only permissions; on other platforms custody refuses. The journal is a local directory; publishing it to a replicated store is later work.
+
+Failures: a missing `--variant`, an incomplete setup without `--resume` or `--abort`, `--resume` or `--abort` with no key file, `--abort` after publication, a typed code that does not match after three tries, or a publication error fail the command, exit `1`.
+
 ## `peers`
 
 Discovers and lists known peers. It discovers other `id` servers via gossip-based networking, RPC queries to a running serve instance, or both, and supports depth-based recursive crawling to find peers-of-peers.
@@ -1433,3 +1541,26 @@ id petname list --file <PATH> --owner <ACCOUNT>
 | --------- | ----------------- | ------------ | ------------------------------------- |
 | `--file`  | path              | — (required) | The `petnames.jsonl` journal to read. |
 | `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.     |
+
+## `moderation`
+
+Signs, inspects and resolves `id.label/1` moderation labels from local files (#21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
+
+```
+id moderation sign --key <PATH> --target <URI> --value <VALUE> --out <PATH> [--hash <HEX>] [--retract] [--reason <CATEGORY>] [--created <SECS>] [--expires <SECS>]
+id moderation inspect <FILE>
+id moderation resolve --subscriptions <PATH> --target <URI> [--hash <HEX>] [--now <SECS>] <LABEL>...
+```
+
+`sign` signs with an existing raw 32-byte key file and refuses to replace an existing `--out` file. `--retract` writes a label that withdraws the labeler's earlier label with the same target and value. `inspect` verifies one envelope and prints its fields. `resolve` verifies each label file, reports any that do not verify, and prints the action the subscriptions give the target, with the labeler and value behind it. `--json` prints JSON instead of lines.
+
+The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse`, `blur` or `hide`; the most severe one wins, the newest label per labeler and value counts, and a retraction wins a tie. `clock_skew_secs` (default 300) is how far into the future a label's creation time may be.
+
+```json
+{
+  "clock_skew_secs": 300,
+  "labelers": {
+    "<64 hex labeler key>": { "spam": "hide", "nsfw": "blur" }
+  }
+}
+```

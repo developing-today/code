@@ -1,0 +1,20 @@
+[app]
+id = "harbor-hex"
+name = "Harbor Hex"
+version = "0.1.0"
+description = "A pure route model for an original two-seat hex-channel connection game."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/harbor-hex"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+wasm_bundle = "web/harbor-hex-web.wasm"
+purity = "pure"
+permissions = []

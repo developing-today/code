@@ -127,6 +127,14 @@ These two constructions — the mail child's environment and the run spawner's �
 
 ## The `id-config` v1 document
 
+The in-memory `id_config::rollout::Rollout` API stages only revision numbers
+strictly above every revision it has committed. Rollback restores the exact
+retained record without lowering that high-water mark; failed validation and
+aborted staging do not consume revision numbers. This prevents external effects
+from being attributed to a different configuration reusing an old number.
+This is a library contract, not a deployed CLI rollout executor. See the
+[revision identity design record](../../../../doc/2026-12-06T02-30-00Z_design_rollout_revision_identity/2026-12-06T02-30-00Z_design_rollout_revision_identity.md).
+
 The `id-config` crate defines the canonical versioned configuration contract: a `ConfigDocument` in JSON. **The crate has no file location and no loader.** `ConfigDocument::parse(&str)` parses a JSON string in memory, `validate()` checks the hard invariants, and `resolve()` produces a deterministic `ResolvedConfig`, serialised with `canonical_json()`. A deployment that uses this document supplies the string itself; there is no path the crate opens.
 
 The JSON Schema twin lives at `pkgs/id/config/id-config-v1.schema.json` and is kept in lockstep with the Rust types by `pkgs/id/tests/config_invariants.rs`. Companion modules cover layered resolution (`LayerOverride`, `ResolutionInput`, `ResolvedLayers`) and protocol negotiation, whose transcript domain is `id-config/negotiation-transcript/v1`.
@@ -253,7 +261,7 @@ Each `fanout.remotes[]` entry names a peer that fan-out may ask:
 
 `id serve --server-config <FILE>` loads an operator server-config file (`ServerConfig::load`, in `crates/id-cli/src/server_config/`). Every table is optional; an empty file is valid. A malformed file fails startup, naming the parse error. Loading the file needs `world-state` (legacy Cargo alias `world`); see [serve and publications](cli-serve.md).
 
-The file has **23 named keys**, including 5 `[budgets]` keys.
+The file accepts the keys below. `[budgets]` has nine scalar keys plus optional counterparty override rows.
 
 | Key                                            | Default / rule                                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -272,9 +280,13 @@ The file has **23 named keys**, including 5 `[budgets]` keys.
 | `[policy] freshness_window_seconds`            | `300` (5 minutes).                                                                                     |
 | `[policy] pull_policy`                         | `open`. The other value is `members`.                                                                  |
 | `[budgets] app_inbound_bytes_per_hour`         | 20 GiB/h: `21474836480`.                                                                               |
-| `[budgets] app_inbound_bytes_per_second`       | 32 MiB/s: `33554432` (the 1-second window of `BudgetPolicy::default` in `id-core`); see WEB-14 below.  |
+| `[budgets] app_inbound_bytes_per_second`       | 32 MiB/s: `33554432` (the 1-second window of `BudgetPolicy::default` in `id-core`).                   |
+| `[budgets] app_outbound_bytes_per_hour`        | 40 GiB/h: `42949672960`.                                                                              |
+| `[budgets] app_outbound_bytes_per_second`      | 64 MiB/s: `67108864`.                                                                                 |
 | `[budgets] per_peer_bytes_per_hour`            | 100 MiB/h: `104857600`.                                                                                |
-| `[budgets] per_peer_burst_bytes_per_minute`    | 8 MiB/min: `8388608` (the 60-second window of `BudgetPolicy::default` in `id-core`); see WEB-14 below. |
+| `[budgets] per_peer_burst_bytes_per_minute`    | 8 MiB/min: `8388608` (the 60-second window of `BudgetPolicy::default` in `id-core`).                 |
+| `[budgets] per_world_bytes_per_hour`           | 100 MiB/h shared by all peers served for each world: `104857600`.                                      |
+| `[budgets] per_world_burst_bytes_per_minute`   | 8 MiB/min shared by all peers served for each world: `8388608`.                                       |
 | `[budgets] per_ip_bytes_per_hour`              | 250 MiB/h: `262144000`.                                                                                |
 | `[[budgets.counterparty]] peer`                | A per-peer override entry.                                                                             |
 | `[[budgets.counterparty]] bytes_per_window`    | Replaces — does not stack with — the per-peer limits for that peer.                                    |
@@ -284,9 +296,9 @@ The file has **23 named keys**, including 5 `[budgets]` keys.
 
 The operator block list is explicitly **not** configuration: it lives in the event store's `blocks` table (see [Data stores and schemas](data-stores.md)), not in this file.
 
-### Two budget keys the module documentation omits (WEB-14)
+### Budget keys
 
-The `server_config/mod.rs` header documents three `[budgets]` keys. The parser implements five, adding `app_inbound_bytes_per_second` and `per_peer_burst_bytes_per_minute`. An operator reading only the module documentation cannot discover those two live knobs. That is disagreement WEB-14; both keys are listed in the table above because the parser accepts them.
+The parser accepts the nine scalar budget keys listed above. The two per-world range-serving windows are shared across peers in each world. Counterparty override rows replace the per-peer windows for one endpoint.
 
 ### Worked example
 

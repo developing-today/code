@@ -573,7 +573,6 @@ fn decided_store_outcomes_are_recorded_not_failed() {
     assert!(rig.store.event_applied(&first.id).unwrap());
 }
 
-
 fn signed_event_with_body(seed: u8, seq: SeqNum, backlink: Option<Hash>, body: &[u8]) -> Event {
     let key = chain_key(seed);
     let ext = ChainExt {
@@ -614,8 +613,7 @@ fn batch_admits_valid_chain_and_isolates_gate_refusals_in_place() {
     let wrong_tenant = carrier_envelope("alice", 11, TENANT_B, wrong_tenant_ev.bytes.clone());
 
     let author_mismatch_ev = signed_event(11, 4, Some(ev1.id));
-    let author_mismatch =
-        carrier_envelope("alice", 22, TENANT_A, author_mismatch_ev.bytes.clone());
+    let author_mismatch = carrier_envelope("alice", 22, TENANT_A, author_mismatch_ev.bytes.clone());
 
     let ctx = context("alice", TENANT_A);
     let items = [
@@ -670,7 +668,12 @@ fn batch_admits_valid_chain_and_isolates_gate_refusals_in_place() {
     );
     assert!(rig.store.event_applied(&ev0.id).unwrap());
     assert!(rig.store.event_applied(&ev1.id).unwrap());
-    assert!(rig.store.event_by_id(&wrong_tenant_ev.id).unwrap().is_none());
+    assert!(
+        rig.store
+            .event_by_id(&wrong_tenant_ev.id)
+            .unwrap()
+            .is_none()
+    );
     assert!(
         rig.store
             .event_by_id(&author_mismatch_ev.id)
@@ -844,9 +847,6 @@ fn batch_shared_store_admits_bodies_and_isolates_refusals() {
     ));
 
     assert!(shared.read(|s| Ok(s.event_applied(&ev0.id)?)).unwrap());
-    assert_eq!(
-        shared.read(|s| Ok(s.event_body(&ev0.id)?)).unwrap(),
-        body0
-    );
+    assert_eq!(shared.read(|s| Ok(s.event_body(&ev0.id)?)).unwrap(), body0);
     assert!(shared.read(|s| Ok(s.event_applied(&ev1.id)?)).unwrap());
 }

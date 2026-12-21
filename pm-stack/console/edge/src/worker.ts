@@ -9,11 +9,12 @@
 // nothing.
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
-import { route } from "./entry.ts";
+import { route, stripTailscaleIdentity } from "./entry.ts";
 import { targetRouteForPath } from "./route-manifest.ts";
 import { routeState } from "./route-state.ts";
 import { handleDeployRouteFlip } from "./deploy-route-flip.ts";
 import { runCheckRound, type WorkerBinding } from "./worker-checks.ts";
+import { decisionEventsSource } from "./questions.ts";
 import { QUEUE_BROKER_URL } from "./queue-transport.ts";
 import { unread } from "../../src/timed.ts";
 
@@ -31,6 +32,9 @@ interface Env {
    * secrets, put there by scripts/expose.py on a machine that holds the
    * secret store; the flag is the switch, off unless it reads `on`. */
   GITHUB_TOKEN?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_APP_INSTALLATION_ID?: string;
   QUEUE_TOKEN?: string;
   EDGE_DIRECT?: string;
   /** The message bridge, by service binding (#14373), and the PM
@@ -62,6 +66,9 @@ interface Env {
   MUSE_AGENT_HANDOFF?: WorkerBinding;
   DESKTOP_COMMANDER?: WorkerBinding;
   FLEET_HOSTED?: WorkerBinding;
+  FLEET_CONDUCTOR_HOSTED?: WorkerBinding;
+  DRIVE_DOOR?: WorkerBinding;
+  ID_EXPLORER?: WorkerBinding;
   ATLAS_SEARCH?: WorkerBinding;
   D1_GATEWAY?: WorkerBinding;
   COLD_STORE_REHYDRATOR?: WorkerBinding;
@@ -177,12 +184,16 @@ export class PmEdge extends DurableObject<Env> {
       direct: {
         enabled: env.EDGE_DIRECT === "on",
         githubToken: env.GITHUB_TOKEN,
+        githubAppId: env.GITHUB_APP_ID,
+        githubAppPrivateKey: env.GITHUB_APP_PRIVATE_KEY,
+        githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID,
         queueToken: env.QUEUE_TOKEN,
         bridgeToken: env.BRIDGE_TOKEN,
-        decisionEvents:
-          env.DECISION_EVENTS_URL && env.DECISION_EVENTS_SECRET
-            ? { url: env.DECISION_EVENTS_URL, secret: env.DECISION_EVENTS_SECRET }
-            : undefined,
+        // Questions (#13491) are read from decision-events: over the
+        // internet where its address is given, otherwise through the
+        // service binding the decision pages use (#13503: the console
+        // binds to decision-events as a service), with the same secret.
+        decisionEvents: decisionEventsSource(env),
         // The binding's fetch, shaped as the fetch the classes take:
         // not to be called as a method, like the platform's own.
         bridgeFetch: bridge
@@ -309,7 +320,7 @@ async function ask(request: Request, ms: number, origin?: string): Promise<Respo
     // On the hostname's own route, fetching the request is asking the host.
     const url = new URL(request.url);
     const target = origin ? new Request(`${origin}${url.pathname}${url.search}`, request) : request;
-    const res = await fetch(new Request(target, { redirect: "manual", signal: abort.signal }));
+    const res = await fetch(new Request(stripTailscaleIdentity(target), { redirect: "manual", signal: abort.signal }));
     if (fromHost(res)) return res;
     const never = neverReached(res);
     // Not the host's, and not read: let go of, so nothing is left open.
@@ -327,11 +338,7 @@ async function host(request: Request, ms: number, origin?: string): Promise<Resp
   return answer === "unreached" ? null : answer;
 }
 
-async function hosted(
-  request: Request,
-  env: Env,
-  ms: number,
-): Promise<Response | null> {
+async function hosted(request: Request, env: Env, ms: number): Promise<Response | null> {
   const target = targetRouteForPath(new URL(request.url).pathname);
   const binding =
     target?.home === "pm-service" || target?.home === "Sibling Worker or pm-service"

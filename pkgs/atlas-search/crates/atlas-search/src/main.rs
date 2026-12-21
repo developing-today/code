@@ -216,6 +216,9 @@ struct TraceNormaliseArgs {
 
 #[derive(Args)]
 struct ServeArgs {
+    /// Serve a single read-only SQLite publish database instead of the default Turso backend.
+    #[arg(long, value_name = "PATH")]
+    local_db: Option<String>,
     /// service config path (default: ~/.local/state/atlas-search/service.json; env ATLAS_SEARCH_SERVICE_CONFIG)
     #[arg(long, env = "ATLAS_SEARCH_SERVICE_CONFIG")]
     config: Option<PathBuf>,
@@ -977,7 +980,7 @@ fn proto_search_request(args: &SearchArgs) -> SearchRequest {
                 .collect(),
         },
         ceiling: ProtoSensitivity::from_ceiling_name(&args.max_sensitivity)
-            .unwrap_or(ProtoSensitivity::Personal),
+            .unwrap_or(ProtoSensitivity::Internal),
         k: u(args.k),
         pool: u(args.pool),
         group_by_session: args.group_by_session,
@@ -1327,11 +1330,11 @@ fn serve_discovery_ceiling(clients: &[server::ClientConfig]) -> atlas_core::shar
         }
     }
     let mut ceiling =
-        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Shareable);
+        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Public);
     for c in clients {
         let cap = atlas_core::shards::TierCeiling::from_sensitivity(
             atlas_core::Sensitivity::from_name(c.ceiling_cap.name())
-                .unwrap_or(atlas_core::Sensitivity::Personal),
+                .unwrap_or(atlas_core::Sensitivity::Internal),
         );
         if height(cap.0) > height(ceiling.0) {
             ceiling = cap;
@@ -1351,7 +1354,12 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         },
     )
     .map_err(|m| (2, m))?;
-    let backend = TursoBackend::new(&settings.vec_table).map_err(map_err)?;
+    let backend: Box<dyn SearchBackend + Send + Sync> = match args.local_db {
+        Some(path) => {
+            Box::new(LocalBackend::open_publish_file(&path, &settings.vec_table).map_err(map_err)?)
+        }
+        None => Box::new(TursoBackend::new(&settings.vec_table).map_err(map_err)?),
+    };
     let shared = std::sync::Arc::new(server::SharedEmbedder::new(std::sync::Arc::new(
         CliEmbedder::new(atlas_core::DEFAULT_MODEL.to_string(), EmbedderChoice::Auto),
     )));

@@ -21,6 +21,10 @@ use id_core::Refusal;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_core::connectivity::connect;
 
+use crate::canonical_envelope::{
+    AdmissionError, Admitted, IngressConsumer, IngressError, IngressOutcome, JournalBufferError,
+    TransportIngress,
+};
 use crate::envelope::Envelope;
 use crate::envelope_outbox::Outcome;
 use crate::host::{Availability, EnvelopeReceived, SessionHost};
@@ -50,6 +54,44 @@ pub enum Reply {
         /// Why it could not be applied now.
         message: String,
     },
+}
+
+/// Converts one ID-ENV carrier unit into the reply used by a live transport.
+///
+/// A buffered journal gap and a full waiting buffer are retryable. Fresh
+/// admissions are acknowledged as applied only after `TransportIngress` has
+/// synchronously routed them to its consumer; redeliveries containing only
+/// duplicates receive the duplicate acknowledgement. All other ingress errors
+/// are deterministic refusals.
+pub fn reply_for_id_env_ingress<C: IngressConsumer>(
+    ingress: &mut TransportIngress<C>,
+    unit: &[u8],
+    now_ms: u64,
+    revoked: impl Fn(&[u8; 32]) -> bool,
+) -> Reply {
+    match ingress.receive_callback(unit, now_ms, revoked) {
+        Ok(IngressOutcome::Admitted(verdicts)) if verdicts.contains(&Admitted::Fresh) => {
+            Reply::Applied
+        }
+        Ok(IngressOutcome::Admitted(verdicts)) if !verdicts.is_empty() => Reply::Duplicate,
+        Ok(IngressOutcome::Admitted(_)) => Reply::Retry {
+            message: "ID-ENV ingress admitted no envelopes".to_owned(),
+        },
+        Ok(IngressOutcome::Buffered { waiting }) => Reply::Retry {
+            message: format!("ID-ENV journal gap buffered ({waiting} waiting)"),
+        },
+        Err(IngressError::JournalBuffer(JournalBufferError::Full { limit })) => Reply::Retry {
+            message: format!("ID-ENV journal waiting buffer is full (limit {limit})"),
+        },
+        Err(IngressError::Admission(AdmissionError::JournalGap { expected, received })) => {
+            Reply::Retry {
+                message: format!("ID-ENV journal gap: expected {expected}, received {received}"),
+            }
+        }
+        Err(error) => Reply::Refused {
+            message: format!("ID-ENV ingress refused: {error}"),
+        },
+    }
 }
 
 /// The server's shared boundary evaluator for direct envelope ingress and
@@ -629,6 +671,44 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct TraceEnvelopeBoundary(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+    impl EnvelopeBoundaryGate for TraceEnvelopeBoundary {
+        fn check_envelope(&self, _: &str, _: Option<&str>) -> FrameworkOutcome {
+            self.0.lock().unwrap().push("boundary");
+            FrameworkOutcome::Allow
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct TraceHost(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+    impl SessionHost for TraceHost {
+        async fn receive_envelope(
+            &self,
+            _envelope: Envelope,
+        ) -> anyhow::Result<Availability<Option<EnvelopeReceived>>> {
+            self.0.lock().unwrap().push("host");
+            Ok(Availability::Available(Some(EnvelopeReceived::Applied)))
+        }
+
+        async fn receive_artifact(
+            &self,
+            _artifact: crate::artifact::SignedArtifact,
+        ) -> anyhow::Result<Availability<Option<crate::artifact::Stored>>> {
+            panic!("artifact receive is outside this envelope test")
+        }
+
+        async fn read_artifacts(
+            &self,
+            _account: String,
+            _after: u64,
+        ) -> anyhow::Result<Availability<Vec<crate::artifact::SignedArtifact>>> {
+            panic!("artifact reads are outside this envelope test")
+        }
+    }
+
     #[derive(Clone, Debug)]
     struct CountingHost(Arc<AtomicUsize>);
 
@@ -689,5 +769,32 @@ mod tests {
 
         assert!(matches!(reply, Reply::Refused { .. }));
         assert_eq!(checks.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn signed_envelope_admission_checks_signature_and_boundary_before_host_commit() {
+        // Oracle: invalid signatures never reach policy or the host; a valid
+        // carrier runs the shared boundary check before the commit callback.
+        let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let host = TraceHost(Arc::clone(&trace));
+        let mut invalid = test_envelope();
+        invalid.signature = "invalid-signature".to_owned();
+        let invalid_reply = receive_with_boundary_gate(
+            &host,
+            Some(&TraceEnvelopeBoundary(Arc::clone(&trace))),
+            &serde_json::to_vec(&invalid).unwrap(),
+        )
+        .await;
+        assert!(matches!(invalid_reply, Reply::Refused { .. }));
+        assert!(trace.lock().unwrap().is_empty());
+
+        let valid_reply = receive_with_boundary_gate(
+            &host,
+            Some(&TraceEnvelopeBoundary(Arc::clone(&trace))),
+            &serde_json::to_vec(&test_envelope()).unwrap(),
+        )
+        .await;
+        assert!(matches!(valid_reply, Reply::Applied));
+        assert_eq!(trace.lock().unwrap().as_slice(), &["boundary", "host"]);
     }
 }

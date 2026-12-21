@@ -583,12 +583,12 @@
       "owned_files": [
         {
           "path": "pkgs/id/crates/id-transport-nats/src/lib.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9110-08"
         },
         {
           "path": "pkgs/id/tests/nats_stream_contract.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9110-08"
         }
       ],
@@ -620,7 +620,20 @@
       "research_evidence": [
         "doc/2026-11-13T00-41-00Z_design_id-atlas-primitives-federation-namespaces/note.md",
         "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/crosscut/research.md"
-      ]
+      ],
+      "delivery": {
+        "state": "delivered",
+        "evidence": [
+          {
+            "path": "pkgs/id/crates/id-transport-nats/src/lib.rs",
+            "commit": "4274c3ba1c6dc536cba75cc19817fc2744ed0204"
+          },
+          {
+            "path": "pkgs/id/tests/nats_stream_contract.rs",
+            "commit": "4274c3ba1c6dc536cba75cc19817fc2744ed0204"
+          }
+        ]
+      }
     },
     {
       "id": "9110-09",

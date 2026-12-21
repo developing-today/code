@@ -29,8 +29,10 @@ test("verified signed world renders and updates the real counter after consent",
   await page.keyboard.press("+");
   await expect.poll(count).toBe(afterInput);
   await page.locator("[data-world-records-refresh]").click();
-  await expect.poll(async () => {
-    const text = await page.locator("[data-world-records]").innerText();
-    return JSON.parse(text || "{}").count;
-  }).toBe(afterInput);
+  await expect
+    .poll(async () => {
+      const text = await page.locator("[data-world-records]").innerText();
+      return JSON.parse(text || "{}").count;
+    })
+    .toBe(afterInput);
 });

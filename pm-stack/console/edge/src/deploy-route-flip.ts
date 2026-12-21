@@ -92,13 +92,9 @@ export async function verifyRouteFlipToken(token: string, options: VerifyRouteFl
   const jwks = await (options.jwksSource ?? fetchGithubJwks)();
   const jwk = jwks.keys.find((key) => key.kid === header.kid);
   if (!jwk) throw new Error("unknown signing key");
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    jwk,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, [
+    "verify",
+  ]);
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
@@ -168,11 +164,7 @@ export async function handleDeployRouteFlip(request: Request, deps: RouteFlipHan
       now: deps.now,
     });
     const body: unknown = await request.json();
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      (body as { sha?: unknown }).sha !== claims.sha
-    ) {
+    if (typeof body !== "object" || body === null || (body as { sha?: unknown }).sha !== claims.sha) {
       return new Response("release SHA mismatch", { status: 409, headers: SECURITY });
     }
     const routes = await deps.flip(M1_FRONT_DOOR_SURFACES, "hosted");

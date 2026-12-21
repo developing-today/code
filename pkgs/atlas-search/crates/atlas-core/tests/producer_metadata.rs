@@ -499,7 +499,7 @@ fn all_producer_paths_write_v1_envelopes_and_preserve_legacy_extras() {
     let segments = [ClassificationSegment::certain(
         0,
         classified.text.len(),
-        Sensitivity::LocalOnly,
+        Sensitivity::Private,
     )];
     stage_classified_artifact(&conn, "producer-classified", &classified, &segments, NOW)
         .expect("stage classified artifact");

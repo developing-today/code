@@ -25,6 +25,7 @@ in
       machinePlacementPackage
       placementRecordPackage
     ];
+    imports = [ ./laptop-drift-census.nix ];
     # Shell-launched agents inherit the selector and record sink.
     home.sessionVariables = queuePlacementEnvironment;
     # User services and their child shells need the same machine identity.
@@ -49,6 +50,18 @@ in
       ConditionPathExists=!/home/user/d1-move/HOLD-BROKER
     '';
 
+    # The existing Codex template and wrapper remain locally managed. Give
+    # only its instances the Codex placement identity, without enabling lanes.
+    home.file.".config/systemd/user/codex-fleet-lane@.service.d/placement.conf".text = ''
+      [Service]
+      ${builtins.concatStringsSep "\n" (
+        builtins.map (name: "Environment=${name}=${queuePlacementEnvironment.${name}}") (
+          builtins.attrNames queuePlacementEnvironment
+        )
+      )}
+      Environment=FLEET_PLACEMENT_OPTION=aster-codex
+    '';
+
     systemd.user.services = {
       queue-broker = {
         Unit = {
@@ -69,7 +82,7 @@ in
             "QUEUE_BROKER_BACKEND=turso"
           ];
         };
-        Install.WantedBy = [ "multi-user.target" ];
+        Install.WantedBy = [ "default.target" ];
       };
 
       # Keep the existing activation policy: the secrets broker unit
@@ -106,5 +119,9 @@ in
 
     services.queue-coverage-reconcile.fleetPackage = fleetPackage;
     services.laptop-backups.fleetPackage = fleetPackage;
+    services.laptop-drift-census = {
+      enable = true;
+      inherit fleetPackage;
+    };
   };
 }

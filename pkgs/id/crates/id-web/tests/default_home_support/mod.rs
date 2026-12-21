@@ -186,3 +186,134 @@ pub async fn post_json(router: &Router, uri: &str, body: Value) -> (StatusCode, 
     let val = serde_json::from_str(&text).unwrap_or(Value::Null);
     (status, val, text)
 }
+
+/// Provisions, through the public REST API, the core-graph objects and the
+/// `col-mixed` collection that used to be built-in demo seeds. Tests that
+/// exercise D5 frames or collection authority start from this fixture.
+pub async fn provision_core_graph_fixture(router: &Router) {
+    let plain = |id: &str, title: &str, body: &str, owner: &str, area: &str, policy: &str| {
+        json!({
+            "id": id,
+            "title": title,
+            "body": body,
+            "owner": owner,
+            "area": area,
+            "object_policy": policy,
+            "managers": [owner],
+            "nests": ["nest-research", "nest-inbox"],
+            "actor": owner
+        })
+    };
+    let mut outer = plain(
+        "priv-outer-with-inner",
+        "Outer Granted Doc",
+        "Outer granted content",
+        "bob",
+        "area:vault-7",
+        "private",
+    );
+    outer["inner_embeds"] =
+        json!([{ "link_id": "inner-link-1", "target_id": "priv-inner", "kind": "snapshot" }]);
+    let mut note = plain(
+        "public-note-1",
+        "Public Note 1",
+        "Public note embedding [[jira-priv-42]]",
+        "alice",
+        "area:public",
+        "public",
+    );
+    note["inner_embeds"] =
+        json!([{ "link_id": "d2-embed-1", "target_id": "jira-priv-42", "kind": "snapshot" }]);
+    let objects = [
+        plain(
+            "pub-post",
+            "Public Post",
+            "Public body",
+            "alice",
+            "area:public",
+            "public",
+        ),
+        plain(
+            "priv-doc",
+            "SECRET-PROJECT-OMEGA",
+            "TOP-SECRET-TOKEN-99421",
+            "bob",
+            "area:vault-7",
+            "private",
+        ),
+        plain(
+            "priv-inner",
+            "INNER-SECRET-DELTA",
+            "INNER-SECRET-VALUE-777",
+            "carol",
+            "area:vault-9",
+            "private",
+        ),
+        outer,
+        plain(
+            "pub-item",
+            "Public Item",
+            "Visible member",
+            "alice",
+            "area:public",
+            "public",
+        ),
+        plain(
+            "priv-member-new",
+            "POST-GRANT-SECRET-MEMBER",
+            "ADDED-LATER-SECRET",
+            "bob",
+            "area:vault-7",
+            "private",
+        ),
+        plain(
+            "doc-1",
+            "Core Graph Document 1",
+            "Initial Cobweb source paragraph",
+            "alice",
+            "area:public",
+            "public",
+        ),
+        json!({
+            "id": "jira-priv-42",
+            "title": "Private Security Incident #42",
+            "body": "Rotate keys.",
+            "owner": "security-ops",
+            "area": "area:security-ops",
+            "object_policy": ["authorized-member"],
+            "managers": ["security-ops"],
+            "inner_embeds": [
+                { "link_id": "d2-nested-priv", "target_id": "priv-inner", "kind": "snapshot" }
+            ],
+            "nests": ["nest-security"],
+            "actor": "security-ops"
+        }),
+        note,
+        plain(
+            "pub-focus",
+            "Root Note",
+            "Public graph focus note",
+            "alice",
+            "area:public",
+            "public",
+        ),
+    ];
+    for obj in objects {
+        let (s, j, _) = post_json(router, "/api/core-graph/object", obj).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    let (s, j, _) = post_json(
+        router,
+        "/api/core-graph/collection",
+        json!({
+            "id": "col-mixed",
+            "owner": "bob",
+            "actor": "bob",
+            "area": "area:vault-7",
+            "managers": ["bob"],
+            "members": ["pub-item", "priv-doc"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}

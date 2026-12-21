@@ -38,8 +38,13 @@
 //!   proof invalidating a grant is exactly such a move — the cached entry
 //!   is not served and the group is resolved again.
 //!
-//! The result is authors only: no counting path is enabled here (counting
-//! is spec §9 item 4). A set carrying a `Public` entry cannot be
+//! The expansion result is authors only. Counting is wired here too
+//! (spec §9 item 4; IDEA-0307): [`Expander::count`] /
+//! [`Expander::count_retro`] answer the membership layer's set-size
+//! query over the same frontier-pinned snapshots as the expansion,
+//! delegating the exact-or-refuse arithmetic to [`super::view::count_set`],
+//! so a caller never expands a set solely to measure it. A set carrying
+//! a `Public` entry cannot be
 //! materialized as a set of authors — every author is admitted — so it is
 //! refused with [`ExpandError::PublicEntry`] rather than silently
 //! returning only the explicitly named authors; callers that need the
@@ -54,7 +59,7 @@ use crate::groups::Role;
 use id_core::membership::{Membership, MembershipError};
 use id_core::waiting::AuthorKey;
 
-use super::view::{GroupMembers, ProjectionError, expand_set};
+use super::view::{CountError, GroupMembers, ProjectionError, count_set, expand_set};
 use super::{Entry, WriterSet};
 
 /// One set version, pinned for expansion: the set object, the causal
@@ -89,6 +94,9 @@ pub enum ExpandError {
         "the set has a public entry, so its expansion is every author and cannot be materialized as a set of authors"
     )]
     PublicEntry,
+    /// The exact cardinality does not fit the counter.
+    #[error("the set's cardinality overflows the counter")]
+    CountOverflow,
 }
 
 /// The §4.5 cache key: `(group, frontier, R)`. The frontier is stored
@@ -192,16 +200,7 @@ impl<'a> Expander<'a> {
         // `group_members` marks the admin source's members `Role::Admin`
         // (see the module doc), so the set is evaluated as written.
         let set = version.set;
-        let mut groups = Vec::new();
-        for group in referenced_groups(set) {
-            let members = self.group_members(group, version)?;
-            groups.push(GroupMembers::new(
-                group,
-                version.frontier.clone(),
-                version.resolution,
-                members,
-            ));
-        }
+        let groups = self.snapshots(version)?;
         let expanded = expand_set(set, &version.frontier, &version.resolution, &groups, retro)?;
         // `ExpandedWriters` keeps exclusions apart from the admitted set —
         // only `contains` applies them — so the materialized expansion is
@@ -213,6 +212,86 @@ impl<'a> Expander<'a> {
             .copied()
             .filter(|author| expanded.contains(author))
             .collect())
+    }
+
+    /// The pinned membership snapshots for every group this set version
+    /// references, resolved through the §4.5 cache exactly as the
+    /// expansion resolves them. Shared by the expansion and the count,
+    /// so both are evaluated over identical inputs.
+    fn snapshots(&mut self, version: &SetVersion<'_>) -> Result<Vec<GroupMembers>, ExpandError> {
+        let mut groups = Vec::new();
+        for group in referenced_groups(version.set) {
+            let members = self.group_members(group, version)?;
+            groups.push(GroupMembers::new(
+                group,
+                version.frontier.clone(),
+                version.resolution,
+                members,
+            ));
+        }
+        Ok(groups)
+    }
+
+    /// The exact number of authors [`Expander::expand`] admits for this
+    /// set version (spec §9 item 4; IDEA-0307): the membership layer's
+    /// set-size query, answered from the same frontier-pinned snapshots
+    /// as the expansion. Agreement with `expand` is by construction —
+    /// the count is [`count_set`]'s exact-or-refuse evaluation of the
+    /// same projection — so no caller expands a set solely to measure
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// The same failures as [`Expander::expand`], plus
+    /// [`ExpandError::CountOverflow`] when the cardinality does not fit
+    /// a `u64`. A public admission is refused with
+    /// [`ExpandError::PublicEntry`]; a public exclusion still counts
+    /// exactly 0.
+    pub fn count(&mut self, version: &SetVersion<'_>) -> Result<u64, ExpandError> {
+        self.count_narrowed(version, false)
+    }
+
+    /// The exact number of authors [`Expander::expand_retro`] admits
+    /// for this set version: the count narrowed to the entries carrying
+    /// `include_history`, with the same errors as [`Expander::count`].
+    ///
+    /// # Errors
+    ///
+    /// The same failures as [`Expander::count`].
+    pub fn count_retro(&mut self, version: &SetVersion<'_>) -> Result<u64, ExpandError> {
+        self.count_narrowed(version, true)
+    }
+
+    fn count_narrowed(
+        &mut self,
+        version: &SetVersion<'_>,
+        retro: bool,
+    ) -> Result<u64, ExpandError> {
+        // As in `expand_narrowed`, a public exclusion admits nobody, so
+        // the count is exactly 0 and the public-admission refusal must
+        // not fire for that configuration.
+        let public_excluded = version
+            .set
+            .excludes
+            .0
+            .iter()
+            .any(|entry| matches!(entry, Entry::Public { .. }));
+        if admits_public(version.set, retro) && !public_excluded {
+            return Err(ExpandError::PublicEntry);
+        }
+        let groups = self.snapshots(version)?;
+        match count_set(
+            version.set,
+            &version.frontier,
+            &version.resolution,
+            &groups,
+            retro,
+        ) {
+            Ok(count) => Ok(count),
+            Err(CountError::Projection(error)) => Err(ExpandError::Projection(error)),
+            Err(CountError::PublicAdmission) => Err(ExpandError::PublicEntry),
+            Err(CountError::Overflow) => Err(ExpandError::CountOverflow),
+        }
     }
 
     /// The frontier-pinned direct members of `group` under the version's

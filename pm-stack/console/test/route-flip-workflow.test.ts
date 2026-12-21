@@ -19,6 +19,10 @@ test("the edge pipeline grants OIDC only to a route flip after the exact-SHA hea
   expect(callback).toContain("inputs.scratch != 'true'");
   expect(callback).toContain("audience=pm-route-flip");
   expect(callback).toContain("/internal/deploy-route-flip");
-  expect(workflow).toMatch(/- name: Deploy\s+if: steps\.secrets\.outputs\.ready == 'true' && inputs\.rollback_version == '' && inputs\.scratch != 'true'/);
-  expect(workflow).toMatch(/- name: Check the deployed Worker answers\s+if: steps\.secrets\.outputs\.ready == 'true' && inputs\.rollback_version == '' && inputs\.scratch != 'true'/);
+  expect(workflow).toMatch(
+    /- name: Deploy\s+if: steps\.secrets\.outputs\.ready == 'true' && inputs\.rollback_version == '' && inputs\.scratch != 'true'/,
+  );
+  expect(workflow).toMatch(
+    /- name: Check the deployed Worker answers\s+if: steps\.secrets\.outputs\.ready == 'true' && inputs\.rollback_version == '' && inputs\.scratch != 'true'/,
+  );
 });

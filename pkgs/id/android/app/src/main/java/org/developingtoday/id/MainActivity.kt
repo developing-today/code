@@ -1,13 +1,19 @@
 package org.developingtoday.id
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.Intent
 import android.graphics.Typeface
+import android.nfc.NdefMessage
+import android.nfc.NfcAdapter
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
 import android.util.Log
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -18,17 +24,41 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 
+private sealed interface NdefReadOutcome {
+    data class Candidate(val uriText: String) : NdefReadOutcome
+    data class Validated(val canonicalUri: String) : NdefReadOutcome
+    data object Malformed : NdefReadOutcome
+    data object ParserUnavailable : NdefReadOutcome
+    data class UnsupportedPayload(val reason: NdefUriDecoder.Rejection) : NdefReadOutcome
+    data object ReaderUnavailable : NdefReadOutcome
+    data object Denied : NdefReadOutcome
+    data object Canceled : NdefReadOutcome
+    data object Offline : NdefReadOutcome
+    data object Ready : NdefReadOutcome
+}
+
 /** Native shell for an explicit, foreground-only remote-drive session. */
 class MainActivity : Activity() {
+    private lateinit var addressInput: EditText
+    private lateinit var worldInput: EditText
+    private lateinit var capabilityInput: EditText
+    private var capabilityNeedsReentry = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var bridge: NativeBridge? = null
     private var activeSession: Long? = null
     private var poller: Runnable? = null
     private var statusView: TextView? = null
     private var surfaceView: TextView? = null
+    private var ndefStatusView: TextView? = null
+    private var ndefPreviewView: TextView? = null
+    private var ndefDetailsButton: Button? = null
+    private var nfcAdapter: NfcAdapter? = null
+    private var foregroundDispatchEnabled = false
+    private var ndefOutcome: NdefReadOutcome = NdefReadOutcome.ReaderUnavailable
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        capabilityNeedsReentry = savedInstanceState?.getBoolean(STATE_CAPABILITY_REQUIRED) == true
 
         val status = TextView(this).apply {
             text = "Not connected"
@@ -47,6 +77,21 @@ class MainActivity : Activity() {
         }
         statusView = status
         surfaceView = surface
+        ndefStatusView = TextView(this).apply {
+            text = "NFC reader unavailable"
+            contentDescription = "NDEF reader status"
+        }
+        ndefPreviewView = TextView(this).apply {
+            visibility = View.GONE
+            setPadding(12, 8, 12, 8)
+            setBackgroundColor(0xffeeeeee.toInt())
+            setTextColor(0xff222222.toInt())
+        }
+        ndefDetailsButton = Button(this).apply {
+            text = "Show validated ID"
+            visibility = View.GONE
+        }
+        nfcAdapter = NfcAdapter.getDefaultAdapter(this)
         // Touch relay (#1831 slices S3c and S3d): every raw touch
         // sample on the live surface is mapped from device pixels to
         // the surface cell under the finger (the text layout's line is
@@ -57,6 +102,18 @@ class MainActivity : Activity() {
         // so the translator refuses it by name instead of the shell
         // dropping it.
         var downAtMs = 0L
+        var hadMultipleContacts = false
+        var flingVelocity: Pair<Float, Float>? = null
+        val flingDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = true
+
+            override fun onFling(first: MotionEvent?, last: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (!hadMultipleContacts) flingVelocity = Pair(vx, vy)
+                return true
+            }
+        })
+        // Long-press classification remains exclusively in AndroidGestures.
+        flingDetector.setIsLongpressEnabled(false)
         surface.setOnTouchListener { view, event ->
             val sessionId = activeSession
             val native = bridge
@@ -78,10 +135,15 @@ class MainActivity : Activity() {
                     // Keep the enclosing ScrollView from taking the
                     // gesture over, so a drag reaches the app.
                     view.parent?.requestDisallowInterceptTouchEvent(true)
+                    hadMultipleContacts = false
+                    flingVelocity = null
                     downAtMs = SystemClock.uptimeMillis()
                     send(NativeBridge.TOUCH_DOWN, 0)
                 }
-                MotionEvent.ACTION_POINTER_DOWN -> send(NativeBridge.TOUCH_DOWN, event.actionIndex)
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    hadMultipleContacts = true
+                    send(NativeBridge.TOUCH_DOWN, event.actionIndex)
+                }
                 MotionEvent.ACTION_MOVE -> {
                     for (index in 0 until event.pointerCount) {
                         send(NativeBridge.TOUCH_MOVE, index)
@@ -103,6 +165,19 @@ class MainActivity : Activity() {
                 }
                 else -> return@setOnTouchListener false
             }
+            // Feed the detector AFTER raw Up: no scroll duplicates a down
+            // contact's drag. Android velocity is pixels/sec; convert to
+            // signed cell deltas (scroll direction opposes finger travel).
+            flingDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP && !hadMultipleContacts) {
+                flingVelocity?.let { (vx, vy) ->
+                    val (col, line) = cellOf(0)
+                    val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
+                    val cellHeight = surface.lineHeight.coerceAtLeast(1)
+                    native.nativeFling(sessionId, col, line, -vx.toDouble() / cellWidth, -vy.toDouble() / cellHeight)
+                }
+            }
+            flingVelocity = null
             true
         }
         val address = EditText(this).apply {
@@ -110,25 +185,29 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
             contentDescription = "World host address"
-        }
+            setText(savedInstanceState?.getString(STATE_ADDRESS).orEmpty())
+        }.also { addressInput = it }
         val world = EditText(this).apply {
             hint = "World name (optional)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
             contentDescription = "World name"
-        }
+            setText(savedInstanceState?.getString(STATE_WORLD).orEmpty())
+        }.also { worldInput = it }
         val capability = EditText(this).apply {
-            hint = "Join capability"
+            hint = if (capabilityNeedsReentry) "Re-enter join capability" else CAPABILITY_HINT
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
             contentDescription = "World join capability"
-        }
+        }.also { capabilityInput = it }
         val connect = Button(this).apply {
             text = "Connect"
             setOnClickListener {
                 startConnection(address.text.toString(), world.text.toString(), capability.text.toString(), status, surface)
                 capability.text.clear()
+                capabilityNeedsReentry = false
+                capability.hint = CAPABILITY_HINT
             }
         }
         val disconnect = Button(this).apply {
@@ -140,6 +219,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
             addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(ndefStatusView, LinearLayout.LayoutParams(-1, -2))
+            addView(ndefPreviewView, LinearLayout.LayoutParams(-1, -2))
+            addView(ndefDetailsButton, LinearLayout.LayoutParams(-1, -2))
             addView(address, LinearLayout.LayoutParams(-1, -2))
             addView(world, LinearLayout.LayoutParams(-1, -2))
             addView(capability, LinearLayout.LayoutParams(-1, -2))
@@ -162,6 +244,142 @@ class MainActivity : Activity() {
             bridge = NativeBridge()
         } catch (error: UnsatisfiedLinkError) {
             status.text = "Native transport unavailable: ${error.message.orEmpty()}"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNdefIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_ADDRESS, addressInput.text.toString())
+        outState.putString(STATE_WORLD, worldInput.text.toString())
+        // Preserve only the re-entry hint, never the raw capability or a fake token.
+        outState.putBoolean(STATE_CAPABILITY_REQUIRED, capabilityNeedsReentry || capabilityInput.text.isNotBlank())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val adapter = nfcAdapter
+        when {
+            adapter == null -> showNdefOutcome(NdefReadOutcome.ReaderUnavailable)
+            !adapter.isEnabled -> showNdefOutcome(NdefReadOutcome.Offline)
+            else -> {
+                try {
+                    adapter.enableForegroundDispatch(this, ndefDispatchPendingIntent(), ndefIntentFilters(), null)
+                    foregroundDispatchEnabled = true
+                    showNdefOutcome(NdefReadOutcome.Ready)
+                } catch (_: SecurityException) {
+                    showNdefOutcome(NdefReadOutcome.Denied)
+                } catch (_: IllegalStateException) {
+                    showNdefOutcome(NdefReadOutcome.Canceled)
+                } catch (_: UnsupportedOperationException) {
+                    showNdefOutcome(NdefReadOutcome.ReaderUnavailable)
+                }
+            }
+        }
+        // Process an NFC launch only after reader state has been initialized,
+        // so the ready state cannot overwrite its typed result.
+        handleNdefIntent(intent)
+    }
+
+    override fun onPause() {
+        if (foregroundDispatchEnabled) {
+            nfcAdapter?.disableForegroundDispatch(this)
+            foregroundDispatchEnabled = false
+            if (ndefOutcome == NdefReadOutcome.Ready) showNdefOutcome(NdefReadOutcome.Canceled)
+        }
+        super.onPause()
+    }
+
+    private fun ndefDispatchPendingIntent(): PendingIntent {
+        val dispatch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            dispatch,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+        )
+    }
+
+    private fun ndefIntentFilters(): Array<android.content.IntentFilter> = arrayOf(
+        android.content.IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
+            addDataScheme("id")
+        },
+    )
+
+    private fun handleNdefIntent(scanIntent: Intent) {
+        if (scanIntent.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return
+        val messages = ndefMessages(scanIntent)
+        if (messages == null) {
+            showNdefOutcome(NdefReadOutcome.UnsupportedPayload(NdefUriDecoder.Rejection.NO_RECORD))
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
+        val records = messages.records.map { record ->
+            NdefUriDecoder.Record(record.tnf, record.type, record.payload)
+        }
+        when (val decoded = NdefUriDecoder.decode(records)) {
+            is NdefUriDecoder.Candidate -> {
+                showNdefOutcome(validateNdefCandidate(decoded.uriText()), decoded.uriText())
+            }
+            is NdefUriDecoder.Rejected -> showNdefOutcome(NdefReadOutcome.UnsupportedPayload(decoded.reason()))
+        }
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    private fun validateNdefCandidate(candidate: String): NdefReadOutcome {
+        val native = bridge ?: return NdefReadOutcome.ParserUnavailable
+        return try {
+            native.nativeValidateIdUri(candidate)?.let(NdefReadOutcome::Validated)
+                ?: NdefReadOutcome.Malformed
+        } catch (_: UnsatisfiedLinkError) {
+            NdefReadOutcome.ParserUnavailable
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun ndefMessages(scanIntent: Intent): NdefMessage? {
+        val rawMessages = scanIntent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES) ?: return null
+        if (rawMessages.size != 1) return null
+        return rawMessages.single() as? NdefMessage
+    }
+
+    private fun showNdefOutcome(outcome: NdefReadOutcome, candidate: String? = null) {
+        ndefOutcome = outcome
+        ndefStatusView?.text = when (outcome) {
+            is NdefReadOutcome.Candidate -> "NDEF ID candidate ready (not opened)"
+            is NdefReadOutcome.Validated -> "Valid ID URI candidate (not opened)"
+            NdefReadOutcome.Malformed -> "Malformed ID URI candidate"
+            NdefReadOutcome.ParserUnavailable -> "ID URI parser unavailable; candidate not opened"
+            is NdefReadOutcome.UnsupportedPayload -> "Unsupported NDEF payload: ${outcome.reason.name}"
+            NdefReadOutcome.ReaderUnavailable -> "NFC reader unavailable"
+            NdefReadOutcome.Denied -> "NFC reader access denied"
+            NdefReadOutcome.Canceled -> "NFC scan canceled"
+            NdefReadOutcome.Offline -> "NFC reader offline"
+            NdefReadOutcome.Ready -> "Ready to scan one NDEF ID record"
+        }
+        ndefPreviewView?.apply {
+            text = candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }.orEmpty()
+            visibility = if (candidate == null) View.GONE else View.VISIBLE
+        }
+        ndefDetailsButton?.apply {
+            visibility = if (outcome is NdefReadOutcome.Validated) View.VISIBLE else View.GONE
+            setOnClickListener(null)
+            if (outcome is NdefReadOutcome.Validated) {
+                setOnClickListener {
+                    ndefPreviewView?.text = "Validated ID: ${NdefUriDecoder.previewText(outcome.canonicalUri)}"
+                    visibility = View.GONE
+                }
+            }
         }
     }
 
@@ -271,5 +489,9 @@ class MainActivity : Activity() {
 
     private companion object {
         const val LOG_TAG = "IdRemote"
+        const val STATE_ADDRESS = "remoteDraftAddress"
+        const val STATE_WORLD = "remoteDraftWorld"
+        const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
+        const val CAPABILITY_HINT = "Join capability"
     }
 }

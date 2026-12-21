@@ -113,29 +113,51 @@ class DocsWorkflowTests(unittest.TestCase):
                 )
                 assert isinstance(triggers, dict)
 
-                # Triggers: push (main), schedule (cron), workflow_dispatch.
-                # House CI policy (.github/ci-policy.md, owner rulings
-                # 2026-11-13 / 2026-11-16): no pull_request CI — CI runs
-                # on main (nightly schedule + push for deploy workflows)
-                # and manual dispatch only. Asserting the absence of
-                # PR-derived triggers keeps this suite aligned with
-                # that policy (#18193); pull_request /
-                # pull_request_target / merge_group MUST be absent.
+                # Docs workflows are main/manual only except id-docs' narrow,
+                # path-filtered roster and browser catalog validation.
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
-                for forbidden in (
-                    "pull_request",
-                    "pull_request_target",
-                    "pull_request_review",
-                    "pull_request_review_comment",
-                    "merge_group",
-                ):
-                    self.assertNotIn(
-                        forbidden,
-                        triggers,
-                        msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                if filename == "id-docs.yml":
+                    self.assertIn(
+                        "python3 -B pkgs/id-explorer/catalog.py --write",
+                        raw_text,
                     )
+                    self.assertEqual(
+                        triggers.get("pull_request", {}).get("paths"),
+                        [
+                            ".github/workflows/id-docs.yml",
+                            "pkgs/id/apps/**/app.toml",
+                            "pkgs/id/apps/**/web/build.sh",
+                            "pkgs/id/examples/tutorials/notes-wall/app.toml",
+                            "pkgs/id/examples/tutorials/notes-wall/web/build.sh",
+                            "pkgs/id-explorer/catalog.py",
+                            "pkgs/id-explorer/services/**/index.html",
+                            "pkgs/id/book/reference/app-roster.md",
+                            "pkgs/id/scripts/app_roster.py",
+                            "pkgs/id/scripts/test_app_roster.py",
+                        ],
+                    )
+                    for forbidden in (
+                        "pull_request_target",
+                        "pull_request_review",
+                        "pull_request_review_comment",
+                        "merge_group",
+                    ):
+                        self.assertNotIn(forbidden, triggers)
+                else:
+                    for forbidden in (
+                        "pull_request",
+                        "pull_request_target",
+                        "pull_request_review",
+                        "pull_request_review_comment",
+                        "merge_group",
+                    ):
+                        self.assertNotIn(
+                            forbidden,
+                            triggers,
+                            msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                        )
 
                 self.assertIn("schedule", triggers)
                 sched = triggers["schedule"]
@@ -150,7 +172,12 @@ class DocsWorkflowTests(unittest.TestCase):
                 assert isinstance(jobs, dict)
                 build_steps = jobs["build"]["steps"]
                 self.assertGreaterEqual(len(build_steps), 4)
-                self.assertEqual(build_steps[0].get("uses"), "actions/checkout@v7")
+                # #20540: actions are SHA-pinned repo-wide; the docs
+                # workflows' first step is the pinned checkout.
+                self.assertEqual(
+                    build_steps[0].get("uses"),
+                    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                )
 
                 step_1_run = str(build_steps[1].get("run", ""))
                 step_2_run = str(build_steps[2].get("run", ""))

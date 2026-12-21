@@ -65,10 +65,10 @@ MCP stdio or the shell instructions, but receive no native session adapter.
 | ------------ | -------------------- | ----------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | OpenCode V1  | retired              | shell + `AGENTS.md` or MCP stdio    | no native plugin session injection                                 | retirement: #2841 / PR #19876                                     |
 | OpenCode V2  | yes, profile adapter | native plugin, shell, or MCP stdio  | session hook and session environment API                           | [V2 plugin guide](opencode-plugin-v2.md); `.opencode/v2-profile/` |
-| Codex        | no                   | MCP stdio or remote Streamable HTTP | no session id documented in request `_meta`                        | [Codex adapter](adapters/codex.md)                                |
-| Claude Code  | no                   | MCP stdio or remote Streamable HTTP | no session id in MCP calls; stdio uses mcpx's per-process identity | [Claude Code adapter](adapters/claude-code.md)                    |
-| Pi           | no                   | MCP stdio or Streamable HTTP        | no session id documented in request `_meta`                        | [Pi adapter](adapters/pi.md)                                      |
-| Manus        | no                   | remote MCP only                     | no session id documented in request `_meta`                        | [Manus adapter](adapters/manus.md)                                |
+| Codex        | no                   | MCP stdio or remote Streamable HTTP | no session id documented in request `_meta`                        | [Codex adapter](../docs/adapters/codex.md)                        |
+| Claude Code  | no                   | MCP stdio or remote Streamable HTTP | no session id in MCP calls; stdio uses mcpx's per-process identity | [Claude Code adapter](../docs/adapters/claude-code.md)            |
+| Pi           | no                   | MCP stdio or Streamable HTTP        | no session id documented in request `_meta`                        | [Pi adapter](../docs/adapters/pi.md)                              |
+| Manus        | no                   | remote MCP only                     | no session id documented in request `_meta`                        | [Manus adapter](../docs/adapters/manus.md)                        |
 | Any MCP host | not needed           | `/mcp` or stdio                     | mcpx derives a transport session (`mcp-<pid>` for stdio)           | `internal/cli/serve.go`                                           |
 
 The portable daemon client remains in `plugin/core/`. It uses Bun's Unix-socket
@@ -166,6 +166,7 @@ plugin README's hand-maintained table exactly that way.
 | `remember`                            | `MCPX_PLUGIN_REMEMBER`                  | `session` | how long a chosen daemon stays chosen: `session`, `until-gone`, `indefinite`.                                                                                                                                                                                                                  |
 | `annotate`                            | `MCPX_PLUGIN_ANNOTATE`                  | on        | add one line to each mcpx tool result naming the daemon that answered, when more than one matched.                                                                                                                                                                                             |
 | `daemonTools`                         | `MCPX_PLUGIN_DAEMON_TOOLS`              | `auto`    | offer `mcpx_daemon_status`, `mcpx_daemon_select` and `mcpx_daemon_forget`. `auto` offers them when `tools` is on, or when discovery found more than one daemon.                                                                                                                                |
+| `pinnedEndpoint`                      | `MCPX_PLUGIN_PINNED_ENDPOINT`           | off       | refuse daemon selection for a surface-bound session.                                                                                                                                                                                                                                           |
 
 `MCPX_STATE_DIR` and `XDG_STATE_HOME` are read too, because that is where
 the daemon publishes its info files and where the remembered choice is

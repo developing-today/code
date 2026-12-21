@@ -185,10 +185,10 @@ fn core_vector_backend(v: ProtoVectorBackend) -> CoreVectorBackend {
 
 fn core_sensitivity(s: ProtoSensitivity) -> CoreSensitivity {
     match s {
-        ProtoSensitivity::Shareable => CoreSensitivity::Shareable,
-        ProtoSensitivity::Personal => CoreSensitivity::Personal,
-        ProtoSensitivity::LocalOnly => CoreSensitivity::LocalOnly,
-        ProtoSensitivity::SecretBearing => CoreSensitivity::SecretBearing,
+        ProtoSensitivity::Public => CoreSensitivity::Public,
+        ProtoSensitivity::Internal => CoreSensitivity::Internal,
+        ProtoSensitivity::Private => CoreSensitivity::Private,
+        ProtoSensitivity::Sensitive => CoreSensitivity::Sensitive,
     }
 }
 
@@ -2112,8 +2112,8 @@ impl ServerInner {
                 // across owners unless it explicitly selects
                 // hosted-per-user.
                 let owner_scoped = context == DisclosureContext::HostedPerUser
-                    || (client.ceiling_cap == ProtoSensitivity::Personal
-                        && effective_ceiling > CoreSensitivity::Shareable);
+                    || (client.ceiling_cap == ProtoSensitivity::Internal
+                        && effective_ceiling > CoreSensitivity::Public);
                 if owner_scoped && unit.owner != client.name {
                     return Err(ServerError::forbidden(
                         "staged unit belongs to a different client",
@@ -2301,7 +2301,7 @@ mod tests {
         fn hits(&self, q: &BranchQuery, filters: &Filters) -> Vec<i64> {
             let text = q.match_expr.clone().unwrap_or_default();
             if text.contains("secret") {
-                if filters.max_sensitivity == CoreSensitivity::SecretBearing {
+                if filters.max_sensitivity == CoreSensitivity::Sensitive {
                     return vec![3];
                 }
                 return vec![1];
@@ -2421,12 +2421,12 @@ mod tests {
                 ClientConfig {
                     name: "personal-cli".to_string(),
                     token: PERSONAL_TOKEN.to_string(),
-                    ceiling_cap: ProtoSensitivity::Personal,
+                    ceiling_cap: ProtoSensitivity::Internal,
                 },
                 ClientConfig {
                     name: "drew-cli".to_string(),
                     token: SECRET_TOKEN.to_string(),
-                    ceiling_cap: ProtoSensitivity::SecretBearing,
+                    ceiling_cap: ProtoSensitivity::Sensitive,
                 },
             ],
             vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),
@@ -2454,7 +2454,7 @@ mod tests {
             Arc::new(|| "ready".to_string()),
         ));
         let expected = engine
-            .chunk(1, 0, ProtoSensitivity::Personal)
+            .chunk(1, 0, ProtoSensitivity::Internal)
             .expect("authorized existing chunk hydration");
         let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
         let hash = "447ddb49ae0e88206741f4e0d10b13711675bb523d438de9c21de83c81a3fff4";
@@ -4071,21 +4071,21 @@ mod tests {
         let mut req = SearchRequest::default();
         req.query = "alpha".to_string();
         let builtin = builtin_manifest();
-        let base = CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
-        let same = CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+        let base = CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
+        let same = CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
         assert_eq!(base, same);
 
         let mut other_surface = builtin.clone();
         other_surface.version += 1;
         other_surface.content_hash = other_surface.compute_hash();
         let diff_surface =
-            CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &other_surface);
+            CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &other_surface);
         assert_ne!(base, diff_surface);
 
         req.filters
             .set_dimension("source-app", vec!["mail".to_string()]);
         let diff_dimension =
-            CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+            CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
         assert_ne!(base, diff_dimension);
     }
 
@@ -4100,7 +4100,7 @@ mod tests {
             .set_dimension("source-app", vec!["mail".to_string()]);
 
         let error =
-            build_filters(&request, ProtoSensitivity::Personal, &builtin_manifest()).unwrap_err();
+            build_filters(&request, ProtoSensitivity::Internal, &builtin_manifest()).unwrap_err();
         assert_eq!(error.status, 400);
         assert_eq!(error.body.error.code, "bad_request");
         assert!(error.body.error.message.contains("not supported"));
@@ -4129,7 +4129,7 @@ mod tests {
             .filters
             .dimensions
             .insert("source_app".to_string(), vec!["mail".to_string()]);
-        let filters = build_filters(&request, ProtoSensitivity::Personal, &surface)
+        let filters = build_filters(&request, ProtoSensitivity::Internal, &surface)
             .expect("declared generic_list dimension must build");
         assert_eq!(filters.generic.len(), 1);
         assert_eq!(filters.generic[0].name, "source_app");
@@ -4143,7 +4143,7 @@ mod tests {
         bad.filters
             .dimensions
             .insert("kind".to_string(), vec!["chat".to_string()]);
-        let error = build_filters(&bad, ProtoSensitivity::Personal, &surface).unwrap_err();
+        let error = build_filters(&bad, ProtoSensitivity::Internal, &surface).unwrap_err();
         assert_eq!(error.status, 400);
         assert!(error.body.error.message.contains("not 'generic_list'"));
     }
