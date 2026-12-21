@@ -2,7 +2,8 @@ import Conversion
 
 ## Bounded offline grammar: NUMBER UNIT -> UNIT (one ASCII space between tokens).
 ## NUMBER is [+-]?[0-9]+ with an optional dot and one to three following digits.
-## Exact case-sensitive units: mm cm m km in ft mi mg g kg oz lb C F K.
+## Exact case-sensitive units: mm cm m km in ft mi mg g kg oz lb C F K,
+## and m/s km/h mph ft/s kn for speed.
 ## Result is a reduced fraction or integer followed by the target unit.
 ConversionText := {}.{
     Failure := [TooLong, BadStructure, BadNumber, UnknownUnit, DifferentDimensions, OutOfRange, BelowAbsoluteZero].{}
@@ -25,7 +26,7 @@ ConversionText := {}.{
     }
 }
 
-TextUnit := [Physical(Conversion.Unit), Temperature(Conversion.TemperatureUnit)].{}
+TextUnit := [Physical(Conversion.Unit), Temperature(Conversion.TemperatureUnit), Speed(Conversion.SpeedUnit)].{}
 
 field : List(Str), U64 -> Str
 field = |fields, index| List.get(fields, index) ?? ""
@@ -44,6 +45,11 @@ parse_unit = |raw| match raw {
     "kg" => Ok(TextUnit.Physical(Conversion.Unit.Kilogram))
     "oz" => Ok(TextUnit.Physical(Conversion.Unit.Ounce))
     "lb" => Ok(TextUnit.Physical(Conversion.Unit.Pound))
+    "m/s" => Ok(TextUnit.Speed(Conversion.SpeedUnit.MetersPerSecond))
+    "km/h" => Ok(TextUnit.Speed(Conversion.SpeedUnit.KilometersPerHour))
+    "mph" => Ok(TextUnit.Speed(Conversion.SpeedUnit.MilesPerHour))
+    "ft/s" => Ok(TextUnit.Speed(Conversion.SpeedUnit.FeetPerSecond))
+    "kn" => Ok(TextUnit.Speed(Conversion.SpeedUnit.Knot))
     "C" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Celsius))
     "F" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Fahrenheit))
     "K" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Kelvin))
@@ -57,6 +63,11 @@ convert_units = |amount, source, destination| match parse_unit(source) {
         Err(problem) => Err(problem)
         Ok(to_unit) => match (from_unit, to_unit) {
             (TextUnit.Physical(from), TextUnit.Physical(into)) => match Conversion.convert(amount, from, into) {
+                Ok(value) => Ok(render(value, destination))
+                Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
+                Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
+            }
+            (TextUnit.Speed(from_speed), TextUnit.Speed(to_speed)) => match Conversion.convert_speed(amount, from_speed, to_speed) {
                 Ok(value) => Ok(render(value, destination))
                 Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
                 Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
