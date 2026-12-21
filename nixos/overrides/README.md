@@ -65,8 +65,11 @@ The check runs before fetching/building and again immediately before the
 forward switch, catching records written during the build. Holds fail the
 run without activation; rollback paths remain available. There is no
 production manifest producer yet, so the guard does **not** infer absorption,
-reapply fixes, run probes or auto-close entries. Resolve/verify a fix and
-its ledger status deliberately; do not close records merely to force a switch.
+reapply fixes, run probes or auto-close entries. The standalone post-switch
+verifier closes an entry only when a passing result carries explicit
+`rectification: "absorbed"`; a re-applied fix or missing provenance remains
+open and advances its cycle count. Resolve/verify a fix and its ledger status
+deliberately; do not close records merely to force a switch.
 
 ## Cooperative apply/activation lock
 

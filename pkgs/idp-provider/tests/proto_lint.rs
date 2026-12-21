@@ -6,9 +6,7 @@
 //! zigzag `sint*`, binary payloads in `bytes`, and no field can
 //! reach the 2 GiB varint32 wire ceiling.
 
-use idp_provider::proto_lint::{
-    ProtoField, ProtoMessage, ProtoRule, lint_message, lint_schema,
-};
+use idp_provider::proto_lint::{ProtoField, ProtoMessage, ProtoRule, lint_message, lint_schema};
 
 fn field(number: u32, name: &str, ty: &str) -> ProtoField {
     ProtoField {

@@ -20,8 +20,10 @@ The module reads the generated catalog and only enables offline playback
 when both a catalog entry and its compiled module are present. Without
 that directory the smaller APK still opens online editions.
 
-Install the [signed release](#release-and-preview-installs) on Android
-8.0 or later. Open **ID Launchpad** and choose an app. The catalog starts
+On Android 8.0 or later, install the [signed APK](https://github.com/developing-today/code/releases/tag/id-launchpad-android).
+Developers can [build and sign their own APK](#release-and-preview-installs).
+
+Open **ID Launchpad** and choose an app. The catalog starts
 with the same generated Roc inventory as Explorer, then refreshes the
 guest catalog from the public Launchpad. Refresh adds platforms, downloads
 and publisher releases. Its last public snapshot remains available offline.
@@ -34,18 +36,35 @@ and publisher releases. Its last public snapshot remains available offline.
   opens the bundled player without a connection. Its saves stay in that
   player. Public room links always use Live. Publisher downloads and
   external links may use the browser.
-- **Sign in with Google** opens Android’s account picker. **Sign in** also
-  offers your device ID and Google or passkey approval in a browser tab.
-  For browser approval, enter the six digits shown in the app within three
-  minutes and return to Launchpad. **Account** manages linked IDs.
-- **Graph**, **Store**, **Forum** and **Chat** share hosted sessions.
-  Public directory and graph requests remain anonymous. **Browser** in
-  the live toolbar is optional. Online and installed saves stay separate.
+- Tap **Sign in** to open the account dialog. For signed-out users Android
+  can offer previously authorized Google accounts in a system sheet. Android
+  controls the photo and name shown there. Select an account to continue,
+  or dismiss the sheet to use **Sign in with Google**, your device ID, or
+  Google or a passkey in a browser tab. There is no automatic sign-in.
+- To keep access to your device saves from another sign-in, open **Account**
+  and select **Link device ID with Google or a passkey** from the primary ID.
+  Choose **Continue with Google or a passkey** and enter the app's six digits
+  in the browser within three minutes. Review both IDs, verify your browser
+  account, then return to the app for **Review link** and **Link these IDs**.
+  Both accounts can post and access private libraries and saves as either ID.
+  Only link accounts you own. Switching accounts alone leaves saves separate.
+- **Graph**, **Store**, **Forums** and **Chat** share the app session.
+  **Account** shows the last eight digits of the ID confirmed by Launchpad.
+  **Check ID** means the session could not be verified. Public directory
+  and graph requests remain anonymous. The graph’s local collection is
+  separate from the app account.
+- **More → Open in browser** uses a separate browser sign-in. In Offline,
+  **App ID** opens account options and **More → Open live in Launchpad**
+  opens the same app online. Offline saves remain on this device.
+- Tap **Full** to hide the toolbar and system bars. Android Back exits
+  full screen before it navigates. **More → View settings** controls
+  text size, starting players in full screen and keeping the display
+  awake in full screen. These preferences are local to this device.
 
 Choose **Offline** on Notebook to work without a browser. Use **Open
 .ipynb** or **Export source** to exchange files through the system picker.
-The **Browser** button opens the corresponding online app. It leaves the
-local editor on the device. Back returns to the previous local app and
+**More → Open in browser** opens the corresponding online app and
+leaves the local editor here. Back returns to the previous local app and
 prompts before leaving an unsaved notebook.
 
 ### Release and preview installs

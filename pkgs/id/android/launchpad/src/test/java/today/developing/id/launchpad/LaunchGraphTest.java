@@ -29,6 +29,21 @@ public final class LaunchGraphTest {
         return false;
     }
 
+    @Test public void graphNodeAnnouncementsCountOnlyLoadedConnections() {
+        Node target = new Node("target", "Public room", "Target");
+        Edge edge = new Edge("Browse", target);
+        assertEquals("Browse, Public room, Target, 0 loaded connections",
+                edge.accessibilityLabel(target.title));
+
+        target.link("First", new Node("first", "Directory", "First"));
+        assertEquals("Browse, Public room, Target, 1 loaded connection",
+                edge.accessibilityLabel(target.title));
+
+        target.link("Second", new Node("second", "Directory", "Second"));
+        assertEquals("Browse, Public room, Visible excerpt, 2 loaded connections",
+                edge.accessibilityLabel("Visible excerpt"));
+    }
+
     @Test public void graphLaunchUsesTheCatalogReviewBoundary() throws Exception {
         // Oracle: only destinations which the catalog can launch directly
         // receive an in-app launch action in the graph.
@@ -184,5 +199,26 @@ public final class LaunchGraphTest {
         assertThrows(IOException.class, () -> LaunchGraph.readPack(pack(3, objects, false)));
         objects.put(id(2), new JSONObject().put("kind", "link").put("from", id(1)).put("to", id(3)));
         assertThrows(IOException.class, () -> LaunchGraph.readPack(pack(1, objects, false)));
+    }
+
+    @Test public void pageCacheRoundTripsValidJsonAndRejectsMissing() throws Exception {
+        java.io.File root = java.nio.file.Files.createTempDirectory("launchgraph-cache-").toFile();
+        try {
+            assertNull(LaunchGraph.loadPageCache(root, "room:connections"));
+            JSONObject page = new JSONObject()
+                    .put("items", new JSONArray().put(post(7)))
+                    .put("next", 42L);
+            LaunchGraph.savePageCache(root, "room:connections", page);
+            JSONObject loaded = LaunchGraph.loadPageCache(root, "room:connections");
+            assertNotNull(loaded);
+            assertEquals(42L, loaded.getLong("next"));
+            assertEquals(1, loaded.getJSONArray("items").length());
+        } finally {
+            java.io.File dir = new java.io.File(root, "graph_cache");
+            java.io.File[] files = dir.listFiles();
+            if (files != null) for (java.io.File f : files) f.delete();
+            dir.delete();
+            root.delete();
+        }
     }
 }

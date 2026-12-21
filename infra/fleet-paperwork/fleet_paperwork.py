@@ -146,6 +146,27 @@ def app_jwt(app_id: str, key_b64: str) -> str:
     return f"{header}.{payload}.{b64url(sig.stdout)}"
 
 
+def _api_url(path: str) -> str:
+    """Resolve a REST path against the GitHub API base — and nothing else.
+
+    #25771: `http_raw` used to treat any path starting with "http" as a
+    full request URL while unconditionally attaching the App installation
+    token, so a caller-supplied absolute URL (assembled, say, from issue
+    text) sent a write-capable token to an arbitrary host, and plain
+    http:// downgraded it to cleartext. Paths are therefore relative
+    REST paths only: they must start with "/" and carry no scheme or
+    authority. Anything else dies here, before any request is sent;
+    `cmd_api` validates with the same rule before a token is minted.
+    """
+    if not path.startswith("/") or path.startswith("//") or "://" in path:
+        die(
+            f"refusing path {path!r}: only relative REST paths starting "
+            f"with '/' against {API} are allowed (absolute URLs would "
+            "send the installation token to another host)"
+        )
+    return API + path
+
+
 def http_raw(
     method: str, path: str, token: str, data: bytes | None = None
 ) -> tuple[int, str]:
@@ -163,7 +184,7 @@ def http_raw(
     arrives as a bare TimeoutError, and both die with the method and URL
     named rather than escaping as a traceback.
     """
-    url = path if path.startswith("http") else API + path
+    url = _api_url(path)
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Accept", "application/vnd.github+json")
@@ -227,7 +248,7 @@ def http(
     `expect` is the one legitimate exception carved out by name:
     /app/installations returns a top-level array.
     """
-    url = path if path.startswith("http") else API + path
+    url = _api_url(path)
     data = json.dumps(body).encode() if body is not None else None
     status, raw = http_raw(method, path, token, data)
     if status >= 400:
@@ -617,8 +638,9 @@ def cmd_api(args) -> int:
     status goes to stderr and the response body to stdout; HTTP >= 400
     prints both and exits nonzero. Unlike the issue commands there is no
     readback verification — the caller owns verifying what it did."""
-    if not (args.path.startswith("/") or args.path.startswith("http")):
-        die(f"--path must be a REST path starting with '/': {args.path!r}")
+    # #25771: validate before AppClient mints any token — an absolute
+    # URL here would send the installation token to another host.
+    _api_url(args.path)
     client = AppClient(args.sops)
     client.assert_repo_in_scope(args.repo)
     token = client.token_for(args.repo.split("/")[0])

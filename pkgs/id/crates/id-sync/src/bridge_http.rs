@@ -1080,7 +1080,8 @@ mod tests {
 
     const BINDING: &str = "binding-1";
     const BASE: &str = "https://mirror";
-    const NOW_MS: u64 = 0;
+    // A fixed nonzero clock keeps the test transport deterministic.
+    const NOW_MS: u64 = 1_000;
     const NONCE_TTL_MS: u64 = 5 * 60 * 1000;
 
     // ----- fixtures (the bridge.rs fixtures' shape) --------------

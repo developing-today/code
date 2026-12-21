@@ -1,3 +1,4 @@
+import java.util.Properties
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -12,7 +13,8 @@ val seedCatalog by tasks.registering(Sync::class) {
     // Both the player and its gallery statically import this shared policy.
     // A Fleet handoff may contain only built/try/player, so take the exact
     // source file from this checkout, just as build-starter.sh does.
-    from(rootProject.file("../../id-explorer/community/target.mjs")) {
+    from(rootProject.file("../../id-explorer/community")) {
+        include("target.mjs", "appearance.mjs", "appearance.css", "portraits.mjs", "audio.mjs")
         into("try/community")
     }
     // Compile once in the web job and pass the verified tree to the
@@ -33,6 +35,11 @@ if (slot != null) {
 val debugSuffix = ".debug" + (slot?.let { ".slot.$it" } ?: "")
 val transportOnly = providers.gradleProperty("launchpadUnsignedInputs").orNull == "true"
 
+// Read the same release identity as the Worker and APK publishers.
+val releaseIdentity = Properties().apply {
+    file("release.properties").inputStream().use { load(it) }
+}
+
 android {
     namespace = "today.developing.id.launchpad"
     compileSdk = 35
@@ -49,8 +56,8 @@ android {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = releaseIdentity.getProperty("versionCode").toInt()
+        versionName = releaseIdentity.getProperty("versionName")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -100,6 +107,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.15.0")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
