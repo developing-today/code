@@ -5,8 +5,9 @@
 //! * the intake ladder's contract is the design's four rungs in order;
 //!   each test scripts what the legs answer and states the rung that
 //!   must win, by hand;
-//! * the shortlist's order is "lowest rank, then oldest": the property
-//!   test checks it against a sort of the same entries;
+//! * the shortlist's order is the intake total order, "lowest rank,
+//!   then lowest issue number (oldest)": the property test checks it
+//!   against a sort of the same entries;
 //! * shell quoting is checked against `/bin/sh` itself: a quoted word,
 //!   echoed back by a real shell, must equal the original.
 //!
@@ -573,8 +574,10 @@ fn legs_that_are_down_are_named_and_the_shortlist_answers() {
     let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
     assert_eq!(code, EXIT_OK);
     assert_eq!(out["rung"], "shortlist");
-    // Lowest rank first (2), then the older of the two rank-2 entries (#805, added at 15).
-    assert_eq!(out["task"]["issue"], 805);
+    // The intake total order (#16863): lowest rank first (2), then the
+    // lowest issue number of the two rank-2 entries (#557) — added_at
+    // no longer breaks the tie, so the paths cannot disagree.
+    assert_eq!(out["task"]["issue"], 557);
     let tried = rung_results(&out);
     assert_eq!(
         tried,
@@ -592,7 +595,7 @@ fn legs_that_are_down_are_named_and_the_shortlist_answers() {
     // The taken entry is gone from the file and remembered as handed out.
     let list = shortlist::load(&fake.shortlist_path()).unwrap();
     assert_eq!(list.entries.len(), 3);
-    assert!(list.recently_handed("developing-today/code", 805));
+    assert!(list.recently_handed("developing-today/code", 557));
 }
 
 #[test]
@@ -786,6 +789,129 @@ fn the_priority_rung_skips_holds_and_keeps_owner_parks() {
 }
 
 #[test]
+fn the_priority_rung_never_serves_a_standing_hard_stop_issue() {
+    // Oracle (#20592): the epic containers and owner-held issues on the
+    // standing hard-stop list stay out of the priority rung even when
+    // they carry the rung's label and sort first.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(1233, &["now"]),
+                issue(16842, &["now"]),
+                issue(19999, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3", "--no-shortlist"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "priority");
+    assert_eq!(out["task"]["issue"], 19999);
+}
+
+#[test]
+fn refill_candidates_never_include_a_standing_hard_stop_issue() {
+    // Oracle (#20592): the refill rung hands the filler its candidates
+    // through the same `candidates` rule, so a hard-stop issue is not
+    // offered as refill material either.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([issue(1234, &["now"]), issue(557, &["now"]),]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "refill");
+    let candidates = out["task"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["issue"], 557);
+}
+
+#[test]
+fn the_priority_rung_never_serves_a_meta_epic_issue() {
+    // Oracle (#20600): an epic/programme container that is NOT in
+    // HARD_STOP_ISSUES stays out of the priority rung. Fixture is
+    // #5350's live label set: meta/epic + epic/* + priority/high,
+    // no hold/busy/tracker label.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(5350, &["now", "meta/epic", "epic/atlas", "priority/high"]),
+                issue(19999, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3", "--no-shortlist"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "priority");
+    assert_eq!(out["task"]["issue"], 19999);
+}
+
+#[test]
+fn refill_candidates_never_include_an_epic_container() {
+    // Oracle (#20600): the refill rung goes through the same
+    // `candidates` rule, so an issue carrying only an `epic/*`
+    // programme label (no meta/epic) is not offered as refill
+    // material either.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(5350, &["now", "epic/atlas"]),
+                issue(557, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "refill");
+    let candidates = out["task"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["issue"], 557);
+}
+
+#[test]
+fn a_listed_issue_that_became_an_epic_container_is_dropped_at_recheck() {
+    // Oracle (#20600): the hand-out recheck goes through the same
+    // `kept_out` rule, so a listed entry that gained `meta/epic`
+    // since it was listed is dropped, not handed out.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "issues/900",
+            vec![ok(open_issue(900, &["now", "meta/epic"]))],
+        )
+        .on("issues/901", vec![ok(open_issue(901, &["now"]))]);
+    fake.seed(vec![
+        entry(900, 2, 10),
+        entry(901, 2, 11),
+        entry(902, 2, 12),
+        entry(903, 2, 13),
+        entry(904, 2, 14),
+    ]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "shortlist");
+    assert_eq!(out["task"]["issue"], 901);
+    assert_eq!(out["task"]["rechecked"], true);
+    let list = shortlist::load(&fake.shortlist_path()).unwrap();
+    assert!(!list.has("developing-today/code", 900));
+}
+
+#[test]
 fn nothing_on_any_rung_is_exit_five_with_every_rung_accounted_for() {
     let fake = Fake::new();
     fake.on(INBOX, vec![empty_inbox()])
@@ -909,11 +1035,49 @@ fn candidates_rank_across_labels_and_never_repeat_an_issue() {
         "labels=priority%2Fhigh",
         vec![ok(json!([issue(796, &["priority/high"])]))],
     )
-    .on("labels=next", vec![ok(json!([issue(786, &["next"])]))]);
+    // The next-up rule is registered before next: the plain `next`
+    // needle is a substring of the next-up query.
+    .on(
+        "labels=next-up",
+        vec![ok(json!([issue(940, &["next-up"])]))],
+    )
+    .on("labels=next", vec![ok(json!([issue(786, &["next"])]))])
+    .on(
+        "labels=priority%2Fvery-high",
+        vec![ok(json!([issue(900, &["priority/very-high"])]))],
+    )
+    .on(
+        "labels=priority%2Fnormal",
+        vec![ok(json!([issue(950, &["priority/normal"])]))],
+    )
+    .on(
+        "labels=priority%2Fmedium",
+        vec![ok(json!([issue(960, &["priority/medium"])]))],
+    )
+    .on(
+        "labels=priority%2Flow",
+        vec![ok(json!([issue(970, &["priority/low"])]))],
+    );
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     let order: Vec<(u64, u64)> = found.iter().map(|e| (e.issue, e.rank)).collect();
-    // expedite=0, now=2, priority/high=3, next=4; #3418 appears once.
-    assert_eq!(order, vec![(3418, 0), (557, 2), (796, 3), (786, 4)]);
+    // The full draw (#16863): expedite=0, now=2, priority/high=3,
+    // legacy very-high=3 (as high), next-up=4, next=5,
+    // priority/normal=6, legacy medium=6 (as normal), priority/low=7;
+    // #3418 appears once.
+    assert_eq!(
+        order,
+        vec![
+            (3418, 0),
+            (557, 2),
+            (796, 3),
+            (900, 3),
+            (940, 4),
+            (786, 5),
+            (950, 6),
+            (960, 6),
+            (970, 7)
+        ]
+    );
     // The label with a slash is percent-encoded in the query.
     assert!(fake.called("labels=priority%2Fcritical"));
 }
@@ -959,9 +1123,9 @@ fn count_calls(fake: &Fake, prefix: &str) -> usize {
 
 #[test]
 fn a_github_route_that_cannot_answer_is_paid_for_once_per_lookup() {
-    // Oracle: five ranked labels are asked. The route that fails is
-    // tried for the first only; the other four go straight to the
-    // route that answered.
+    // Oracle: ten ranked labels are asked (the full intake table,
+    // #16863). The route that fails is tried for the first only; the
+    // other nine go straight to the route that answered.
     let fake = Fake::new();
     fake.on(
         "fleet gh api",
@@ -971,7 +1135,7 @@ fn a_github_route_that_cannot_answer_is_paid_for_once_per_lookup() {
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert!(found.is_empty());
     assert_eq!(count_calls(&fake, "fleet gh api repos/"), 1);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
 }
 
 #[test]
@@ -982,7 +1146,7 @@ fn the_first_github_route_can_be_named_and_the_other_stays_the_fallback() {
     fake.on("gh api", vec![ok(json!([]))]);
     crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(count_calls(&fake, "fleet gh api"), 0);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
 
     // Named plain, but plain is down: the rotation still answers, and
     // is then the route for the rest of the lookup.
@@ -993,7 +1157,7 @@ fn the_first_github_route_can_be_named_and_the_other_stays_the_fallback() {
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(found[0].issue, 557);
     assert_eq!(count_calls(&fake, "gh api repos/"), 1);
-    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 10);
 
     // A value that names no route changes nothing: rotation first.
     let fake = Fake::new();
@@ -1031,7 +1195,32 @@ fn enrolment_records_the_github_route_that_answered_and_later_lookups_start_ther
     assert_eq!(count_calls(&fake, "fleet gh api"), 1);
     crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert_eq!(count_calls(&fake, "fleet gh api"), 1);
-    assert_eq!(count_calls(&fake, "gh api repos/"), 5);
+    assert_eq!(count_calls(&fake, "gh api repos/"), 10);
+}
+
+#[test]
+fn rank_of_covers_the_full_band_set_and_names_the_legacy_treatment() {
+    // Oracle (#16863, doc/agents/priority-model.md): the ratified
+    // bands in band order; legacy medium/very-high rank as their
+    // re-judged equivalents, never as unlabelled.
+    let rank = |labels: &[&str]| {
+        shortlist::rank_of(&labels.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(rank(&["expedite"]), 0);
+    assert_eq!(rank(&["priority/critical"]), 1);
+    assert_eq!(rank(&["now"]), 2);
+    assert_eq!(rank(&["priority/high"]), 3);
+    assert_eq!(rank(&["priority/very-high"]), 3, "legacy: as high");
+    assert_eq!(rank(&["next-up"]), 4);
+    assert_eq!(rank(&["next"]), 5);
+    assert_eq!(rank(&["priority/normal"]), 6);
+    assert_eq!(rank(&["priority/medium"]), 6, "legacy: as normal");
+    assert_eq!(rank(&["priority/low"]), 7);
+    assert_eq!(rank(&["kind/bug"]), shortlist::RANK_UNRANKED);
+    assert_eq!(rank(&[]), shortlist::RANK_UNRANKED);
+    // Several ranked labels: the best rank wins.
+    assert_eq!(rank(&["priority/low", "priority/high"]), 3);
+    assert_eq!(rank(&["priority/medium", "expedite"]), 0);
 }
 
 // ---- the shortlist ----
@@ -1172,20 +1361,22 @@ fn shortlist_take_on_an_empty_list_is_exit_five() {
 }
 
 proptest! {
-    /// Taking until empty yields the entries in (rank, added_at, issue)
-    /// order, each exactly once, and every take is remembered.
+    /// Taking until empty yields the entries in the intake total
+    /// order — (rank, issue), #16863 — each exactly once, and every
+    /// take is remembered. added_at varies freely in the generated
+    /// specs and must not move an entry.
     #[test]
-    fn take_order_matches_a_sort(specs in proptest::collection::btree_map(1u64..500, (0u64..7, 0u64..1000), 0..12)) {
+    fn take_order_matches_a_sort(specs in proptest::collection::btree_map(1u64..500, (0u64..9, 0u64..1000), 0..12)) {
         let mut list = Shortlist::default();
         for (issue, (rank, added_at)) in &specs {
             list.add(entry(*issue, *rank, *added_at));
         }
-        let mut expected: Vec<(u64, u64, u64)> =
-            specs.iter().map(|(issue, (rank, at))| (*rank, *at, *issue)).collect();
+        let mut expected: Vec<(u64, u64)> =
+            specs.iter().map(|(issue, (rank, _))| (*rank, *issue)).collect();
         expected.sort();
         let mut got = Vec::new();
         while let Some(e) = list.take("muse-3", 5000) {
-            got.push((e.rank, e.added_at, e.issue));
+            got.push((e.rank, e.issue));
         }
         prop_assert_eq!(&got, &expected);
         prop_assert_eq!(list.handed.len(), specs.len());
@@ -1880,6 +2071,30 @@ fn a_compound_build_command_uses_one_lock_and_a_shared_workspace_lane() {
     assert!(command.contains("cargo test -p"));
 }
 
+/// Waits for a spawned test child up to `deadline`, so an
+/// environment-specific hang fails fast with diagnostics instead of
+/// stalling the suite. Kills and reaps a child that outlives the
+/// deadline and returns `None` (#19344, from #14748).
+fn wait_with_deadline(
+    child: &mut std::process::Child,
+    deadline: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(err) => panic!("try_wait on test child failed: {err}"),
+        }
+    }
+    if let Ok(Some(status)) = child.try_wait() {
+        return Some(status);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
 #[test]
 fn a_background_cargo_build_holds_its_target_lease_until_exit() {
     let home = home_with_a_recording_lock();
@@ -1953,11 +2168,19 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         .map(|log| !log.is_empty())
         .unwrap_or(false);
     std::fs::write(home.join("release"), "").unwrap();
-    let output = child.wait_with_output().unwrap();
+    let status =
+        wait_with_deadline(&mut child, std::time::Duration::from_secs(60)).unwrap_or_else(|| {
+            panic!(
+                "background build wrapper did not exit within 60s and was killed \
+                 (broker.log={:?} started={} finished={})",
+                std::fs::read_to_string(home.join("broker.log")).unwrap_or_default(),
+                home.join("started").exists(),
+                home.join("finished").exists(),
+            )
+        });
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        status.success(),
+        "background build wrapper failed: {status}"
     );
     assert!(
         !checked_in_early,
@@ -1969,6 +2192,43 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         "checkin --lease lease-1\n"
     );
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_deadline_wait_collects_a_fast_child() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("exit 0")
+        .spawn()
+        .unwrap();
+    let status = wait_with_deadline(&mut child, std::time::Duration::from_secs(10))
+        .expect("a child that exits at once is collected before the deadline");
+    assert!(status.success());
+}
+
+#[test]
+fn a_deadline_wait_kills_and_reaps_a_hung_child() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("exec sleep 30")
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let outcome = wait_with_deadline(&mut child, std::time::Duration::from_millis(200));
+    assert!(
+        outcome.is_none(),
+        "a sleeping child should hit the deadline"
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(10),
+        "the deadline wait took {:?}; it must fail fast",
+        start.elapsed()
+    );
+    let reaped = child.try_wait().unwrap();
+    assert!(
+        reaped.is_some(),
+        "the hung child should be killed and reaped"
+    );
 }
 
 #[test]
@@ -3345,8 +3605,8 @@ fn a_rank_that_never_ends_is_read_a_bounded_number_of_pages() {
     fake.on("gh api", vec![ok(Value::Array(held))]);
     let found = crate::next::candidates(&fake, "developing-today/code", 10).unwrap();
     assert!(found.is_empty());
-    // Five ranked labels, five pages each at most.
-    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 25);
+    // Ten ranked labels, five pages each at most.
+    assert_eq!(count_calls(&fake, "fleet gh api repos/"), 50);
 }
 
 #[test]
@@ -3409,6 +3669,57 @@ fn follow_up_commands_carry_the_list_repo_and_profile_the_caller_chose() {
     assert_eq!(
         out["then"][2],
         format!("fleet agent next --agent muse-3 --lane {lane}")
+    );
+}
+
+#[test]
+fn follow_up_commands_carry_the_callers_restrictions_and_disabled_rungs() {
+    // Oracle (#22065): a continuation command must preserve the
+    // caller's persistent selection restrictions and disabled rungs,
+    // with the existing shell quoting, so following `then` behaves
+    // like the pickup that produced it. The time-varying
+    // --remaining-budget-minutes snapshot is NOT carried.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, _) = run(
+        &fake,
+        &[
+            "next",
+            "--agent",
+            "muse-3",
+            "--filter",
+            "repo = code",
+            "--queue",
+            "fleet",
+            "--pool",
+            "high",
+            "--platform",
+            "linux",
+            "--model-provider",
+            "meta",
+            "--model-id",
+            "muse",
+            "--no-priority",
+            "--remaining-budget-minutes",
+            "30",
+        ],
+    );
+    assert_eq!(out["rung"], "refill");
+    let lane = crate::next::default_lane("muse-3");
+    let again = out["then"][2].as_str().unwrap().to_string();
+    assert_eq!(
+        again,
+        format!(
+            "fleet agent next --agent muse-3 --lane {lane} --filter 'repo = code' \
+             --queue fleet --pool high --platform linux --model-provider meta \
+             --model-id muse --no-priority"
+        )
+    );
+    assert!(
+        !again.contains("--remaining-budget-minutes"),
+        "a stale budget snapshot must not ride into the continuation: {again}"
     );
 }
 
@@ -3509,6 +3820,46 @@ fn doctor_with_a_readable_mailbox_reports_the_push_rung() {
     assert_eq!(code, EXIT_OK);
     assert_eq!(out["rungs"]["push"], true);
     assert_eq!(out["legs"][0]["detail"], "the mailbox answers");
+}
+
+#[test]
+fn doctor_names_the_hosted_door_when_the_queue_leg_answers_through_it() {
+    // Oracle (#17074 item 3): the queue health answer names the
+    // hosted door as its route, so doctor's queue leg reports the
+    // door as its route — an off-tailnet seat can see which door
+    // its queue leg actually runs on.
+    let fake = Fake::new();
+    fake.on("fleet bridge inbox", vec![fail(3, NO_TOKEN)])
+        .on(
+            "fleet queue health",
+            vec![Out {
+                code: 0,
+                stdout: "project: devtoday (resolved via bitwarden)\n\
+                         route: hosted door (https://fleet-hosted.developing-today.workers.dev)\n"
+                    .to_string(),
+                stderr: String::new(),
+            }],
+        )
+        .on("fleet gh api", vec![fail(3, "no token")])
+        .on("gh api", vec![fail(1, "gh: not signed in")])
+        .on(
+            "fleet laptop-agent health",
+            vec![fail(3, "no leg answered")],
+        );
+    let (out, code) = run(&fake, &["doctor", "--agent", "muse-7"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rungs"]["queue"], true);
+    assert_eq!(out["legs"][1]["leg"], "queue");
+    assert_eq!(out["legs"][1]["ok"], true);
+    assert_eq!(out["legs"][1]["route"], "hosted");
+    assert!(
+        out["legs"][1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("hosted door"),
+        "{}",
+        out["legs"][1]
+    );
 }
 
 #[test]

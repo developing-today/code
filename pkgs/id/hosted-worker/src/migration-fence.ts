@@ -56,26 +56,38 @@ export interface FenceRequest {
 }
 
 const MIGRATION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const CANONICAL_UINT = /^(0|[1-9][0-9]*)$/;
 
 /** Whether a value is a well-formed migration id (shared with the directory). */
 export function isMigrationId(value: unknown): value is string {
   return typeof value === "string" && MIGRATION_ID.test(value);
 }
 
+function assertValidFenceRequest(request: FenceRequest): void {
+  if (typeof request.migrationId !== "string" || !MIGRATION_ID.test(request.migrationId)) {
+    throw new FailClosed(400, "invalid_migration_id", "migration_id must be 1 to 128 of A-Z a-z 0-9 . _ : -");
+  }
+  if (
+    typeof request.routingEpoch !== "number" ||
+    !Number.isSafeInteger(request.routingEpoch) ||
+    request.routingEpoch < 1
+  ) {
+    throw new FailClosed(400, "invalid_routing_epoch", "routing_epoch must be a positive safe integer");
+  }
+}
+
 /** Validate a control-route body: `{migration_id, routing_epoch}`. */
 export function parseFenceRequest(body: unknown): FenceRequest {
-  const value = (typeof body === "object" && body !== null ? body : {}) as {
+  const value = (typeof body === "object" && body !== null && !Array.isArray(body) ? body : {}) as {
     migration_id?: unknown;
     routing_epoch?: unknown;
   };
-  if (typeof value.migration_id !== "string" || !MIGRATION_ID.test(value.migration_id)) {
-    throw new FailClosed(400, "invalid_migration_id", "migration_id must be 1 to 128 of A-Z a-z 0-9 . _ : -");
-  }
-  const epoch = value.routing_epoch;
-  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 1) {
-    throw new FailClosed(400, "invalid_routing_epoch", "routing_epoch must be a positive safe integer");
-  }
-  return { migrationId: value.migration_id, routingEpoch: epoch };
+  const parsed: FenceRequest = {
+    migrationId: value.migration_id as string,
+    routingEpoch: value.routing_epoch as number,
+  };
+  assertValidFenceRequest(parsed);
+  return parsed;
 }
 
 /** Read the persisted fence. A row that does not parse is corruption:
@@ -92,6 +104,7 @@ export function readFence(raw: string | null): SourceFence | null {
   if (
     f === null ||
     typeof f !== "object" ||
+    Array.isArray(f) ||
     f.v !== 1 ||
     typeof f.migration_id !== "string" ||
     !MIGRATION_ID.test(f.migration_id) ||
@@ -100,6 +113,8 @@ export function readFence(raw: string | null): SourceFence | null {
     f.routing_epoch < 1 ||
     (f.state !== "frozen" && f.state !== "sealed") ||
     typeof f.frozen_at_ms !== "number" ||
+    !Number.isFinite(f.frozen_at_ms) ||
+    f.frozen_at_ms < 0 ||
     typeof f.watermark !== "number" ||
     !Number.isSafeInteger(f.watermark) ||
     f.watermark < 0
@@ -116,8 +131,9 @@ function fenceCorrupt(): FailClosed {
 /** Read the epoch floor: the highest routing epoch any transition named. */
 export function readEpochFloor(raw: string | null): number {
   if (raw === null) return 0;
+  if (!CANONICAL_UINT.test(raw)) throw fenceCorrupt();
   const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n < 0) throw fenceCorrupt();
+  if (!Number.isSafeInteger(n)) throw fenceCorrupt();
   return n;
 }
 
@@ -130,6 +146,10 @@ export function planFreeze(
   watermark: number,
   nowMs: number,
 ): { fence: SourceFence; changed: boolean } {
+  assertValidFenceRequest(request);
+  if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
+    throw fenceCorrupt();
+  }
   if (current !== null) {
     if (current.migration_id !== request.migrationId) {
       throw new FailClosed(409, "fence_held", "another migration holds this store's fence");
@@ -144,6 +164,12 @@ export function planFreeze(
   }
   if (request.routingEpoch <= floor) {
     throw new FailClosed(409, "stale_epoch", "the routing epoch is not newer than one this store already saw");
+  }
+  if (!Number.isSafeInteger(watermark) || watermark < 0) {
+    throw new FailClosed(500, "invalid_watermark", "fence watermark must be a non-negative safe integer");
+  }
+  if (!Number.isFinite(nowMs) || nowMs < 0) {
+    throw new FailClosed(500, "invalid_timestamp", "fence frozen_at_ms must be a non-negative finite number");
   }
   return {
     fence: {
@@ -163,6 +189,7 @@ export function planFreeze(
  * moved back to the source at a fresh epoch before the source reopens.
  * Returns the new epoch floor. */
 export function planUnfreeze(current: SourceFence | null, request: FenceRequest): number {
+  assertValidFenceRequest(request);
   // With no fence standing (the migration aborted before its freeze
   // landed, or a retried unfreeze) the call still raises the epoch
   // floor, so a stale coordinator's late freeze is refused.
@@ -181,10 +208,8 @@ export function planUnfreeze(current: SourceFence | null, request: FenceRequest)
 
 /** The sealed fence after the switch. Sealing is idempotent at the same
  * epoch and refuses an epoch older than the fence's. */
-export function planSeal(
-  current: SourceFence | null,
-  request: FenceRequest,
-): { fence: SourceFence; changed: boolean } {
+export function planSeal(current: SourceFence | null, request: FenceRequest): { fence: SourceFence; changed: boolean } {
+  assertValidFenceRequest(request);
   if (current === null) throw new FailClosed(409, "not_fenced", "only a frozen store can be sealed");
   if (current.migration_id !== request.migrationId) {
     throw new FailClosed(409, "fence_held", "another migration holds this store's fence");

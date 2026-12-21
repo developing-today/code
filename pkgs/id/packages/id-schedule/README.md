@@ -1,0 +1,31 @@
+# ID schedule
+
+A pure, zero-dependency helper for finite focus plans. It reads neither a
+wall clock nor a timer. Pass elapsed whole seconds from the same plan's
+start; the app decides how to measure pause or sleep time.
+
+`Focus.position` reports working or resting with one-based block number
+and remaining seconds, or finished starting at the exact end. The block
+reported during rest is the one just completed. Zero break seconds skip
+rest, and the final work block is not followed by rest. Valid plans have
+1–31 blocks, 1–86,400 work seconds and 0–86,400 break seconds per block.
+An invalid plan returns a typed error even if elapsed is already large.
+
+Run `roc test packages/id-schedule/tests/package.roc` from `pkgs/id` on
+the pinned toolchain through Fleet.
+
+WeekWindow.position evaluates one recurring weekly window on a caller's
+local civil clock. Day 0 is Monday; minute 0 is midnight. Start is
+inclusive and close is exclusive, including windows across the end of
+Sunday. Open reports minutes until closing, Closed reports minutes until
+the next opening, and a full 10,080-minute week is Always. No time zone,
+daylight saving, or triggering behavior is implied: a host should
+recompute from current civil time rather than sleeping the countdown
+through a clock change.
+
+WeekWindow.combined evaluates the union of up to 64 nonempty weekly
+windows on that same clock. The countdown ends at the next change in
+coverage, not an individual boundary. Overlap and back-to-back windows
+therefore stay open continuously, and Always means the union covers all
+week. Invalid entries reject the whole request. The helper checks only
+window boundaries; it does not simulate every minute.

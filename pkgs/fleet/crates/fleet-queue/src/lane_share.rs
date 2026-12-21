@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::{Map, Value, json};
+
 /// The share floor: a rolling executed share strictly below this is
 /// "below floor" for the alert rule.
 pub const SHARE_FLOOR: f64 = 0.5;
@@ -268,6 +270,142 @@ pub fn alert_fire_dates(series: &[RollingShare]) -> Vec<String> {
     fires
 }
 
+/// Map one broker `/lane-share-rows` row (the turso_queue join over
+/// `tasks` + `repo_task_lane_ledger`) to a tally input row. The
+/// broker already renders cancelled/failed tasks and unknown lane
+/// values as exclusion reasons; an executed lane string other than
+/// `opencode`/`direct` maps to no lane, so the row is accounted as
+/// excluded (its broker-rendered reason when present, else
+/// `unrecorded`) instead of being dropped or miscounted.
+pub fn ledger_row_from_broker(row: &Value) -> LedgerRow {
+    let get = |key: &str| row.get(key).and_then(Value::as_str);
+    LedgerRow {
+        queue: get("queue").unwrap_or_default().to_string(),
+        completed_on: get("completed_on").unwrap_or_default().to_string(),
+        executed_lane: match get("executed_lane") {
+            Some("opencode") => Some(ExecutedLane::Opencode),
+            Some("direct") => Some(ExecutedLane::Direct),
+            _ => None,
+        },
+        exclusion_reason: get("exclusion_reason").map(str::to_string),
+        fallback_reason: get("fallback_reason").map(str::to_string),
+    }
+}
+
+fn tally_json(tally: &Tally) -> Value {
+    json!({
+        "total": tally.total,
+        "opencode": tally.opencode,
+        "direct": tally.direct,
+        "excluded": tally.excluded,
+        "exclusions_by_reason": tally.exclusions_by_reason,
+        "fallbacks_by_reason": tally.fallbacks_by_reason,
+        "executed_share": tally.executed_share(),
+    })
+}
+
+fn per_queue_json(per_queue: &BTreeMap<String, Tally>) -> Value {
+    let mut map = Map::with_capacity(per_queue.len());
+    for (queue, tally) in per_queue {
+        map.insert(queue.clone(), tally_json(tally));
+    }
+    Value::Object(map)
+}
+
+/// The publishable `lane-share.json` document for one measurement
+/// run over the inclusive range `from`..=`through`: per-day tallies,
+/// the rolling `WINDOW_DAYS`-day shares, the below-floor alert fire
+/// dates with a per-alert miss breakdown, and the requested `through`
+/// date's rolling share as the headline (even when that date has no
+/// terminal rows). Every tally in the document reconciles (see
+/// `Tally::reconciles`).
+pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
+    let days = tally_by_day(rows);
+    let rolling = rolling_shares(rows);
+    let alert_fire_dates = alert_fire_dates(&rolling);
+    let alerts = alert_fire_dates
+        .iter()
+        .filter_map(|date| {
+            rolling.iter().find(|day| &day.date == date).map(|day| {
+                json!({
+                    "date": day.date,
+                    "rolling_share": day.fleet_share(),
+                    "miss_breakdown": {
+                        "total": day.fleet.total,
+                        "opencode": day.fleet.opencode,
+                        "direct": day.fleet.direct,
+                        "excluded": day.fleet.excluded,
+                        "exclusions_by_reason": day.fleet.exclusions_by_reason,
+                        "fallbacks_by_reason": day.fleet.fallbacks_by_reason,
+                    }
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut through_tally = Tally::default();
+    for row in rows
+        .iter()
+        .filter(|row| in_window(through, &row.completed_on))
+    {
+        through_tally.add(row);
+    }
+    let latest = json!({
+        "date": through,
+        "rolling_share": through_tally.executed_share(),
+    });
+    json!({
+        "from": from,
+        "through": through,
+        "floor": SHARE_FLOOR,
+        "window_days": WINDOW_DAYS,
+        "alert_streak_days": ALERT_STREAK_DAYS,
+        "days": days
+            .iter()
+            .map(|day| {
+                json!({
+                    "date": day.date,
+                    "fleet": tally_json(&day.fleet),
+                    "per_queue": per_queue_json(&day.per_queue),
+                })
+            })
+            .collect::<Vec<_>>(),
+        "rolling": rolling
+            .iter()
+            .map(|day| {
+                json!({
+                    "date": day.date,
+                    "fleet": tally_json(&day.fleet),
+                    "per_queue": per_queue_json(&day.per_queue),
+                })
+            })
+            .collect::<Vec<_>>(),
+        "alert_fire_dates": alert_fire_dates,
+        "alerts": alerts,
+        "latest": latest,
+    })
+}
+
+/// One-line rolling share for the morning readout and stewardship log.
+/// The range ends on `through`, even when that day has no terminal rows.
+pub fn summary_line(rows: &[LedgerRow], through: &str) -> String {
+    let mut tally = Tally::default();
+    for row in rows
+        .iter()
+        .filter(|row| in_window(through, &row.completed_on))
+    {
+        tally.add(row);
+    }
+
+    let share = tally
+        .executed_share()
+        .map(|share| format!("{:.1}%", share * 100.0))
+        .unwrap_or_else(|| "unmeasured".to_string());
+    format!(
+        "Lane share (7d through {through}): {share} ({} opencode / {} direct executed; {} excluded)",
+        tally.opencode, tally.direct, tally.excluded
+    )
+}
+
 fn in_window(end: &str, date: &str) -> bool {
     match (day_number(end), day_number(date)) {
         (Some(e), Some(d)) => d <= e && e - d < WINDOW_DAYS,
@@ -304,6 +442,41 @@ mod tests {
 
     fn direct(queue: &str, date: &str) -> LedgerRow {
         LedgerRow::executed(queue, date, ExecutedLane::Direct)
+    }
+
+    // Oracle: hand-computed 7-day window, ending on the requested date;
+    // older rows are excluded and excluded rows stay visible beside share.
+    #[test]
+    fn lane_share_summary_line_reports_current_window_and_no_data() {
+        let rows = vec![
+            oc("code", "2026-10-28"), // outside the 7-day window
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            direct("code", "2026-11-04"),
+            LedgerRow::excluded("code", "2026-11-04", "terminal-cancelled"),
+        ];
+        assert_eq!(
+            summary_line(&rows, "2026-11-04"),
+            "Lane share (7d through 2026-11-04): 36.4% (4 opencode / 7 direct executed; 1 excluded)"
+        );
+
+        let no_executions = vec![LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        )];
+        assert_eq!(
+            summary_line(&no_executions, "2026-11-04"),
+            "Lane share (7d through 2026-11-04): unmeasured (0 opencode / 0 direct executed; 1 excluded)"
+        );
     }
 
     // Oracle: the reconciliation invariant — opencode + direct +
@@ -484,5 +657,121 @@ mod tests {
             direct("code", "2026-11-03"), // 2026-11-02 missing: gap resets
         ];
         assert!(alert_fire_dates(&rolling_shares(&gapped)).is_empty());
+    }
+
+    // Oracle: broker rows as the /lane-share-rows join renders them —
+    // a done row keeps its executed lane, a cancelled row arrives
+    // with its terminal exclusion, a done row with no ledger record
+    // arrives `unrecorded`, and an unknown lane value is excluded
+    // under its broker-rendered reason, never dropped.
+    #[test]
+    fn lane_share_broker_rows_map_without_dropping_rows() {
+        let raw = [
+            json!({"queue": "code", "completed_on": "2026-11-20", "executed_lane": "opencode", "exclusion_reason": null, "fallback_reason": "timeout"}),
+            json!({"queue": "code", "completed_on": "2026-11-20", "executed_lane": "direct", "exclusion_reason": null, "fallback_reason": null}),
+            json!({"queue": "nix", "completed_on": "2026-11-20", "executed_lane": null, "exclusion_reason": "terminal-cancelled", "fallback_reason": null}),
+            json!({"queue": "nix", "completed_on": "2026-11-20", "executed_lane": null, "exclusion_reason": "unrecorded", "fallback_reason": null}),
+            json!({"queue": "code", "completed_on": "2026-11-20", "executed_lane": "smoke-signal", "exclusion_reason": "unknown-lane:smoke-signal", "fallback_reason": null}),
+        ];
+        let rows: Vec<LedgerRow> = raw.iter().map(ledger_row_from_broker).collect();
+        assert_eq!(rows[0].executed_lane, Some(ExecutedLane::Opencode));
+        assert_eq!(rows[0].fallback_reason.as_deref(), Some("timeout"));
+        assert_eq!(rows[1].executed_lane, Some(ExecutedLane::Direct));
+        let days = tally_by_day(&rows);
+        let fleet = &days[0].fleet;
+        assert_eq!(fleet.total, 5);
+        assert_eq!(fleet.opencode, 1);
+        assert_eq!(fleet.direct, 1);
+        assert_eq!(fleet.excluded, 3);
+        assert_eq!(fleet.exclusions_by_reason["unknown-lane:smoke-signal"], 1);
+        assert!(fleet.reconciles());
+    }
+
+    // Oracle: latest is the requested through-date, even when no task
+    // completed that day; the hand-computed through-date window yields
+    // 1/2, while the last completion-date rolling value is different.
+    #[test]
+    fn lane_share_report_latest_uses_through_date_and_window() {
+        let rows = vec![
+            oc("code", "2026-11-02"),
+            direct("code", "2026-11-07"),
+            oc("code", "2026-11-01"), // outside the through-date window
+        ];
+        let report = report_json(&rows, "2026-11-01", "2026-11-08");
+        assert_eq!(report["latest"]["date"], json!("2026-11-08"));
+        assert_eq!(report["latest"]["rolling_share"], json!(0.5));
+        // Historical rolling rows remain keyed to completion dates.
+        assert_eq!(
+            report["rolling"].as_array().unwrap().last().unwrap()["date"],
+            json!("2026-11-07")
+        );
+    }
+
+    // Oracle: a report with no terminal rows still carries the requested
+    // dated headline, with an unmeasured (JSON null) share.
+    #[test]
+    fn lane_share_report_empty_ledger_has_dated_unmeasured_latest() {
+        let report = report_json(&[], "2026-11-01", "2026-11-08");
+        assert_eq!(report["latest"]["date"], json!("2026-11-08"));
+        assert_eq!(report["latest"]["rolling_share"], Value::Null);
+        assert_eq!(report["days"], json!([]));
+        assert_eq!(report["rolling"], json!([]));
+        assert_eq!(report["alerts"], json!([]));
+    }
+
+    // Oracle: the published document over a hand-built row set —
+    // two direct-only days give a 0.0 rolling share, the alert fires
+    // on the second day, and the headline is the latest day.
+    #[test]
+    fn lane_share_report_publishes_days_rolling_and_alert() {
+        let mut rows = vec![
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            oc("code", "2026-11-01"),
+            direct("code", "2026-11-02"),
+            direct("code", "2026-11-02"),
+        ];
+        for _ in 0..4 {
+            rows.push(direct("code", "2026-11-03"));
+        }
+        let report = report_json(&rows, "2026-11-01", "2026-11-03");
+        assert_eq!(report["floor"], json!(0.5));
+        assert_eq!(report["window_days"], json!(7));
+        let days = report["days"].as_array().expect("days array");
+        assert_eq!(days.len(), 3);
+        assert_eq!(days[0]["fleet"]["opencode"], json!(4));
+        assert_eq!(days[1]["fleet"]["executed_share"], json!(0.0));
+        assert_eq!(days[1]["per_queue"]["code"]["direct"], json!(2));
+        // Rolling share on day 2 is 4/6 (above floor); on day 3 it
+        // is 4/10 (below floor) — a one-day streak, so no fire yet.
+        assert_eq!(report["alert_fire_dates"], json!([]));
+        assert_eq!(report["latest"]["date"], json!("2026-11-03"));
+        assert_eq!(report["latest"]["rolling_share"], json!(0.4));
+
+        let mut rows = rows;
+        rows.push(direct("code", "2026-11-04").with_fallback("timeout"));
+        rows.push(LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        ));
+        let report = report_json(&rows, "2026-11-01", "2026-11-04");
+        assert_eq!(report["alert_fire_dates"], json!(["2026-11-04"]));
+        assert_eq!(
+            report["alerts"],
+            json!([{
+                "date": "2026-11-04",
+                "rolling_share": 4.0 / 11.0,
+                "miss_breakdown": {
+                    "total": 12,
+                    "opencode": 4,
+                    "direct": 7,
+                    "excluded": 1,
+                    "exclusions_by_reason": {"terminal-cancelled": 1},
+                    "fallbacks_by_reason": {"timeout": 1},
+                }
+            }])
+        );
     }
 }

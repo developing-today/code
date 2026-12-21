@@ -178,9 +178,38 @@ def _get_session(session_id: str):
     return "unknown", None
 
 
+def _resume_session_for_task(task):
+    """Resolve a task's optional resume hint before creating a session.
+
+    A missing or wrong-worktree session follows FDR-0001's recorded
+    fallback rule: create fresh in the task worktree and report why.
+    Unknown reads and active sessions fail closed; neither is proof
+    that it is safe to substitute or reuse the session.
+    """
+    requested = task.get("resume_session_id")
+    if not isinstance(requested, str) or not requested.strip():
+        return None, None, None
+    requested = requested.strip()
+    verdict, session = _get_session(requested)
+    if verdict == "gone":
+        return None, requested, "missing_session"
+    if verdict != "ok" or session.get("id") != requested:
+        return None, requested, "session_state_unknown"
+    location = session.get("location")
+    directory = location.get("directory") if isinstance(location, dict) else None
+    if directory != str(PRIMARY_CLONE):
+        return None, requested, "worktree_mismatch"
+    active_ids = _fetch_active_ids()
+    if active_ids is None:
+        return None, requested, "session_activity_unknown"
+    if requested in active_ids:
+        return None, requested, "busy_session"
+    return requested, requested, None
+
+
 def _delete_session(session_id: str) -> bool:
     """DELETE through the verified transport: True only on a 2xx
-    verdict. A non-2xx delete did not happen, whatever curl said."""
+    verdict. A non-2xx delete did not happen."""
     status, _payload = _server_request(
         "DELETE", f"/api/session/{session_id}", timeout=5
     )
@@ -456,33 +485,11 @@ def _poll_last_phase(stderr):
     )
 
 
-def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
-    """Read a snapshot within one deadline; never log child output on error."""
-    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
-    if timeout <= 0:
-        raise PollFailure("deadline", "poll_start")
-    if not poll_script.exists():
-        raise PollFailure("entrypoint_missing", "poll_start")
-    try:
-        result = subprocess.run(
-            ["python3", str(poll_script)],
-            cwd=str(PRIMARY_CLONE),
-            env={**os.environ, "OPENCODE_CLAIMANT_POLL_SECONDS": str(timeout)},
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
-    except OSError:
-        raise PollFailure("spawn_error", "poll_start") from None
-    phase = _poll_last_phase(result.stderr)
-    if result.returncode != 0:
-        raise PollFailure("child_exit", phase)
-    try:
-        data = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        raise PollFailure("invalid_snapshot", phase) from None
+POLL_INCOMPLETE_RETRIES = 1
+POLL_RETRY_DELAY_SECONDS = 0.1
+
+
+def _validate_poll_snapshot(data, phase):
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise PollFailure("invalid_snapshot", phase)
     if type(data.get("cap_room")) is not int or data["cap_room"] < 0:
@@ -496,6 +503,55 @@ def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
     if data.get("ledger_readable") is not True:
         raise PollFailure("incomplete_snapshot", "ledger_read")
     return data
+
+
+def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
+    """Read a complete snapshot within one deadline; never log child output."""
+    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
+    if timeout <= 0:
+        raise PollFailure("deadline", "poll_start")
+    if not poll_script.exists():
+        raise PollFailure("entrypoint_missing", "poll_start")
+    deadline = time.monotonic() + timeout
+    for attempt in range(POLL_INCOMPLETE_RETRIES + 1):
+        remaining = timeout if attempt == 0 else deadline - time.monotonic()
+        if remaining <= 0:
+            raise PollFailure("deadline", "poll_start")
+        try:
+            result = subprocess.run(
+                ["python3", str(poll_script)],
+                cwd=str(PRIMARY_CLONE),
+                env={
+                    **os.environ,
+                    "OPENCODE_CLAIMANT_POLL_SECONDS": str(remaining),
+                },
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
+        except OSError:
+            raise PollFailure("spawn_error", "poll_start") from None
+        phase = _poll_last_phase(result.stderr)
+        if result.returncode != 0:
+            raise PollFailure("child_exit", phase)
+        try:
+            data = json.loads(result.stdout)
+        except (TypeError, ValueError):
+            raise PollFailure("invalid_snapshot", phase) from None
+        try:
+            return _validate_poll_snapshot(data, phase)
+        except PollFailure as failure:
+            if (
+                failure.category != "incomplete_snapshot"
+                or attempt >= POLL_INCOMPLETE_RETRIES
+            ):
+                raise
+            time.sleep(
+                min(POLL_RETRY_DELAY_SECONDS, max(0, deadline - time.monotonic()))
+            )
+    raise PollFailure("incomplete_snapshot", "snapshot")
 
 
 _poll_module = None
@@ -809,6 +865,14 @@ def supervision_step(mode: str) -> List[Dict]:
                     lease_ms = poll.parse_lease_ms(task.get("lease_until"))
                     if lease_ms is None or lease_ms > now_ms:
                         continue
+                    # A stored error outcome is not proof the session
+                    # is terminal (#16066): a resumed session can carry
+                    # an error-valued stored outcome while active. The
+                    # authoritative server active set decides - an
+                    # active session is preserved, and an unreadable
+                    # active set fails closed (the task stays bound).
+                    if active_ids is None or session_id in active_ids:
+                        continue
                     if exhausted:
                         if _delete_session(session_id) and _fail_attempts_exhausted(
                             task, session_id
@@ -1121,23 +1185,46 @@ def _get_messages(session_id: str) -> Optional[List]:
     return data if isinstance(data, list) else None
 
 
-def _send_prompt(session_id: str, prompt: str) -> bool:
-    """Deliver the execution prompt to a bound session. Returns True
-    iff the prompt is confirmed delivered. A failed POST is
-    reconciled before any resend (prompt.md step 4): if a message
-    already landed, the worker may be executing and must never be
-    double-prompted; only a successful reconcile that proves the
-    message list is EMPTY earns one resend to the same session. An
-    inconclusive reconcile (unreadable session) never resends — the
-    binding stands and the caller flags the launch instead."""
-    if _post_prompt(session_id, prompt):
-        return True
+def _prompt_landed(session_id: str) -> "bool | None":
+    """Tri-state delivery read-back: True when the session's message
+    list is non-empty (a prompt landed), False when a successful
+    read PROVES the list is empty, None when the session cannot be
+    read — an unknown delivery state, never an empty one (the
+    _get_messages contract)."""
     messages = _get_messages(session_id)
     if messages is None:
-        return False
-    if len(messages) > 0:
-        return True
-    return _post_prompt(session_id, prompt)
+        return None
+    return len(messages) > 0
+
+
+def _send_prompt(session_id: str, prompt: str) -> bool:
+    """Deliver the execution prompt to a bound session. Returns True
+    iff the prompt is confirmed delivered — and confirmation means a
+    server read-back showing the prompt in the session's messages,
+    on every path. A 2xx POST alone confirms nothing: #16939's live
+    evidence was a prompt POST that reported ok over a session whose
+    read-backs stayed empty (the same fix PR #16989 applied to
+    launch_one's prompt_ok, here at the shared transport).
+
+    The send is reconciled before any resend (prompt.md step 4): if
+    a message already landed, the worker may be executing and must
+    never be double-prompted; only a read-back that proves the
+    message list is EMPTY earns one resend to the same session, and
+    the resend's delivery is verified the same way. An inconclusive
+    reconcile (unreadable session) never resends and never claims
+    delivery — the binding stands and the caller flags the launch
+    instead."""
+    _post_prompt(session_id, prompt)
+    landed = _prompt_landed(session_id)
+    if landed is not False:
+        # True: confirmed by read-back. None: unknown state — the
+        # prompt may have landed; never resend, never claim.
+        return landed is True
+    # The read-back proves nothing landed, whatever the POST
+    # answered: one resend is safe (an empty session cannot
+    # double-execute), verified by a final read-back.
+    _post_prompt(session_id, prompt)
+    return _prompt_landed(session_id) is True
 
 
 CLAIMANT_WORKER = "opencode-claimant"
@@ -1746,7 +1833,7 @@ def launch_step(
     hand_back_out=None,
 ) -> List[Dict]:
     """
-    Step 4: Launch - create sessions and bind tasks.
+    Step 4: Launch - create or resume sessions and bind tasks.
 
     Returns (launched, skips): the successfully launched sessions and
     a skip record for every candidate that was not launched, so the
@@ -1985,7 +2072,20 @@ def launch_step(
                     )
                     continue
 
-            # Step 4b: Create worker session
+            # Step 4b: Continue a requested session when it is present,
+            # in this task's worktree, and idle. Missing or mismatched
+            # sessions use the documented fresh-session fallback.
+            resume_session_id, requested_session_id, resume_fallback = (
+                _resume_session_for_task(task)
+            )
+            if resume_fallback in (
+                "session_state_unknown",
+                "session_activity_unknown",
+                "busy_session",
+            ):
+                skips.append({"task_id": task_id, "reason": resume_fallback})
+                continue
+
             session_create_body = {
                 "location": {"directory": str(PRIMARY_CLONE)},
                 "title": f"Queue task {task_id} - {issue}",
@@ -1994,46 +2094,54 @@ def launch_step(
             }
 
             try:
-                # Create session through the verified transport,
-                # with the server's Basic auth - unauthenticated
-                # calls are rejected (#7367).
-                status, create_payload = _server_request(
-                    "POST", "/api/session", body=session_create_body, timeout=10
-                )
-                create_wall = _provider_wall_error(create_payload)
-                if create_wall is not None:
-                    # #8166: the route is walled. This candidate was
-                    # never bound or launched, so no attempt is
-                    # consumed; the gate closes for the rest of the
-                    # fire and the wall is recorded verbatim.
-                    provider_wall = _provider_wall_record(create_wall)
-                    _fire_provider_wall = provider_wall
-                    skips.append({"task_id": task_id, "reason": "provider_wall"})
-                    continue
-                if not _is_2xx(status):
-                    raise RuntimeError(
-                        f"Session creation failed: http status "
-                        f"{status if status is not None else 'unknown'}"
-                        + (" (unauthorized)" if status == 401 else "")
+                session_id = resume_session_id
+                if session_id is None:
+                    # Create session through the verified transport,
+                    # with the server's Basic auth - unauthenticated
+                    # calls are rejected (#7367).
+                    status, create_payload = _server_request(
+                        "POST", "/api/session", body=session_create_body, timeout=10
                     )
+                    create_wall = _provider_wall_error(create_payload)
+                    if create_wall is not None:
+                        # #8166: the route is walled. This candidate was
+                        # never bound or launched, so no attempt is
+                        # consumed; the gate closes for the rest of the
+                        # fire and the wall is recorded verbatim.
+                        provider_wall = _provider_wall_record(create_wall)
+                        _fire_provider_wall = provider_wall
+                        skips.append({"task_id": task_id, "reason": "provider_wall"})
+                        continue
+                    if not _is_2xx(status):
+                        raise RuntimeError(
+                            f"Session creation failed: http status "
+                            f"{status if status is not None else 'unknown'}"
+                            + (" (unauthorized)" if status == 401 else "")
+                        )
 
-                session = _unwrap_envelope(create_payload)
-                session_id = session.get("id") if isinstance(session, dict) else None
-                if not session_id:
-                    raise RuntimeError(
-                        f"Session creation returned no id: {str(create_payload)[:200]}"
+                    session = _unwrap_envelope(create_payload)
+                    session_id = (
+                        session.get("id") if isinstance(session, dict) else None
                     )
+                    if not session_id:
+                        raise RuntimeError(
+                            f"Session creation returned no id: {str(create_payload)[:200]}"
+                        )
 
-                # Verify location before proceeding
-                if session.get("location", {}).get("directory") != str(PRIMARY_CLONE):
-                    # Wrong location - delete and skip
-                    _delete_session(session_id)
-                    skips.append(
-                        {"task_id": task_id, "reason": "session_wrong_location"}
-                    )
-                    continue
+                    # Verify location before proceeding
+                    if session.get("location", {}).get("directory") != str(
+                        PRIMARY_CLONE
+                    ):
+                        # Wrong location - delete and skip
+                        _delete_session(session_id)
+                        skips.append(
+                            {"task_id": task_id, "reason": "session_wrong_location"}
+                        )
+                        continue
 
-                # Step 4c: Bind the session (atomic operation)
+                # Step 4c: Bind the session (atomic operation). The
+                # bind records the actual id; the task's stored
+                # resume_session_id remains the original request.
                 bind_result = subprocess.run(
                     [
                         str(REPO_QUEUE_CMD),
@@ -2060,7 +2168,10 @@ def launch_step(
                     # added the error text below; it must not drop
                     # this cleanup (a rewrite of this branch removed
                     # it once already).
-                    _delete_session(session_id)
+                    if resume_session_id is None:
+                        _delete_session(session_id)
+                    # A resumed session predates this bind attempt and
+                    # is user data; never delete it after a bind refusal.
                     # Record WHY (#8042): bind's stderr names the
                     # exact failed precondition (lease lapsed / ledger
                     # row missing / already bound / task gone), and a
@@ -2136,6 +2247,10 @@ Finish with a queue terminal verb (complete, park, block, or fail) carrying --wo
                     "queue": candidate.get("queue"),
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
+                if requested_session_id is not None:
+                    entry["requested_session_id"] = requested_session_id
+                if resume_fallback is not None:
+                    entry["resume_fallback"] = resume_fallback
                 _take_prompt_wall()
                 if not _send_prompt(session_id, prompt):
                     entry["prompt_failed"] = True
@@ -2151,7 +2266,7 @@ Finish with a queue terminal verb (complete, park, block, or fail) carrying --wo
                     # the binding. The gate closes for the fire.
                     provider_wall = _provider_wall_record(prompt_wall)
                     _fire_provider_wall = provider_wall
-                    if _delete_session(session_id):
+                    if resume_session_id is None and _delete_session(session_id):
                         unbind_result = subprocess.run(
                             [
                                 str(REPO_QUEUE_CMD),
@@ -2216,6 +2331,26 @@ def acquire_fire_lock():
 
 def main():
     """Main entry point for the claimant/executor."""
+    # The primary clone is shared with pm-git-sync and can contain stale,
+    # conflicted, or lane-owned state. Refuse before importing poll.py or
+    # any other task module; scheduled callers must start from a clean
+    # task worktree instead (#8170).
+    try:
+        working_directory = Path.cwd().resolve()
+        primary_clone = PRIMARY_CLONE.resolve()
+    except OSError as exc:
+        print(
+            f"CLAIMANT-STARTUP-REFUSED (#8170): cannot resolve working directory: {exc}",
+            file=sys.stderr,
+        )
+        return 2
+    if working_directory == primary_clone:
+        print(
+            f"CLAIMANT-STARTUP-REFUSED (#8170): claimant cannot start from the primary clone {primary_clone}; "
+            "start it from a clean task worktree.",
+            file=sys.stderr,
+        )
+        return 2
     dropped_lane = _drop_inherited_lane()
     if dropped_lane:
         print(

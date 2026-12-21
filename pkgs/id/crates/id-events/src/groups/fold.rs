@@ -883,14 +883,13 @@ impl Engine {
     }
 
     fn policy(
-        &self,
+        &mut self,
         event: &Event,
         policy: &Policy,
         by_id: &BTreeMap<Hash, &Event>,
     ) -> Result<Decision, Refusal> {
         let group = event.group.ok_or(Refusal::NoGroup)?;
-        let record = self.record(&group)?;
-        if record.dissolved_by.is_some() {
+        if self.record(&group)?.dissolved_by.is_some() {
             return Err(Refusal::Dissolved);
         }
         let Some((_author, author_role)) = self.effective_author(by_id, group, event) else {
@@ -916,14 +915,19 @@ impl Engine {
     }
 
     fn member(
-        &self,
+        &mut self,
         event: &Event,
         op: MemberOp,
         by_id: &BTreeMap<Hash, &Event>,
     ) -> Result<Decision, Refusal> {
         let group = event.group.ok_or(Refusal::NoGroup)?;
-        let record = self.record(&group)?;
-        if record.dissolved_by.is_some() {
+        // Read before `effective_author` borrows the engine mutably; the record is
+        // re-read after it for the checks below.
+        let (dissolved, is_friendship) = {
+            let record = self.record(&group)?;
+            (record.dissolved_by.is_some(), record.friendship.is_some())
+        };
+        if dissolved {
             return Err(Refusal::Dissolved);
         }
         // A removal tangled in a concurrent removal is the membership layer's call, not this
@@ -932,19 +936,19 @@ impl Engine {
         // effect, and a removal cycle removes every member. Judged against the state built
         // so far instead, the second half of such a tangle is refused for whoever the
         // canonical order happened to strike first: NotActive when its author was removed,
-        // NotAMember when its target was, NotAdmin when its target is the creator. So an
-        // entangled removal is handed to the layer with no pre-checks of this judge's own.
+        // or NotAMember when its target was. The fold still enforces the Admin-only target
+        // rule at the removal's causal position before delegating the tangle.
         // Only true concurrency entangles: a removal in the event's causal past, or one the
         // event is in the past of, leaves the checks below in force — a manager's unilateral
         // removal of an Admin is still refused. Friendships keep their own path: a removal
         // there dissolves, and the dissolve machinery owns the verdict.
-        let entangled =
-            record.friendship.is_none() && self.removal_entangled(by_id, group, event, op);
+        let entangled = !is_friendship && self.removal_entangled(by_id, group, event, op);
         let (author, author_role) = match self.effective_author(by_id, group, event) {
             Some(found) => found,
             None if entangled => (event.author, Role::Pull),
             None => return Err(Refusal::NotActive),
         };
+        let record = self.record(&group)?;
         let is_admin = author_role == Role::Admin;
         match op {
             MemberOp::Add { member, role } => {
@@ -993,6 +997,12 @@ impl Engine {
                 {
                     return Err(Refusal::RemoveSuccessorNotAllowed(opts.successor.kind()));
                 }
+                if member != author
+                    && self.admin_at_position(by_id, &group, &member, &event.after)
+                    && !is_admin
+                {
+                    return Err(Refusal::NotAdmin);
+                }
                 if entangled {
                     return Ok(Decision {
                         authorization_actor: None,
@@ -1010,10 +1020,6 @@ impl Engine {
                 }
                 if !self.listed(&group, &member) {
                     return Err(Refusal::NotAMember(member));
-                }
-                // Manage removes members at or below its own level. Admin is above it (design §5.2).
-                if member != author && record.admins.contains(&member) && !is_admin {
-                    return Err(Refusal::NotAdmin);
                 }
                 Ok(Decision {
                     authorization_actor: None,
@@ -1061,6 +1067,34 @@ impl Engine {
         }
     }
 
+    /// Return true when a relevant concurrent-removal candidate exists. The callback performs
+    /// the candidate's ancestry query; keeping it behind these cheap structural filters avoids
+    /// traversing the past of unrelated events in the group.
+    pub(super) fn removal_entangled_with_candidates<F>(
+        by_id: &BTreeMap<Hash, &Event>,
+        group: Hash,
+        event: &Event,
+        member: Key,
+        past: &BTreeSet<Hash>,
+        mut is_in_future: F,
+    ) -> bool
+    where
+        F: FnMut(&Event) -> bool,
+    {
+        by_id.values().any(|other| {
+            if other.id == event.id || other.group != Some(group) {
+                return false;
+            }
+            if !matches!(
+                removed_member(other),
+                Some(target) if target == event.author || target == member
+            ) {
+                return false;
+            }
+            !past.contains(&other.id) && !is_in_future(other)
+        })
+    }
+
     /// Whether the removal `op` in `event` is tangled in a concurrent removal: another
     /// removal in the same group, concurrent with `event` — neither in the other's causal
     /// past — names the event's author or the member `op` removes. A removal the event
@@ -1076,12 +1110,8 @@ impl Engine {
             return false;
         };
         let past = causal_past(by_id, &event.after);
-        by_id.values().any(|other| {
-            other.id != event.id
-                && other.group == Some(group)
-                && !past.contains(&other.id)
-                && !causal_past(by_id, &other.after).contains(&event.id)
-                && matches!(removed_member(other), Some(target) if target == event.author || target == member)
+        Self::removal_entangled_with_candidates(by_id, group, event, member, &past, |other| {
+            causal_past(by_id, &other.after).contains(&event.id)
         })
     }
 
@@ -1107,34 +1137,51 @@ impl Engine {
     }
 
     /// Whether `key` is an active member of `group` at the causal position `after`: listed there,
-    /// and present there for a friendship. Authority is judged at the event's own position in
-    /// every removal mode (issue #162), so an event concurrent with a removal keeps the standing
-    /// its author had there (design §6.3). This is the slow path: it does not use the membership
-    /// layer's frontier memo.
-    fn is_active_at(&self, group: &Hash, record: &Record, key: &Key, after: &[Hash]) -> bool {
+    /// and present there for a friendship (`is_friendship` and `present` are the group's record
+    /// facts for `key`, read by the caller before this call borrows the engine mutably).
+    /// Authority is judged at the event's own position in every removal mode (issue #162), so an
+    /// event concurrent with a removal keeps the standing its author had there (design §6.3).
+    /// The position query is the membership layer's mutable one, which memoises frontiers in
+    /// its causal index; the shared variant copies the whole index per call, which made a fold
+    /// of an n-event log cost O(n) index clones per event (#15142).
+    fn is_active_at(
+        &mut self,
+        group: &Hash,
+        is_friendship: bool,
+        present: bool,
+        key: &Key,
+        after: &[Hash],
+    ) -> bool {
         let listed = self
             .membership
-            .access_at_position_shared(after, *group, *key)
+            .access_at_position(after, *group, *key)
             .ok()
             .flatten()
             .is_some();
-        listed && (record.friendship.is_none() || record.present.contains(key))
+        listed && (!is_friendship || present)
     }
 
     /// Whether `key` is active in `group` for an event at the causal position `after`. Authority
     /// is judged at the position in every removal mode (issue #162): a removal or demotion the
     /// event is concurrent with does not retroactively change its author's standing. Removal
     /// strength still decides voiding (design §6.2), which is a separate track.
-    fn is_active_for(&self, group: &Hash, record: &Record, key: &Key, after: &[Hash]) -> bool {
-        self.is_active_at(group, record, key, after)
+    fn is_active_for(
+        &mut self,
+        group: &Hash,
+        is_friendship: bool,
+        present: bool,
+        key: &Key,
+        after: &[Hash],
+    ) -> bool {
+        self.is_active_at(group, is_friendship, present, key, after)
     }
 
     /// The member's role in `group` at the causal position `after`, or `None` when it holds none
     /// there. The position is read in every removal mode (issue #162), so an event concurrent
     /// with a removal or demotion keeps its author's role there (design §6.3).
-    fn access_for(&self, group: &Hash, key: &Key, after: &[Hash]) -> Option<Role> {
+    fn access_for(&mut self, group: &Hash, key: &Key, after: &[Hash]) -> Option<Role> {
         self.membership
-            .access_at_position_shared(after, *group, *key)
+            .access_at_position(after, *group, *key)
             .ok()
             .flatten()
             .map(|access| access_role(&access))
@@ -1144,9 +1191,9 @@ impl Engine {
     /// Whether `key` is listed in `group` for an event at the causal position `after`. The
     /// position is read in every removal mode (issue #162), so a device grant whose account is
     /// removed concurrently still resolves (design §6.3).
-    fn listed_for(&self, group: &Hash, key: &Key, after: &[Hash]) -> bool {
+    fn listed_for(&mut self, group: &Hash, key: &Key, after: &[Hash]) -> bool {
         self.membership
-            .access_at_position_shared(after, *group, *key)
+            .access_at_position(after, *group, *key)
             .ok()
             .flatten()
             .is_some()
@@ -1275,13 +1322,17 @@ impl Engine {
     /// Resolves whether `actor` is an active authorized device for an account in `group` at `after`.
     /// Returns `Some((account, authorized_scope))` if so.
     pub(super) fn authorized_device_account(
-        &self,
+        &mut self,
         by_id: &BTreeMap<Hash, &Event>,
         group: Hash,
         actor: Key,
         after: &[Hash],
     ) -> Option<(Key, Role)> {
         let past = causal_past(by_id, after);
+        // The grants that pass the settled/past/revocation/removal checks, in the map's
+        // order. Collected first because the remaining checks (`listed_for`) borrow the
+        // engine mutably for the membership layer's memoised position query.
+        let mut candidates: Vec<DeviceGrant> = Vec::new();
         for grant in self.devices.values() {
             if grant.group != group || grant.device != actor {
                 continue;
@@ -1312,6 +1363,9 @@ impl Engine {
             if account_removed {
                 continue;
             }
+            candidates.push(grant.clone());
+        }
+        for grant in &candidates {
             if !self.listed_for(&group, &grant.account, after) {
                 continue;
             }
@@ -1325,13 +1379,27 @@ impl Engine {
 
     /// Resolves the effective author and maximum role for `event` in `group`.
     pub(super) fn effective_author(
-        &self,
+        &mut self,
         by_id: &BTreeMap<Hash, &Event>,
         group: Hash,
         event: &Event,
     ) -> Option<(Key, Role)> {
-        let record = self.groups.get(&group)?;
-        if self.is_active_for(&group, record, &event.author, &event.after) {
+        // The record facts the position checks need, read before they borrow the engine
+        // mutably.
+        let (is_friendship, author_present) = {
+            let record = self.groups.get(&group)?;
+            (
+                record.friendship.is_some(),
+                record.present.contains(&event.author),
+            )
+        };
+        if self.is_active_for(
+            &group,
+            is_friendship,
+            author_present,
+            &event.author,
+            &event.after,
+        ) {
             let role = if self.admin_for(by_id, &group, &event.author, &event.after) {
                 Role::Admin
             } else {
@@ -1342,7 +1410,17 @@ impl Engine {
         } else if let Some((account, device_scope)) =
             self.authorized_device_account(by_id, group, event.author, &event.after)
         {
-            if !self.is_active_for(&group, record, &account, &event.after) {
+            let account_present = self
+                .groups
+                .get(&group)
+                .is_some_and(|record| record.present.contains(&account));
+            if !self.is_active_for(
+                &group,
+                is_friendship,
+                account_present,
+                &account,
+                &event.after,
+            ) {
                 return None;
             }
             let account_role = if self.admin_for(by_id, &group, &account, &event.after) {
@@ -1398,11 +1476,20 @@ impl Engine {
             Ok(group) => group,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let record = match self.record(&group) {
-            Ok(record) => record,
+        let (is_friendship, author_present) = match self.record(&group) {
+            Ok(record) => (
+                record.friendship.is_some(),
+                record.present.contains(&event.author),
+            ),
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if !self.is_active_for(&group, record, &event.author, &event.after) {
+        if !self.is_active_for(
+            &group,
+            is_friendship,
+            author_present,
+            &event.author,
+            &event.after,
+        ) {
             return Ok(Err(Refusal::NotActive));
         }
         let is_admin = self.admin_for(by_id, &group, &event.author, &event.after);
@@ -1447,13 +1534,12 @@ impl Engine {
     /// The group an event names, when the group is live and the event's author is an active member
     /// or authorized device of it. Otherwise the refusal.
     pub(super) fn acting_in(
-        &self,
+        &mut self,
         event: &Event,
         by_id: &BTreeMap<Hash, &Event>,
     ) -> Result<Hash, Refusal> {
         let group = event.group.ok_or(Refusal::NoGroup)?;
-        let record = self.record(&group)?;
-        if record.dissolved_by.is_some() {
+        if self.record(&group)?.dissolved_by.is_some() {
             return Err(Refusal::Dissolved);
         }
         if self.effective_author(by_id, group, event).is_none() {

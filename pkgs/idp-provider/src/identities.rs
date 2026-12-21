@@ -83,6 +83,11 @@ pub struct AccountRow {
 /// and the `accounts` table together.
 pub const PROFILE_ATTRIBUTES: [&str; 3] = ["display_name", "picture", "summary"];
 
+fn normalize_email(email: &str) -> Option<String> {
+    let email = email.trim().to_lowercase();
+    (email.contains('@') && !email.starts_with('@') && !email.ends_with('@')).then_some(email)
+}
+
 /// One profile attribute of a live account as it reads now: the
 /// account it is sourced from and that account's own value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +116,15 @@ pub struct IdentityRow {
     pub unlinked_at: Option<i64>,
     pub claimed_via: Option<String>,
     pub claimed_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionLinkResult {
+    Linked,
+    Relinked,
+    AlreadyLinked,
+    PendingApproval,
+    OwnedByAnotherAccount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,7 +247,8 @@ impl IdentityStore {
             CREATE TABLE IF NOT EXISTS accounts (
                 account_id TEXT PRIMARY KEY,
                 display_name TEXT NOT NULL,
-                roles TEXT NOT NULL
+                roles TEXT NOT NULL,
+                email TEXT
             );
             CREATE TABLE IF NOT EXISTS account_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -267,6 +282,7 @@ impl IdentityStore {
             ("identities", "claimed_at", "INTEGER"),
             // #13975: the merged-into pointer; NULL on a live account.
             ("accounts", "merged_into", "TEXT"),
+            ("accounts", "email", "TEXT"),
             // #13975 slice 3: profile attributes beside display_name.
             ("accounts", "picture", "TEXT"),
             ("accounts", "summary", "TEXT"),
@@ -370,10 +386,12 @@ impl IdentityStore {
         let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
         let roles = serde_json::to_string(&account.roles)
             .map_err(|e| format!("account roles encode failed: {e}"))?;
+        let email = account.email.as_deref().and_then(normalize_email);
         conn.execute(
-            "INSERT OR IGNORE INTO accounts (account_id, display_name, roles)
-             VALUES (?1, ?2, ?3)",
-            rusqlite::params![account.account_id, account.display_name, roles],
+            "INSERT INTO accounts (account_id, display_name, roles, email)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id) DO UPDATE SET email = excluded.email",
+            rusqlite::params![account.account_id, account.display_name, roles, email],
         )
         .map_err(|e| format!("account seed insert failed: {e}"))?;
         drop(conn);
@@ -482,6 +500,14 @@ impl IdentityStore {
             .iter()
             .map(|attribute| Self::attribute_source_tx(&conn, account_id, attribute))
             .collect()
+    }
+
+    /// Accounts an attribute of `account_id` may be sourced from:
+    /// itself, then every account merged into it (the repointing
+    /// surface's choices, #13975 slice 3).
+    pub fn attribute_candidates(&self, account_id: &str) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        Self::attribute_candidates_tx(&conn, account_id)
     }
 
     /// Accounts an attribute of `account_id` may be sourced from:
@@ -667,6 +693,28 @@ impl IdentityStore {
         }
     }
 
+    /// Resolve a verified email to exactly one live account. Duplicate
+    /// mappings are ambiguous and deliberately return no match.
+    pub fn account_id_for_email(&self, email: &str) -> Result<Option<String>, String> {
+        let Some(email) = normalize_email(email) else {
+            return Ok(None);
+        };
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT account_id FROM accounts
+                 WHERE email = ?1 COLLATE NOCASE AND merged_into IS NULL
+                 ORDER BY account_id LIMIT 2",
+            )
+            .map_err(|e| format!("account email query failed: {e}"))?;
+        let matches = stmt
+            .query_map([email], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("account email query failed: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("account email read failed: {e}"))?;
+        Ok((matches.len() == 1).then(|| matches[0].clone()))
+    }
+
     /// Enroll a never-seen allowlisted identity (#15249): create
     /// its own account holding only `read-only` (design #9086
     /// §4.4's default — read-only on no tenant) and link the
@@ -683,6 +731,16 @@ impl IdentityStore {
         subject: &str,
         actor: &str,
     ) -> Result<(String, &'static str), String> {
+        self.enroll_with_email(provider, subject, actor, None)
+    }
+
+    pub fn enroll_with_email(
+        &self,
+        provider: &str,
+        subject: &str,
+        actor: &str,
+        email: Option<&str>,
+    ) -> Result<(String, &'static str), String> {
         let mut conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
         let tx = conn
             .transaction()
@@ -691,9 +749,14 @@ impl IdentityStore {
         let roles = serde_json::to_string(&ENROLLED_ACCOUNT_ROLES)
             .map_err(|e| format!("account roles encode failed: {e}"))?;
         tx.execute(
-            "INSERT OR IGNORE INTO accounts (account_id, display_name, roles)
-             VALUES (?1, ?2, ?3)",
-            rusqlite::params![account_id, format!("{provider}:{subject}"), roles],
+            "INSERT OR IGNORE INTO accounts (account_id, display_name, roles, email)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                account_id,
+                format!("{provider}:{subject}"),
+                roles,
+                email.and_then(normalize_email)
+            ],
         )
         .map_err(|e| format!("enrolled account insert failed: {e}"))?;
         let now = crate::registry::now_unix();
@@ -849,6 +912,75 @@ impl IdentityStore {
         Ok(())
     }
 
+    /// Link a verified door identity from an established account
+    /// session without moving an identity that belongs to another
+    /// account. Unlike the operator `link`, pending claims remain
+    /// pending until explicitly approved.
+    pub fn link_from_session(
+        &self,
+        provider: &str,
+        subject: &str,
+        account_id: &str,
+        actor: &str,
+    ) -> Result<SessionLinkResult, String> {
+        let mut conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("identity session-link transaction failed: {e}"))?;
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT status, account_id FROM identities WHERE provider = ?1 AND subject = ?2",
+                rusqlite::params![provider, subject],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| format!("identity session-link lookup failed: {e}"))?;
+        let now = crate::registry::now_unix();
+        let (result, event) = match existing {
+            None => {
+                tx.execute(
+                    "INSERT INTO identities (provider, subject, account_id, status, linked_at, unlinked_at)
+                     VALUES (?1, ?2, ?3, 'active', ?4, NULL)",
+                    rusqlite::params![provider, subject, account_id, now],
+                )
+                .map_err(|e| format!("identity session-link insert failed: {e}"))?;
+                (SessionLinkResult::Linked, Some("link"))
+            }
+            Some((status, owner)) if status == "active" && owner == account_id => {
+                (SessionLinkResult::AlreadyLinked, None)
+            }
+            Some((status, _)) if status == "active" => {
+                return Ok(SessionLinkResult::OwnedByAnotherAccount);
+            }
+            Some((status, _)) if status == "pending" => {
+                return Ok(SessionLinkResult::PendingApproval);
+            }
+            Some((status, owner)) if status == "unlinked" && owner == account_id => {
+                let changed = tx
+                    .execute(
+                        "UPDATE identities SET status = 'active', linked_at = ?1, unlinked_at = NULL
+                         WHERE provider = ?2 AND subject = ?3 AND status = 'unlinked' AND account_id = ?4",
+                        rusqlite::params![now, provider, subject, account_id],
+                    )
+                    .map_err(|e| format!("identity session-relink failed: {e}"))?;
+                if changed != 1 {
+                    return Err("identity session-relink changed an unexpected row count".into());
+                }
+                (SessionLinkResult::Relinked, Some("relink"))
+            }
+            Some((status, _)) if status == "unlinked" => {
+                return Ok(SessionLinkResult::OwnedByAnotherAccount);
+            }
+            Some(_) => return Err("identity has an unsupported stored status".into()),
+        };
+        if let Some(event) = event {
+            Self::record_event(&tx, event, provider, subject, account_id, actor)?;
+        }
+        tx.commit()
+            .map_err(|e| format!("identity session-link commit failed: {e}"))?;
+        Ok(result)
+    }
+
     /// Link an identity to the account. Returns the event recorded:
     /// `"link"` (first time), `"relink"` (was unlinked), or `"none"`
     /// (already active — no event written).
@@ -991,6 +1123,105 @@ impl IdentityStore {
         let mut out = Vec::new();
         for r in rows {
             out.push(r.map_err(|e| format!("identity row read failed: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    /// Active identities of one account, in provider order: the
+    /// provider sign-in paths the account holds (#13974 slice 2).
+    pub fn active_for_account(&self, account_id: &str) -> Result<Vec<IdentityRow>, String> {
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider, subject, account_id, status, linked_at, unlinked_at, claimed_via, claimed_at
+                 FROM identities WHERE account_id = ?1 AND status = 'active'
+                 ORDER BY provider, subject",
+            )
+            .map_err(|e| format!("active identities query failed: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params![account_id], |row| {
+                Ok(IdentityRow {
+                    provider: row.get(0)?,
+                    subject: row.get(1)?,
+                    account_id: row.get(2)?,
+                    status: row.get(3)?,
+                    linked_at: row.get(4)?,
+                    unlinked_at: row.get(5)?,
+                    claimed_via: row.get(6)?,
+                    claimed_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| format!("active identities query failed: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("active identity read failed: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    /// Every identity row of one account, active and retired alike,
+    /// in provider order — the account's linked-door read (#13415).
+    /// Unlinked rows are retained (never hard-deleted while the
+    /// account lives), so this is the account's full link history,
+    /// not just its current doors.
+    pub fn links_for_account(&self, account_id: &str) -> Result<Vec<IdentityRow>, String> {
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider, subject, account_id, status, linked_at, unlinked_at, claimed_via, claimed_at
+                 FROM identities WHERE account_id = ?1
+                 ORDER BY provider, subject",
+            )
+            .map_err(|e| format!("account identities query failed: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params![account_id], |row| {
+                Ok(IdentityRow {
+                    provider: row.get(0)?,
+                    subject: row.get(1)?,
+                    account_id: row.get(2)?,
+                    status: row.get(3)?,
+                    linked_at: row.get(4)?,
+                    unlinked_at: row.get(5)?,
+                    claimed_via: row.get(6)?,
+                    claimed_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| format!("account identities query failed: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("account identity read failed: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    /// Pending claims registered against one account, oldest claim
+    /// first — the approval surface's work list (#16655).
+    pub fn pending_for_account(&self, account_id: &str) -> Result<Vec<IdentityRow>, String> {
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider, subject, account_id, status, linked_at, unlinked_at, claimed_via, claimed_at
+                 FROM identities WHERE account_id = ?1 AND status = 'pending'
+                 ORDER BY claimed_at ASC, provider, subject",
+            )
+            .map_err(|e| format!("pending claims query failed: {e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params![account_id], |row| {
+                Ok(IdentityRow {
+                    provider: row.get(0)?,
+                    subject: row.get(1)?,
+                    account_id: row.get(2)?,
+                    status: row.get(3)?,
+                    linked_at: row.get(4)?,
+                    unlinked_at: row.get(5)?,
+                    claimed_via: row.get(6)?,
+                    claimed_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| format!("pending claims query failed: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("pending claim read failed: {e}"))?);
         }
         Ok(out)
     }
@@ -1347,6 +1578,54 @@ mod tests {
         roles.iter().map(|r| r.to_string()).collect()
     }
 
+    fn account(account_id: &str, email: Option<&str>) -> crate::registry::Account {
+        crate::registry::Account {
+            account_id: account_id.to_string(),
+            display_name: account_id.to_string(),
+            email: email.map(str::to_string),
+            roles: strings(&["read-only"]),
+            identities: vec![],
+            local_credential_hash: String::new(),
+        }
+    }
+
+    #[test]
+    fn verified_email_lookup_is_normalized_unique_and_excludes_merged_accounts() {
+        let store = IdentityStore::open(None).unwrap();
+        store
+            .seed_account(&account("owner", Some("Owner@Example.test")))
+            .unwrap();
+        assert_eq!(
+            store
+                .account_id_for_email(" owner@example.TEST ")
+                .unwrap()
+                .as_deref(),
+            Some("owner")
+        );
+        assert_eq!(store.account_id_for_email("not-an-email").unwrap(), None);
+
+        store
+            .seed_account(&account("duplicate", Some("owner@example.test")))
+            .unwrap();
+        assert_eq!(
+            store.account_id_for_email("owner@example.test").unwrap(),
+            None
+        );
+
+        store
+            .seed_account(&account("owner", Some("owner@example.test")))
+            .unwrap();
+        store.merge("owner", "duplicate", &[], &[], "test").unwrap();
+        // A merged shell is not a second live match.
+        assert_eq!(
+            store
+                .account_id_for_email("owner@example.test")
+                .unwrap()
+                .as_deref(),
+            Some("owner")
+        );
+    }
+
     #[test]
     fn preview_lists_secondary_only_roles_and_every_identity_row() {
         let store = store_with(&[("a", &["read-only"]), ("b", &["read-only", "agent"])]);
@@ -1506,6 +1785,7 @@ mod tests {
             .seed_account(&crate::registry::Account {
                 account_id: "owner".to_string(),
                 display_name: "Owner".to_string(),
+                email: None,
                 roles: strings(&["owner", "read-only"]),
                 identities: vec![],
                 local_credential_hash: String::new(),
@@ -1546,6 +1826,7 @@ mod tests {
             .seed_account(&crate::registry::Account {
                 account_id: "owner".to_string(),
                 display_name: "Owner".to_string(),
+                email: None,
                 roles: strings(&["owner"]),
                 identities: vec![],
                 local_credential_hash: String::new(),
@@ -1793,6 +2074,7 @@ mod tests {
             .seed_account(&crate::registry::Account {
                 account_id: "owner".to_string(),
                 display_name: "Owner".to_string(),
+                email: None,
                 roles: strings(&["owner"]),
                 identities: vec![],
                 local_credential_hash: String::new(),
@@ -1860,5 +2142,56 @@ mod tests {
             Some("p.png")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn session_link_preserves_other_ownership_and_pending_approval() {
+        let store = store_with(&[("a", &["read-only"]), ("b", &["read-only"])]);
+        store.link("google", "owned-by-b", "b", "operator").unwrap();
+        assert_eq!(
+            store
+                .link_from_session("google", "owned-by-b", "a", "established-session")
+                .unwrap(),
+            SessionLinkResult::OwnedByAnotherAccount
+        );
+        assert_eq!(
+            store
+                .account_id_for("google", "owned-by-b")
+                .unwrap()
+                .as_deref(),
+            Some("b")
+        );
+
+        store
+            .register_pending("google", "pending", "a", "email-match")
+            .unwrap();
+        assert_eq!(
+            store
+                .link_from_session("google", "pending", "a", "established-session")
+                .unwrap(),
+            SessionLinkResult::PendingApproval
+        );
+        assert_eq!(
+            store.status("google", "pending").unwrap().as_deref(),
+            Some("pending")
+        );
+
+        assert_eq!(
+            store
+                .link_from_session("google", "new", "a", "established-session")
+                .unwrap(),
+            SessionLinkResult::Linked
+        );
+        assert_eq!(
+            store.account_id_for("google", "new").unwrap().as_deref(),
+            Some("a")
+        );
+        assert!(store.events().unwrap().iter().any(|event| {
+            event.event == "link"
+                && event.provider == "google"
+                && event.subject == "new"
+                && event.account_id == "a"
+                && event.actor == "established-session"
+        }));
     }
 }

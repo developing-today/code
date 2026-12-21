@@ -1,0 +1,46 @@
+=== ISSUE 13632 ===
+TITLE: id: embedded presenter slice 1 — round-panel hello-world presenter (GC9A01 + CST816S, bridge-fed glance card, touch back-channel)
+STATE: open  ID: 6566573271
+LABELS: kind/feature, status/blocked, priority/normal, app/id, effort/l, epic/id-program, roadmap/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+## Origin
+
+Filed from the #13630 research (embedded display tier — ESP32 screens as world presenters), per the research-issue rule: build slices are filed from the research, as #13623 was filed from #5971. The research record (doc PR for #13630) carries the full evidence: hardware envelope, rendering path, connectivity tracks, UI model, licensing inventory.
+
+**Not enqueued as a pilot task:** the shortlist is operator-managed (the #13342 pattern) — Felix/Drewry draw slices deliberately. This slice additionally waits on the physical board being on the desk.
+
+## Scope
+
+ESP-IDF firmware for the **Waveshare ESP32-S3-Touch-LCD-1.28** (ESP32-S3R2, GC9A01 round 240×240 over SPI, CST816S touch over I2C) that acts as the first embedded world presenter, bridge track:
+
+1. **Panel + touch bring-up.** `espressif/esp_lcd_gc9a01` for the panel, `espressif/esp_lcd_touch_cst816s` for touch, LVGL 9 via `espressif/esp_lvgl_port`. Partial rendering with double draw buffers in DMA-capable internal SRAM (PSRAM is for assets, not flush buffers — research §2).
+2. **Round-safe glance card.** One card from a bounded, test-owned view fixture: a headline state value plus one label line, laid out inside the 170×170 px inscribed safe square of the round panel (research §5). Corners carry no text and no touch targets.
+3. **Bridge feed.** WiFi join, then a WebSocket (`espressif/esp_websocket_client`, WSS) to a bridge stub on the LAN. The stub serves the recorded view fixture and logs everything it receives. No real world session in this slice.
+4. **Touch back-channel.** The CST816S hardware gesture set mapped to the research record's six-verb vocabulary — tap (select/ack), double-tap (secondary), long-press (back/context), swipe ←/→ (prev/next card), swipe ↑/↓ (within-card) — sent to the bridge as typed input events. Swipe ←/→ switches between at least two fixture cards.
+5. **Refresh/power discipline.** Flush only dirty regions; coalesce fixture updates; backlight dims after an idle timeout and the touch interrupt wakes it.
+
+## Acceptance
+
+- `idf.py build` succeeds for target `esp32s3` with the pinned component set; the component manifest is recorded on this issue (it feeds the license checker, #5985).
+- On the physical board: the fixture card renders inside the safe square; swipe ←/→ changes cards; every gesture in the vocabulary appears in the bridge stub's log as the corresponding typed input event.
+- Hardware evidence attached to this issue (photo or short recording of the board + the bridge log), in the spirit of the #786 transcript harness: behavior on the device, not only a build log.
+
+## Non-goals
+
+- No native iroh on-device (research track 2; gated on its own Rust-on-IDF spike).
+- No real world session or world-side view contract — bridge stub + fixture only. The glanceable view contract is separate design work named in the research record's open questions.
+- No other panels (ST7789 rectangle and SSD1306 very-small are envelope checks for a later slice).
+- No text entry, no pinch, no drag — the vocabulary is the six verbs.
+
+## Components (from the research record's licensing inventory — nothing blocks bundling)
+
+ESP-IDF (Apache-2.0), `espressif/esp_lcd_gc9a01` (Apache-2.0), `espressif/esp_lcd_touch_cst816s` (Apache-2.0), `espressif/esp_lvgl_port` (Apache-2.0), LVGL (MIT), `espressif/esp_websocket_client` (Apache-2.0).
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T19:31:27Z dezren39: Roster pointer (from the #13630 supported-device roster of record, 2026-11-23): Drewry's roster confirms this slice's board — the Waveshare ESP32-S3-Touch-LCD-1.28 — as the named 1.28″ round target, class B. The rest of 
+2026-11-24T10:44:03Z dezren39: Triage verdict (lane code-j, 2026-11-24): open, not resolved. No implementation PR exists (searched PRs for 13632; only the research PR #13635 is merged). The slice is a firmware build on the Waveshare ESP32-S3-Touch-LCD
+2026-11-29T14:48:46Z developing-today-fleet[bot]: Issue census — 2026-11-29  Census audit of #13632 (embedded presenter slice 1, round panel).  Strengths: detailed Origin/Scope grounded in the #13630 research record; an Acceptance checklist is present (heading: Acceptan
+2026-11-29T15:06:08Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

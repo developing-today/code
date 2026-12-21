@@ -61,6 +61,15 @@
         devShells.default = pkgs.mkShell {
           packages = [ rustToolchain ];
         };
+        # Laptop-only inference ceremony, separate from ordinary Actions tests.
+        # Reuses the exact vendored runtime certified by fixture provenance.
+        devShells.gate-a = pkgs.mkShell {
+          packages = [
+            rustToolchain
+            pkgs.python3
+          ];
+          ATLAS_ORT_LIB = "${pkgs.callPackage ./onnxruntime { }}/lib/libonnxruntime.so";
+        };
       }
     );
 }

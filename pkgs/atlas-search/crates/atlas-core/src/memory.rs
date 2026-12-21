@@ -52,10 +52,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::aggregate::embed_unit_into_shard;
 use crate::embed::DocEmbedder;
 use crate::error::{Error, Result};
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::Tier;
 use crate::stage::{
-    Registry, StagingUnit, check_stage_schema, chunk_artifact_text, open, sha256_hex,
+    Registry, StagingUnit, caller_tier_classification, check_stage_schema, chunk_artifact_text,
+    open, sha256_hex,
 };
+
+/// The decision method recorded on classification records written by
+/// the memory connector: every chunk takes the entry's or file's own
+/// recorded tier.
+pub const MEMORY_CLASSIFICATION_METHOD: &str = "memory-entry-tier";
 use crate::trace::rfc3339_utc;
 
 /// The staging-unit id of the agent-memory corpus — the corpus this
@@ -294,7 +304,17 @@ fn stage_memory_entry_in_transaction(
     let chunks = chunk_artifact_text(&entry.text);
     let source = entry.source_ref();
     let updated_at = entry.updated_at();
-    let meta = serde_json::json!({
+    // The entry's tier is an explicit decision for the whole entry, so
+    // every chunk carries a record at it; without records promotion
+    // fails closed to `secret-bearing` (#21438).
+    let classification = caller_tier_classification(
+        &source,
+        &chunks,
+        entry.sensitivity,
+        now,
+        MEMORY_CLASSIFICATION_METHOD,
+    );
+    let legacy_metadata = serde_json::json!({
         "corpus": AGENT_MEMORY_UNIT,
         "agent": entry.agent,
         "source_ref": source,
@@ -306,8 +326,22 @@ fn stage_memory_entry_in_transaction(
         "lancedb_id": entry.id,
         "staged_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+        "classification": classification,
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: "prose",
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: "boundary-safe",
+            chunk_count: chunks.len(),
+            producer: "memory",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     let existing = conn
         .query_row(
             "SELECT id, text, sensitivity, meta FROM items \
@@ -336,15 +370,16 @@ fn stage_memory_entry_in_transaction(
                 && sensitivity == entry.sensitivity.name()
                 && old_meta
                     .as_deref()
-                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|raw| compatibility_extras(raw.as_bytes()))
                     .is_some_and(|old| {
-                        let new: serde_json::Value =
-                            serde_json::from_str(&meta).unwrap_or_default();
-                        old.get("updated_at") == new.get("updated_at")
-                            && old.get("agent") == new.get("agent")
-                            && old.get("category") == new.get("category")
-                            && old.get("importance") == new.get("importance")
-                            && old.get("sensitivity") == new.get("sensitivity")
+                        old.get("updated_at") == legacy_metadata.get("updated_at")
+                            && old.get("agent") == legacy_metadata.get("agent")
+                            && old.get("category") == legacy_metadata.get("category")
+                            && old.get("importance") == legacy_metadata.get("importance")
+                            && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                            // Items staged before classification records
+                            // existed re-stage once so they gain them.
+                            && old.get("classification").is_some()
                     });
             if unchanged {
                 return Ok((id, false));
@@ -458,9 +493,16 @@ pub struct SyncReport {
 /// A missing required column or an empty id/text is a loud error.
 #[cfg(feature = "lancedb")]
 pub async fn read_lancedb_store(path: &Path) -> Result<Vec<MemoryEntry>> {
-    use arrow::array::{Array, ArrayRef, RecordBatch};
-    use arrow::compute::cast;
-    use arrow::datatypes::DataType;
+    // The lance crate pins arrow 58 while this crate builds on arrow 60
+    // (#16596): a lance scan batch is an arrow-58 RecordBatch and can
+    // never convert to an arrow-60 one, so columns are extracted to
+    // plain values here, in lance's own arrow world (lance::deps),
+    // before any arrow-60 type is involved.
+    use lance::deps::arrow_array::{
+        Array, Float32Array, Float64Array, Int32Array, Int64Array, LargeStringArray, StringArray,
+        UInt32Array, UInt64Array,
+    };
+    use lance::deps::arrow_schema::DataType;
 
     let uri = path
         .to_str()
@@ -468,58 +510,139 @@ pub async fn read_lancedb_store(path: &Path) -> Result<Vec<MemoryEntry>> {
     let dataset = lance::Dataset::open(uri)
         .await
         .map_err(|e| Error::backend(format!("memory connector: opening {uri}: {e}")))?;
-    let batch: RecordBatch = dataset
+    let batch = dataset
         .scan()
         .try_into_batch()
         .await
         .map_err(|e| Error::backend(format!("memory connector: scanning {uri}: {e}")))?;
 
-    let column = |name: &str| -> Result<Option<ArrayRef>> {
-        match batch.column_by_name(name) {
-            None => Ok(None),
-            Some(col) => cast(col, &DataType::Utf8)
-                .map(Some)
-                .map_err(|e| Error::fatal(format!("memory connector: column `{name}`: {e}"))),
-        }
+    let str_column = |name: &str| -> Result<Option<Vec<Option<String>>>> {
+        let Some(col) = batch.column_by_name(name) else {
+            return Ok(None);
+        };
+        let bad_type = || {
+            Error::fatal(format!(
+                "memory connector: column `{name}`: expected a string column, found {}",
+                col.data_type()
+            ))
+        };
+        let values: Vec<Option<String>> = match col.data_type() {
+            DataType::Utf8 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i).to_string()))
+                    .collect()
+            }
+            DataType::LargeUtf8 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<LargeStringArray>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i).to_string()))
+                    .collect()
+            }
+            _ => return Err(bad_type()),
+        };
+        Ok(Some(values))
     };
-    let numbers = |name: &str| -> Result<Option<ArrayRef>> {
-        match batch.column_by_name(name) {
-            None => Ok(None),
-            Some(col) => cast(col, &DataType::Float64)
-                .map(Some)
-                .map_err(|e| Error::fatal(format!("memory connector: column `{name}`: {e}"))),
-        }
+    let num_column = |name: &str| -> Result<Option<Vec<Option<f64>>>> {
+        let Some(col) = batch.column_by_name(name) else {
+            return Ok(None);
+        };
+        let bad_type = || {
+            Error::fatal(format!(
+                "memory connector: column `{name}`: expected a numeric column, found {}",
+                col.data_type()
+            ))
+        };
+        let values: Vec<Option<f64>> = match col.data_type() {
+            DataType::Float64 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i)))
+                    .collect()
+            }
+            DataType::Float32 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Float32Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| f64::from(arr.value(i))))
+                    .collect()
+            }
+            DataType::Int64 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i) as f64))
+                    .collect()
+            }
+            DataType::Int32 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<Int32Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| f64::from(arr.value(i))))
+                    .collect()
+            }
+            DataType::UInt64 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<UInt64Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| arr.value(i) as f64))
+                    .collect()
+            }
+            DataType::UInt32 => {
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<UInt32Array>()
+                    .ok_or_else(bad_type)?;
+                (0..arr.len())
+                    .map(|i| (!arr.is_null(i)).then(|| f64::from(arr.value(i))))
+                    .collect()
+            }
+            _ => return Err(bad_type()),
+        };
+        Ok(Some(values))
     };
-    let id =
-        column("id")?.ok_or_else(|| Error::fatal("memory connector: store has no `id` column"))?;
-    let text = column("text")?
-        .ok_or_else(|| Error::fatal("memory connector: store has no `text` column"))?;
-    let agent = column("agentId")?;
-    let category = column("category")?;
-    let importance = numbers("importance")?;
-    let created = numbers("createdAt")?;
 
-    fn str_at(col: &Option<ArrayRef>, i: usize) -> Option<String> {
-        let arr = col
-            .as_ref()?
-            .as_any()
-            .downcast_ref::<arrow::array::StringArray>()?;
-        (!arr.is_null(i)).then(|| arr.value(i).to_string())
+    let id = str_column("id")?
+        .ok_or_else(|| Error::fatal("memory connector: store has no `id` column"))?;
+    let text = str_column("text")?
+        .ok_or_else(|| Error::fatal("memory connector: store has no `text` column"))?;
+    let agent = str_column("agentId")?;
+    let category = str_column("category")?;
+    let importance = num_column("importance")?;
+    let created = num_column("createdAt")?;
+
+    fn str_at(col: &Option<Vec<Option<String>>>, i: usize) -> Option<String> {
+        col.as_ref().and_then(|values| values[i].clone())
     }
-    fn num_at(col: &Option<ArrayRef>, i: usize) -> Option<f64> {
-        let arr = col
-            .as_ref()?
-            .as_any()
-            .downcast_ref::<arrow::array::Float64Array>()?;
-        (!arr.is_null(i)).then(|| arr.value(i))
+    fn num_at(col: &Option<Vec<Option<f64>>>, i: usize) -> Option<f64> {
+        col.as_ref().and_then(|values| values[i])
     }
 
     let mut out = Vec::with_capacity(batch.num_rows());
     for i in 0..batch.num_rows() {
-        let row_id = str_at(&Some(id.clone()), i)
+        let row_id = id[i]
+            .clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::fatal(format!("memory connector: row {i} has no `id`")))?;
-        let row_text = str_at(&Some(text.clone()), i)
+        let row_text = text[i]
+            .clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| Error::fatal(format!("memory connector: row {row_id} has no `text`")))?;
         out.push(MemoryEntry {
@@ -704,8 +827,14 @@ pub fn rebuild_agent_memory_index(
             ))
         })?;
     let staged_changed = stage_memory_export_in_db(&agent_db, AGENT_MEMORY_UNIT, entries, now)?;
-    let promote =
-        embed_unit_into_shard(registry, AGENT_MEMORY_UNIT, shard_dir, "agent-memory", embedder, now)?;
+    let promote = embed_unit_into_shard(
+        registry,
+        AGENT_MEMORY_UNIT,
+        shard_dir,
+        "agent-memory",
+        embedder,
+        now,
+    )?;
     let fingerprints = shard_chunk_fingerprints(&promote.shard_path)?;
     Ok(RebuildReport {
         unit_id: promote.unit_id,
@@ -756,7 +885,7 @@ impl MemoryFile {
 /// Format a filesystem modification instant as RFC 3339 UTC
 /// (second precision). Times before the unix epoch report `None`
 /// and let the caller fall back to the staging instant.
-fn system_time_rfc3339(mtime: std::time::SystemTime) -> Option<String> {
+pub(crate) fn system_time_rfc3339(mtime: std::time::SystemTime) -> Option<String> {
     let secs = mtime.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     // Days-to-civil, shared with the `atlas-stage now_utc` helper:
     // RFC 3339 records when, not sub-second detail.
@@ -899,7 +1028,17 @@ fn stage_memory_file_in_transaction(
     check_stage_schema(conn)?;
     let chunks = chunk_artifact_text(&file.text);
     let source = file.source_ref();
-    let meta = serde_json::json!({
+    // The file's tier is an explicit decision for the whole file, so
+    // every chunk carries a record at it; without records promotion
+    // fails closed to `secret-bearing` (#21438).
+    let classification = caller_tier_classification(
+        &source,
+        &chunks,
+        file.sensitivity,
+        now,
+        MEMORY_CLASSIFICATION_METHOD,
+    );
+    let legacy_metadata = serde_json::json!({
         "corpus": FLEET_MEMORY_UNIT,
         "agent": Option::<String>::None,
         "source_ref": source,
@@ -909,8 +1048,22 @@ fn stage_memory_file_in_transaction(
         "rel_path": file.rel_path,
         "staged_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+        "classification": classification,
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &file.text,
+            kind: "prose",
+            sensitivity: canonical_sensitivity_for_tier(file.sensitivity),
+            chunking_strategy: "boundary-safe",
+            chunk_count: chunks.len(),
+            producer: "memory_file",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     let existing = conn
         .query_row(
             "SELECT id, text, sensitivity, meta FROM items \
@@ -939,12 +1092,13 @@ fn stage_memory_file_in_transaction(
                 && sensitivity == file.sensitivity.name()
                 && old_meta
                     .as_deref()
-                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|raw| compatibility_extras(raw.as_bytes()))
                     .is_some_and(|old| {
-                        let new: serde_json::Value =
-                            serde_json::from_str(&meta).unwrap_or_default();
-                        old.get("updated_at") == new.get("updated_at")
-                            && old.get("sensitivity") == new.get("sensitivity")
+                        old.get("updated_at") == legacy_metadata.get("updated_at")
+                            && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                            // Items staged before classification records
+                            // existed re-stage once so they gain them.
+                            && old.get("classification").is_some()
                     });
             if unchanged {
                 return Ok((id, false));

@@ -29,19 +29,29 @@
 //!   id         Print node ID
 //!   key        Export or import a local identity key
 //!   keyset     Show or change this identity's keyset (admin key and devices)
+//!   setup      Create a native ID: key, recovery codes, published genesis
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
+//!   share        Mint a signed-release id://ticket invitation for one world
+//!   join         Join a world from one id://ticket invitation
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
+//!   registry     Browse, search and show worlds in registry lists
+//!   shell-listing Publish, inspect and attest signed shell listings
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
+//!   moderation   Sign, inspect and resolve id.label/1 moderation labels from local files
+//!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
 //!   host       Host mode: run a data root of world directories and operate it
+//!   mcp        Serve ID's general MCP gateway over stdio
 //!   group        Groups: create, policy, add, remove, set roles, list, join
 //!   delegate     Grant a delegate a scope in a group
 //!   revoke       Revoke a delegation by its grant's event ID
 //!   doc          Documents: publish a file, fetch its bytes; list events, frontier, history
 //!   claim        Tag claims on any subject (set, clear, list, search)
+//!   compact      Reclaim live-class event bytes with one retention pass
+//!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
@@ -113,12 +123,19 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 pub mod claim;
 pub mod doc;
 pub mod gallery;
+pub mod graph;
 pub mod groups;
 pub mod host;
 pub mod hosted;
+pub mod login;
 pub mod match_audit;
+pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod petname;
+pub mod registry;
+pub mod setup;
+pub mod shell_listing;
 pub mod tag;
 pub mod talk;
 pub mod walk;
@@ -131,20 +148,28 @@ pub use gallery::{GalleryArgs, GalleryCommand};
 pub use groups::{DelegateArgs, GroupCommand, GroupRemoveMode, GroupTemplate, RevokeArgs};
 pub use host::HostCommand;
 pub use hosted::{HostedCommand, HostedTarget};
+pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
+pub use mcp::McpCommand;
+pub use moderation::ModerationCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
+pub use registry::{RegistryArgs, RegistryCommand};
+pub use setup::SetupArgs;
+pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand,
-    WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs,
-    WorldDownloadArgs, WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs,
-    WorldInviteArgs, WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs,
+    JoinTicketArgs, JournalCommand, ProgramCommand, ProgramPolicyArg, ShareTicketArgs,
+    WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand, WorldCompileArgs,
+    WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs,
+    WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs,
+    WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs,
     WorldLogsArgs, WorldLookupArgs, WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs,
-    WorldProfileArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs,
-    WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
+    WorldProfileArgs, WorldProgramArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs,
+    WorldReplicaArgs, WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs,
+    WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
@@ -368,6 +393,11 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Keep the native world clock at one second unless the operator opts in.
+pub(crate) const DEFAULT_WORLD_MIN_TICK_MS: u64 = 1_000;
+/// Runtime and CLI callers share the per-subscription interval bounds.
+pub(crate) const WORLD_MIN_TICK_MS_RANGE: std::ops::RangeInclusive<u64> = 40..=60_000;
+
 /// The arguments of `id serve`, extracted from the `Command`
 /// variant into their own `Args` struct (#4751): clap's derive inlines
 /// a struct-style variant's argument construction into the parent
@@ -525,6 +555,18 @@ pub struct ServeArgs {
     /// then goes through the gallery's admission like any other.
     #[arg(long, env = "ID_GALLERY_ACCEPT_PUBLISH", requires = "gallery_dir")]
     pub gallery_accept_publish: bool,
+    /// Serve this signed registry list, or every list in this directory,
+    /// read-only under `/api/registry` with `--web` (#18467): browse,
+    /// search and detail with every list's standing on every row, the
+    /// same view `id registry` prints. Repeat for several; the order given
+    /// is the attribution order. Every list is verified when the server
+    /// starts, and only aggregate request counters are kept.
+    #[arg(long = "registry-list", value_name = "PATH", requires = "web")]
+    pub registry_lists: Vec<std::path::PathBuf>,
+    /// Serve only registry lists signed by this registry key (hex). Repeat
+    /// for several.
+    #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
+    pub registry_keys: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,
@@ -571,12 +613,35 @@ pub struct ServeArgs {
     /// others keep their full history. `0` never trims.
     #[arg(long, default_value_t = 1000, requires = "world")]
     pub world_checkpoint_every: u64,
+    /// Shortest allowed time.tick interval in milliseconds for all served worlds.
+    ///
+    /// Accepts 40 to 60000 inclusive. Faster subscriptions are refused.
+    /// The guest still needs permission to use time.tick.
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = DEFAULT_WORLD_MIN_TICK_MS,
+        requires = "world",
+        value_parser = clap::value_parser!(u64).range(WORLD_MIN_TICK_MS_RANGE)
+    )]
+    pub world_min_tick_ms: u64,
     /// Most worlds open at once; idle durable worlds close to make room.
     #[arg(long, default_value_t = 256, requires = "world")]
     pub world_max_open: usize,
     /// Most world sessions at once, across every world.
     #[arg(long, default_value_t = 1024, requires = "world")]
     pub world_max_sessions: usize,
+    /// Most worlds one account may hold at once (#1067, F12.10
+    /// per-account quotas). `0` = no per-account bound: accounts share
+    /// the hub-wide ceiling under the existing rules alone.
+    #[arg(long, default_value_t = 0, requires = "world")]
+    pub world_max_per_account: u32,
+    /// Most storage bytes one account may be charged at once (#1067,
+    /// F12.10 per-account quotas). `0` = no per-account bound: the hub
+    /// owns the ledger and the write paths charge it once the
+    /// measurement slice lands.
+    #[arg(long, default_value_t = 0, requires = "world")]
+    pub world_storage_max_per_account: u64,
     /// Close durable worlds that no session used for this many seconds
     /// (they reopen from their journal on demand). Defaults to 600, or to
     /// 900 under `--world-host`. `0` keeps them open, and is refused under
@@ -591,6 +656,11 @@ pub struct ServeArgs {
     /// `id host list` shows the states.
     #[arg(long, requires = "world", conflicts_with = "ephemeral")]
     pub world_host: bool,
+    /// JSON configuration for an already-synchronized member read replica.
+    /// The file names one hosted world, its replica directory, the pinned
+    /// writer source key, and that writer's signed admission lease.
+    #[arg(long, requires_all = ["world", "world_host"])]
+    pub world_member_read_replica_config: Option<PathBuf>,
     /// Serve worlds inside one jurisdiction partition (#3898). Every world
     /// this server creates is bound to the label before its first journal
     /// byte; a world bound to another partition, or never bound, is treated
@@ -653,6 +723,21 @@ pub struct ServeArgs {
     /// `*` is refused here.
     #[arg(long, value_name = "NAMES", value_delimiter = ',', requires = "world")]
     pub world_allowed_caps: Option<Vec<String>>,
+    /// Host[:port] entries admitted for `http.fetch` and `http.request`.
+    /// Repeat for additional exact host entries.
+    #[arg(
+        long = "world-http-fetch-host",
+        value_name = "HOST[:PORT]",
+        requires = "world"
+    )]
+    pub world_http_fetch_hosts: Vec<String>,
+    /// JSON array of host-bound `http.request` header bindings. Contains
+    /// secret names only; secret values live in separate private files.
+    #[arg(long, value_name = "FILE", requires = "world")]
+    pub world_http_request_bindings: Option<PathBuf>,
+    /// Private directory containing one 0600 file per bound secret name.
+    #[arg(long, value_name = "DIR", requires = "world")]
+    pub world_http_request_secret_dir: Option<PathBuf>,
     /// The Roc binary used to compile sources sent to `id world compile`
     /// (default: $`ID_ROC_BIN` or `roc` from PATH).
     #[arg(long, env = "ID_ROC_BIN")]
@@ -674,10 +759,50 @@ pub struct ServeArgs {
     /// For demos and trusted networks only.
     #[arg(long)]
     pub open_writes: bool,
+    /// Directory containing unpacked multi-platform Roc apps (`app.toml` folders).
+    ///
+    /// Defaults to `$ID_APPS_DIR` or `./apps`.
+    #[arg(long, env = "ID_APPS_DIR")]
+    pub apps_dir: Option<PathBuf>,
+    /// Serve standalone zero-WASM semantic HTML apps (`roc-html`) on this port
+    /// (`0` = OS-assigned ephemeral port), bound to `--bind`.
+    #[arg(long, env = "ID_HTML_PORT")]
+    pub html_port: Option<u16>,
+    /// Serve standalone RFC 1436 Gopher apps (`roc-gopher`) on this port
+    /// (`0` = OS-assigned ephemeral port), bound to `--bind`.
+    #[arg(long, env = "ID_GOPHER_PORT")]
+    pub gopher_port: Option<u16>,
+    /// Serve standalone TLS Gemini apps (`roc-gemini`) on this port
+    /// (`0` = OS-assigned ephemeral port), bound to `--bind`.
+    #[arg(long, env = "ID_GEMINI_PORT")]
+    pub gemini_port: Option<u16>,
+    /// Serve standalone RFC 854/1073/1091 Telnet apps (`roc-telnet`) on this port
+    /// (`0` = OS-assigned ephemeral port).
+    #[arg(long, env = "ID_TELNET_PORT")]
+    pub telnet_port: Option<u16>,
+    /// Bind address override for the standalone Telnet listener (defaults to `--bind`).
+    ///
+    /// Non-loopback binds are refused under `#13929 Q4` unless
+    /// `--telnet-allow-encrypted-overlay` is explicitly set.
+    #[arg(long, env = "ID_TELNET_BIND")]
+    pub telnet_bind: Option<std::net::IpAddr>,
+    /// Explicitly permit non-loopback plaintext Telnet binds/peers when running
+    /// inside an encrypted overlay tunnel (`#13929 Q4` opt-in override).
+    #[arg(long, env = "ID_TELNET_ALLOW_ENCRYPTED_OVERLAY")]
+    pub telnet_allow_encrypted_overlay: bool,
+    /// Run the standalone Telnet listener in escape-free NVT line mode (zero `0x1B` bytes).
+    #[arg(long, env = "ID_TELNET_LINE_MODE")]
+    pub telnet_line_mode: bool,
+    /// Initial `roc-telnet` app ID selected for newly connected Telnet sessions.
+    #[arg(long, env = "ID_TELNET_APP")]
+    pub telnet_app: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Evaluate graph proposals, query local descriptors and share verified packs.
+    Graph(Box<graph::GraphArgs>),
+
     /// Start a server that accepts put/get requests from peers.
     ///
     /// This is the only command that hosts a world or serves stored
@@ -1446,9 +1571,39 @@ pub enum Command {
     /// ```
     #[command(subcommand)]
     World(Box<WorldCommand>),
+    /// Join a world from one self-contained `id://ticket/<base32>` ticket.
+    ///
+    /// The ticket from `id world invite --share` carries the host, capability,
+    /// exact world, and signed-release identity; this command verifies all
+    /// four through the same path as `id world join --invitation`. It rejects
+    /// explicit node, capability, module/release or alternate-transport
+    /// arguments because those would override what the ticket authorizes.
+    Join(JoinTicketArgs),
+    /// Mint one self-contained `id://ticket/<base32>` invitation for a named world.
+    ///
+    /// Uses the same admin authorization and signed-release verification as
+    /// `id world invite --share`. Defaults to one use; never prints a raw capability.
+    Share(ShareTicketArgs),
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),
+    /// Browse, search and show one world over local copies of registry
+    /// lists, with every list's standing on every row.
+    Registry(RegistryArgs),
+    /// Publish and inspect signed shell listings: discovery records that
+    /// cite a shell's conformance evidence. A listing grants nothing and
+    /// is never run.
+    ShellListing(ShellListingArgs),
+    /// Talk to an authorizer's login routes over HTTP: read the ID key
+    /// bound to a login account.
+    Login {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The login action to run.
+        #[command(subcommand)]
+        command: LoginCommand,
+    },
     /// List the petnames one owner gave, read-only, from a petnames journal.
     Petname {
         /// Print JSON instead of lines.
@@ -1457,6 +1612,16 @@ pub enum Command {
         /// The petname action to run.
         #[command(subcommand)]
         command: PetnameCommand,
+    },
+    /// Sign, inspect and resolve `id.label/1` moderation labels from local
+    /// files. Labels are advisory; nothing is published, hidden or deleted.
+    Moderation {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The moderation action to run.
+        #[command(subcommand)]
+        command: ModerationCommand,
     },
     /// Export and verify signed match-audit v0 logs.
     #[command(subcommand)]
@@ -1471,6 +1636,9 @@ pub enum Command {
     /// lifecycle state and storage without opening any world.
     #[command(subcommand)]
     Host(HostCommand),
+    /// Serve ID's general MCP gateway over newline-delimited stdio.
+    #[command(subcommand)]
+    Mcp(McpCommand),
     /// Groups: create, show the policy, add, remove, set roles, and list (P6.7a).
     ///
     /// Each action records one event in the group log and prints one line, or one JSON object with
@@ -1539,6 +1707,29 @@ pub enum Command {
         /// The claim action to run.
         #[command(subcommand)]
         command: ClaimCommand,
+    },
+    /// Reclaim live-class bytes in the event store with one retention pass (#2056).
+    ///
+    /// The production caller for `LocalEvents::compact` (#5534, #2036 §4.6, criterion 8):
+    /// drops the bytes of applied `chat.message.v1` events below the per-author retain
+    /// frontier, keeping durable kinds, checkpoints and each author's most recent events.
+    /// A compacted event keeps its presence, applied verdict and causal edges as a
+    /// residue. Fails clearly while `id serve` holds the single-opener store.
+    /// This is node-wide across all channels and permanently removes eligible message bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id compact
+    /// id compact --retain-recent 50 --json
+    /// ```
+    Compact {
+        /// Print JSON instead of a line.
+        #[arg(long, global = true)]
+        json: bool,
+        /// How many of each author's most recent applied events are always kept.
+        #[arg(long, default_value_t = crate::commands::compact::DEFAULT_RETAIN_RECENT)]
+        retain_recent: u32,
     },
     /// Walk a typed graph snapshot: neighbors, backlinks, threads,
     /// history, or a bounded path (native graph navigation, #7612).
@@ -1679,6 +1870,20 @@ pub enum Command {
         #[command(subcommand)]
         command: KeysetCommand,
     },
+    /// Create a native ID through the setup ceremony (#20411): generate
+    /// its key into a key file, show ten recovery codes once, check one
+    /// is typed back, then sign and publish the genesis record. An
+    /// incomplete setup is finished with `--resume` or deleted with
+    /// `--abort`; setup never generates over an existing key file.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id setup --variant c
+    /// id setup --variant c --resume
+    /// id setup --abort
+    /// ```
+    Setup(SetupArgs),
     /// Discover and list known peers.
     ///
     /// Discovers other `id` servers via gossip-based networking, RPC
@@ -1777,6 +1982,9 @@ pub enum Command {
         /// local network. This flag disables that.
         #[arg(long)]
         no_mdns: bool,
+        /// Enable BitTorrent Mainline DHT peer discovery (requires `--features dht`).
+        #[arg(long)]
+        dht: bool,
         /// Remote node ID to query (64-char hex).
         ///
         /// When set, queries this specific node instead of the
@@ -1853,6 +2061,21 @@ pub enum KeysetCommand {
         #[arg(long)]
         client: bool,
     },
+    /// Explain the keyset in plain terms (#18852): who can act for
+    /// this identity, how that changed over time, and — with
+    /// `--key` — what one key may do. Read-only: every answer is
+    /// derived from the folded chain and cites the record it comes
+    /// from. Permissions are answered at role level only; the
+    /// fine-grained scopes live in other crates and are not keyed
+    /// back to keyset keys.
+    Explain {
+        /// Also answer what this key (hex public key) may do.
+        #[arg(long)]
+        key: Option<String>,
+        /// Explain the client identity's keyset instead of the server's.
+        #[arg(long)]
+        client: bool,
+    },
     /// Enrol another device key. The device's 32-byte key file is read
     /// to countersign the enrolment, proving the device holds the key.
     /// Prefer the `enrol-offer` / `enrol-accept` / `enrol-complete`
@@ -1914,10 +2137,11 @@ pub enum KeysetCommand {
         #[arg(long)]
         client: bool,
     },
-    /// Revoke a device key, given as its hex public key. Records it signed
-    /// before the revocation stay valid history.
+    /// Revoke a device key, given as its hex public key or scanned
+    /// `id:keyset-device?...` payload. Records it signed before the
+    /// revocation stay valid history.
     Revoke {
-        /// The device's hex public key, as `id keyset show` prints it.
+        /// The device's hex public key or its scanned QR payload.
         device_key: String,
         /// Why it was revoked, kept in the record.
         #[arg(long, default_value = "revoked")]
@@ -2048,6 +2272,52 @@ pub enum RecoveryCommand {
     },
 }
 
+/// Stack size for test-only parses of [`Cli`]: building this CLI's clap
+/// tree recurses deeper than the 2 MiB a Rust test thread gets by default,
+/// and the overflow aborts the whole test binary (#20675). The binary
+/// itself parses on the main thread, which is large enough.
+#[cfg(test)]
+pub(crate) const TEST_PARSE_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+/// Run `f` on a thread with [`TEST_PARSE_STACK_BYTES`] of stack, passing a
+/// panic (and so an assertion failure) back to the caller unchanged.
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn on_big_stack<R, F>(f: F) -> R
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    std::thread::Builder::new()
+        .stack_size(TEST_PARSE_STACK_BYTES)
+        .spawn(f)
+        .expect("spawn big-stack test thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Test-only [`Cli::parse_from`] on a big stack (see [`on_big_stack`]).
+#[cfg(test)]
+pub(crate) fn parse_on_big_stack<I, T>(args: I) -> Cli
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    on_big_stack(move || Cli::parse_from(args))
+}
+
+/// Test-only [`Cli::try_parse_from`] on a big stack (see [`on_big_stack`]).
+#[cfg(test)]
+pub(crate) fn try_parse_on_big_stack<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    on_big_stack(move || Cli::try_parse_from(args))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
@@ -2056,6 +2326,6 @@ mod tests;
 /// `world_limits` in the Phase 1 crate split (#3447): they parse this
 /// crate's CLI, so they live with it; the profile/resolve tests stayed
 /// in `id-core`'s `world_limits`.
-#[cfg(all(test, feature = "world"))]
+#[cfg(all(test, feature = "world-state"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod world_limits_args_tests;

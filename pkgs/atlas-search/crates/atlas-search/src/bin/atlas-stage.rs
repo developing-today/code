@@ -43,7 +43,11 @@
 //!   `updated_at`. Re-scanning an unchanged tree stages zero;
 //!   an edited file re-stages exactly its chunks.
 //! * `atlas-stage items --db <path> [--unit <id>]` — list the
-//!   items staged in a unit's DB, with chunk counts.
+//!   raw items staged in a unit's DB, with chunk counts. This is a
+//!   local operator view; reader-facing output goes through the
+//!   authenticated `GET /v1/staged/summary?unit_id=<id>` service route,
+//!   which applies the client's configured ceiling and disclosure
+//!   context before deriving summary text, count, and digest.
 //! * `atlas-stage ingest-notes --db <path> --unit <id>
 //!   --dir <vault>` — scan a Zettelkasten/Emanote notes vault and
 //!   stage its markdown notes into the zettelkasten unit (#8626
@@ -224,7 +228,7 @@ enum Command {
         #[arg(long)]
         dir: PathBuf,
     },
-    /// List the items staged in a unit's staging DB.
+    /// List raw staged items locally (operator view; no reader profile is applied).
     Items {
         /// The staging database file to read.
         #[arg(long)]
@@ -249,6 +253,22 @@ enum Command {
         /// Shard topic for the promoted entries.
         #[arg(long, default_value = "codeconfig")]
         topic: String,
+    },
+    /// Rewrite the published sensitivity labels in a corpus database
+    /// between the legacy spellings and the canonical ladder names
+    /// (#13506 stage 3). Explicit and reversible: --rollback applies
+    /// the inverse map, --dry-run only reports. Refuses a database
+    /// whose label columns carry values from neither spelling set.
+    MigrateLabels {
+        /// The published corpus database file (chunks / session_labels).
+        #[arg(long)]
+        db: PathBuf,
+        /// Rewrite canonical spellings back to the legacy ones.
+        #[arg(long)]
+        rollback: bool,
+        /// Report the rewrites without writing anything.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Rebuild the agent-memory Atlas index from its sources
     /// (#14039): provision-corpora + ingest-memory + promote in one
@@ -443,6 +463,26 @@ fn run(cli: Cli) -> Result<(), String> {
             println!(
                 "{}",
                 serde_json::json!({"unit": "repo-docs", "items_staged": ids.len(), "item_ids": ids})
+            );
+            Ok(())
+        }
+        Command::MigrateLabels {
+            db,
+            rollback,
+            dry_run,
+        } => {
+            let direction = if rollback {
+                atlas_core::label_migration::MigrationDirection::Rollback
+            } else {
+                atlas_core::label_migration::MigrationDirection::Forward
+            };
+            let report = atlas_core::label_migration::migrate_published_labels_at_path(
+                &db, direction, dry_run,
+            )
+            .map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string(&report).map_err(|e| e.to_string())?
             );
             Ok(())
         }

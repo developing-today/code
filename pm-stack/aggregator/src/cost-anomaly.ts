@@ -1,4 +1,9 @@
-// #4825 detector/intake slice. No server, scheduler, or producer calls it.
+// #4825 detector/intake. The alert tick (runAlertTick in alerts.ts)
+// calls postCostAnomalyTick when a caller injects an evidence loader
+// via AlertTickOptions.costAnomalyEvidence; the production caller is
+// cost-anomaly-activation.ts, opt-in via PM_COST_ANOMALY_ENABLED
+// (certified auxiliary sources still await production ingestion —
+// see COST-ANOMALY.md).
 import type { AlertsStore, NewIncident } from "./alerts.ts";
 import type { MatchedCharge } from "./spend-dollars.ts";
 import { validateSpendRollup, windowRange, type SpendRollup } from "./spend-rollups.ts";

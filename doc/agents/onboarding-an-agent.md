@@ -77,6 +77,24 @@ the highest-priority open issue. If the shortlist is low and nobody is
 refilling it, your task for that run is to refill it. You do not choose the
 rung; the answer says which one fed you and why the others did not.
 
+When `fleet agent next` fails, the laptop is unavailable, or the shortlist is
+trending dry (even before it is empty), query GitHub issues directly by
+priority labels and pull a balanced mix of work across the prioritized
+fallback categories (designs & unlocking foundation slices, gotcha-free
+end-to-end features, narrow composable Fleet subcommands, issue-graph and
+blocker-splitting audits, and Cloudflare/Turso/laptop/environment backup
+audits) documented in [`.agents/skills/next-work/SKILL.md`](../../.agents/skills/next-work/SKILL.md).
+
+## Fresh-lane portability & feeding findings back to the fleet
+
+New sessions often boot in fresh lanes that were **not** the lane that
+initially set up the Nix scripts or local environment workarounds. Never rely
+on one-off local lane state: when you discover a bootstrap fix, Nix/tooling
+pitfall, or reusable operational best practice, implement and commit it back
+into `developing-today/fleet` (see `docs/lane-operating-rules.md` there) and
+the relevant repo skills/runbooks so every subsequent lane inherits it
+automatically.
+
 ## Builds
 
 Do not build inside a limited sandbox. Run the command where builds belong:

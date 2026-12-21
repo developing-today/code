@@ -6,13 +6,13 @@
 //! signer says about one definition; this module deliberately does not turn a
 //! valid signature into global trust or server authority.
 //!
-//! The crate-root export belongs to the separate crate-wiring slice.  The
-//! module therefore uses the same `crate::` leaf paths as the other extracted
+//! The crate-root export landed in the crate-wiring slice (#17999).
+//! The module uses the same `crate::` leaf paths as the other extracted
 //! ID slices and can be included by path by its integration test.
 
 use std::fmt;
 
-use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use crate::id_shape::{ContentId, DIGEST_BYTES, HashProfile, IdShapeError};
@@ -294,7 +294,7 @@ impl SignedWorldDefinition {
             .map_err(|_error| WorldDefinitionError::BadKey)?;
         let signature = Signature::from_bytes(&self.signature);
         let preimage = signature_preimage(&self.definition, &self.signer_key, &self.domain)?;
-        key.verify(&preimage, &signature)
+        key.verify_strict(&preimage, &signature)
             .map_err(|_error| WorldDefinitionError::BadSignature)
     }
 

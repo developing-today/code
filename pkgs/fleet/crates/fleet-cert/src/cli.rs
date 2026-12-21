@@ -9,17 +9,17 @@
 use crate::algorithm::{self, AlgorithmId};
 use crate::algorithm_lab;
 use crate::bundle::{list_bundles, load_bundle, pem_decode_all, read_artifact};
-use crate::chain::{parse_cert, CertInfo, TrustSelection};
+use crate::chain::TrustSelection;
 use crate::engine;
 use crate::error::{CertError, Result};
 use crate::graph::CrossSigningMode;
 use crate::model::{
-    BundleType, CertRecord, IssuerCreateRequest, IssuerPurpose, LeafIssueRequest,
-    RootCreateRequest, SignerSource,
+    BundleType, IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, RootCreateRequest,
+    SignerSource,
 };
 use crate::profile;
 use crate::timeparse::{CalendarDuration, Rfc3339};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -36,12 +36,14 @@ Groups and verbs (spec §6.1 tree; status as built):
   issuer   create | renew | rotate | replace | inspect | list
   leaf     issue | renew | rotate | inspect | list
   ocsp     sign | inspect | test
+  revoke   leaf | issuer | root
+  crl      generate | inspect | verify
   chain    build | test
   bundle   inspect
   format   convert | verify
   inventory list | show | search | audit
-  key      generate | inspect
-  publish  plan | verify (apply | status deferred, production-gated)
+  key      generate | inspect | import | export | escrow | restore | rotate
+  publish  plan | apply [--staging-dir <dir> | --to r2|git|both] | status | verify [--live] (live backends: #9164)
   dns      plan | render | verify (offline CAA + TLSA/DANE change-sets)
   batch    validate | plan | apply | status (reviewed, all-or-nothing)
   trust    export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
@@ -49,6 +51,31 @@ Groups and verbs (spec §6.1 tree; status as built):
   algorithms list | describe | benchmark | doctor
   explain  [topic]
   doctor
+
+Sugar verbs (defaults-first; every field they set is also a flag):
+  new-set [--name X] [--domain D] [--base <dir>] [--algorithms <csv>]
+          [--custody vault,drive] [--escrow-recipient <age>] [--publish]
+          (a root set + Base and Internal Web issuer sets, in one run)
+  new-intermediate --set <name-or-dir> [--name Base] [--purpose general]
+          [--custody vault,drive] [--publish]
+  new-leaf --issuer <name-or-dir> --name <leaf> [--profile server]
+          [--dns <name>]... [--publish]
+  renew-any --bundle <dir> [--rotate] (renews whatever the bundle is)
+  publish-now --bundle <dir> (publish apply --to both + verify --live)
+  completions <bash|zsh|fish>
+
+Format conversion:
+  Certificates retain the original PEM/DER behavior. Private keys use
+  --algorithm <id>; conversion requires --out and creates an owner-only file.
+  PKCS#12 identity archives (encrypted, password via --password-file):
+    export: convert --to pkcs12 --bundle <bundle-with-one-identity> --password-file <f> --out <archive.p12>
+    import: convert --from pkcs12 --in <archive.p12> --password-file <f> --out <new-dir>
+            (writes certificate.der, private-key.pk8 owner-only, chain-NN.der)
+    verify: verify --in <archive.p12> --password-file <f> (redacts key material)
+  Public JWK (Ed25519 and P-256 only; RSA and ML-DSA are unsupported):
+    export: convert --to jwk --algorithm <id> [--in <key.pk8> | --bundle <dir>] [--out <key.jwk>]
+    import: convert --from jwk --to pem|der --in <key.jwk> [--out <key.pub>]
+    verify: verify --in <key.jwk> --algorithm <id> --key <key.pk8> (proves the JWK matches the DER key)
 
 Common options:
   --json                  Emit one JSON value instead of text.
@@ -68,6 +95,14 @@ Signing operations never discover keys ambiently: issuer/leaf
 creation requires the signer's key directory as an explicit
 argument (spec §24.3). Run `fleet cert explain signer-source`
 for the rule, `fleet cert doctor` for what is built vs not.
+
+CRLs:
+  crl generate --issuer <bundle> --issuer-key-dir <dir> --crl-number <n> --out <file>
+      [--issuer-algorithm <fingerprint|algorithm|subject-DN>] [--revocations <bundle>]...
+      [--at <rfc3339>] [--next-update <rfc3339>] [--previous-crl <file>] [--pem]
+  crl inspect <file> [--json]
+  crl verify --crl <file> --issuer <bundle> [--revocations <bundle>]... [--at <rfc3339>]
+  --previous-crl makes generation reject a CRL number that is not greater than its predecessor.
 ";
 
 pub fn run(args: &[String]) -> i32 {
@@ -84,36 +119,40 @@ pub fn run(args: &[String]) -> i32 {
 
 /// A minimal flag parser in the fleet-agent style: `--flag value`,
 /// `--flag=value`, boolean switches, repeatable value flags.
-struct Parsed {
-    positionals: Vec<String>,
+pub(crate) struct Parsed {
+    pub(crate) positionals: Vec<String>,
     values: BTreeMap<String, Vec<String>>,
     bools: BTreeSet<String>,
 }
 
 impl Parsed {
-    fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.values
             .get(name)
             .and_then(|v| v.last())
             .map(|s| s.as_str())
     }
-    fn all(&self, name: &str) -> Vec<String> {
+    pub(crate) fn all(&self, name: &str) -> Vec<String> {
         self.values.get(name).cloned().unwrap_or_default()
     }
-    fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         self.bools.contains(name) || self.values.contains_key(name)
     }
-    fn require(&self, name: &str, what: &str) -> Result<String> {
+    pub(crate) fn require(&self, name: &str, what: &str) -> Result<String> {
         self.get(name)
             .map(|s| s.to_string())
             .ok_or_else(|| CertError::usage(format!("{what} requires --{name} <value>")))
     }
-    fn positional(&self, idx: usize) -> Option<&str> {
+    pub(crate) fn positional(&self, idx: usize) -> Option<&str> {
         self.positionals.get(idx).map(|s| s.as_str())
     }
 }
 
-fn parse_args(args: &[String], value_flags: &[&str], bool_flags: &[&str]) -> Result<Parsed> {
+pub(crate) fn parse_args(
+    args: &[String],
+    value_flags: &[&str],
+    bool_flags: &[&str],
+) -> Result<Parsed> {
     let mut parsed = Parsed {
         positionals: Vec::new(),
         values: BTreeMap::new(),
@@ -168,7 +207,7 @@ fn json_mode(args: &[String]) -> bool {
     args.iter().any(|a| a == "--json")
 }
 
-fn emit(json_out: bool, text: String, value: Value) -> i32 {
+pub(crate) fn emit(json_out: bool, text: String, value: Value) -> i32 {
     if json_out {
         println!(
             "{}",
@@ -181,7 +220,10 @@ fn emit(json_out: bool, text: String, value: Value) -> i32 {
 }
 
 /// The shared validity flags (§5.4/§6.3).
-fn validity(p: &Parsed, default_lifetime: CalendarDuration) -> Result<(Rfc3339, Rfc3339)> {
+pub(crate) fn validity(
+    p: &Parsed,
+    default_lifetime: CalendarDuration,
+) -> Result<(Rfc3339, Rfc3339)> {
     let nb = p.get("not-before").map(Rfc3339::parse).transpose()?;
     let vf = p
         .get("valid-for")
@@ -242,20 +284,28 @@ fn run_inner(args: &[String]) -> Result<i32> {
         "root" => root_cmd(rest, json_out),
         "issuer" => issuer_cmd(rest, json_out),
         "leaf" => leaf_cmd(rest, json_out),
-        "ocsp" => ocsp_cmd(rest, json_out),
+        "ocsp" => crate::cli_ocsp::ocsp_cmd(rest, json_out),
+        "revoke" => revoke_cmd(rest, json_out),
+        "crl" => crl_cmd(rest, json_out),
         "chain" => chain_cmd(rest, json_out),
         "bundle" => bundle_cmd(rest, json_out),
-        "format" => format_cmd(rest, json_out),
+        "format" => crate::cli_display::format_cmd(rest, json_out),
         "inventory" => inventory_cmd(rest, json_out),
         "key" => key_cmd(rest, json_out),
         "publish" => publish_cmd(rest, json_out),
         "dns" => dns_cmd(rest, json_out),
         "batch" => batch_cmd(rest, json_out),
-        "trust" => trust_cmd(rest, json_out),
-        "profile" => profile_cmd(rest, json_out),
-        "algorithms" => algorithms_cmd(rest, json_out),
+        "trust" => crate::cli_display::trust_cmd(rest, json_out),
+        "profile" => crate::cli_display::profile_cmd(rest, json_out),
+        "algorithms" => crate::cli_display::algorithms_cmd(rest, json_out),
         "explain" => explain_cmd(rest, json_out),
         "doctor" => doctor_cmd(rest, json_out),
+        "new-set" => crate::cli_sugar::new_set_cmd(rest, json_out),
+        "new-intermediate" => crate::cli_sugar::new_intermediate_cmd(rest, json_out),
+        "new-leaf" => crate::cli_sugar::new_leaf_cmd(rest, json_out),
+        "renew-any" => crate::cli_sugar::renew_any_cmd(rest, json_out),
+        "publish-now" => crate::cli_sugar::publish_now_cmd(rest, json_out),
+        "completions" => crate::cli_sugar::completions_cmd(rest),
         other => Err(CertError::usage(format!(
             "unknown cert group '{other}' — run 'fleet cert --help' for the surface"
         ))),
@@ -467,10 +517,45 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             ))
         }
         "export" => {
-            let p = parse_args(rest, &["algorithm", "in", "out", "format"], &["json"])?;
+            let p = parse_args(
+                rest,
+                &["algorithm", "in", "out", "format", "recipient"],
+                &["json", "private"],
+            )?;
             let algorithm = parse_key_algorithm(&p)?;
             let input = PathBuf::from(p.require("in", "key export")?);
             let out = PathBuf::from(p.require("out", "key export")?);
+            if p.has("private") {
+                if p.get("format").is_some_and(|format| format != "age") {
+                    return Err(CertError::usage(
+                        "private-key export only supports the encrypted age format",
+                    ));
+                }
+                let recipient = p.require("recipient", "private key export")?;
+                let fingerprint = encrypt_private_key(&algorithm, &input, &out, &recipient)?;
+                return Ok(emit(
+                    json_out,
+                    format!(
+                        "Exported encrypted {} private key to {} (age v1)\n  public-key SHA-256: {fingerprint}\n  plaintext private material: not written\n",
+                        algorithm.info().name,
+                        out.display()
+                    ),
+                    json!({
+                        "algorithm": algorithm.info().name,
+                        "private_key": input.display().to_string(),
+                        "encrypted_private_key": out.display().to_string(),
+                        "encoding": "age-encryption.org/v1",
+                        "public_key_fingerprint_sha256": fingerprint,
+                        "private_material_encrypted": true,
+                        "plaintext_private_material_written": false,
+                    }),
+                ));
+            }
+            if p.has("recipient") {
+                return Err(CertError::usage(
+                    "--recipient is only valid with private-key export",
+                ));
+            }
             let pem = match p.get("format").unwrap_or("pem") {
                 "pem" => true,
                 "der" => false,
@@ -483,9 +568,8 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             let pkcs8 = std::fs::read(&input).map_err(|e| {
                 CertError::policy(format!("cannot read private key {}: {e}", input.display()))
             })?;
-            // Export is the public half only (SubjectPublicKeyInfo).
-            // Private-key export and escrow stay behind the custody
-            // gates of #9155; nothing here writes private material.
+            // Without --private, export is the public half only
+            // (SubjectPublicKeyInfo).
             let public = engine::inspect_key(algorithm, &pkcs8)?;
             let spki = engine::public_key_spki_der(algorithm, &public);
             let fingerprint = crate::bundle::sha256_hex(&public);
@@ -516,6 +600,90 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     out.display()
                 ),
                 value,
+            ))
+        }
+        "escrow" => {
+            let p = parse_args(rest, &["algorithm", "in", "out", "recipient"], &["json"])?;
+            let algorithm = parse_key_algorithm(&p)?;
+            let input = PathBuf::from(p.require("in", "key escrow")?);
+            let out = PathBuf::from(p.require("out", "key escrow")?);
+            let recipient = p.require("recipient", "key escrow")?;
+            let fingerprint = encrypt_private_key(&algorithm, &input, &out, &recipient)?;
+            Ok(emit(
+                json_out,
+                format!(
+                    "Escrowed {} private key to {} (age v1)\n  public-key SHA-256: {fingerprint}\n  plaintext private material: not written\n",
+                    algorithm.info().name,
+                    out.display()
+                ),
+                json!({
+                    "algorithm": algorithm.info().name,
+                    "private_key": input.display().to_string(),
+                    "escrow_file": out.display().to_string(),
+                    "encoding": "age-encryption.org/v1",
+                    "public_key_fingerprint_sha256": fingerprint,
+                    "private_material_encrypted": true,
+                    "plaintext_private_material_written": false,
+                }),
+            ))
+        }
+        "restore" => {
+            use age::secrecy::ExposeSecret;
+
+            let p = parse_args(
+                rest,
+                &["algorithm", "in", "identity-file", "out"],
+                &["json"],
+            )?;
+            let algorithm = parse_key_algorithm(&p)?;
+            let input = PathBuf::from(p.require("in", "key restore")?);
+            let identity_file = PathBuf::from(p.require("identity-file", "key restore")?);
+            let out = PathBuf::from(p.require("out", "key restore")?);
+            let identity_text = std::fs::read_to_string(&identity_file).map_err(|e| {
+                CertError::policy(format!(
+                    "cannot read age identity file {}: {e}",
+                    identity_file.display()
+                ))
+            })?;
+            let identity_text = age::secrecy::SecretString::from(identity_text);
+            let identity_line = identity_text
+                .expose_secret()
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+                .ok_or_else(|| CertError::policy("age identity file contains no identity"))?;
+            let identity: age::pq::Identity = identity_line
+                .parse()
+                .map_err(|_| CertError::policy("age identity file has an invalid PQ identity"))?;
+            drop(identity_text);
+            let encrypted = std::fs::read(&input).map_err(|e| {
+                CertError::policy(format!(
+                    "cannot read age escrow file {}: {e}",
+                    input.display()
+                ))
+            })?;
+            let pkcs8 = zeroize::Zeroizing::new(
+                age::decrypt(&identity, &encrypted)
+                    .map_err(|_| CertError::policy("could not decrypt age escrow file"))?,
+            );
+            let public = engine::inspect_key(algorithm, pkcs8.as_slice())?;
+            let fingerprint = crate::bundle::sha256_hex(&public);
+            write_new_file(&out, pkcs8.as_slice(), true, "restored private key")?;
+            Ok(emit(
+                json_out,
+                format!(
+                    "Restored {} private key to {} (PKCS#8 DER)\n  public-key SHA-256: {fingerprint}\n",
+                    algorithm.info().name,
+                    out.display()
+                ),
+                json!({
+                    "algorithm": algorithm.info().name,
+                    "escrow_file": input.display().to_string(),
+                    "private_key": out.display().to_string(),
+                    "encoding": "PKCS#8 DER",
+                    "public_key_fingerprint_sha256": fingerprint,
+                    "private_material_emitted": false,
+                }),
             ))
         }
         "rotate" => {
@@ -568,15 +736,35 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             ))
         }
         other => Err(CertError::usage(format!(
-            "unknown key verb '{other}' (generate | inspect | import | export | rotate)"
+            "unknown key verb '{other}' (generate | inspect | import | export | escrow | restore | rotate)"
         ))),
     }
+}
+
+pub(crate) fn encrypt_private_key(
+    algorithm: &AlgorithmId,
+    input: &Path,
+    out: &Path,
+    recipient_text: &str,
+) -> Result<String> {
+    let pkcs8 = zeroize::Zeroizing::new(std::fs::read(input).map_err(|e| {
+        CertError::policy(format!("cannot read private key {}: {e}", input.display()))
+    })?);
+    let public = engine::inspect_key(*algorithm, pkcs8.as_slice())?;
+    let recipient: age::pq::Recipient = recipient_text
+        .trim()
+        .parse()
+        .map_err(|_| CertError::usage("--recipient must be an age post-quantum recipient"))?;
+    let encrypted = age::encrypt(&recipient, pkcs8.as_slice())
+        .map_err(|_| CertError::engine("could not encrypt private key for age recipient"))?;
+    write_new_file(out, &encrypted, true, "age-encrypted private key")?;
+    Ok(crate::bundle::sha256_hex(&public))
 }
 
 /// Write `bytes` to a new file at `path`, refusing to replace anything
 /// already there. A private file is created owner-only (0600 on Unix).
 /// A failed write removes the partial file.
-fn write_new_file(path: &Path, bytes: &[u8], private: bool, what: &str) -> Result<()> {
+pub(crate) fn write_new_file(path: &Path, bytes: &[u8], private: bool, what: &str) -> Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -635,7 +823,11 @@ fn pkcs8_from_der_or_pem(raw: &[u8], path: &Path) -> Result<Vec<u8>> {
 
 fn parse_key_algorithm(p: &Parsed) -> Result<AlgorithmId> {
     let name = p.require("algorithm", "key operation")?;
-    AlgorithmId::parse(&name).map(|(algorithm, warning)| {
+    parse_algorithm_name(&name)
+}
+
+pub(crate) fn parse_algorithm_name(name: &str) -> Result<AlgorithmId> {
+    AlgorithmId::parse(name).map(|(algorithm, warning)| {
         if let Some(warning) = warning {
             eprintln!("warning: {warning}");
         }
@@ -652,6 +844,8 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "create" => {
             let mut flags = vec![
                 "out",
+                "name",
+                "domain",
                 "organization",
                 "country",
                 "algorithms",
@@ -691,6 +885,8 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 CalendarDuration::years(crate::timeparse::ROOT_DEFAULT_LIFETIME_YEARS),
             )?;
             let req = RootCreateRequest {
+                set_name: p.get("name").map(|s| s.to_string()),
+                base_domain: p.get("domain").map(|s| s.to_string()),
                 organization: p
                     .get("organization")
                     .unwrap_or("developing.today LLC")
@@ -699,7 +895,10 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 algorithms: algorithms_arg(&p)?,
                 generation,
                 partition: p.get("partition").unwrap_or("A").to_string(),
-                cross_signing: cross_arg(&p, CrossSigningMode::Both)?,
+                // Sugar-slice default (2026-12-14): roots-only, the
+                // same default issuer create already had; `both`
+                // stays one explicit flag away.
+                cross_signing: cross_arg(&p, CrossSigningMode::RootsOnly)?,
                 not_before: nb,
                 not_after: na,
                 allow_legacy_root_strength: p.has("allow-legacy-root-strength"),
@@ -1339,9 +1538,220 @@ fn chain_cmd(args: &[String], json_out: bool) -> Result<i32> {
     }
 }
 
+// ---------------------------------------------------------------- revoke
+
+/// `fleet cert revoke leaf|issuer|root` (§6.1): append a revocation
+/// record to the target bundle's manifest `revocations/` tree.
+fn revoke_cmd(args: &[String], json_out: bool) -> Result<i32> {
+    let target = match args.first().map(|s| s.as_str()) {
+        Some(t) if !t.starts_with('-') => crate::model::RevokeTarget::parse(t)?,
+        _ => {
+            return Err(CertError::usage(
+                "revoke needs a target: leaf | issuer | root (spec §6.1)",
+            ));
+        }
+    };
+    let rest = &args[1.min(args.len())..];
+    let p = parse_args(rest, &["bundle", "reason", "at"], &["json"])?;
+    let dir = p
+        .get("bundle")
+        .map(|s| s.to_string())
+        .or_else(|| p.positional(0).map(|s| s.to_string()))
+        .ok_or_else(|| CertError::usage("revoke needs a bundle directory (--bundle <dir>)"))?;
+    let reason = p.get("reason").unwrap_or("unspecified").to_string();
+    let at = p
+        .get("at")
+        .map(Rfc3339::parse)
+        .transpose()?
+        .unwrap_or_else(Rfc3339::now);
+    let req = crate::revoke::RevokeRequest {
+        bundle: PathBuf::from(&dir),
+        target,
+        reason,
+        revoked_at: at,
+    };
+    let records = crate::revoke::revoke_bundle(&req)?;
+    let mut text = format!(
+        "Revoked {} certificate(s) in {dir} ({}):\n",
+        records.len(),
+        target.as_str()
+    );
+    for r in &records {
+        text.push_str(&format!(
+            "  {:10} {:40} {} at {} — {}\n",
+            r.cert_role, r.subject_dn, r.reason, r.revoked_at, r.path
+        ));
+    }
+    let value = json!({
+        "bundle": dir,
+        "target": target.as_str(),
+        "revocations": records.iter().map(|r| json!({
+            "path": r.path,
+            "cert_role": r.cert_role,
+            "subject_dn": r.subject_dn,
+            "fingerprint_sha256": r.fingerprint_sha256,
+            "serial_hex": r.serial_hex,
+            "algorithm": r.algorithm.name(),
+            "partition": r.partition,
+            "reason": r.reason,
+            "revoked_at": r.revoked_at.to_string_canonical(),
+        })).collect::<Vec<_>>(),
+    });
+    Ok(emit(json_out, text, value))
+}
+
+fn crl_cmd(args: &[String], json_out: bool) -> Result<i32> {
+    let verb = args.first().map(|s| s.as_str()).unwrap_or("");
+    let rest = &args[1.min(args.len())..];
+    match verb {
+        "generate" => {
+            let p = parse_args(
+                rest,
+                &[
+                    "issuer",
+                    "issuer-algorithm",
+                    "issuer-key-dir",
+                    "out",
+                    "at",
+                    "next-update",
+                    "revocations",
+                    "crl-number",
+                    "previous-crl",
+                ],
+                &["pem", "json"],
+            )?;
+            let issuer = p.require("issuer", "crl generate")?;
+            let key_dir = p.require("issuer-key-dir", "crl generate")?;
+            let at = p
+                .get("at")
+                .map(Rfc3339::parse)
+                .transpose()?
+                .unwrap_or_else(Rfc3339::now);
+            let next = match p.get("next-update") {
+                Some(value) => Rfc3339::parse(value)?,
+                None => CalendarDuration::days(7).add_to(at)?,
+            };
+            let crl_number = p
+                .require("crl-number", "crl generate")?
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| CertError::usage("--crl-number must be a positive integer"))?;
+            let req = crate::crl::GenerateRequest {
+                issuer_bundle: PathBuf::from(issuer),
+                signer: SignerSource {
+                    key_dir: PathBuf::from(key_dir),
+                },
+                revocation_bundles: p
+                    .all("revocations")
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .collect(),
+                this_update: at,
+                next_update: next,
+                crl_number,
+                previous_crl: p.get("previous-crl").map(PathBuf::from),
+            };
+            let der = crate::crl::generate(&req, p.get("issuer-algorithm"))?;
+            let out = p.require("out", "crl generate")?;
+            let bytes = if p.has("pem") {
+                crate::bundle::pem_encode("X509 CRL", &der).into_bytes()
+            } else {
+                der.clone()
+            };
+            std::fs::write(&out, &bytes)?;
+            Ok(emit(
+                json_out,
+                format!(
+                    "CRL written to {out} ({} bytes, {} revoked certificates)\n",
+                    bytes.len(),
+                    crate::crl::inspect(&der)?.revoked.len()
+                ),
+                json!({"out": out, "encoding": if p.has("pem") {"pem"} else {"der"}, "bytes": bytes.len(), "crl": crate::crl::inspect(&der)?}),
+            ))
+        }
+        "inspect" => {
+            let p = parse_args(rest, &["crl"], &["json"])?;
+            let path = p
+                .get("crl")
+                .or_else(|| p.positional(0))
+                .ok_or_else(|| CertError::usage("crl inspect requires a CRL file"))?;
+            let der = read_crl(PathBuf::from(path).as_path())?;
+            let info = crate::crl::inspect(&der)?;
+            let entries = info
+                .revoked
+                .iter()
+                .map(|r| {
+                    format!(
+                        "    {} {} {}\n",
+                        r.serial_hex,
+                        r.revocation_time,
+                        r.reason.as_deref().unwrap_or("unspecified")
+                    )
+                })
+                .collect::<String>();
+            let text = format!(
+                "CRL: {}\n  number: {}\n  thisUpdate: {}\n  nextUpdate: {}\n  revoked: {}\n{}",
+                info.issuer,
+                info.crl_number.as_deref().unwrap_or("(missing)"),
+                info.this_update,
+                info.next_update.as_deref().unwrap_or("(missing)"),
+                info.revoked.len(),
+                entries
+            );
+            Ok(emit(
+                json_out,
+                text,
+                serde_json::to_value(info).unwrap_or_else(|_| json!({})),
+            ))
+        }
+        "verify" => {
+            let p = parse_args(rest, &["crl", "issuer", "at", "revocations"], &["json"])?;
+            let crl_path = p
+                .get("crl")
+                .or_else(|| p.positional(0))
+                .ok_or_else(|| CertError::usage("crl verify requires a CRL file (--crl)"))?;
+            let issuer = p.require("issuer", "crl verify")?;
+            let at = p
+                .get("at")
+                .map(Rfc3339::parse)
+                .transpose()?
+                .unwrap_or_else(Rfc3339::now);
+            let der = read_crl(PathBuf::from(crl_path).as_path())?;
+            let evidence = p
+                .all("revocations")
+                .into_iter()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>();
+            let report = crate::crl::verify(&der, &PathBuf::from(issuer), &evidence, at)?;
+            let code = emit(
+                json_out,
+                format!(
+                    "CRL verification: {}\n{}\n",
+                    if report.valid { "VALID" } else { "INVALID" },
+                    report
+                        .checks
+                        .iter()
+                        .map(|c| format!("  - {c}\n"))
+                        .collect::<String>()
+                ),
+                serde_json::to_value(&report).unwrap_or_else(|_| json!({})),
+            );
+            Ok(if report.valid { code } else { 1 })
+        }
+        other => Err(CertError::usage(format!(
+            "unknown crl verb '{other}' (generate | inspect | verify)"
+        ))),
+    }
+}
+
+fn read_crl(path: &std::path::Path) -> Result<Vec<u8>> {
+    crate::crl::read_crl(path)
+}
+
 // ---------------------------------------------------------------- bundle/profile inspect+list
 
-fn manifest_text(verb: &str, m: &crate::model::BundleManifest, dir: &str) -> String {
+pub(crate) fn manifest_text(verb: &str, m: &crate::model::BundleManifest, dir: &str) -> String {
     let mut text = format!(
         "{verb}: {} ({}) at {dir}\n  bundle_id: {}\n  certificates: {}\n",
         m.name,
@@ -1378,7 +1788,7 @@ fn manifest_text(verb: &str, m: &crate::model::BundleManifest, dir: &str) -> Str
     text
 }
 
-fn manifest_json(m: &crate::model::BundleManifest, dir: &str) -> Value {
+pub(crate) fn manifest_json(m: &crate::model::BundleManifest, dir: &str) -> Value {
     let mut v = serde_json::to_value(m).unwrap_or_else(|_| json!({}));
     if let Some(obj) = v.as_object_mut() {
         obj.insert("dir".to_string(), json!(dir));
@@ -1435,7 +1845,7 @@ fn bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
     }
 }
 
-// ---------------------------------------------------------------- publish (slice 1: plan + verify read-only)
+// ---------------------------------------------------------------- publish (plan local; apply staging or live --to; verify local or --live)
 
 fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let verb = args.first().map(|s| s.as_str()).unwrap_or("");
@@ -1495,31 +1905,111 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
             }
             Ok(emit(json_out, format!("{text}"), value))
         }
-        "verify" => {
-            let p = parse_args(rest, &["bundle", "published-dir", "host"], &["json"])?;
-            let dir = p
-                .get("bundle")
-                .map(|s| s.to_string())
-                .or_else(|| p.positional(0).map(|s| s.to_string()))
-                .ok_or_else(|| CertError::usage("publish verify needs a bundle directory"))?;
-            let pub_dir = p
-                .get("published-dir")
-                .map(|s| s.to_string())
-                .or_else(|| p.positional(1).map(|s| s.to_string()))
-                .ok_or_else(|| {
-                    CertError::usage(
-                        "publish verify needs --published-dir <mirror> (read-only local check)",
-                    )
-                })?;
-            let req = crate::model::PublishVerifyRequest {
-                bundle: PathBuf::from(&dir),
-                published_dir: PathBuf::from(&pub_dir),
-                host: p.get("host").map(|s| s.to_string()),
+        "verify" | "status" => {
+            if rest.iter().any(|a| a == "--live") {
+                // Live verification (#9164): read-only HTTP checks
+                // against the distribution hosts — 200 (never a
+                // redirect), §24.7 content type, manifest SHA-256.
+                let p = parse_args(rest, &["bundle", "hosts"], &["json", "live"])?;
+                let dir = p
+                    .get("bundle")
+                    .map(|s| s.to_string())
+                    .or_else(|| p.positional(0).map(|s| s.to_string()))
+                    .ok_or_else(|| {
+                        CertError::usage("publish verify --live needs a bundle directory")
+                    })?;
+                let hosts: Vec<String> = match p.get("hosts") {
+                    Some(h) => h
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                    None => crate::publish_live::DEFAULT_LIVE_HOSTS
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                };
+                let report = crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
+                let mut text = format!(
+                    "Publish live verify: {} against {}\n",
+                    report.bundle,
+                    report.hosts.join(", ")
+                );
+                for c in &report.checks {
+                    text.push_str(&format!(
+                        "  [{}] {} — {}\n",
+                        if c.ok { "ok" } else { "FAIL" },
+                        c.name,
+                        c.detail
+                    ));
+                }
+                text.push_str(&format!(
+                    "  result: {}\n",
+                    if report.valid {
+                        "IN SYNC"
+                    } else {
+                        "OUT OF SYNC"
+                    }
+                ));
+                let value =
+                    serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
+                let code = emit(json_out, text, value);
+                return Ok(if report.valid { code } else { 1 });
+            }
+            let req = if verb == "status" {
+                // Declare and validate the entire offline status command before any I/O.
+                // No positional/live target, output file, or ambient staging destination.
+                let p = parse_args(rest, &["bundle", "staging-dir"], &["json"])?;
+                if !p.positionals.is_empty() {
+                    return Err(CertError::usage(
+                        "publish status accepts only --bundle <dir> and --staging-dir <local-dir> [--json], or --live with --bundle <dir>",
+                    ));
+                }
+                for flag in ["bundle", "staging-dir"] {
+                    let values = p.all(flag);
+                    if values.len() != 1 || values[0].is_empty() || values[0].starts_with('-') {
+                        return Err(CertError::usage(format!(
+                            "publish status requires exactly one --{flag} <dir>"
+                        )));
+                    }
+                }
+                crate::model::PublishVerifyRequest {
+                    bundle: PathBuf::from(p.require("bundle", "publish status")?),
+                    published_dir: PathBuf::from(p.require("staging-dir", "publish status")?),
+                    host: None,
+                }
+            } else {
+                let p = parse_args(rest, &["bundle", "published-dir", "host"], &["json"])?;
+                let dir = p
+                    .get("bundle")
+                    .map(|s| s.to_string())
+                    .or_else(|| p.positional(0).map(|s| s.to_string()))
+                    .ok_or_else(|| CertError::usage("publish verify needs a bundle directory"))?;
+                let pub_dir = p
+                    .get("published-dir")
+                    .map(|s| s.to_string())
+                    .or_else(|| p.positional(1).map(|s| s.to_string()))
+                    .ok_or_else(|| {
+                        CertError::usage(
+                            "publish verify needs --published-dir <mirror> (read-only local check)",
+                        )
+                    })?;
+                crate::model::PublishVerifyRequest {
+                    bundle: PathBuf::from(&dir),
+                    published_dir: PathBuf::from(&pub_dir),
+                    host: p.get("host").map(|s| s.to_string()),
+                }
             };
             let report = crate::publish::verify_bundle(&req)?;
             let mut text = format!(
-                "Publish verify: {} against {}\n",
-                report.bundle, report.published_dir
+                "Publish {}: {} against {}\n",
+                if verb == "status" {
+                    "staging status"
+                } else {
+                    "verify"
+                },
+                report.bundle,
+                report.published_dir
             );
             for c in &report.checks {
                 text.push_str(&format!(
@@ -1542,14 +2032,71 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
             let code = emit(json_out, text, value);
             Ok(if report.valid { code } else { 1 })
         }
-        "apply" | "status" | "stage" | "check" | "commit" | "rollback" | "render" => {
-            Err(CertError::policy(format!(
-                "publish {verb} is deferred to a later production-gated slice (per the #9155 gate map): \
-                 slice 1 implements plan + verify read-only only; never executes against live endpoints without gate clearance"
-            )))
+        "apply" => {
+            let p = parse_args(rest, &["bundle", "staging-dir", "to"], &["json"])?;
+            if !p.positionals.is_empty() {
+                return Err(CertError::usage(
+                    "publish apply accepts only --bundle <dir> with --staging-dir <local-dir> (local) or --to r2|git|both (live)",
+                ));
+            }
+            let bundle = p
+                .get("bundle")
+                .map(PathBuf::from)
+                .ok_or_else(|| CertError::usage("publish apply needs --bundle <dir>"))?;
+            if let Some(to) = p.get("to") {
+                // Live publication (#9164): R2 bucket and/or the
+                // artifacts git repo. Credentials come from the
+                // environment (see publish_live::LiveConfig).
+                let cfg = crate::publish_live::LiveConfig::from_env();
+                let reports = match to {
+                    "r2" => vec![crate::publish_live::publish_r2(&bundle, &cfg)?],
+                    "git" => vec![crate::publish_live::publish_git(&bundle, &cfg)?],
+                    "both" => crate::publish_live::publish_both(&bundle, &cfg)?,
+                    other => {
+                        return Err(CertError::usage(format!(
+                            "unknown --to '{other}' (r2 | git | both)"
+                        )));
+                    }
+                };
+                let mut text = String::new();
+                for r in &reports {
+                    text.push_str(&format!(
+                        "Publish live apply [{}]: {} uploaded, {} unchanged ({})\n",
+                        r.target,
+                        r.uploaded.len(),
+                        r.unchanged.len(),
+                        r.detail
+                    ));
+                    for u in &r.uploaded {
+                        text.push_str(&format!("  uploaded: {u}\n"));
+                    }
+                }
+                let value =
+                    serde_json::to_value(&reports).map_err(|e| CertError::engine(e.to_string()))?;
+                return Ok(emit(json_out, text, value));
+            }
+            let staging = p.get("staging-dir").map(PathBuf::from).ok_or_else(|| {
+                CertError::usage(
+                    "publish apply requires --staging-dir <local-dir> or --to r2|git|both",
+                )
+            })?;
+            let report = crate::publish::apply_staging(&bundle, &staging)?;
+            let text = format!(
+                "Publish staging apply: {} -> {}\\n  wrote {} public artifacts\\n",
+                report.bundle,
+                report.staging_dir,
+                report.written.len()
+            );
+            let value =
+                serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
+            Ok(emit(json_out, text, value))
         }
+        "stage" | "check" | "commit" | "rollback" | "render" => Err(CertError::policy(format!(
+            "publish {verb} is deferred to a later production-gated slice (per the #9155 gate map); \
+                 live publication is `publish apply --to r2|git|both`"
+        ))),
         other => Err(CertError::usage(format!(
-            "unknown publish verb '{other}' (plan | verify; apply | status are a later gated slice)"
+            "unknown publish verb '{other}' (plan | apply | status | verify)"
         ))),
     }
 }
@@ -1868,763 +2415,19 @@ fn list_cmd(args: &[String], json_out: bool, want: BundleType) -> Result<i32> {
     Ok(emit(json_out, text, value))
 }
 
-fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
-    let verb = args.first().map(|s| s.as_str()).unwrap_or("");
-    let rest = &args[1.min(args.len())..];
-    match verb {
-        "convert" => {
-            let p = parse_args(rest, &["in", "to", "out"], &["json"])?;
-            let input = p.require("in", "format convert")?;
-            let to = crate::format::Encoding::parse(&p.require("to", "format convert")?)?;
-            let bytes = std::fs::read(&input)
-                .map_err(|e| CertError::usage(format!("cannot read {input}: {e}")))?;
-            let out = crate::format::convert(&bytes, to)?;
-            match p.get("out") {
-                Some(path) => {
-                    std::fs::write(path, &out)
-                        .map_err(|e| CertError::engine(format!("cannot write {path}: {e}")))?;
-                    Ok(emit(
-                        json_out,
-                        format!("wrote {} ({})\n", path, to.as_str()),
-                        json!({ "out": path, "format": to.as_str(), "bytes": out.len() }),
-                    ))
-                }
-                None => {
-                    use std::io::Write;
-                    std::io::stdout()
-                        .write_all(&out)
-                        .map_err(|e| CertError::engine(format!("cannot write stdout: {e}")))?;
-                    Ok(0)
-                }
-            }
-        }
-        "verify" => {
-            let p = parse_args(rest, &["in"], &["json"])?;
-            let input = p.require("in", "format verify")?;
-            let bytes = std::fs::read(&input)
-                .map_err(|e| CertError::usage(format!("cannot read {input}: {e}")))?;
-            let v = crate::format::verify(&bytes)?;
-            Ok(emit(
-                json_out,
-                format!(
-                    "{input}: well-formed X.509 certificate ({} input, {} DER bytes, sha256 {}); PEM and DER round trips match\n",
-                    v.input.as_str(),
-                    v.der_len,
-                    v.sha256
-                ),
-                json!({ "in": input, "input": v.input.as_str(), "der_bytes": v.der_len, "sha256": v.sha256 }),
-            ))
-        }
-        other => Err(CertError::usage(format!(
-            "unknown format verb '{other}' (convert | verify)"
-        ))),
-    }
-}
-
-fn san_policy_name(policy: profile::SanPolicy) -> &'static str {
-    match policy {
-        profile::SanPolicy::Free => "free",
-        profile::SanPolicy::Broker => "broker",
-    }
-}
-
-fn key_custody_name(custody: profile::KeyCustody) -> &'static str {
-    match custody {
-        profile::KeyCustody::IssuerOrCsr => "issuer-or-csr",
-        profile::KeyCustody::HostCsrOnly => "host-csr-only",
-    }
-}
-
-fn profile_cmd(args: &[String], json_out: bool) -> Result<i32> {
-    let verb = args.first().map(|s| s.as_str()).unwrap_or("list");
-    let rest = &args[1.min(args.len())..];
-    match verb {
-        "list" => {
-            let mut text = String::from("Leaf profiles (mirroring pkgs/idp-pki idp-ca):\n");
-            for prof in profile::leaf_profiles() {
-                text.push_str(&format!(
-                    "  {:14} key={:8} validity={}d  {}\n",
-                    prof.name,
-                    prof.key_algorithm.name(),
-                    prof.default_validity.days,
-                    prof.notes
-                ));
-            }
-            let value = json!({
-                "profiles": profile::leaf_profiles().iter().map(|p| json!({
-                    "name": p.name,
-                    "key_algorithm": p.key_algorithm.name(),
-                    "key_usages": p.key_usages.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>(),
-                    "extended_key_usages": p.extended_key_usages.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>(),
-                    "default_validity_days": p.default_validity.days,
-                    "san_defaults_to_cn": p.san_defaults_to_cn,
-                    "san_policy": san_policy_name(p.san_policy),
-                    "key_custody": key_custody_name(p.key_custody),
-                    "issuer_purpose": p.issuer_purpose,
-                    "renew_within_days": p.renew_within.map(|d| d.days),
-                    "notes": p.notes,
-                })).collect::<Vec<_>>(),
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "show" => {
-            let name = rest
-                .first()
-                .ok_or_else(|| CertError::usage("profile show needs a profile name"))?;
-            let prof = profile::leaf_profile(name)?;
-            let text = format!(
-                "{}: key={} validity={}d san-from-cn={}\n  {}\n",
-                prof.name,
-                prof.key_algorithm.name(),
-                prof.default_validity.days,
-                prof.san_defaults_to_cn,
-                prof.notes
-            );
-            let value = json!({
-                "name": prof.name,
-                "key_algorithm": prof.key_algorithm.name(),
-                "default_validity_days": prof.default_validity.days,
-                "san_defaults_to_cn": prof.san_defaults_to_cn,
-                "san_policy": san_policy_name(prof.san_policy),
-                "key_custody": key_custody_name(prof.key_custody),
-                "issuer_purpose": prof.issuer_purpose,
-                "renew_within_days": prof.renew_within.map(|d| d.days),
-                "notes": prof.notes,
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "scaffold" => {
-            let p = parse_args(rest, &["name", "out"], &["json"])?;
-            let name = p
-                .get("name")
-                .or_else(|| p.positional(0))
-                .ok_or_else(|| CertError::usage("profile scaffold needs --name <name>"))?;
-            let out = p.require("out", "profile scaffold")?;
-            let scaffold = profile::CustomProfile::scaffold(name);
-            scaffold.validate()?;
-            let bytes = serde_json::to_vec_pretty(&scaffold)
-                .map_err(|e| CertError::engine(e.to_string()))?;
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&out)
-                .map_err(|e| CertError::engine(format!("cannot create profile {out}: {e}")))?;
-            file.write_all(&bytes)
-                .map_err(|e| CertError::engine(format!("cannot write profile {out}: {e}")))?;
-            Ok(emit(
-                json_out,
-                format!("Scaffolded custom profile {name} at {out}\n"),
-                json!({"name": name, "path": out, "profile": scaffold}),
-            ))
-        }
-        "validate" => {
-            let p = parse_args(rest, &["file"], &["json"])?;
-            let path = p
-                .get("file")
-                .or_else(|| p.positional(0))
-                .ok_or_else(|| CertError::usage("profile validate needs <file>"))?;
-            let (custom, resolved) = profile::load_custom_profile(&PathBuf::from(path))?;
-            let text = format!(
-                "Valid custom profile {} (key={}, validity={}d, ceiling={}d)\n",
-                custom.name,
-                resolved.key_algorithm.name(),
-                custom.default_validity_days,
-                custom.max_validity_days
-            );
-            Ok(emit(
-                json_out,
-                text,
-                json!({"valid": true, "profile": custom}),
-            ))
-        }
-        other => Err(CertError::usage(format!(
-            "unknown profile verb '{other}' (list | show | validate | scaffold)"
-        ))),
-    }
-}
-
-// ---------------------------------------------------------------- algorithms
-
-fn algorithms_cmd(args: &[String], json_out: bool) -> Result<i32> {
-    let verb = args.first().map(|s| s.as_str()).unwrap_or("list");
-    match verb {
-        "list" => {
-            let reg = algorithm::registry();
-            let mut text = String::from("Registered algorithms (spec §3.1/§24.1):\n");
-            for info in &reg {
-                text.push_str(&format!(
-                    "  {:10} {:9} support={:?} policy={:?} sig-oid={}\n",
-                    info.name, info.display_name, info.support, info.policy, info.signature_oid
-                ));
-            }
-            let value = json!({
-                "algorithms": reg.iter().map(|i| json!({
-                    "id": i.name,
-                    "display_name": i.display_name,
-                    "spki_oid": i.spki_oid,
-                    "signature_oid": i.signature_oid,
-                    "support": format!("{:?}", i.support).to_lowercase(),
-                    "policy": format!("{:?}", i.policy).to_lowercase(),
-                    "post_quantum": i.post_quantum,
-                    "notes": i.notes,
-                })).collect::<Vec<_>>(),
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "describe" => {
-            let name = args
-                .get(1)
-                .ok_or_else(|| CertError::usage("algorithms describe needs an algorithm name"))?;
-            let (algo, warn) = AlgorithmId::parse(name)?;
-            let info = algo.info();
-            let mut text = format!(
-                "{} ({})\n  spki oid: {}\n  signature oid: {}\n  support: {:?}\n  policy: {:?}\n  post-quantum: {}\n  {}\n",
-                info.name,
-                info.display_name,
-                info.spki_oid,
-                info.signature_oid,
-                info.support,
-                info.policy,
-                info.post_quantum,
-                info.notes
-            );
-            if let Some(w) = &warn {
-                text.push_str(&format!("  warning: {w}\n"));
-            }
-            let value = json!({
-                "id": info.name,
-                "display_name": info.display_name,
-                "spki_oid": info.spki_oid,
-                "signature_oid": info.signature_oid,
-                "support": format!("{:?}", info.support).to_lowercase(),
-                "policy": format!("{:?}", info.policy).to_lowercase(),
-                "post_quantum": info.post_quantum,
-                "notes": info.notes,
-                "warning": warn,
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "benchmark" => {
-            let p = parse_args(&args[1..], &["iterations"], &["json"])?;
-            if p.positionals.len() > 1 {
-                return Err(CertError::usage(
-                    "algorithms benchmark takes one comma-separated algorithm list",
-                ));
-            }
-            let iterations = match p.get("iterations") {
-                Some(v) => v.parse::<usize>().map_err(|_| {
-                    CertError::usage(format!("--iterations must be a whole number, got '{v}'"))
-                })?,
-                None => algorithm_lab::DEFAULT_ITERATIONS,
-            };
-            let iterations = algorithm_lab::check_iterations(iterations)?;
-            let (infos, warnings) = algorithm_lab::select_algorithms(p.positional(0))?;
-            let host = algorithm_lab::host_info();
-            let mut results = Vec::new();
-            for info in &infos {
-                results.push(algorithm_lab::benchmark_algorithm(info.id, iterations)?);
-            }
-            let mut text = format!(
-                "fleet cert algorithms benchmark ({iterations} samples per operation, microseconds)\n  host: {} {} · {} cpus · {}{}\n",
-                host.os,
-                host.arch,
-                host.cpus,
-                host.backend,
-                if host.debug_build {
-                    " · DEBUG build (numbers not representative)"
-                } else {
-                    ""
-                }
-            );
-            text.push_str(&format!(
-                "  {:10} {:7} {:>9} {:>9} {:>9} {:>9} {:>9}\n",
-                "algorithm", "op", "min", "p50", "p95", "p99", "max"
-            ));
-            for r in &results {
-                for (op, t) in [
-                    ("keygen", &r.keygen),
-                    ("sign", &r.sign),
-                    ("verify", &r.verify),
-                ] {
-                    text.push_str(&format!(
-                        "  {:10} {:7} {:>9} {:>9} {:>9} {:>9} {:>9}\n",
-                        r.algorithm, op, t.min_us, t.p50_us, t.p95_us, t.p99_us, t.max_us
-                    ));
-                }
-                text.push_str(&format!(
-                    "  {:10} sizes: key {} B · cert {} B · signature {} B\n",
-                    r.algorithm,
-                    r.private_key_pkcs8_bytes,
-                    r.certificate_der_bytes,
-                    r.signature_bytes
-                ));
-            }
-            text.push_str(
-                "  Evidence for this host and build only, never a CI baseline (spec §26.2).\n",
-            );
-            for w in &warnings {
-                text.push_str(&format!("  warning: {w}\n"));
-            }
-            let value = json!({
-                "iterations": iterations,
-                "unit": "microseconds",
-                "host": host,
-                "results": results,
-                "warnings": warnings,
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "doctor" => {
-            let p = parse_args(&args[1..], &[], &["json"])?;
-            if p.positionals.len() > 1 {
-                return Err(CertError::usage(
-                    "algorithms doctor takes one comma-separated algorithm list",
-                ));
-            }
-            let (infos, warnings) = algorithm_lab::select_algorithms(p.positional(0))?;
-            let env = algorithm_lab::OpensslEnv::detect();
-            let reports: Vec<_> = infos
-                .iter()
-                .map(|i| algorithm_lab::doctor_algorithm(i.id, &env))
-                .collect();
-            let all_ok = reports.iter().all(|r| r.ok());
-            let mut text = format!(
-                "fleet cert algorithms doctor\n  openssl: {}{}\n",
-                env.version.as_deref().unwrap_or("not found"),
-                if env.version.is_some() {
-                    if env.ml_dsa {
-                        " (ML-DSA available)"
-                    } else {
-                        " (no ML-DSA)"
-                    }
-                } else {
-                    ""
-                }
-            );
-            for r in &reports {
-                text.push_str(&format!(
-                    "  {} {}\n",
-                    r.algorithm,
-                    if r.ok() { "ok" } else { "FAIL" }
-                ));
-                for probe in &r.probes {
-                    let status = match probe.status {
-                        algorithm_lab::ProbeStatus::Ok => "ok",
-                        algorithm_lab::ProbeStatus::Fail => "FAIL",
-                        algorithm_lab::ProbeStatus::Skipped => "skipped",
-                    };
-                    text.push_str(&format!(
-                        "    {:17} {:7} {}\n",
-                        probe.probe, status, probe.detail
-                    ));
-                }
-            }
-            for w in &warnings {
-                text.push_str(&format!("  warning: {w}\n"));
-            }
-            let value = json!({
-                "ok": all_ok,
-                "openssl": env,
-                "algorithms": reports,
-                "warnings": warnings,
-            });
-            let code = emit(json_out, text, value);
-            Ok(if all_ok { code } else { 1 })
-        }
-        other => Err(CertError::usage(format!(
-            "unknown algorithms verb '{other}' (list | describe | benchmark | doctor)"
-        ))),
-    }
-}
-
-// ---------------------------------------------------------------- trust (§3.5, BT-2)
-
-fn trust_cmd(args: &[String], json_out: bool) -> Result<i32> {
-    let verb = args.first().map(|s| s.as_str()).unwrap_or("");
-    let rest = if args.is_empty() { &[][..] } else { &args[1..] };
-    match verb {
-        "export" => {
-            let p = parse_args(
-                rest,
-                &["root", "out", "version", "name", "at", "target", "trust"],
-                &["json"],
-            )?;
-            if p.has("target") {
-                return trust_consumer_export(&p, json_out);
-            }
-            if p.has("trust") {
-                return Err(CertError::usage(
-                    "trust export --trust applies to a consumer export (--target <consumer>); \
-                     the versioned trust bundle always carries every §3.5 file",
-                ));
-            }
-            let root_bundles: Vec<PathBuf> = p.all("root").into_iter().map(PathBuf::from).collect();
-            if root_bundles.is_empty() {
-                return Err(CertError::usage(
-                    "trust export requires --root <root-set-bundle-dir> (repeatable)",
-                ));
-            }
-            let out = p.require("out", "trust export")?;
-            let version_raw = p.require("version", "trust export")?;
-            let version: u32 = version_raw.parse().map_err(|_| {
-                CertError::usage(format!(
-                    "trust export --version '{version_raw}' is not a version number"
-                ))
-            })?;
-            let at = p
-                .get("at")
-                .map(Rfc3339::parse)
-                .transpose()?
-                .unwrap_or_else(Rfc3339::now);
-            let manifest = crate::trust::export_trust_bundle(
-                &crate::trust::TrustExportRequest {
-                    root_bundles,
-                    version,
-                    name: p.get("name").unwrap_or("Fleet Trust Bundle").to_string(),
-                    at,
-                },
-                &PathBuf::from(&out),
-            )?;
-            let anchors = manifest
-                .certificates
-                .iter()
-                .filter(|c| c.role == "root")
-                .count();
-            let text = format!(
-                "Trust bundle exported: {} (version {}, {} anchors, {} files)\n  out: {}\n",
-                manifest.bundle_id,
-                manifest.bundle_version,
-                anchors,
-                manifest.files.len(),
-                out
-            );
-            let value = json!({
-                "bundle_id": manifest.bundle_id,
-                "bundle_version": manifest.bundle_version,
-                "anchors": anchors,
-                "files": manifest.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
-                "out": out,
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "stage" => {
-            let p = parse_args(rest, &["bundle", "store"], &["json"])?;
-            let bundle = p.require("bundle", "trust stage")?;
-            let store = p.require("store", "trust stage")?;
-            let vref = crate::trust::stage_bundle(&PathBuf::from(&store), &PathBuf::from(&bundle))?;
-            let text = format!(
-                "Staged trust bundle version {} ({}) in {}\n",
-                vref.version, vref.bundle_id, store
-            );
-            Ok(emit(json_out, text, serde_json::to_value(&vref)?))
-        }
-        "ack" => {
-            let p = parse_args(rest, &["store", "version", "at"], &["json"])?;
-            let store = p.require("store", "trust ack")?;
-            let version = p
-                .get("version")
-                .map(|v| {
-                    v.parse::<u32>().map_err(|_| {
-                        CertError::usage(format!(
-                            "trust ack --version '{v}' is not a version number"
-                        ))
-                    })
-                })
-                .transpose()?;
-            let at = p
-                .get("at")
-                .map(Rfc3339::parse)
-                .transpose()?
-                .unwrap_or_else(Rfc3339::now);
-            let ack = crate::trust::acknowledge(&PathBuf::from(&store), version, at)?;
-            let text = format!(
-                "Acknowledged trust bundle version {} ({}) at {}\n",
-                ack.version, ack.bundle_id, ack.acknowledged_at
-            );
-            Ok(emit(json_out, text, serde_json::to_value(&ack)?))
-        }
-        "activate" => {
-            let p = parse_args(rest, &["store", "version"], &["json"])?;
-            let store = p.require("store", "trust activate")?;
-            let version = p
-                .get("version")
-                .map(|v| {
-                    v.parse::<u32>().map_err(|_| {
-                        CertError::usage(format!(
-                            "trust activate --version '{v}' is not a version number"
-                        ))
-                    })
-                })
-                .transpose()?;
-            let vref = crate::trust::activate(&PathBuf::from(&store), version)?;
-            let text = format!(
-                "Active trust bundle is now version {} ({})\n",
-                vref.version, vref.bundle_id
-            );
-            Ok(emit(json_out, text, serde_json::to_value(&vref)?))
-        }
-        "retire" => {
-            let p = parse_args(rest, &["store", "version"], &["json"])?;
-            let store = p.require("store", "trust retire")?;
-            let version_raw = p.require("version", "trust retire")?;
-            let version: u32 = version_raw.parse().map_err(|_| {
-                CertError::usage(format!(
-                    "trust retire --version '{version_raw}' is not a version number"
-                ))
-            })?;
-            crate::trust::retire(&PathBuf::from(&store), version)?;
-            let text = format!("Retired trust bundle version {version}\n");
-            Ok(emit(json_out, text, json!({"retired": version})))
-        }
-        "status" => {
-            let p = parse_args(rest, &["store"], &["json"])?;
-            let store = p.require("store", "trust status")?;
-            let status = crate::trust::store_status(&PathBuf::from(&store))?;
-            let fmt_ref = |r: &Option<crate::trust::VersionRef>| match r {
-                Some(v) => format!("{} ({})", v.version, v.bundle_id),
-                None => "none".to_string(),
-            };
-            let mut text = format!(
-                "Trust store {}\n  active:   {}\n  previous: {}\n  staged:   {}\n  installed: {}\n",
-                store,
-                fmt_ref(&status.active),
-                fmt_ref(&status.previous),
-                fmt_ref(&status.staged),
-                status
-                    .installed_versions
-                    .iter()
-                    .map(|v| v.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            for ack in &status.acks {
-                text.push_str(&format!(
-                    "  ack: version {} ({}) at {}\n",
-                    ack.version, ack.bundle_id, ack.acknowledged_at
-                ));
-            }
-            Ok(emit(json_out, text, serde_json::to_value(&status)?))
-        }
-        "inspect" => {
-            let p = parse_args(rest, &["root", "trust"], &["json"])?;
-            let root_dir = p.require("root", "trust inspect")?;
-            let kind = TrustSelection::parse(p.get("trust").unwrap_or("all"))?;
-            let bundle = load_bundle(&PathBuf::from(&root_dir))?;
-            let assembled = crate::trust_consumer::assemble(&bundle, kind)?;
-            let mut text = format!(
-                "Trust selection {} ({}) from {}: {} anchor(s)\n",
-                crate::trust_consumer::bundle_file_name(kind),
-                kind.as_str(),
-                bundle.manifest.name,
-                assembled.certificates.len()
-            );
-            for c in &assembled.certificates {
-                text.push_str(&format!(
-                    "  {} {} {}\n",
-                    &c.fingerprint_sha256[..12.min(c.fingerprint_sha256.len())],
-                    c.subject_algorithm.map(|a| a.name()).unwrap_or("unknown"),
-                    c.subject_dn
-                ));
-            }
-            text.push_str(&format!("  sha256: {}\n", assembled.sha256));
-            let anchors: Vec<Value> = assembled
-                .certificates
-                .iter()
-                .map(|c| {
-                    json!({
-                        "subject_dn": c.subject_dn,
-                        "algorithm": c.subject_algorithm.map(|a| a.name()),
-                        "fingerprint_sha256": c.fingerprint_sha256,
-                    })
-                })
-                .collect();
-            let value = json!({
-                "trust": kind.as_str(),
-                "bundle": bundle.manifest.name,
-                "bundle_id": bundle.manifest.bundle_id,
-                "anchors": anchors,
-                "bundle_sha256": assembled.sha256,
-            });
-            Ok(emit(json_out, text, value))
-        }
-        "pin" => {
-            let p = parse_args(rest, &["root", "trust", "out"], &["json"])?;
-            let root_dir = p.require("root", "trust pin")?;
-            let kind = TrustSelection::parse(p.get("trust").unwrap_or("all"))?;
-            let out = p.require("out", "trust pin")?;
-            if Path::new(&out).exists() {
-                return Err(CertError::policy(format!(
-                    "pinset already exists at {out}; remove it explicitly before re-pinning"
-                )));
-            }
-            let bundle = load_bundle(&PathBuf::from(&root_dir))?;
-            let pins = crate::trust_consumer::create_pins(&bundle, kind)?;
-            std::fs::write(&out, serde_json::to_string_pretty(&pins)? + "\n")?;
-            let text = format!(
-                "Pinned {} {} anchor(s) -> {out}\n",
-                pins.pins.len(),
-                kind.as_str()
-            );
-            Ok(emit(json_out, text, serde_json::to_value(&pins)?))
-        }
-        "verify" => {
-            let p = parse_args(rest, &["root", "trust", "pins", "store"], &["json"])?;
-            let root_dir = p.require("root", "trust verify")?;
-            let kind = TrustSelection::parse(p.get("trust").unwrap_or("all"))?;
-            let pins_path = p.get("pins");
-            let store_path = p.get("store");
-            if pins_path.is_none() && store_path.is_none() {
-                return Err(CertError::usage(
-                    "trust verify requires --pins <pinset.json> and/or --store <pem-or-dir>",
-                ));
-            }
-            let bundle = load_bundle(&PathBuf::from(&root_dir))?;
-            let mut checks = Vec::new();
-            if let Some(path) = pins_path {
-                let pins: crate::trust_consumer::TrustPins =
-                    serde_json::from_str(&std::fs::read_to_string(path)?)?;
-                checks.extend(crate::trust_consumer::check_pins(&bundle, kind, &pins));
-            }
-            if let Some(path) = store_path {
-                let assembled = crate::trust_consumer::assemble(&bundle, kind)?;
-                let store = crate::trust_consumer::read_store_certs(Path::new(path))?;
-                checks.extend(crate::trust_consumer::check_store(&assembled, &store));
-            }
-            let ok = checks.iter().all(|c| c.ok);
-            let mut text = format!(
-                "Trust verify ({}): {}\n",
-                kind.as_str(),
-                if ok { "OK" } else { "DRIFT" }
-            );
-            for c in &checks {
-                text.push_str(&format!(
-                    "  [{}] {}: {}\n",
-                    if c.ok { "ok" } else { "FAIL" },
-                    c.name,
-                    c.detail
-                ));
-            }
-            let code = emit(
-                json_out,
-                text,
-                json!({"trust": kind.as_str(), "ok": ok, "checks": checks}),
-            );
-            Ok(if ok { code } else { 1 })
-        }
-        "install-plan" => {
-            let p = parse_args(rest, &["target"], &["json"])?;
-            let name = p.require("target", "trust install-plan")?;
-            let target = trust_target(&name)?;
-            let text = format!(
-                "Install plan for {} ({} trust; documentation only, nothing installed):\n  install: {}\n  verify: {}\n  remove: {}\n  note: {}\n",
-                target.name,
-                target.kind.as_str(),
-                target.install,
-                target.verify,
-                target.remove,
-                target.note
-            );
-            let value = json!({
-                "consumer": target.name,
-                "trust": target.kind.as_str(),
-                "bundle_file": crate::trust_consumer::bundle_file_name(target.kind),
-                "install": target.install,
-                "verify": target.verify,
-                "remove": target.remove,
-                "note": target.note,
-            });
-            Ok(emit(json_out, text, value))
-        }
-        other => Err(CertError::usage(format!(
-            "unknown trust verb '{other}' (export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan)"
-        ))),
-    }
-}
-
-/// Resolve a `--target` consumer, refusing `ssh` (not X.509, §44).
-fn trust_target(name: &str) -> Result<&'static crate::trust_consumer::ConsumerTarget> {
-    if name.trim().eq_ignore_ascii_case("ssh") {
-        return Err(crate::trust_consumer::refuse_ssh());
-    }
-    crate::trust_consumer::consumer_target(name).ok_or_else(|| {
-        CertError::usage(format!(
-            "unknown trust target '{name}' ({} | ssh is refused)",
-            crate::trust_consumer::consumer_names().join(" | ")
-        ))
-    })
-}
-
-/// `trust export --target <consumer>`: PEM files plus per-consumer
-/// install/verify/remove guidance from one root set. Writes files
-/// only; never touches a consumer's store.
-fn trust_consumer_export(p: &Parsed, json_out: bool) -> Result<i32> {
-    for flag in ["version", "name", "at"] {
-        if p.has(flag) {
-            return Err(CertError::usage(format!(
-                "trust export --target writes a consumer export from one root set; \
-                 --{flag} applies to the versioned trust bundle (omit --target)"
-            )));
-        }
-    }
-    let roots = p.all("root");
-    let [root_dir] = roots.as_slice() else {
-        return Err(CertError::usage(
-            "trust export --target requires exactly one --root <root-set-bundle-dir>",
-        ));
-    };
-    let target_name = p.require("target", "trust export")?;
-    let out_dir = p.require("out", "trust export")?;
-    let target = trust_target(&target_name)?;
-    let kind = match p.get("trust") {
-        Some(flag) => {
-            let want = TrustSelection::parse(flag)?;
-            if want != target.kind {
-                return Err(CertError::usage(format!(
-                    "target {} takes the {} bundle, not {}",
-                    target.name,
-                    target.kind.as_str(),
-                    want.as_str()
-                )));
-            }
-            want
-        }
-        None => target.kind,
-    };
-    let bundle = load_bundle(&PathBuf::from(root_dir))?;
-    let assembled = crate::trust_consumer::assemble(&bundle, kind)?;
-    let manifest = crate::trust_consumer::write_export(
-        &PathBuf::from(&out_dir),
-        &bundle,
-        target.name,
-        target,
-        &assembled,
-    )?;
-    let text = format!(
-        "Trust export for {} ({}): {} anchor(s) -> {out_dir}\n  manifest: {out_dir}/export.json\n",
-        target.name,
-        kind.as_str(),
-        assembled.certificates.len(),
-    );
-    Ok(emit(json_out, text, serde_json::to_value(&manifest)?))
-}
-
-// ---------------------------------------------------------------- explain / doctor
-
 const NOT_BUILT: &[(&str, &str)] = &[
     (
-        "revoke / crl",
-        "revocation + signed CRLs (spec §13 phase F)",
+        "publish live publication/status",
+        "live AIA/CDP publication and status (production-gated; local staging apply/status are supported)",
     ),
     (
-        "publish apply/status",
-        "live AIA/CDP publication apply + status (production-gated follow-up; slice 1 ships plan + verify read-only)",
+        "key escrow/restore",
+        "remaining standalone key ceremonies (spec §6.1); import, export (public half) and rotate are built",
     ),
     (
-        "key import/export/escrow/restore/rotate",
-        "remaining standalone key ceremonies (spec §6.1)",
+        "format",
+        "format list/describe/export (spec §7.5; convert/verify is built)",
     ),
-    ("format", "format list/describe/export/convert (spec §7.5)"),
     (
         "bundle pack/unpack/diff/migrate",
         "bundle packaging verbs (spec §7)",
@@ -2636,7 +2439,7 @@ fn explain_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let body = match topic {
         "overview" => {
             "fleet cert implements the §6.1 command tree's core: root, issuer, leaf, ocsp, \
-chain, bundle, inventory (list | show | search | audit, read-only), publish (plan | verify read-only), trust (export | stage | ack | activate | retire | status — the §3.5 trust bundle and the broker-client trust store, BT-2), profile, algorithms, explain, doctor. Signing is library-first (§6.4): \
+chain, revoke, crl, bundle, inventory (list | show | search | audit, read-only), publish (plan | status | verify read-only, apply local staging only), trust (export | stage | ack | activate | retire | status — the §3.5 trust bundle and the broker-client trust store, BT-2), profile, algorithms, explain, doctor. Signing is library-first (§6.4): \
 the CLI is a thin shell over the fleet-cert crate. Cross-signing is policy data \
 (§§3.2/24.2), time is Gregorian calendar arithmetic (§5.4), and ML-DSA-44 is a \
 first-class algorithm with RFC 9881 identifiers. Topics: signer-source, \
@@ -2653,6 +2456,14 @@ crate chain code: signature, responder authorization, CertID binding, \
 freshness. ocsp test runs the synthetic end-to-end (good and revoked \
 served and verified locally). No OCSP URL is embedded anywhere by these \
 verbs; serving these responses over HTTP is a deployment of this core."
+            .to_string(),
+        "crl" => "CRLs are generated from checksum-verified revocation bundles and signed by \
+the selected primary CA certificate. `crl generate` requires an explicit --issuer-key-dir and \
+positive --crl-number; use --previous-crl to reject a non-increasing number. `--issuer-algorithm` \
+accepts an issuer fingerprint, algorithm, or subject DN and errors if that selector is ambiguous. \
+Only Ed25519, P-256, RSA-SHA256, and ML-DSA-44 signatures are supported. `crl inspect` parses \
+the CRL; `crl verify` checks issuer, signature, freshness, and supplied revocation evidence. \
+Output is local DER unless --pem is requested. This command does not publish a distribution point."
             .to_string(),
         "signer-source" => "Spec §24.3: a root private key is used only when the operator \
 explicitly provides an authorized root source. In this CLI that is --root-key-dir \
@@ -2705,7 +2516,7 @@ installs trust: live trust-store mutation is production-gated (#9155, spec §44)
             .to_string(),
         other => {
             return Err(CertError::usage(format!(
-                "unknown explain topic '{other}' (overview | signer-source | cross-signing | pq-policy | time | trust | profiles)"
+                "unknown explain topic '{other}' (overview | signer-source | cross-signing | pq-policy | time | trust | profiles | crl)"
             )));
         }
     };
@@ -2747,7 +2558,7 @@ fn doctor_cmd(_args: &[String], json_out: bool) -> Result<i32> {
         "  openssl (independent validator): {}\n",
         openssl.as_deref().unwrap_or("not found")
     ));
-    text.push_str("  built: root, issuer (create/renew/rotate/inspect/list), leaf (issue/renew/inspect/list), key (generate/inspect/import/export public), chain, bundle (inspect), inventory (list/show/search/audit read-only), publish (plan/verify read-only), dns (plan/render/verify offline), batch (validate/plan/apply/status), trust (export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan), profile (list/show/validate/scaffold), algorithms (list/describe/benchmark/doctor), explain, doctor\n");
+    text.push_str("  built: root, issuer (create/renew/rotate/inspect/list), leaf (issue/renew/inspect/list), key (generate/inspect/import/export public/rotate), format (convert/verify: PEM/DER certificate+key, PKCS#12, JWK), chain, revoke, crl, bundle (inspect), inventory (list/show/search/audit read-only), publish (plan/status/verify read-only, apply to local staging), dns (plan/render/verify offline), batch (validate/plan/apply/status), trust (export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan), profile (list/show/validate/scaffold), algorithms (list/describe/benchmark/doctor), explain, doctor\n");
     text.push_str("  not built yet (tracked as child issues under #9157):\n");
     for (name, what) in NOT_BUILT {
         text.push_str(&format!("    {name} — {what}\n"));
@@ -2755,7 +2566,7 @@ fn doctor_cmd(_args: &[String], json_out: bool) -> Result<i32> {
     let value = json!({
         "engine_self_test": algo_results.iter().map(|(i, ok)| json!({"algorithm": i.name, "ok": ok})).collect::<Vec<_>>(),
         "openssl": openssl,
-        "built": ["root", "root-renew", "root-rotate", "root-replace", "issuer", "issuer-replace", "issuer-renew", "issuer-rotate", "leaf", "leaf-renew", "leaf-rotate", "key-generate/inspect", "chain", "bundle-inspect", "inventory-list/show/search/audit", "publish-plan/verify", "dns-plan/render/verify", "batch-validate/plan/apply/status", "trust-export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan", "profile-list/show/validate/scaffold", "algorithms-list/describe/benchmark/doctor", "explain", "doctor"],
+        "built": ["root", "root-renew", "root-rotate", "root-replace", "issuer", "issuer-replace", "issuer-renew", "issuer-rotate", "leaf", "leaf-renew", "leaf-rotate", "key-generate/inspect", "format-convert/verify", "chain", "revoke", "crl", "bundle-inspect", "inventory-list/show/search/audit", "publish-plan/apply-staging/status-staging/verify", "dns-plan/render/verify", "batch-validate/plan/apply/status", "trust-export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan", "profile-list/show/validate/scaffold", "algorithms-list/describe/benchmark/doctor", "explain", "doctor"],
         "not_built": NOT_BUILT.iter().map(|(n, w)| json!({"surface": n, "scope": w})).collect::<Vec<_>>(),
     });
     let code = emit(json_out, text, value);
@@ -2789,8 +2600,12 @@ mod key_ceremony_tests {
         for algo in [
             AlgorithmId::Ed25519,
             AlgorithmId::P256,
+            AlgorithmId::P384,
             AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa4096,
             AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
         ] {
             let key = engine::generate_key(algo).expect("generate");
             let cert = rcgen::CertificateParams::new(Vec::<String>::new())
@@ -2821,37 +2636,41 @@ mod key_ceremony_tests {
         // A wrong algorithm is refused and nothing is written.
         let wrong = dir.join("wrong.pk8");
         let wrong_text = wrong.to_string_lossy().into_owned();
-        assert!(key_cmd(
-            &args(&[
-                "import",
-                "--algorithm",
-                "p256",
-                "--in",
-                &pem_text,
-                "--out",
-                &wrong_text
-            ]),
-            true,
-        )
-        .is_err());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "import",
+                    "--algorithm",
+                    "p256",
+                    "--in",
+                    &pem_text,
+                    "--out",
+                    &wrong_text
+                ]),
+                true,
+            )
+            .is_err()
+        );
         assert!(!wrong.exists());
 
         // The PEM block imports as the same PKCS#8 DER, owner-only.
         let out = dir.join("imported.pk8");
         let out_text = out.to_string_lossy().into_owned();
-        assert!(key_cmd(
-            &args(&[
-                "import",
-                "--algorithm",
-                "ed25519",
-                "--in",
-                &pem_text,
-                "--out",
-                &out_text
-            ]),
-            true,
-        )
-        .is_ok());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "import",
+                    "--algorithm",
+                    "ed25519",
+                    "--in",
+                    &pem_text,
+                    "--out",
+                    &out_text
+                ]),
+                true,
+            )
+            .is_ok()
+        );
         assert_eq!(std::fs::read(&out).unwrap(), der);
         #[cfg(unix)]
         {
@@ -2862,43 +2681,702 @@ mod key_ceremony_tests {
             );
         }
         // An existing destination is never replaced.
-        assert!(key_cmd(
-            &args(&[
-                "import",
-                "--algorithm",
-                "ed25519",
-                "--in",
-                &pem_text,
-                "--out",
-                &out_text
-            ]),
-            true,
-        )
-        .is_err());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "import",
+                    "--algorithm",
+                    "ed25519",
+                    "--in",
+                    &pem_text,
+                    "--out",
+                    &out_text
+                ]),
+                true,
+            )
+            .is_err()
+        );
 
         // Raw DER imports too; a legacy PEM label is refused by name.
         let der_path = dir.join("external.der");
         std::fs::write(&der_path, &der).unwrap();
         let der_out = dir.join("from-der.pk8");
-        assert!(key_cmd(
-            &args(&[
-                "import",
-                "--algorithm",
-                "ed25519",
-                "--in",
-                &der_path.to_string_lossy(),
-                "--out",
-                &der_out.to_string_lossy(),
-            ]),
-            true,
-        )
-        .is_ok());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "import",
+                    "--algorithm",
+                    "ed25519",
+                    "--in",
+                    &der_path.to_string_lossy(),
+                    "--out",
+                    &der_out.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_ok()
+        );
         assert_eq!(std::fs::read(&der_out).unwrap(), der);
         let legacy = dir.join("legacy.pem");
         std::fs::write(&legacy, crate::bundle::pem_encode("EC PRIVATE KEY", &der)).unwrap();
         let err = pkcs8_from_der_or_pem(&std::fs::read(&legacy).unwrap(), &legacy)
             .expect_err("legacy label refused");
         assert!(err.to_string().contains("EC PRIVATE KEY"));
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
+    fn format_convert_and_verify_round_trip_keys_for_every_algorithm() {
+        // Oracle: the generated PKCS#8 DER bytes are the input identity;
+        // converting DER -> PEM -> DER must reproduce those exact bytes.
+        let dir = scratch_dir("format-key-roundtrip");
+        // Match the bundle's documented key_path layout; convert/verify act
+        // on the referenced key artifact without rewriting its manifest.
+        let key_dir = dir.join("bundle/private/keys");
+        std::fs::create_dir_all(&key_dir).expect("create bundle key path");
+        for algorithm in [
+            AlgorithmId::Ed25519,
+            AlgorithmId::P256,
+            AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa4096,
+            AlgorithmId::MlDsa44,
+        ] {
+            let key = engine::generate_key(algorithm).expect("generate key");
+            let expected_der = key.serialize_der();
+            let input = key_dir.join(format!("{}.pk8", algorithm.name()));
+            let pem = dir.join(format!("{}.pem", algorithm.name()));
+            let round_trip = dir.join(format!("{}-roundtrip.pk8", algorithm.name()));
+            std::fs::write(&input, &expected_der).expect("write source key");
+
+            let input_text = input.to_string_lossy().into_owned();
+            let pem_text = pem.to_string_lossy().into_owned();
+            let round_trip_text = round_trip.to_string_lossy().into_owned();
+            let algorithm_name = algorithm.name();
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--in",
+                    &input_text,
+                    "--to",
+                    "pem",
+                    "--algorithm",
+                    algorithm_name,
+                    "--out",
+                    &pem_text,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{} DER-to-PEM failed: {error}", algorithm.name()));
+
+            let pem_bytes = std::fs::read(&pem).expect("read PEM output");
+            assert!(pem_bytes.starts_with(b"-----BEGIN PRIVATE KEY-----"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    std::fs::metadata(&pem)
+                        .expect("PEM metadata")
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600,
+                    "private-key conversion output must be owner-only"
+                );
+            }
+            crate::cli_display::format_cmd(
+                &args(&["verify", "--in", &pem_text, "--algorithm", algorithm_name]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{} PEM verify failed: {error}", algorithm.name()));
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--in",
+                    &pem_text,
+                    "--to",
+                    "der",
+                    "--algorithm",
+                    algorithm_name,
+                    "--out",
+                    &round_trip_text,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{} PEM-to-DER failed: {error}", algorithm.name()));
+            let round_trip_der = std::fs::read(&round_trip).expect("read DER output");
+            assert_eq!(round_trip_der, expected_der, "{}", algorithm.name());
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "verify",
+                    "--in",
+                    &round_trip_text,
+                    "--algorithm",
+                    algorithm_name,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{} DER verify failed: {error}", algorithm.name()));
+        }
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
+    fn format_key_conversion_rejects_malformed_trailing_and_mismatched_material() {
+        let dir = scratch_dir("format-key-invalid");
+        let key = engine::generate_key(AlgorithmId::Ed25519).expect("generate key");
+        let der = key.serialize_der();
+        let cases = [
+            ("trailing.der", [der.clone(), vec![0]].concat(), "ed25519"),
+            ("mismatch.der", der.clone(), "p256"),
+            (
+                "multi.pem",
+                format!(
+                    "{}{}",
+                    crate::bundle::pem_encode("PRIVATE KEY", &der),
+                    crate::bundle::pem_encode("PRIVATE KEY", &der)
+                )
+                .into_bytes(),
+                "ed25519",
+            ),
+            (
+                "text.pem",
+                format!("{}trailing", crate::bundle::pem_encode("PRIVATE KEY", &der)).into_bytes(),
+                "ed25519",
+            ),
+            (
+                "legacy-label.pem",
+                crate::bundle::pem_encode("RSA PRIVATE KEY", &der).into_bytes(),
+                "ed25519",
+            ),
+            (
+                "encrypted-label.pem",
+                crate::bundle::pem_encode("ENCRYPTED PRIVATE KEY", &der).into_bytes(),
+                "ed25519",
+            ),
+            (
+                "leading-text.pem",
+                format!("prefix{}", crate::bundle::pem_encode("PRIVATE KEY", &der)).into_bytes(),
+                "ed25519",
+            ),
+        ];
+        for (name, bytes, algorithm) in cases {
+            let input = dir.join(name);
+            let output = dir.join(format!("{name}.out"));
+            std::fs::write(&input, bytes).expect("write invalid source");
+            let input_text = input.to_string_lossy().into_owned();
+            let output_text = output.to_string_lossy().into_owned();
+            assert!(
+                crate::cli_display::format_cmd(
+                    &args(&[
+                        "convert",
+                        "--in",
+                        &input_text,
+                        "--to",
+                        "pem",
+                        "--algorithm",
+                        algorithm,
+                        "--out",
+                        &output_text,
+                    ]),
+                    true,
+                )
+                .is_err(),
+                "accepted invalid key case {name}"
+            );
+            assert!(!output.exists(), "wrote output for invalid key case {name}");
+        }
+
+        // RSA-2048 and RSA-4096 share a signature scheme, so enforce the
+        // fleet-cert profile size as well as successful PKCS#8 parsing.
+        let rsa_der = engine::generate_key(AlgorithmId::Rsa2048)
+            .expect("generate RSA-2048")
+            .serialize_der();
+        let rsa_input = dir.join("rsa-2048.pk8");
+        let rsa_output = dir.join("rsa-mismatch.pem");
+        std::fs::write(&rsa_input, rsa_der).expect("write RSA-2048 key");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--in",
+                    &rsa_input.to_string_lossy(),
+                    "--to",
+                    "pem",
+                    "--algorithm",
+                    "rsa-4096",
+                    "--out",
+                    &rsa_output.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err(),
+            "accepted an RSA key with the wrong registered size"
+        );
+        assert!(!rsa_output.exists());
+
+        let input = dir.join("valid.pk8");
+        std::fs::write(&input, &der).expect("write valid key");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--in",
+                    &input.to_string_lossy(),
+                    "--to",
+                    "pem",
+                    "--algorithm",
+                    "ed25519",
+                ]),
+                true,
+            )
+            .is_err(),
+            "private key conversion must require an explicit output path"
+        );
+
+        let existing = dir.join("existing.pem");
+        let sentinel = b"do not replace this file";
+        std::fs::write(&existing, sentinel).expect("write existing destination");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--in",
+                    &input.to_string_lossy(),
+                    "--to",
+                    "pem",
+                    "--algorithm",
+                    "ed25519",
+                    "--out",
+                    &existing.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err(),
+            "private key conversion must not replace an existing file"
+        );
+        assert_eq!(std::fs::read(&existing).unwrap(), sentinel);
+
+        let cert_key = engine::generate_key(AlgorithmId::P256).expect("generate certificate key");
+        let cert = rcgen::CertificateParams::new(Vec::<String>::new())
+            .expect("certificate params")
+            .self_signed(&cert_key)
+            .expect("self-signed certificate");
+        let cert_input = dir.join("not-a-private-key.der");
+        let cert_output = dir.join("not-a-private-key.pem");
+        std::fs::write(&cert_input, cert.der()).expect("write certificate");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--in",
+                    &cert_input.to_string_lossy(),
+                    "--to",
+                    "pem",
+                    "--algorithm",
+                    "p256",
+                    "--out",
+                    &cert_output.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err(),
+            "a certificate must not be accepted as private-key input"
+        );
+        assert!(!cert_output.exists());
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
+    fn format_jwk_export_verify_and_import_round_trip_for_supported_algorithms() {
+        // Oracle: `inspect_key` public bytes are the input identity;
+        // JWK export -> strict re-parse -> SPKI import must agree with
+        // the engine's own SPKI encoding, and `verify --key` must pin
+        // the JWK to the canonical DER key material.
+        let dir = scratch_dir("format-jwk-roundtrip");
+        for algorithm in [AlgorithmId::Ed25519, AlgorithmId::P256] {
+            let name = algorithm.name();
+            let key = engine::generate_key(algorithm).expect("generate key");
+            let der = key.serialize_der();
+            let key_path = dir.join(format!("{name}.pk8"));
+            std::fs::write(&key_path, &der).expect("write source key");
+            let key_text = key_path.to_string_lossy().into_owned();
+
+            let jwk_path = dir.join(format!("{name}.jwk"));
+            let jwk_text = jwk_path.to_string_lossy().into_owned();
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--to",
+                    "jwk",
+                    "--algorithm",
+                    name,
+                    "--in",
+                    &key_text,
+                    "--out",
+                    &jwk_text,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{name} JWK export failed: {error}"));
+
+            // Strict public-only subset: the stored value carries no
+            // private member and re-parses to the engine's own public
+            // bytes.
+            let stored: Value =
+                serde_json::from_slice(&std::fs::read(&jwk_path).expect("read JWK"))
+                    .expect("exported JWK is a JSON object");
+            assert!(stored.get("d").is_none(), "{name} JWK must not carry 'd'");
+            let (parsed_algorithm, raw) =
+                crate::jwk::public_to_raw(&stored).expect("strict JWK re-parse");
+            assert_eq!(parsed_algorithm, algorithm);
+            assert_eq!(raw, engine::inspect_key(algorithm, &der).expect("inspect"));
+
+            // `verify --key` pins the JWK to the canonical DER key.
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "verify",
+                    "--in",
+                    &jwk_text,
+                    "--algorithm",
+                    name,
+                    "--key",
+                    &key_text,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{name} JWK verify failed: {error}"));
+
+            // The same JWK verified against a different key is refused.
+            let other = engine::generate_key(algorithm).expect("generate other key");
+            let other_path = dir.join(format!("{name}-other.pk8"));
+            std::fs::write(&other_path, other.serialize_der()).expect("write other key");
+            assert!(
+                crate::cli_display::format_cmd(
+                    &args(&[
+                        "verify",
+                        "--in",
+                        &jwk_text,
+                        "--algorithm",
+                        name,
+                        "--key",
+                        &other_path.to_string_lossy(),
+                    ]),
+                    true,
+                )
+                .is_err(),
+                "{name} JWK must not verify against a different key"
+            );
+
+            // Import legs: JWK -> SPKI PEM and DER.
+            let expected_spki = engine::public_key_spki_der(algorithm, &raw);
+            let pem_path = dir.join(format!("{name}.pub.pem"));
+            let pem_text = pem_path.to_string_lossy().into_owned();
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert", "--from", "jwk", "--to", "pem", "--in", &jwk_text, "--out",
+                    &pem_text,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{name} JWK-to-PEM failed: {error}"));
+            let pem_bytes = std::fs::read(&pem_path).expect("read PEM output");
+            assert!(pem_bytes.starts_with(b"-----BEGIN PUBLIC KEY-----"));
+            assert!(!pem_bytes.windows(7).any(|w| w == b"PRIVATE"));
+
+            let der_path = dir.join(format!("{name}.pub.der"));
+            let der_text = der_path.to_string_lossy().into_owned();
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert", "--from", "jwk", "--to", "der", "--in", &jwk_text, "--out",
+                    &der_text,
+                ]),
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{name} JWK-to-DER failed: {error}"));
+            assert_eq!(
+                std::fs::read(&der_path).expect("read DER output"),
+                expected_spki
+            );
+        }
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
+    fn format_jwk_export_reads_the_bundles_exactly_one_identity() {
+        // Oracle: a single-algorithm root set with no cross-signing
+        // holds exactly one private-key identity (§3.2 arithmetic);
+        // the `--bundle` leg must find it without `--in`, and the
+        // exported JWK must verify against the bundle's own key file.
+        let dir = scratch_dir("format-jwk-bundle");
+        let bundle_dir = dir.join("roots");
+        let manifest = engine::create_root_set(
+            &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
+                organization: "Test Org LLC".into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::Ed25519],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::None,
+                not_before: Rfc3339::parse("2026-01-01T00:00:00Z").expect("not-before"),
+                not_after: Rfc3339::parse("2046-01-01T00:00:00Z").expect("not-after"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &bundle_dir,
+        )
+        .expect("create single-algorithm root set");
+        assert_eq!(manifest.certificates.len(), 1);
+        let bundle_text = bundle_dir.to_string_lossy().into_owned();
+
+        let jwk_path = dir.join("bundle-ed25519.jwk");
+        let jwk_text = jwk_path.to_string_lossy().into_owned();
+        crate::cli_display::format_cmd(
+            &args(&[
+                "convert",
+                "--to",
+                "jwk",
+                "--algorithm",
+                "ed25519",
+                "--bundle",
+                &bundle_text,
+                "--out",
+                &jwk_text,
+            ]),
+            true,
+        )
+        .expect("bundle JWK export failed");
+        let bundle = load_bundle(&bundle_dir).expect("reload bundle");
+        let key_path = bundle.manifest.certificates[0]
+            .key_path
+            .as_deref()
+            .expect("root identity keeps its key in the bundle");
+        crate::cli_display::format_cmd(
+            &args(&[
+                "verify",
+                "--in",
+                &jwk_text,
+                "--algorithm",
+                "ed25519",
+                "--key",
+                &bundle_dir.join(key_path).to_string_lossy(),
+            ]),
+            true,
+        )
+        .expect("bundle JWK must verify against the bundle key");
+
+        // No P-256 identity lives in this bundle: the same export
+        // with a non-resident algorithm is refused, not guessed.
+        let missing = dir.join("bundle-p256.jwk");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--to",
+                    "jwk",
+                    "--algorithm",
+                    "p256",
+                    "--bundle",
+                    &bundle_text,
+                    "--out",
+                    &missing.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err(),
+            "bundle JWK export must refuse a non-resident algorithm"
+        );
+        assert!(!missing.exists());
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
+    fn format_jwk_rejects_unsupported_algorithms_private_material_and_bad_flags() {
+        let dir = scratch_dir("format-jwk-invalid");
+        // RSA-2048, RSA-4096, and ML-DSA-44 have no registered public
+        // JWK form: export is refused and nothing is written.
+        for algorithm in [
+            AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa4096,
+            AlgorithmId::MlDsa44,
+        ] {
+            let name = algorithm.name();
+            let key = engine::generate_key(algorithm).expect("generate key");
+            let key_path = dir.join(format!("{name}.pk8"));
+            std::fs::write(&key_path, key.serialize_der()).expect("write key");
+            let out = dir.join(format!("{name}.jwk"));
+            assert!(
+                crate::cli_display::format_cmd(
+                    &args(&[
+                        "convert",
+                        "--to",
+                        "jwk",
+                        "--algorithm",
+                        name,
+                        "--in",
+                        &key_path.to_string_lossy(),
+                        "--out",
+                        &out.to_string_lossy(),
+                    ]),
+                    true,
+                )
+                .is_err(),
+                "{name} JWK export must be refused"
+            );
+            assert!(!out.exists(), "{name} JWK export must write nothing");
+        }
+
+        let ed = engine::generate_key(AlgorithmId::Ed25519).expect("generate key");
+        let ed_der = ed.serialize_der();
+        let ed_path = dir.join("ed25519.pk8");
+        std::fs::write(&ed_path, &ed_der).expect("write key");
+        let ed_text = ed_path.to_string_lossy().into_owned();
+        let jwk_path = dir.join("ed25519.jwk");
+        let jwk_text = jwk_path.to_string_lossy().into_owned();
+        crate::cli_display::format_cmd(
+            &args(&[
+                "convert",
+                "--to",
+                "jwk",
+                "--algorithm",
+                "ed25519",
+                "--in",
+                &ed_text,
+                "--out",
+                &jwk_text,
+            ]),
+            true,
+        )
+        .expect("baseline JWK export");
+
+        // `--algorithm` is required: the key bytes alone do not name
+        // the JWK family.
+        let no_algo = dir.join("no-algo.jwk");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--to",
+                    "jwk",
+                    "--in",
+                    &ed_text,
+                    "--out",
+                    &no_algo.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err(),
+            "JWK export must require --algorithm"
+        );
+        assert!(!no_algo.exists());
+
+        // `--password-file` is meaningless for public-only JWK output.
+        let with_password = dir.join("with-password.jwk");
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--to",
+                    "jwk",
+                    "--algorithm",
+                    "ed25519",
+                    "--in",
+                    &ed_text,
+                    "--out",
+                    &with_password.to_string_lossy(),
+                    "--password-file",
+                    &ed_text,
+                ]),
+                true,
+            )
+            .is_err(),
+            "JWK export must refuse --password-file"
+        );
+        assert!(!with_password.exists());
+
+        // `--from jwk` import takes neither `--bundle` nor
+        // `--password-file`.
+        for flag in ["--bundle", "--password-file"] {
+            assert!(
+                crate::cli_display::format_cmd(
+                    &args(&[
+                        "convert",
+                        "--from",
+                        "jwk",
+                        "--to",
+                        "pem",
+                        "--in",
+                        &jwk_text,
+                        "--out",
+                        &dir.join("flagged.pem").to_string_lossy(),
+                        flag,
+                        &ed_text,
+                    ]),
+                    true,
+                )
+                .is_err(),
+                "--from jwk must refuse {flag}"
+            );
+        }
+
+        // A JWK carrying the private member `d` is refused at verify
+        // and at import: private material never crosses the JWK legs.
+        let mut smuggled: Value =
+            serde_json::from_slice(&std::fs::read(&jwk_path).expect("read JWK"))
+                .expect("JWK is a JSON object");
+        smuggled["d"] = Value::from("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        let smuggled_path = dir.join("smuggled.jwk");
+        std::fs::write(
+            &smuggled_path,
+            serde_json::to_string_pretty(&smuggled).expect("render JWK"),
+        )
+        .expect("write smuggled JWK");
+        let smuggled_text = smuggled_path.to_string_lossy().into_owned();
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "verify",
+                    "--in",
+                    &smuggled_text,
+                    "--algorithm",
+                    "ed25519",
+                    "--key",
+                    &ed_text,
+                ]),
+                true,
+            )
+            .is_err(),
+            "verify must refuse a JWK carrying 'd'"
+        );
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&[
+                    "convert",
+                    "--from",
+                    "jwk",
+                    "--to",
+                    "pem",
+                    "--in",
+                    &smuggled_text,
+                    "--out",
+                    &dir.join("smuggled.pem").to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err(),
+            "import must refuse a JWK carrying 'd'"
+        );
+
+        // Verifying a JWK without `--key` cannot prove byte-faithfulness.
+        assert!(
+            crate::cli_display::format_cmd(
+                &args(&["verify", "--in", &jwk_text, "--algorithm", "ed25519"]),
+                true,
+            )
+            .is_err(),
+            "JWK verify must require --key"
+        );
         std::fs::remove_dir_all(dir).expect("remove isolated test directory");
     }
 
@@ -2960,19 +3438,21 @@ mod key_ceremony_tests {
         let ed_path = dir.join("ed-as-p256.pk8");
         std::fs::write(&ed_path, ed.serialize_der()).unwrap();
         let refused = dir.join("never-written.pk8");
-        assert!(key_cmd(
-            &args(&[
-                "rotate",
-                "--algorithm",
-                "p256",
-                "--in",
-                &ed_path.to_string_lossy(),
-                "--out",
-                &refused.to_string_lossy(),
-            ]),
-            true,
-        )
-        .is_err());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "rotate",
+                    "--algorithm",
+                    "p256",
+                    "--in",
+                    &ed_path.to_string_lossy(),
+                    "--out",
+                    &refused.to_string_lossy(),
+                ]),
+                true,
+            )
+            .is_err()
+        );
         assert!(!refused.exists());
         std::fs::remove_dir_all(dir).expect("remove isolated test directory");
     }
@@ -2990,69 +3470,294 @@ mod key_ceremony_tests {
 
         let pem_out = dir.join("p256.pub.pem");
         let pem_text = pem_out.to_string_lossy().into_owned();
-        assert!(key_cmd(
-            &args(&[
-                "export",
-                "--algorithm",
-                "p256",
-                "--in",
-                &key_text,
-                "--out",
-                &pem_text
-            ]),
-            true,
-        )
-        .is_ok());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "export",
+                    "--algorithm",
+                    "p256",
+                    "--in",
+                    &key_text,
+                    "--out",
+                    &pem_text
+                ]),
+                true,
+            )
+            .is_ok()
+        );
         let written = std::fs::read_to_string(&pem_out).unwrap();
         let blocks = pem_decode_all(&written).unwrap();
         assert_eq!(blocks, vec![("PUBLIC KEY".to_string(), spki.clone())]);
         assert!(!written.contains("PRIVATE"));
-        assert!(key_cmd(
-            &args(&[
-                "export",
-                "--algorithm",
-                "p256",
-                "--in",
-                &key_text,
-                "--out",
-                &pem_text
-            ]),
-            true,
-        )
-        .is_err());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "export",
+                    "--algorithm",
+                    "p256",
+                    "--in",
+                    &key_text,
+                    "--out",
+                    &pem_text
+                ]),
+                true,
+            )
+            .is_err()
+        );
 
         let der_out = dir.join("p256.pub.der");
-        assert!(key_cmd(
-            &args(&[
-                "export",
-                "--algorithm",
-                "p256",
-                "--in",
-                &key_text,
-                "--out",
-                &der_out.to_string_lossy(),
-                "--format",
-                "der",
-            ]),
-            true,
-        )
-        .is_ok());
+        assert!(
+            key_cmd(
+                &args(&[
+                    "export",
+                    "--algorithm",
+                    "p256",
+                    "--in",
+                    &key_text,
+                    "--out",
+                    &der_out.to_string_lossy(),
+                    "--format",
+                    "der",
+                ]),
+                true,
+            )
+            .is_ok()
+        );
         assert_eq!(std::fs::read(&der_out).unwrap(), spki);
-        assert!(key_cmd(
+        assert!(
+            key_cmd(
+                &args(&[
+                    "export",
+                    "--algorithm",
+                    "p256",
+                    "--in",
+                    &key_text,
+                    "--out",
+                    &dir.join("x").to_string_lossy(),
+                    "--format",
+                    "jwk",
+                ]),
+                true,
+            )
+            .is_err()
+        );
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
+    fn key_escrow_roundtrip_uses_age_pq_and_owner_only_files() {
+        use age::secrecy::ExposeSecret;
+
+        // Oracle: after export and restore, the returned PKCS#8 bytes
+        // and algorithm-specific public-key fingerprint equal the
+        // original, while the stored age file contains no raw key bytes.
+        let dir = scratch_dir("key-escrow");
+        let key = engine::generate_key(AlgorithmId::P256).expect("generate key");
+        let original = key.serialize_der();
+        let key_path = dir.join("source.pk8");
+        write_new_file(&key_path, &original, true, "test private key").unwrap();
+
+        let identity = age::pq::Identity::generate();
+        let recipient = identity.to_public().to_string();
+        let identity_text = identity.to_string();
+        let identity_path = dir.join("escrow.identity");
+        write_new_file(
+            &identity_path,
+            identity_text.expose_secret().as_bytes(),
+            true,
+            "test escrow identity",
+        )
+        .unwrap();
+
+        let escrow_path = dir.join("key.age");
+        let escrowed = key_cmd(
             &args(&[
-                "export",
+                "escrow",
                 "--algorithm",
                 "p256",
                 "--in",
-                &key_text,
+                &key_path.to_string_lossy(),
                 "--out",
-                &dir.join("x").to_string_lossy(),
-                "--format",
-                "jwk",
+                &escrow_path.to_string_lossy(),
+                "--recipient",
+                &recipient,
             ]),
             true,
+        );
+        assert!(escrowed.is_ok(), "escrow failed: {escrowed:?}");
+
+        let encrypted = std::fs::read(&escrow_path).expect("age escrow file");
+        assert!(encrypted.starts_with(b"age-encryption.org/v1"));
+        assert_ne!(encrypted, original);
+        assert!(
+            !encrypted
+                .windows(original.len())
+                .any(|w| w == original.as_slice())
+        );
+        let no_overwrite_escrow = key_cmd(
+            &args(&[
+                "escrow",
+                "--algorithm",
+                "p256",
+                "--in",
+                &key_path.to_string_lossy(),
+                "--out",
+                &escrow_path.to_string_lossy(),
+                "--recipient",
+                &recipient,
+            ]),
+            true,
+        );
+        assert!(no_overwrite_escrow.is_err());
+        assert_eq!(std::fs::read(&escrow_path).unwrap(), encrypted);
+
+        let export_path = dir.join("private-export.age");
+        let private_export = key_cmd(
+            &args(&[
+                "export",
+                "--private",
+                "--algorithm",
+                "p256",
+                "--in",
+                &key_path.to_string_lossy(),
+                "--out",
+                &export_path.to_string_lossy(),
+                "--format",
+                "age",
+                "--recipient",
+                &recipient,
+            ]),
+            true,
+        );
+        assert!(
+            private_export.is_ok(),
+            "private export failed: {private_export:?}"
+        );
+        let private_exported = std::fs::read(&export_path).expect("encrypted private export");
+        assert_eq!(
+            age::decrypt(&identity, &private_exported).expect("decrypt private export"),
+            original
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&export_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+
+        let restored_path = dir.join("restored.pk8");
+        let restored = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "p256",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &identity_path.to_string_lossy(),
+                "--out",
+                &restored_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(restored.is_ok(), "restore failed: {restored:?}");
+        let recovered = std::fs::read(&restored_path).expect("restored key");
+        assert_eq!(recovered, original);
+        assert_eq!(
+            engine::inspect_key(AlgorithmId::P256, &recovered).unwrap(),
+            engine::inspect_key(AlgorithmId::P256, &original).unwrap()
+        );
+
+        // Wrong algorithms and wrong identities fail before a private
+        // output file is created; restores also never replace a file.
+        let wrong_algorithm_path = dir.join("wrong-algorithm.pk8");
+        let wrong_algorithm = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "ed25519",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &identity_path.to_string_lossy(),
+                "--out",
+                &wrong_algorithm_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(wrong_algorithm.is_err());
+        assert!(!wrong_algorithm_path.exists());
+
+        let other_identity = age::pq::Identity::generate();
+        let other_identity_text = other_identity.to_string();
+        let other_identity_path = dir.join("other.identity");
+        write_new_file(
+            &other_identity_path,
+            other_identity_text.expose_secret().as_bytes(),
+            true,
+            "other test escrow identity",
         )
-        .is_err());
+        .unwrap();
+        let wrong_identity_path = dir.join("wrong-identity.pk8");
+        let wrong_identity = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "p256",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &other_identity_path.to_string_lossy(),
+                "--out",
+                &wrong_identity_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(wrong_identity.is_err());
+        assert!(!wrong_identity_path.exists());
+
+        let no_overwrite = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "p256",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &identity_path.to_string_lossy(),
+                "--out",
+                &restored_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(no_overwrite.is_err());
+        assert_eq!(std::fs::read(&restored_path).unwrap(), original);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&escrow_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(&restored_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
         std::fs::remove_dir_all(dir).expect("remove isolated test directory");
     }
 
@@ -3081,28 +3786,32 @@ mod key_ceremony_tests {
         let bytes = std::fs::read(&path).expect("generated PKCS#8 key");
         assert!(!bytes.is_empty());
         assert!(engine::inspect_key(AlgorithmId::P256, &bytes).is_ok());
-        assert!(key_cmd(
-            &[
-                "inspect".into(),
-                "--algorithm".into(),
-                "p256".into(),
-                "--in".into(),
-                path_text.clone(),
-            ],
-            true,
-        )
-        .is_ok());
-        assert!(key_cmd(
-            &[
-                "generate".into(),
-                "--algorithm".into(),
-                "p256".into(),
-                "--out".into(),
-                path_text,
-            ],
-            true,
-        )
-        .is_err());
+        assert!(
+            key_cmd(
+                &[
+                    "inspect".into(),
+                    "--algorithm".into(),
+                    "p256".into(),
+                    "--in".into(),
+                    path_text.clone(),
+                ],
+                true,
+            )
+            .is_ok()
+        );
+        assert!(
+            key_cmd(
+                &[
+                    "generate".into(),
+                    "--algorithm".into(),
+                    "p256".into(),
+                    "--out".into(),
+                    path_text,
+                ],
+                true,
+            )
+            .is_err()
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -3113,528 +3822,4 @@ mod key_ceremony_tests {
         }
         std::fs::remove_dir_all(dir).expect("remove isolated test directory");
     }
-}
-
-// ---------------------------------------------------------------- ocsp
-
-fn ocsp_cmd(args: &[String], json_out: bool) -> Result<i32> {
-    let verb = args.first().map(|s| s.as_str()).unwrap_or("");
-    let rest = &args[1.min(args.len())..];
-    match verb {
-        "sign" => ocsp_sign_cmd(rest, json_out),
-        "inspect" => ocsp_inspect_cmd(rest, json_out),
-        "test" => ocsp_test_cmd(rest, json_out),
-        other => Err(CertError::usage(format!(
-            "unknown ocsp verb '{other}' (sign | inspect | test)"
-        ))),
-    }
-}
-
-/// Parse the DER of the certificate a bundle record points at.
-fn cert_from_record(bundle: &crate::bundle::Bundle, record: &CertRecord) -> Result<CertInfo> {
-    let pem = read_artifact(bundle, &record.cert_path)?;
-    let blocks = pem_decode_all(
-        std::str::from_utf8(&pem)
-            .map_err(|_| CertError::manifest(format!("{} is not UTF-8 PEM", record.cert_path)))?,
-    )?;
-    let der = blocks
-        .into_iter()
-        .find(|(label, _)| label == "CERTIFICATE")
-        .map(|(_, der)| der)
-        .ok_or_else(|| {
-            CertError::manifest(format!("no CERTIFICATE block in {}", record.cert_path))
-        })?;
-    parse_cert(&der)
-}
-
-/// Select the primary issuer record of an issuer bundle: the one
-/// whose SKI matches the leaf's AKI when a leaf is known, narrowed
-/// by --issuer-algorithm / --issuer-partition when given. Ambiguity
-/// is a usage error, never a guess.
-fn resolve_issuer_record(
-    bundle: &crate::bundle::Bundle,
-    leaf: Option<&CertInfo>,
-    algorithm: Option<AlgorithmId>,
-    partition: Option<&str>,
-) -> Result<CertRecord> {
-    let mut candidates: Vec<&CertRecord> = bundle
-        .manifest
-        .certificates
-        .iter()
-        .filter(|r| r.role == "issuer" && r.primary)
-        .collect();
-    if let Some(algo) = algorithm {
-        candidates.retain(|r| r.algorithm == algo);
-    }
-    if let Some(part) = partition {
-        let part = part.to_ascii_lowercase();
-        candidates.retain(|r| r.partition == part);
-    }
-    if let Some(leaf) = leaf {
-        if let Some(aki) = &leaf.aki {
-            let aki_hex = crate::chain::hex_bytes(aki);
-            let matched: Vec<&CertRecord> = candidates
-                .iter()
-                .filter(|r| r.ski_hex == aki_hex)
-                .copied()
-                .collect();
-            if !matched.is_empty() {
-                candidates = matched;
-            }
-        }
-    }
-    match candidates.len() {
-        1 => Ok(candidates[0].clone()),
-        0 => Err(CertError::usage(
-            "the issuer bundle has no primary issuer record matching the selection",
-        )),
-        n => Err(CertError::usage(format!(
-            "the issuer selection matches {n} primary issuer records; narrow it with \
-             --leaf (AKI match), --issuer-algorithm or --issuer-partition"
-        ))),
-    }
-}
-
-/// The key file name a direct issuer signing uses inside the
-/// signer source (the bundle convention load_ca applies).
-fn issuer_key_file(record: &CertRecord) -> String {
-    record
-        .key_path
-        .as_deref()
-        .and_then(|p| {
-            std::path::Path::new(p)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-        })
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| format!("{}-{}.pk8", record.algorithm.name(), record.partition))
-}
-
-fn parse_algorithm_flag(p: &Parsed, flag: &str) -> Result<Option<AlgorithmId>> {
-    match p.get(flag) {
-        Some(s) => {
-            let (a, w) = AlgorithmId::parse(s)?;
-            if let Some(w) = w {
-                eprintln!("warning: {w}");
-            }
-            Ok(Some(a))
-        }
-        None => Ok(None),
-    }
-}
-
-fn ocsp_sign_cmd(rest: &[String], json_out: bool) -> Result<i32> {
-    let p = parse_args(
-        rest,
-        &[
-            "leaf",
-            "issuer",
-            "serial",
-            "responder",
-            "responder-key-dir",
-            "issuer-key-dir",
-            "issuer-algorithm",
-            "issuer-partition",
-            "status",
-            "revocation-time",
-            "reason",
-            "hash",
-            "this-update",
-            "next-update",
-            "out",
-        ],
-        &["pem", "json"],
-    )?;
-    let issuer_dir = p.require("issuer", "ocsp sign")?;
-    let issuer_bundle = load_bundle(&PathBuf::from(&issuer_dir))?;
-    if issuer_bundle.manifest.bundle_type != BundleType::IssuerSet {
-        return Err(CertError::usage(format!(
-            "{issuer_dir} is a {} bundle, not an issuer set",
-            issuer_bundle.manifest.bundle_type.as_str()
-        )));
-    }
-    // The leaf the response is about: a leaf bundle (serial + AKI
-    // issuer selection) or an explicit --serial.
-    let mut leaf_info: Option<CertInfo> = None;
-    let leaf_serial = if let Some(leaf_dir) = p.get("leaf") {
-        let leaf_bundle = load_bundle(&PathBuf::from(leaf_dir))?;
-        let record = leaf_bundle
-            .manifest
-            .certificates
-            .iter()
-            .find(|r| r.role == "leaf")
-            .ok_or_else(|| CertError::manifest(format!("{leaf_dir} has no leaf record")))?;
-        let info = cert_from_record(&leaf_bundle, record)?;
-        let serial = crate::ocsp::unhex(&info.serial_hex)?;
-        leaf_info = Some(info);
-        serial
-    } else if let Some(serial) = p.get("serial") {
-        crate::ocsp::unhex(serial)?
-    } else {
-        return Err(CertError::usage(
-            "ocsp sign needs the leaf: --leaf <bundle> or --serial <hex>",
-        ));
-    };
-    let issuer_record = resolve_issuer_record(
-        &issuer_bundle,
-        leaf_info.as_ref(),
-        parse_algorithm_flag(&p, "issuer-algorithm")?,
-        p.get("issuer-partition"),
-    )?;
-    let issuer = cert_from_record(&issuer_bundle, &issuer_record)?;
-
-    // The signer (§24.3: always an explicit source).
-    let signer = match (
-        p.get("responder"),
-        p.get("responder-key-dir"),
-        p.get("issuer-key-dir"),
-    ) {
-        (Some(responder_dir), Some(key_dir), _) => {
-            let responder_bundle = load_bundle(&PathBuf::from(responder_dir))?;
-            let record = responder_bundle
-                .manifest
-                .certificates
-                .iter()
-                .find(|r| r.role == "leaf")
-                .ok_or_else(|| {
-                    CertError::manifest(format!("{responder_dir} has no leaf record"))
-                })?;
-            let cert = cert_from_record(&responder_bundle, record)?;
-            if !crate::ocsp::cert_has_ocsp_signing_eku(&cert.der)? {
-                return Err(CertError::policy(format!(
-                    "the responder certificate at {responder_dir} does not carry the \
-                     OCSP-signing EKU; issue one with: fleet cert leaf issue \
-                     --profile ocsp-responder"
-                )));
-            }
-            crate::ocsp::OcspSigner::Delegated {
-                cert,
-                key_file: "leaf.pk8".to_string(),
-                source: SignerSource {
-                    key_dir: PathBuf::from(key_dir),
-                },
-            }
-        }
-        (Some(_), None, _) => {
-            return Err(CertError::usage(
-                "ocsp sign --responder requires --responder-key-dir <dir>",
-            ));
-        }
-        (None, _, Some(key_dir)) => crate::ocsp::OcspSigner::Direct {
-            issuer_record_algorithm: issuer_record.algorithm,
-            key_file: issuer_key_file(&issuer_record),
-            source: SignerSource {
-                key_dir: PathBuf::from(key_dir),
-            },
-        },
-        (None, _, None) => {
-            return Err(CertError::policy(
-                "ocsp sign requires an explicit signer source (spec §24.3): \
-                 --responder <bundle> --responder-key-dir <dir> for a delegated \
-                 responder, or --issuer-key-dir <dir> for direct issuer signing",
-            ));
-        }
-    };
-
-    let this_update = p
-        .get("this-update")
-        .map(Rfc3339::parse)
-        .transpose()?
-        .unwrap_or_else(Rfc3339::now);
-    let next_update = match p.get("next-update") {
-        Some(s) => Some(Rfc3339::parse(s)?),
-        None => Some(CalendarDuration::days(7).add_to(this_update)?),
-    };
-    let status = match p.get("status").unwrap_or("good") {
-        "good" => crate::ocsp::OcspStatus::Good,
-        "unknown" => crate::ocsp::OcspStatus::Unknown,
-        "revoked" => crate::ocsp::OcspStatus::Revoked {
-            revocation_time: p
-                .get("revocation-time")
-                .map(Rfc3339::parse)
-                .transpose()?
-                .unwrap_or(this_update),
-            reason: p.get("reason").map(crate::ocsp::parse_reason).transpose()?,
-        },
-        other => {
-            return Err(CertError::usage(format!(
-                "unknown --status '{other}' (good | revoked | unknown)"
-            )));
-        }
-    };
-    let hash = p
-        .get("hash")
-        .map(crate::ocsp::OcspHash::parse)
-        .transpose()?
-        .unwrap_or(crate::ocsp::OcspHash::Sha1);
-    let req = crate::ocsp::OcspSignRequest {
-        issuer: issuer.clone(),
-        leaf_serial: leaf_serial.clone(),
-        status,
-        hash,
-        produced_at: Rfc3339::now(),
-        this_update,
-        next_update,
-        signer,
-    };
-    let der = crate::ocsp::sign_response(&req)?;
-    let out = p.require("out", "ocsp sign")?;
-    let (bytes, encoding) = if p.has("pem") {
-        (
-            crate::bundle::pem_encode("OCSP RESPONSE", &der).into_bytes(),
-            "pem",
-        )
-    } else {
-        (der.clone(), "der")
-    };
-    std::fs::write(&out, &bytes)?;
-    let signer_desc = match &req.signer {
-        crate::ocsp::OcspSigner::Direct { .. } => {
-            format!("direct (issuer {})", issuer.subject_dn)
-        }
-        crate::ocsp::OcspSigner::Delegated { cert, .. } => {
-            format!("delegated responder {}", cert.subject_dn)
-        }
-    };
-    let text = format!(
-        "OCSP response written: {out} ({encoding}, {} bytes)\n  status: {}\n  leaf serial: {}\n  issuer: {}\n  signer: {signer_desc}\n  cert-id hash: {}\n  this-update: {}\n  next-update: {}\n",
-        bytes.len(),
-        status.label(),
-        crate::ocsp::hex(&leaf_serial),
-        issuer.subject_dn,
-        hash.name(),
-        this_update,
-        next_update
-            .map(|t| t.to_string_canonical())
-            .unwrap_or_else(|| "none".to_string()),
-    );
-    let value = json!({
-        "out": out,
-        "encoding": encoding,
-        "bytes": bytes.len(),
-        "status": status.label(),
-        "leaf_serial": crate::ocsp::hex(&leaf_serial),
-        "issuer": issuer.subject_dn,
-        "signer": signer_desc,
-        "cert_id_hash": hash.name(),
-        "this_update": this_update.to_string_canonical(),
-        "next_update": next_update.map(|t| t.to_string_canonical()),
-    });
-    Ok(emit(json_out, text, value))
-}
-
-fn read_response_bytes(path: &str) -> Result<Vec<u8>> {
-    let raw = std::fs::read(path)?;
-    if raw.starts_with(b"-----") {
-        let text = std::str::from_utf8(&raw)
-            .map_err(|_| CertError::manifest(format!("{path} is not UTF-8 PEM")))?;
-        let blocks = pem_decode_all(text)?;
-        blocks
-            .into_iter()
-            .next()
-            .map(|(_, der)| der)
-            .ok_or_else(|| CertError::manifest(format!("no PEM block in {path}")))
-    } else {
-        Ok(raw)
-    }
-}
-
-fn ocsp_inspect_cmd(rest: &[String], json_out: bool) -> Result<i32> {
-    let p = parse_args(
-        rest,
-        &[
-            "response",
-            "issuer",
-            "leaf",
-            "serial",
-            "issuer-algorithm",
-            "issuer-partition",
-            "at",
-        ],
-        &["json"],
-    )?;
-    let path = p
-        .get("response")
-        .map(|s| s.to_string())
-        .or_else(|| p.positional(0).map(|s| s.to_string()))
-        .ok_or_else(|| CertError::usage("ocsp inspect needs a response file"))?;
-    let der = read_response_bytes(&path)?;
-    let info = crate::ocsp::parse_response(&der)?;
-    if !info.successful {
-        let text = format!("OCSP response: {path}\n  responseStatus: not successful\n");
-        let value = json!({"response": path, "successful": false});
-        let code = emit(json_out, text, value);
-        return Ok(if code == 0 { 1 } else { code });
-    }
-    let mut text = format!(
-        "OCSP response: {path}\n  produced-at: {}\n  signature algorithm: {}\n",
-        info.produced_at, info.signature_algorithm_oid
-    );
-    if let Some(rk) = &info.responder_key_hash {
-        text.push_str(&format!("  responder-id (byKey sha1): {rk}\n"));
-    }
-    let mut embedded_json = Vec::new();
-    for cert_der in &info.embedded_certs {
-        if let Ok(ci) = parse_cert(cert_der) {
-            text.push_str(&format!(
-                "  embedded cert: {} (fingerprint {})\n",
-                ci.subject_dn, ci.fingerprint_sha256
-            ));
-            embedded_json.push(json!({
-                "subject": ci.subject_dn,
-                "fingerprint_sha256": ci.fingerprint_sha256,
-            }));
-        }
-    }
-    let mut singles_json = Vec::new();
-    for s in &info.singles {
-        text.push_str(&format!(
-            "  single: serial {} status {} this-update {} next-update {}\n    cert-id: hash {} issuer-name-hash {} issuer-key-hash {}\n",
-            s.serial_hex,
-            s.status.label(),
-            s.this_update,
-            s.next_update
-                .map(|t| t.to_string_canonical())
-                .unwrap_or_else(|| "none".to_string()),
-            s.hash_algorithm_oid,
-            s.issuer_name_hash,
-            s.issuer_key_hash,
-        ));
-        singles_json.push(json!({
-            "serial": s.serial_hex,
-            "status": s.status.label(),
-            "this_update": s.this_update.to_string_canonical(),
-            "next_update": s.next_update.map(|t| t.to_string_canonical()),
-            "hash_algorithm": s.hash_algorithm_oid,
-            "issuer_name_hash": s.issuer_name_hash,
-            "issuer_key_hash": s.issuer_key_hash,
-        }));
-    }
-    let mut value = json!({
-        "response": path,
-        "successful": true,
-        "produced_at": info.produced_at.to_string_canonical(),
-        "signature_algorithm": info.signature_algorithm_oid,
-        "responder_key_hash": info.responder_key_hash,
-        "embedded_certs": embedded_json,
-        "singles": singles_json,
-    });
-
-    // Optional full verification against an issuer bundle.
-    if let Some(issuer_dir) = p.get("issuer") {
-        let issuer_bundle = load_bundle(&PathBuf::from(issuer_dir))?;
-        let mut leaf_info: Option<CertInfo> = None;
-        let leaf_serial = if let Some(leaf_dir) = p.get("leaf") {
-            let leaf_bundle = load_bundle(&PathBuf::from(leaf_dir))?;
-            let record = leaf_bundle
-                .manifest
-                .certificates
-                .iter()
-                .find(|r| r.role == "leaf")
-                .ok_or_else(|| CertError::manifest(format!("{leaf_dir} has no leaf record")))?;
-            let li = cert_from_record(&leaf_bundle, record)?;
-            let serial = crate::ocsp::unhex(&li.serial_hex)?;
-            leaf_info = Some(li);
-            serial
-        } else if let Some(serial) = p.get("serial") {
-            crate::ocsp::unhex(serial)?
-        } else {
-            return Err(CertError::usage(
-                "ocsp inspect --issuer also needs the expected leaf: --leaf <bundle> \
-                 or --serial <hex> (verification must not trust the response's own serial)",
-            ));
-        };
-        let issuer_record = resolve_issuer_record(
-            &issuer_bundle,
-            leaf_info.as_ref(),
-            parse_algorithm_flag(&p, "issuer-algorithm")?,
-            p.get("issuer-partition"),
-        )?;
-        let issuer = cert_from_record(&issuer_bundle, &issuer_record)?;
-        let at = p
-            .get("at")
-            .map(Rfc3339::parse)
-            .transpose()?
-            .unwrap_or_else(Rfc3339::now);
-        let checks = crate::ocsp::verify_response(&der, &issuer, &leaf_serial, at)?;
-        let all_ok = checks.iter().all(|c| c.ok);
-        text.push_str(&format!(
-            "  verification at {}:\n",
-            at.to_string_canonical()
-        ));
-        for c in &checks {
-            text.push_str(&format!(
-                "    [{}] {} — {}\n",
-                if c.ok { "ok" } else { "FAIL" },
-                c.name,
-                c.detail
-            ));
-        }
-        text.push_str(&format!(
-            "  result: {}\n",
-            if all_ok { "VALID" } else { "INVALID" }
-        ));
-        value["verification"] = json!({
-            "at": at.to_string_canonical(),
-            "valid": all_ok,
-            "checks": checks.iter().map(|c| json!({"name": c.name, "ok": c.ok, "detail": c.detail})).collect::<Vec<_>>(),
-        });
-        let code = emit(json_out, text, value);
-        return Ok(if all_ok { code } else { 1 });
-    }
-    Ok(emit(json_out, text, value))
-}
-
-fn ocsp_test_cmd(rest: &[String], json_out: bool) -> Result<i32> {
-    let p = parse_args(rest, &["dir"], &["json"])?;
-    let (dir, keep) = match p.get("dir") {
-        Some(d) => (PathBuf::from(d), true),
-        None => {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            (
-                std::env::temp_dir().join(format!(
-                    "fleet-cert-ocsp-test-{}-{nanos}",
-                    std::process::id()
-                )),
-                false,
-            )
-        }
-    };
-    std::fs::create_dir_all(&dir)?;
-    let result = crate::ocsp::synthetic_e2e(&dir);
-    if !keep {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    let checks = result?;
-    let all_ok = checks.iter().all(|c| c.ok);
-    let mut text = format!(
-        "OCSP synthetic end-to-end ({}):\n",
-        if keep {
-            dir.display().to_string()
-        } else {
-            "temp dir, removed".to_string()
-        }
-    );
-    for c in &checks {
-        text.push_str(&format!(
-            "  [{}] {} — {}\n",
-            if c.ok { "ok" } else { "FAIL" },
-            c.name,
-            c.detail
-        ));
-    }
-    text.push_str(&format!(
-        "  result: {}\n",
-        if all_ok { "PASS" } else { "FAIL" }
-    ));
-    let value = json!({
-        "valid": all_ok,
-        "kept_dir": if keep { Some(dir.display().to_string()) } else { None },
-        "checks": checks.iter().map(|c| json!({"name": c.name, "ok": c.ok, "detail": c.detail})).collect::<Vec<_>>(),
-    });
-    let code = emit(json_out, text, value);
-    Ok(if all_ok { code } else { 1 })
 }

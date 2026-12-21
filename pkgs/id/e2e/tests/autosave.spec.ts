@@ -30,6 +30,7 @@ async function createAndOpenFile(page: Page, name: string, baseURL: string): Pro
 
   // Save unique content to get a unique blob hash → unique collab document
   const text = `autosave-test-${name}-${Date.now()}`;
+  const setupSaveStartedAt = Date.now();
   const saveResp = await page.request.post(`${baseURL}/api/save`, {
     data: {
       doc_id: hash,
@@ -41,6 +42,20 @@ async function createAndOpenFile(page: Page, name: string, baseURL: string): Pro
     },
   });
   expect(saveResp.ok()).toBeTruthy();
+
+  // The setup save starts the server's per-file save cooldown (#2466,
+  // 5s): an editor save landing inside that window is refused with a
+  // 429 and completes only via the AutoSaveManager's retry ~5.5s
+  // later. That is the designed behavior (the rate-limit test below
+  // exercises it deliberately with a mocked 429), but it is not what
+  // the other tests assert — they measure the editor's own saves, so
+  // they must start with the limiter at rest instead of racing the
+  // setup save's cooldown (#15146).
+  const SETUP_SAVE_COOLDOWN_MS = 5_500;
+  const sinceSetupSave = Date.now() - setupSaveStartedAt;
+  if (sinceSetupSave < SETUP_SAVE_COOLDOWN_MS) {
+    await page.waitForTimeout(SETUP_SAVE_COOLDOWN_MS - sinceSetupSave);
+  }
 
   await page.goto(`/edit/${encodeURIComponent(name)}`);
   await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });

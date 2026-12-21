@@ -315,20 +315,20 @@ func TestHTTPShutdownGraceBoundsHowLongAStopWaits(t *testing.T) {
 			done <- result{st: resp.StatusCode, body: string(b)}
 		}()
 		// The script needs a moment to be in flight inside the
-		// daemon; the stop below is what is being measured, and it
-		// must not begin before the call it may or may not wait for.
-		// The stop command itself returns as soon as the daemon has
-		// accepted the shutdown, so what is timed is the call: cut
-		// at the grace, or answered when the script finishes.
+		// daemon. Measure the stop command itself: it returns only
+		// after the daemon's graceful shutdown has drained or cut
+		// active requests, so measuring after it returns would miss
+		// the grace period entirely.
 		time.Sleep(1 * time.Second)
-		e.run("stop")
 		start := time.Now()
+		e.run("stop")
+		stopTook := time.Since(start)
 		select {
 		case r := <-done:
-			return r.err == nil && r.st == http.StatusOK && strings.Contains(r.body, "exec-done"), time.Since(start)
+			return r.err == nil && r.st == http.StatusOK && strings.Contains(r.body, "exec-done"), stopTook
 		case <-time.After(10 * time.Second):
 			t.Fatal("the exec call neither answered nor was cut within 10s of the stop")
-			return false, time.Since(start)
+			return false, stopTook
 		}
 	}
 
@@ -760,6 +760,37 @@ func TestAuthModeRequiredGatesTCPButNotTheSocket(t *testing.T) {
 	open.run("ls")
 	if code, _ := getWith(t, endpointOf(t, open)+"/v1/health", nil); code != http.StatusOK {
 		t.Fatalf("oracle: with auth.mode unset a raw TCP caller should be served, got %d", code)
+	}
+}
+
+// auth.capabilityCeilings names the upstream tools each daemon key
+// may call (#13659). A discovery key -- the default ceiling for a
+// created key -- grants no upstream tool call, so its first call is
+// refused 403; widening the discovery ceiling to name demo:echo lets
+// the same key through. The first call proves the default; the
+// settings-set proves the value governs, live (the setting is hot).
+func TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling(t *testing.T) {
+	e := newEnv(t, oneServer)
+	e.setenv("MCPX_AUTH_MODE=permissive")
+	out := e.run("--json", "auth", "key", "create", "--user", "probe", "--label", "probe")
+	var created struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal([]byte(out), &created); err != nil || created.Secret == "" {
+		t.Fatalf("key create should return a secret: %v\n%s", err, out)
+	}
+	e.run("ls")
+	ep := endpointOf(t, e)
+	call := func() (int, string) {
+		return postWith(t, ep+"/v1/call", `{"server":"demo","tool":"echo","args":{"message":"hi"}}`,
+			map[string]string{"Authorization": "Bearer " + created.Secret, "Content-Type": "application/json"})
+	}
+	if code, body := call(); code != http.StatusForbidden {
+		t.Fatalf("a discovery key should be refused its upstream call 403, got %d: %s", code, body)
+	}
+	e.run("settings", "set", "auth.capabilityCeilings", `[{"name":"discovery","tools":["demo:echo"]}]`)
+	if code, body := call(); code != http.StatusOK || !strings.Contains(body, "hi") {
+		t.Fatalf("naming demo:echo in the discovery ceiling should serve the call, got %d: %s", code, body)
 	}
 }
 

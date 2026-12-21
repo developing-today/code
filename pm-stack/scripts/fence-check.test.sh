@@ -31,6 +31,8 @@ make_fixtures() {
   # $1 = dir; writes an all-stopped / all-inactive fixture set.
   mkdir -p "$1/units"
   : >"$1/containers.txt"
+  printf 'inactive' >"$1/units/pm-kaneo.service"
+  printf 'inactive' >"$1/units/pm-kaneo.timer"
   printf 'inactive' >"$1/units/docker-pm-grist.service"
   printf 'inactive' >"$1/units/docker-pm-pad.service"
 }
@@ -172,6 +174,83 @@ if "$BASH_BIN" "$CHECK" --store bogus >/dev/null 2>&1; then
 else
   [ "$?" -eq 2 ] && pass '--store bogus exits 2' || fail '--store bogus exits 2'
 fi
+
+# 14. Oracle: an active pm-kaneo.service blocks the Kaneo fence even with
+# every container stopped — the manager (`deploy.sh` via `compose up`)
+# revives stopped containers on its next run, so containers-stopped
+# alone is not a fence (#3989 criterion 3).
+d="$TMP/kaneo-manager-active"
+make_fixtures "$d"
+printf 'active' >"$d/units/pm-kaneo.service"
+if out="$("$BASH_BIN" "$CHECK" --store kaneo --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "active pm-kaneo.service blocks the kaneo fence (exit 0, got: $out)"
+else
+  if [ "$?" -eq 1 ] && [[ $out == UNFENCED:*unit:pm-kaneo.service* ]]; then
+    pass 'active pm-kaneo.service blocks the kaneo fence and names the unit'
+  else
+    fail "active pm-kaneo.service blocks the kaneo fence and names the unit (got: $out)"
+  fi
+fi
+
+# 15. Oracle: an armed pm-kaneo.timer blocks the Kaneo fence even with the
+# service stopped — the 30 min retry elapse re-runs `deploy.sh` and
+# restarts the stack, so the fence must pin the timer too.
+d="$TMP/kaneo-timer-armed"
+make_fixtures "$d"
+printf 'active' >"$d/units/pm-kaneo.timer"
+if out="$("$BASH_BIN" "$CHECK" --store kaneo --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "armed pm-kaneo.timer blocks the kaneo fence (exit 0, got: $out)"
+else
+  if [ "$?" -eq 1 ] && [[ $out == UNFENCED:*unit:pm-kaneo.timer* ]]; then
+    pass 'armed pm-kaneo.timer blocks the kaneo fence and names the unit'
+  else
+    fail "armed pm-kaneo.timer blocks the kaneo fence and names the unit (got: $out)"
+  fi
+fi
+
+# 16. Oracle: the armed timer blocks --store all as well (the cutover
+# promote path checks the full writer set, not a per-store subset).
+d="$TMP/all-timer-armed"
+make_fixtures "$d"
+printf 'active' >"$d/units/pm-kaneo.timer"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "armed pm-kaneo.timer blocks the full fence (exit 0, got: $out)"
+else
+  if [ "$?" -eq 1 ] && [[ $out == UNFENCED:*unit:pm-kaneo.timer* ]]; then
+    pass 'armed pm-kaneo.timer blocks the full fence and names the unit'
+  else
+    fail "armed pm-kaneo.timer blocks the full fence and names the unit (got: $out)"
+  fi
+fi
+
+# Boundary: directory fixtures, activating units, duplicate flags
+# and --unreachable with fixtures must never report FENCED.
+d="$TMP/boundary"
+make_fixtures "$d"
+mkdir -p "$d/containers-dir"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers-dir" 2>&1)"; then
+  fail "directory containers file reports UNFENCED (got: $out)"
+else
+  pass 'directory containers file reports UNFENCED'
+fi
+printf 'activating' >"$d/units/pm-kaneo.service"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "activating unit reports UNFENCED (got: $out)"
+else
+  pass 'activating unit reports UNFENCED'
+fi
+printf 'bogus-state' >"$d/units/pm-kaneo.service"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "unrecognised unit state reports UNFENCED (got: $out)"
+else
+  pass 'unrecognised unit state reports UNFENCED'
+fi
+"$BASH_BIN" "$CHECK" --store pad --store kaneo --unreachable >/dev/null 2>&1
+if [ "$?" -eq 2 ]; then pass 'duplicate --store is a usage error'; else fail 'duplicate --store is a usage error'; fi
+"$BASH_BIN" "$CHECK" --unreachable --containers-file "$d/containers.txt" >/dev/null 2>&1
+if [ "$?" -eq 2 ]; then pass '--unreachable with fixture is a usage error'; else fail '--unreachable with fixture is a usage error'; fi
+"$BASH_BIN" "$CHECK" --help --unreachable >/dev/null 2>&1
+if [ "$?" -eq 2 ]; then pass '--help with other args is a usage error'; else fail '--help with other args is a usage error'; fi
 
 if ((FAILURES)); then
   printf 'fence-check.test.sh: %d check(s) failed\n' "$FAILURES"

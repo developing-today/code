@@ -918,6 +918,12 @@ export function sanitizeQuotaView(quota: QuotaView): QuotaSanitization {
     pools: keptPools,
     burn: burn?.values ?? [],
     choices,
+    // Fail closed on a present-but-non-array credentialLifecycle
+    // (#25920): arrayOf returned null, the drop is counted above,
+    // and the raw value must not ride through on the ...quota
+    // spread — the same shape activeSessions uses for a malformed
+    // section.
+    ...(quota.credentialLifecycle !== undefined && !lifecycleRows ? { credentialLifecycle: [] } : {}),
     ...(lifecycleRows
       ? {
           credentialLifecycle: lifecycleRows.values.map((row) => ({
@@ -1133,10 +1139,19 @@ export function sanitizePayg(v: unknown): PaygSanitization {
   return { rows, dropped: v.length - rows.length };
 }
 
-export async function loadFeed(path: string): Promise<FleetFeed | null> {
+export async function loadFeed(
+  path: string,
+  onTiming?: (stage: "feedReadMs" | "feedParseMs" | "feedSanitizeMs", elapsedMs: number) => void,
+): Promise<FleetFeed | null> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    let started = performance.now();
+    const text = await readFile(path, "utf8");
+    onTiming?.("feedReadMs", performance.now() - started);
+    started = performance.now();
+    const parsed: unknown = JSON.parse(text);
+    onTiming?.("feedParseMs", performance.now() - started);
     if (!isFleetFeed(parsed)) return null;
+    started = performance.now();
     // The gate pins the section-level shape; element-level damage is
     // dropped here so every loadFeed consumer (live source, server)
     // sees only renderer-safe pools/windows (#2429). Drop counts are
@@ -1174,11 +1189,11 @@ export async function loadFeed(path: string): Promise<FleetFeed | null> {
     // The raw optional PAYG section may be malformed or absent. Remove
     // it (and any stale count) before projecting only the sanitized rows
     // and this load's own drop count.
-    const feed = { ...parsed };
-    delete feed.payg;
-    delete feed.paygDropped;
-    return {
-      ...feed,
+    const sanitizedBase = { ...parsed };
+    delete sanitizedBase.payg;
+    delete sanitizedBase.paygDropped;
+    const feed: FleetFeed = {
+      ...sanitizedBase,
       meta,
       quota: san.view,
       saas: saas.rows,
@@ -1205,6 +1220,8 @@ export async function loadFeed(path: string): Promise<FleetFeed | null> {
       ...(payg.dropped > 0 ? { paygDropped: payg.dropped } : {}),
       ...chargesPart,
     };
+    onTiming?.("feedSanitizeMs", performance.now() - started);
+    return feed;
   } catch {
     return null;
   }

@@ -28,6 +28,9 @@ concurrency:
   group: pmo-contract-conformance-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   pmo-contract-conformance:
     name: "pmo contract conformance"
@@ -40,7 +43,10 @@ jobs:
       # not run.
       PMO_CONFORMANCE_REQUIRE_PROJECTOR: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify manifest-driven projector selection
+        run: python3 -I .github/scripts/test_pmo_projector_selection.py -v
 
       - name: Install Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal
@@ -64,7 +70,7 @@ jobs:
         working-directory: pm-stack/projector
         run: |
           set +e
-          bun install --frozen-lockfile && bun test test/webhook-delivery-id.test.ts test/webhook-operation-forwarding.test.ts
+          python3 -I ../../.github/scripts/pmo-contract-conformance.py run-projector "$GITHUB_WORKSPACE/$MANIFEST"
           echo "rc=$?" >> "$GITHUB_OUTPUT"
 
       - name: Report each contract family

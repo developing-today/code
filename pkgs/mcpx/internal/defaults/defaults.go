@@ -287,6 +287,7 @@ type Defaults struct {
 		ExecHashMax          string `json:"execHashMax"`
 		ExecCheckInterval    string `json:"execCheckInterval"`
 		ExecDrainTimeout     string `json:"execDrainTimeout"`
+		ExecDrainGrace       string `json:"execDrainGrace"`
 		WarmTimeout          string `json:"warmTimeout"`
 		RefreshTimeout       string `json:"refreshTimeout"`
 		InlineStartTimeout   string `json:"inlineStartTimeout"`
@@ -333,6 +334,7 @@ type Defaults struct {
 		Remember       string   `json:"remember"`
 		Annotate       bool     `json:"annotate"`
 		Tools          bool     `json:"tools"`
+		PinnedEndpoint bool     `json:"pinnedEndpoint"`
 		// Headless and DaemonTools are "auto" rather than a boolean: the
 		// plugin decides them at boot from where it is running and what it
 		// found, and a fixed true or false here would be right in only one
@@ -905,8 +907,13 @@ var (
 	// ExecCheckInterval is how often a pool with a live child re-stats the
 	// executable behind it. ExecDrainTimeout bounds how long a child being
 	// replaced waits for calls already running on it.
-	ExecCheckInterval  = mustDur(builtin.Limits.ExecCheckInterval, "limits.execCheckInterval")
-	ExecDrainTimeout   = mustDur(builtin.Limits.ExecDrainTimeout, "limits.execDrainTimeout")
+	ExecCheckInterval = mustDur(builtin.Limits.ExecCheckInterval, "limits.execCheckInterval")
+	ExecDrainTimeout  = mustDur(builtin.Limits.ExecDrainTimeout, "limits.execDrainTimeout")
+	// ExecDrainGrace is the extra settle past ExecDrainTimeout the CLI's
+	// supervisor reap allows: a stopped daemon's detach lands only once its
+	// pools finish draining, and the stop already returned when the HTTP
+	// listener closed first.
+	ExecDrainGrace     = mustDur(builtin.Limits.ExecDrainGrace, "limits.execDrainGrace")
 	WarmTimeout        = mustDur(builtin.Limits.WarmTimeout, "limits.warmTimeout")
 	RefreshTimeout     = mustDur(builtin.Limits.RefreshTimeout, "limits.refreshTimeout")
 	InlineStartTimeout = mustDur(builtin.Limits.InlineStartTimeout, "limits.inlineStartTimeout")
@@ -929,12 +936,11 @@ var (
 	PluginBackend        = builtin.Plugin.Backend
 	PluginDiscoveryRetry = mustDur(builtin.Plugin.DiscoveryRetry, "plugin.discoveryRetry")
 	PluginToolTiming     = builtin.Plugin.ToolTiming
-	PluginEnv            = builtin.Plugin.Env
 	PluginInstructions   = builtin.Plugin.Instructions
 	PluginTools          = builtin.Plugin.Tools
+	PluginPinnedEndpoint = builtin.Plugin.PinnedEndpoint
 	PluginRemember       = builtin.Plugin.Remember
 	PluginAnnotate       = builtin.Plugin.Annotate
-	PluginHeadless       = builtin.Plugin.Headless
 	PluginDaemonTools    = builtin.Plugin.DaemonTools
 )
 

@@ -106,3 +106,12 @@ Use the eight records already indexed in [`../decisions/README.md`](../decisions
 ## Verification / migration boundary
 
 Required offline oracles are the pure reference comparator and generated fixtures, property tests for stable order, dependency graph model tests, and policy simulations with pinned input. A mock passing is not live queue evidence. Migration design must compare/add fields without mutating live priorities, shadow-evaluate first, preserve current numeric values, prove rollback, and explicitly leave live staffing/dispatch proof (#6533) separate. No rollout, schema change, queue-semantic change, or direct dispatch is authorized by this design.
+
+## Implementation status — recorded 2026-11-29 (Felix lane AXES-1)
+
+The status line at the head of this document ("no implementation or migration authorized") is retained as the record of the design pass, but it no longer describes the code. For the avoidance of the exact confusion this addendum exists to prevent:
+
+- **Landed as a pure contract module** (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`, no broker callers): PRI-01 versioned PriorityProfile including ratified 15/25 as first-class entries (#9478, closed); PRI-02 explanation types with non-numeric `ImportanceAssessment` (#9479, closed); PRI-05 aging / opportunity boost / hysteresis / clump evaluation (#9481 and siblings). The fairness model of #9204 likewise exists pure and unwired (`work/selection.rs`, #9496).
+- **Still open:** PRI-03 peer ordering (#9511), PRI-04 cycle-safe dependency pressure (#9480 — `work/relations.rs` does not exist; `PressureFactorKind` has no dependency variant), PRI-07 shadow report (#9485).
+- **Live behaviour is unchanged V1:** the broker stores one integer per task and claims by `(priority IS NULL), priority ASC, created_at ASC`; no importance, pressure, rank, or provenance is persisted. The dispatch adapter's snapping is fixed for the ratified pair only (15/25 pass through; other off-scale values still snap — #16859).
+- The agent-facing consolidation of this model lives at [`doc/agents/priority-model.md`](../../agents/priority-model.md). Defects found by the 2026-11-29 survey are filed as #16857 (reprioritize write-back erases 15/25), #16858 (console files expedite at 10), #16859 (off-scale contracts), #16860 (aggregator defaults/ranks), #16863 (intake ladder blind to `priority/low`).

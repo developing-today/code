@@ -391,6 +391,9 @@ func (r *Registry) CallAsk(ctx context.Context, id, server, tool string, cc conf
 	} else if handled {
 		return r.CallAsk(ctx, id, target, targetTool, cc, merged)
 	}
+	if err := r.authorizeToolCall(ctx, server, tool); err != nil {
+		return nil, err
+	}
 	p, ok := r.Pool(server)
 	if !ok {
 		return nil, fmt.Errorf("unknown server or namespace %q", server)
@@ -567,6 +570,12 @@ func (s *Server) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 			"kind is tools/call, prompts/get, resources/read or exec, not %q", req.Kind))
 		return
 	}
+	if req.Kind == "tools/call" {
+		if err := s.reg.authorizeToolCall(r.Context(), req.Server, req.Tool); err != nil {
+			writeErr(w, failureStatus(err), err)
+			return
+		}
+	}
 	cc := callContext(r, req.Context, req.Session)
 	ttl := req.TTL
 	if ttl <= 0 {
@@ -632,8 +641,9 @@ func (s *Server) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 			raw, err = s.reg.ReadResourceAsk(ctx, id, req.Server, req.URI, cc)
 		}
 		if err != nil {
-			f := &tasks.Fault{Code: http.StatusBadGateway, Message: err.Error()}
-			if up := callErrorBody(err).Upstream; up != nil {
+			body := callErrorBody(err)
+			f := &tasks.Fault{Code: http.StatusBadGateway, Message: err.Error(), ClientFaultCode: body.ClientFaultCode}
+			if up := body.Upstream; up != nil {
 				f.Data = up
 			}
 			return nil, f
@@ -750,6 +760,9 @@ func (s *Server) handleAskPoll(w http.ResponseWriter, r *http.Request) {
 			out["error"] = err.Error()
 		case fault != nil:
 			out["error"] = fault.Message
+			if fault.ClientFaultCode != 0 {
+				out["clientFaultCode"] = fault.ClientFaultCode
+			}
 			if up, ok := fault.Data.(*UpstreamError); ok {
 				out["upstream"] = up
 			}

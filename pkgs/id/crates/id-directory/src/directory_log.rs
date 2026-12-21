@@ -382,7 +382,14 @@ mod tests {
 
     #[test]
     fn merge_is_commutative_associative_and_idempotent() {
-        for seed in 1..=25_u64 {
+        // #15142: 10 seeds, not 25 — each seed signs a fresh 60-record
+        // log and verifies ~90 inserts across its three samples, all
+        // to re-check the same three algebraic identities (measured
+        // 19.450s at 25 seeds in isolation, run 46465560826). Ten
+        // independent random logs keep the conflict mix (four authors,
+        // colliding Lamport steps) at the instance count this module's
+        // other algebraic tests use.
+        for seed in 1..=10_u64 {
             let mut rng = Draw(seed * 0x9E37_79B9 + 1);
             let all = records(&mut rng);
             let a = sample(&mut rng, &all);
@@ -445,6 +452,34 @@ mod tests {
         let (from_merge, _) = rebuild(&one);
         let (from_full, _) = rebuild(&full);
         assert_eq!(from_merge, from_full);
+    }
+
+    #[test]
+    fn signed_directory_record_survives_outer_jsonl_reformatting() {
+        let record = LogRecord::sign(
+            &key(1),
+            4,
+            DirectoryEntry::AccountKeyed {
+                id: public(1),
+                name: "Ann".to_owned(),
+            },
+        )
+        .unwrap();
+        let original = format!("{}\n", serde_json::to_string(&record).unwrap());
+        // Change only framing syntax: signature comes first, fields are spaced,
+        // and the same entry is carried in a CRLF-terminated record.
+        let json = serde_json::to_value(&record).unwrap();
+        let reformatted = format!(
+            "  {{ \"signature\": {}, \"hash\": {}, \"entry\": {}, \"lamport\": {}, \"author\": {} }}  \r\n",
+            json["signature"], json["hash"], json["entry"], json["lamport"], json["author"]
+        );
+        assert_ne!(original, reformatted);
+        let a = load(&original);
+        let b = load(&reformatted);
+        assert!(a.skipped.is_empty());
+        assert!(b.skipped.is_empty());
+        assert_eq!(a.log.records().collect::<Vec<_>>(), vec![&record]);
+        assert_eq!(a.log, b.log);
     }
 
     #[test]

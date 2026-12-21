@@ -38,11 +38,13 @@ Main execution script that implements the 6-step process:
      value is unchanged by #5016)
    - Returns cap_room (available slots) or -1 if unknown
 
-4. **Launch** (Step 4): Creates sessions and binds tasks
-   - Creates worker sessions via OpenCode server API
-   - Verifies session location matches requested directory
-   - Atomically binds session to task using `repo-queue bind`
-   - Sends execution prompt to bound session
+4. **Launch** (Step 4): Creates or resumes sessions and binds tasks
+   - For tasks with `resume_session_id`, continues that session only when its location matches the claimant worktree and the server reports it idle
+   - A missing or wrong-worktree hinted session falls back to a fresh session; the launch record includes the requested id, actual id, and fallback reason
+   - Unknown session/activity reads and active hinted sessions are skipped rather than substituted or taken over
+   - Tasks without a resume hint retain the fresh-session path
+   - Atomically binds the actual session to the task using `repo-queue bind`
+   - Sends the execution prompt to the bound session
    - Respects queue priority (order in QUEUES list)
 
 5. **Terminal States** (Step 5): Handled by worker sessions
@@ -159,6 +161,27 @@ and mutate nothing. Pool wall state is read from
 `pool-state.json` in the state dir (operator/tooling-written;
 unread is recorded, never invented). Nudges are not here — they
 are #1187's next slice, consuming this round's confirmed stalls.
+
+## Per-pool reports (#1234)
+
+`babysitter_report.py` turns the fire log into the epic's weekly
+acceptance report without reading the queue or a server:
+
+    python3 -I babysitter_report.py --since <ISO> --until <ISO> fires.jsonl
+
+It prints one row per routed pool (`opencode-route/workhorse`,
+`opencode-route/specialist`, ... direct providers like
+`github-copilot/claude-opus-4.6`) with sessions run, landed rate
+(last verdict `done-unreported` with `harvest_ready`), applied stall
+escalations, and observed Frontier transitions. A second
+`providers (quota)` section carries the quota burn (`percent` first
+to last) and burn per landed task, because `pool-state.json` is
+measured per provider, not per tier. The log carries no explicit
+Frontier routing cause, so a transition without one reads
+`not-recorded`; nothing is guessed. `--format json` emits the same
+data as `babysitter-report:v1`. Malformed lines are counted and
+skipped, unreadable input exits 2, and the log is streamed so a
+multi-GB `fires.jsonl` does not need to fit in memory.
 
 ## Recovery Rules (#4758, Phase 3 of #4912)
 

@@ -1,0 +1,39 @@
+=== ISSUE 12800 ===
+TITLE: impl(pm-stack): E5 — public plane: PublishIndex + publish/retract (#9083)
+STATE: open  ID: 6551395402
+LABELS: kind/feature, priority/normal, app/pm-stack, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Implementation slice **E5** of #9083 (tenancy architecture, component E of epic #9078).
+
+Design record: `doc/2026-11-17T16-55-00Z_design_hosted-tenancy-architecture/2026-11-17T16-55-00Z_design_hosted-tenancy-architecture.md` §6, §11 item 5 (merged via PR #11325).
+
+## Work
+
+Implement the public plane: `PublishIndex` + publish/retract for the single shared public DB of §6 — signed publish, `publish_record`, read token for the public DB, retraction path, and component F's tier-policy hook. Per-user DBs reference public content (F's content-addressed reference model); public content is never copied into tenant DBs.
+
+## Invariant
+
+Publishing is signed and retractable; references, not copies — no divergent per-tenant copies of one published object.
+
+## Acceptance
+
+- [ ] Signed publish writes a `publish_record` and indexes it in `PublishIndex`.
+- [ ] Public DB readable via its read token; write path restricted to signed publish.
+- [ ] Retraction path works and F's tier-policy hook is honoured.
+
+## Sequencing (design §11)
+
+Needs E1 + E3.
+
+Filed by Lane BZ (archer) 2026-11-22 as the §11 follow-up pass for #9083.
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T03:05:15Z developing-today[bot]: [CODE-4697](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/ppdv1rfl8gyz3xte5nltvcs1)
+2026-11-24T10:33:55Z dezren39: Triage verdict (code-j, 2026-11-24): #12800 (E5 public plane) is open and unimplemented on main. The issue names E1 and E3 as prerequisites; the work is a large feature slice and needs feature-slice routing, not a triage
+2026-11-26T23:19:07Z dezren39: Triage verdict (lane 5, queue task 24610, 2026-11-26): **not resolved, still gated on E3.**  Fresh prerequisite checks: - E1 #12796 (tenancy schema + migration baseline) is closed as completed. - E3 #12798 (SyncCoord + h
+2026-11-27T02:03:23Z developing-today[bot]: 🤖 **Agent note** · triaged (coverage reconciliation re-triage) - **Agent:** queue worker (repo-worker-code), lane oc-code-08 - **Session / ID:** queue task 25988 - **Found via:** queue claim (coverage reconciliation re-q
+--- BLOCKED_BY ---
+12796 closed impl(pm-stack): E1 — tenancy schema + migration baseline (#9083)
+12798 closed impl(pm-stack): E3 — SyncCoord + hosted sync ingress (#9083)

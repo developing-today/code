@@ -1172,6 +1172,73 @@ impl LocationIndex {
         }
         Ok(index)
     }
+
+    /// Rebuilds an index from its persisted parts: a scope, its
+    /// cursor and its entries, as the H3 §3.1 tables hold them
+    /// (`vfs_locations` joined with `vfs_tombstone_only`, plus the
+    /// `vfs_scope_cursor` row). `last_order` is the fold position
+    /// of the last folded record — the greatest key of the
+    /// persisted folded-record set — because the cursor alone
+    /// cannot say whether the head snapshot or the last tombstone
+    /// folded later; without one, the position is derived from
+    /// the cursor exactly as [`LocationIndex::decode`] derives it.
+    ///
+    /// # Errors
+    ///
+    /// [`LocationIndexError`] for an invalid scope label or a
+    /// cursor whose head generation and snapshot id, or tombstone
+    /// basis and sequence, do not pair up.
+    pub fn from_entries(
+        namespace_id: impl Into<String>,
+        tenant_scope: impl Into<String>,
+        cursor: ScopeCursor,
+        last_order: Option<(u64, u8, u64)>,
+        entries: Vec<LocationEntry>,
+    ) -> Result<Self, LocationIndexError> {
+        let mut index = Self::new(namespace_id, tenant_scope)?;
+        if cursor.head_generation.is_some() != cursor.head_snapshot_id.is_some() {
+            return Err(LocationIndexError::Field {
+                field: "head_snapshot_id",
+                problem: "must be present exactly when a head generation is",
+            });
+        }
+        if cursor.last_tombstone_basis.is_some() != cursor.last_tombstone_sequence.is_some() {
+            return Err(LocationIndexError::Field {
+                field: "last_tombstone_sequence",
+                problem: "must be present exactly when a tombstone basis is",
+            });
+        }
+        index.head_generation = cursor.head_generation;
+        index.head_snapshot_id = cursor.head_snapshot_id;
+        index.last_tombstone = match (cursor.last_tombstone_basis, cursor.last_tombstone_sequence) {
+            (Some(basis), Some(sequence)) => Some((basis, sequence)),
+            _ => None,
+        };
+        index.last_order = match last_order {
+            Some((generation, rank, sequence)) => Some(EventOrder {
+                generation,
+                rank,
+                sequence,
+            }),
+            None => match index.last_tombstone {
+                Some((basis, sequence)) => Some(EventOrder {
+                    generation: basis,
+                    rank: 1,
+                    sequence,
+                }),
+                None => index.head_generation.map(|generation| EventOrder {
+                    generation,
+                    rank: 0,
+                    sequence: 0,
+                }),
+            },
+        };
+        for entry in entries {
+            let key = entry_key(&entry.content_id, &entry.locator);
+            index.entries.insert(key, entry);
+        }
+        Ok(index)
+    }
 }
 
 fn entry_to_value(entry: &LocationEntry) -> Result<Value, LocationIndexError> {
@@ -1261,7 +1328,7 @@ fn entry_from_value(value: &Value) -> Result<LocationEntry, LocationIndexError> 
 /// Decodes the location assertions of one complete view. An
 /// absent [`LOCATIONS_VIEW_KEY`] is a complete view with no
 /// locations; a present one must be an array of assertion maps.
-fn decode_assertions(
+pub fn decode_assertions(
     view: &BTreeMap<String, Value>,
 ) -> Result<Vec<LocationAssertion>, LocationIndexError> {
     let Some(value) = view.get(LOCATIONS_VIEW_KEY) else {

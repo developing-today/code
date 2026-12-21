@@ -50,7 +50,12 @@ cannot run all stay stale, so a lag that cannot be proven is never
 read as fresh.
 - stale:   a copy exists but is behind the source head by more than
            the leg's SLO, has diverged from it, or its proof is older
-           than the leg's SLO.
+           than the leg's SLO. A copy whose head holds commits the
+           source does not know (compare 404, or compare relation
+           ahead/diverged) is stale *because it diverged*: its entry
+           carries classification "diverged" and names the mirror-side
+           bot-commit chain as first suspect (#18167), so divergence
+           is never reported as mere staleness.
 - missing: no copy exists at all (no mirror repo, no bundle object,
            no rehost advertisement, no export meta record).
 - failed:  the check itself could not run (transport/API error, an
@@ -145,18 +150,60 @@ def judge_lag(source_head, copy_head, lag, now, slo_hours, evidence):
     if isinstance(lag, Exception):
         return result(STALE, f"{base}; lag unavailable: {lag}", **evidence)
     if lag is None:
-        return result(STALE, f"{base}; copy head is not in the source", **evidence)
+        # The source does not know the copy head at all: the copy holds
+        # commits the source never had. That is divergence, not
+        # staleness (#18167) — for a plain mirror the first suspect is
+        # a mirror-side bot-commit chain, i.e. workflows running inside
+        # the mirror repo because its Actions were enabled (#17325).
+        return result(
+            STALE,
+            f"{base}; DIVERGED: copy head is not in the source — the copy "
+            "holds source-foreign commits; first suspect is a mirror-side "
+            "bot-commit chain (workflows running in the copy repo; check "
+            "its Actions are disabled)",
+            classification="diverged",
+            **evidence,
+        )
     relation = lag.get("relation")
     if relation != "behind":
         phrase = {
             "ahead": "copy is ahead of the source",
             "diverged": "copy has diverged from the source",
         }.get(relation, f"compare reports {relation!r}")
+        if relation in ("ahead", "diverged"):
+            # Ahead/diverged means the copy holds commits the source
+            # does not: divergence (#18167), not mere staleness.
+            return result(
+                STALE,
+                f"{base}; DIVERGED: {phrase} — the copy holds "
+                "source-foreign commits; first suspect is a mirror-side "
+                "bot-commit chain (workflows running in the copy repo; "
+                "check its Actions are disabled)",
+                classification="diverged",
+                **evidence,
+            )
         return result(STALE, f"{base}; {phrase}", **evidence)
     behind_by = lag.get("behind_by")
     moved = lag.get("moved_past_at")
-    if not isinstance(behind_by, int) or behind_by < 1 or moved is None:
+    if not isinstance(behind_by, int) or behind_by < 1:
         return result(STALE, f"{base}; lag unmeasurable", **evidence)
+    evidence = dict(evidence, behind_by=behind_by)
+    if moved is None:
+        # The lag count is known even when its age is not: fetch_lag
+        # cannot walk a first-parent line longer than MAX_LAG_COMMITS,
+        # and "lag unmeasurable" alone hid exactly that case in run
+        # 49411947466 (#25805) — the code plain mirror was 7,149
+        # commits behind and the report said nothing about the size.
+        # Name the count and why the age is unavailable; the verdict
+        # stays stale, since an unproven lag is never read as fresh.
+        return result(
+            STALE,
+            f"{base}; {behind_by} commit(s) behind, but the lag age is "
+            f"unmeasurable (the compare exceeds the {MAX_LAG_COMMITS}-commit "
+            "first-parent measurement cap or the line does not reach the "
+            "copy head)",
+            **evidence,
+        )
     evidence = dict(evidence, behind_by=behind_by, moved_past_at=iso(moved))
     age = now - moved
     if age > timedelta(hours=slo_hours):
@@ -213,7 +260,9 @@ def judge_bundle_result(source_head, bundle, now, slo_hours, lag=None, lagged=Fa
         lag_result = judge_lag(source_head, head, lag, now, slo_hours, evidence)
         if lag_result["status"] != FRESH:
             return lag_result
-        evidence = {k: v for k, v in lag_result.items() if k not in ("status", "detail")}
+        evidence = {
+            k: v for k, v in lag_result.items() if k not in ("status", "detail")
+        }
     age = now - modtime
     if age > timedelta(hours=slo_hours):
         return result(
@@ -403,13 +452,17 @@ def fetch_lag(repo, copy_head, source_head):
     relation = {"ahead": "behind", "behind": "ahead"}.get(status, status)
     behind_by = data.get("ahead_by")
     moved = None
-    if relation == "behind" and isinstance(behind_by, int) and 0 < behind_by <= MAX_LAG_COMMITS:
+    if (
+        relation == "behind"
+        and isinstance(behind_by, int)
+        and 0 < behind_by <= MAX_LAG_COMMITS
+    ):
         listing = _gh_text(
             [
                 "--paginate",
                 f"{path}?per_page=100",
                 "--jq",
-                ".commits[] | [.sha, (.parents[0].sha // \"\"), .commit.committer.date] | @tsv",
+                '.commits[] | [.sha, (.parents[0].sha // ""), .commit.committer.date] | @tsv',
             ]
         )
         rows = []

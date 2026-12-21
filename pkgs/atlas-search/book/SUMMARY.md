@@ -28,6 +28,7 @@
 - [fleet search and fleet serve search](reference/fleet-search.md)
 - [The service HTTP API](reference/service-api.md)
 - [The Worker HTTP API](reference/worker-api.md)
+- [Retained objects and retention classes](reference/retained-objects.md)
 - [The Atlas MCP server](reference/mcp.md)
 - [Configuration and environment](reference/configuration.md)
 - [Data stores and schemas](reference/data-stores.md)
@@ -67,6 +68,7 @@
 - [Keeping this book current](development/keeping-this-book-current.md)
 
 - [Running the service and the Worker](operations/services.md)
+- [#17146 four-surface identity issuance and probe runbook](operations/four-surface-identity-17146.md)
 - [Backup, restore and the census](operations/backup-and-census.md)
 - [Troubleshooting](operations/troubleshooting.md)
 - [Deploying this book](operations/deploying-this-book.md)

@@ -181,6 +181,67 @@ func TestResolveAuto(t *testing.T) {
 	}
 }
 
+func TestProfileRouterAutoUsesConfiguredProviderThenSampling(t *testing.T) {
+	var providerCalls, samplerCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"gpt-test","choices":[{"message":{"role":"assistant","content":"configured"}}]}`)
+	}))
+	defer srv.Close()
+
+	configured, err := Resolve(Config{
+		Provider:             "auto",
+		ProviderSettingsJSON: `{"openai":{"baseURL":"` + srv.URL + `"}}`,
+		ProfilesJSON:         `{"p":{"models":["auto/gpt-test"]}}`,
+		Sampler: func(context.Context, Request) (Response, error) {
+			samplerCalls.Add(1)
+			return Response{Text: "sampled"}, nil
+		},
+		LookupEnv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("Resolve(auto with keyed provider and profile): %v", err)
+	}
+	resp, err := configured.Generate(context.Background(), Request{Model: "gpt-test"})
+	if err != nil || resp.Text != "configured" || resp.Provider != "openai" {
+		t.Fatalf("unprefixed auto result = %+v, %v; want keyed openai provider", resp, err)
+	}
+	resp, err = configured.Generate(context.Background(), Request{Model: "p"})
+	if err != nil || resp.Text != "configured" || resp.Provider != "openai" {
+		t.Fatalf("profile auto result = %+v, %v; want keyed openai provider", resp, err)
+	}
+	if providerCalls.Load() != 2 || samplerCalls.Load() != 0 {
+		t.Errorf("provider calls = %d, sampler calls = %d; configured provider must win", providerCalls.Load(), samplerCalls.Load())
+	}
+
+	sampled, err := Resolve(Config{
+		Provider:     "auto",
+		ProfilesJSON: `{"p":{"models":["auto/gpt-test"]}}`,
+		Sampler: func(_ context.Context, req Request) (Response, error) {
+			samplerCalls.Add(1)
+			return Response{Text: "sampled", Model: req.Model}, nil
+		},
+		LookupEnv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("Resolve(auto with sampler and profile): %v", err)
+	}
+	resp, err = sampled.Generate(context.Background(), Request{Model: "p"})
+	if err != nil || resp.Text != "sampled" || resp.Provider != "sampling" {
+		t.Errorf("profile auto sampling result = %+v, %v; want sampling fallback", resp, err)
+	}
+
+	withoutPath, err := Resolve(Config{Provider: "auto", ProfilesJSON: `{"p":{"models":["auto/gpt-test"]}}`})
+	if err != nil {
+		t.Fatalf("Resolve(auto without path and profile): %v", err)
+	}
+	_, err = withoutPath.Generate(context.Background(), Request{Model: "p"})
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "provider auto has no configured provider or sampling path") {
+		t.Errorf("profile auto without path error = %v, want a precise unavailable error", err)
+	}
+}
+
 func TestResolvePluginWithInstalledPath(t *testing.T) {
 	// #1925 (task 13246): with the plugin sampler binding installed,
 	// model.provider=plugin resolves to the plugin backend and
@@ -453,5 +514,113 @@ func TestProfileSettingsRejectInvalidJSON(t *testing.T) {
 		if _, err := Resolve(cfg); err == nil {
 			t.Errorf("Resolve(%+v) succeeded with invalid JSON", cfg)
 		}
+	}
+}
+
+// Oracle for the routing guarantee (script-generate contract section
+// 3): a provider-qualified id naming a different provider is refused
+// before any request is sent -- the fake server must see no hit --
+// while a matching prefix and a bare id are served as before.
+func TestOpenAIProviderRefusesMismatchedProviderPrefix(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"gpt-test","choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	p := NewOpenAIProvider("openai", srv.URL, "", time.Second)
+	if _, err := p.Generate(context.Background(), Request{Model: "anthropic/claude-test"}); !errors.Is(err, ErrWrongProvider) {
+		t.Fatalf("mismatched prefix: err = %v, want ErrWrongProvider", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("mismatched prefix reached the endpoint: %d hits, want 0", hits.Load())
+	}
+	for _, id := range []string{"openai/gpt-test", "gpt-test", "OpenAI/gpt-test"} {
+		if _, err := p.Generate(context.Background(), Request{Model: id}); err != nil {
+			t.Fatalf("model %q: err = %v, want served", id, err)
+		}
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("matching/bare ids: %d hits, want 3", hits.Load())
+	}
+}
+
+// A model.default naming another provider is not stripped into this
+// provider's default: a call naming no model reports unavailable
+// instead of sending the other provider's model to this endpoint.
+func TestResolveMismatchedDefaultModelIsNotStripped(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"x","choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	p, err := Resolve(Config{Provider: "openai", BaseURL: srv.URL, DefaultModel: "anthropic/claude-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Generate(context.Background(), Request{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable (no model named for this provider)", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("mismatched default reached the endpoint: %d hits, want 0", hits.Load())
+	}
+}
+
+// Oracle for typed profile exhaustion (contract section 6): a chain
+// that reached a provider and failed reports that provider's failure,
+// not ErrUnavailable.
+func TestProfileExhaustionPreservesProviderFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "boom")
+	}))
+	defer srv.Close()
+	p, err := Resolve(Config{
+		ProviderSettingsJSON: `{"openai":{"baseURL":"` + srv.URL + `"}}`,
+		ProfilesJSON:         `{"p":{"models":["openai/gpt-test"]}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Generate(context.Background(), Request{Model: "p"})
+	if err == nil {
+		t.Fatal("err = nil, want the provider failure")
+	}
+	if errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, must not classify an attempted provider failure as ErrUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("err = %v, want the last provider failure (HTTP 500) preserved", err)
+	}
+}
+
+// On exhaustion an expired overall deadline classifies as a timeout:
+// the returned error wraps the context deadline error, not
+// ErrUnavailable and not the per-attempt failure text.
+func TestProfileExhaustionDeadlineIsTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Answer far slower than the caller's deadline: the call
+		// must give up on the deadline, not on this answer.
+		time.Sleep(2 * time.Second)
+	}))
+	defer srv.Close()
+	p, err := Resolve(Config{
+		ProviderSettingsJSON: `{"openai":{"baseURL":"` + srv.URL + `"}}`,
+		ProfilesJSON:         `{"p":{"models":["openai/gpt-test"]}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = p.Generate(ctx, Request{Model: "p"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, must not classify a deadline exhaustion as ErrUnavailable", err)
 	}
 }

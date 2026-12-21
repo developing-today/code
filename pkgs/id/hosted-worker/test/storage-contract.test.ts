@@ -25,6 +25,7 @@ import {
   REFUSAL_HTTP_STATUS,
   REFUSAL_KINDS,
   admit,
+  admitTwoPlane,
   advanceManifest,
   checkContractVersion,
   checkPlacementGeneration,
@@ -36,6 +37,8 @@ import {
   missingCapabilities,
   opAllowed,
   parseWatermark,
+  twoPlaneStep,
+  type TwoPlaneUsage,
   validThresholds,
   validateManifest,
   worstStep,
@@ -47,6 +50,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const STORE = { store: A, backend: "do_sqlite" as const };
@@ -274,7 +278,11 @@ test("snapshot plus delta: contiguous replay reaches the target; gaps and short 
   // store exactly), §3.3 (never repaired silently), §5.3 (version).
   const snap = { contract_version: CONTRACT_VERSION, at_seq: 10 };
   assert.deepEqual(checkSnapshotDelta(snap, [11, 12, 13], 13), { ok: true, value: 13 });
-  assert.deepEqual(checkSnapshotDelta(snap, [11, 12, 13, 14], 12), { ok: true, value: 12 }, "entries past the target are not applied");
+  assert.deepEqual(
+    checkSnapshotDelta(snap, [11, 12, 13, 14], 12),
+    { ok: true, value: 12 },
+    "entries past the target are not applied",
+  );
   assert.deepEqual(checkSnapshotDelta(snap, [], 10), { ok: true, value: 10 });
 
   const gap = checkSnapshotDelta(snap, [11, 13], 13);
@@ -282,7 +290,10 @@ test("snapshot plus delta: contiguous replay reaches the target; gaps and short 
   assert.equal(!gap.ok && gap.refusal.kind === "verification" && gap.refusal.reason, "sequence_gap");
 
   const misaligned = checkSnapshotDelta(snap, [10, 11], 11);
-  assert.equal(!misaligned.ok && misaligned.refusal.kind === "verification" && misaligned.refusal.reason, "sequence_misaligned");
+  assert.equal(
+    !misaligned.ok && misaligned.refusal.kind === "verification" && misaligned.refusal.reason,
+    "sequence_misaligned",
+  );
 
   const short = checkSnapshotDelta(snap, [11, 12], 15);
   assert.equal(!short.ok && short.refusal.kind, "unavailable");
@@ -296,8 +307,16 @@ test("capability flags are the declared values, and gate placement only", () => 
   // #5863 §4.2: D1 offline_append false, embedded_replica false,
   // workers_native true; Turso false, true, false.
   assert.deepEqual(BACKEND_CAPABILITIES.d1, { offline_append: false, embedded_replica: false, workers_native: true });
-  assert.deepEqual(BACKEND_CAPABILITIES.turso, { offline_append: false, embedded_replica: true, workers_native: false });
-  assert.deepEqual(BACKEND_CAPABILITIES.do_sqlite, { offline_append: false, embedded_replica: false, workers_native: true });
+  assert.deepEqual(BACKEND_CAPABILITIES.turso, {
+    offline_append: false,
+    embedded_replica: true,
+    workers_native: false,
+  });
+  assert.deepEqual(BACKEND_CAPABILITIES.do_sqlite, {
+    offline_append: false,
+    embedded_replica: false,
+    workers_native: true,
+  });
   assert.deepEqual(missingCapabilities("d1", { embedded_replica: true }), ["embedded_replica"]);
   assert.deepEqual(missingCapabilities("turso", { embedded_replica: true }), []);
   assert.deepEqual(missingCapabilities("turso", { workers_native: true, offline_append: false }), ["workers_native"]);
@@ -327,7 +346,11 @@ test("manifest: created at generation 1, validated, advanced, and checked agains
   assert.equal(next.ok && next.value.backend, "turso");
   assert.equal(next.ok && next.value.cutover_seq, 40);
   if (next.ok) {
-    const back = advanceManifest(next.value, { backend: "do_sqlite", cutoverSeq: 39, recordedAt: "2026-11-28T00:00:00.000Z" });
+    const back = advanceManifest(next.value, {
+      backend: "do_sqlite",
+      cutoverSeq: 39,
+      recordedAt: "2026-11-28T00:00:00.000Z",
+    });
     assert.equal(!back.ok && back.refusal.kind, "verification", "a cutover never moves backwards");
   }
 
@@ -349,10 +372,7 @@ test("manifest: D1 placement preserves the tenant database id", () => {
   const checked = validateManifest({ ...base, database_id: "d1-tenant-a" }, A);
   assert.equal(checked.ok, true);
   if (checked.ok) {
-    assert.equal(
-      (checked.value as unknown as { database_id?: string }).database_id,
-      "d1-tenant-a",
-    );
+    assert.equal((checked.value as unknown as { database_id?: string }).database_id, "d1-tenant-a");
   }
 });
 
@@ -365,10 +385,7 @@ test("manifest: D1 placement without a database id fails closed", () => {
   });
   const checked = validateManifest({ ...base, database_id: undefined }, A);
   assert.equal(checked.ok, false);
-  assert.equal(
-    !checked.ok && checked.refusal.kind === "unavailable" && checked.refusal.reason,
-    "placement_unknown",
-  );
+  assert.equal(!checked.ok && checked.refusal.kind === "unavailable" && checked.refusal.reason, "placement_unknown");
 });
 
 test("manifest: D1 cutover records its database id and clears it on cutover away", () => {
@@ -429,10 +446,17 @@ test("manifest: missing, malformed or conflicting placement fails closed as plac
   for (const value of bad) {
     const r = validateManifest(value);
     assert.equal(r.ok, false, JSON.stringify(value));
-    assert.equal(!r.ok && r.refusal.kind === "unavailable" && r.refusal.reason, "placement_unknown", JSON.stringify(value));
+    assert.equal(
+      !r.ok && r.refusal.kind === "unavailable" && r.refusal.reason,
+      "placement_unknown",
+      JSON.stringify(value),
+    );
   }
   const conflicting = validateManifest(good, "b".repeat(32));
-  assert.equal(!conflicting.ok && conflicting.refusal.kind === "unavailable" && conflicting.refusal.reason, "placement_unknown");
+  assert.equal(
+    !conflicting.ok && conflicting.refusal.kind === "unavailable" && conflicting.refusal.reason,
+    "placement_unknown",
+  );
   const newer = validateManifest({ ...good, manifest_version: 2 });
   assert.equal(!newer.ok && newer.refusal.kind, "version");
   const newerContract = validateManifest({ ...good, contract_version: 2 });
@@ -492,7 +516,9 @@ function makeDO(env: Record<string, unknown> = {}, sql = fakeSql()) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never), sql };
+  const doA = new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never);
+  installEmptyB02Snapshot(sql, A);
+  return { doA, sql };
 }
 
 function routed(path: string, init: RequestInit = {}, irohHex: string | null = null): Request {
@@ -603,7 +629,10 @@ test("DO: at the refused step a signed journal append (bridge push) still succee
   const eventBytes = events[0].bytes.length;
   const { doA } = makeDO({ USER_CEILING_BYTES: String(10 * eventBytes) });
 
-  assert.equal((await doA.fetch(routed("/v1/kv/fill", { method: "PUT", body: "x".repeat(9 * eventBytes) }))).status, 200);
+  assert.equal(
+    (await doA.fetch(routed("/v1/kv/fill", { method: "PUT", body: "x".repeat(9 * eventBytes) }))).status,
+    200,
+  );
   assert.equal(await budgetStepOf(doA), "refused");
   const kv = await doA.fetch(routed("/v1/kv/more", { method: "PUT", body: "x" }));
   assert.equal(kv.status, 413);
@@ -659,7 +688,9 @@ test("DO: reads honour a requested watermark and refuse one the store has not re
 
   // Deletes and further writes advance the head.
   assert.equal((await doA.fetch(routed("/v1/kv/k", { method: "DELETE" }))).headers.get(HDR_STORAGE_WATERMARK), "2");
-  const storage = (await (await doA.fetch(routed("/v1/storage"))).json()) as { head: { seq: number; watermark: number } };
+  const storage = (await (await doA.fetch(routed("/v1/storage"))).json()) as {
+    head: { seq: number; watermark: number };
+  };
   assert.equal(storage.head.seq, 2);
   assert.equal(storage.head.watermark, 2);
 });
@@ -708,7 +739,11 @@ test("DO: the store records and serves its backend manifest, refusing stale or i
   const staleBody = (await stale.json()) as RefusalBody;
   assert.equal(staleBody.error, "placement_stale");
   assert.equal(staleBody.refusal.kind === "unavailable" && staleBody.refusal.reason, "placement_stale");
-  assert.equal(((await (await doA.fetch(routed("/v1/kv/k"))).json()) as { value: string }).value, "v", "the stale write did not land");
+  assert.equal(
+    ((await (await doA.fetch(routed("/v1/kv/k"))).json()) as { value: string }).value,
+    "v",
+    "the stale write did not land",
+  );
 
   // A corrupted placement record fails every route closed.
   sql.exec("UPDATE meta SET value = ? WHERE key = ?", JSON.stringify({ backend: "do_sqlite" }), "backend_manifest");
@@ -717,4 +752,67 @@ test("DO: the store records and serves its backend manifest, refusing stale or i
   const brokenBody = (await broken.json()) as RefusalBody;
   assert.equal(brokenBody.error, "placement_unknown");
   assert.equal(brokenBody.refusal.kind === "unavailable" && brokenBody.refusal.reason, "placement_unknown");
+});
+
+// #15538: "The budget ladder meters usage from both tenant D1 and
+// UserDO planes." Each plane has its own ceiling; the tenant's step is
+// the worse of the two, and only the plane a write lands on can be
+// overrun.
+function planes(doUsed: number, d1Used: number, ceiling = 100): TwoPlaneUsage {
+  return {
+    do: { used: doUsed, ceiling, store: "user-do", backend: "do_sqlite" },
+    d1: { used: d1Used, ceiling, store: "tenant-d1", backend: "d1" },
+  };
+}
+
+test("two planes: the tenant's step is the worse plane's, each plane keeps its own", () => {
+  assert.deepEqual(twoPlaneStep(planes(10, 10)), { step: "normal", planes: { do: "normal", d1: "normal" } });
+  assert.deepEqual(twoPlaneStep(planes(10, 80)), { step: "degraded", planes: { do: "normal", d1: "degraded" } });
+  assert.deepEqual(twoPlaneStep(planes(95, 60)), { step: "refused", planes: { do: "refused", d1: "warning" } });
+  // Hysteresis is per plane: D1 left degraded at 70 % stays degraded.
+  const held = planes(10, 70);
+  assert.equal(twoPlaneStep({ ...held, d1: { ...held.d1, previous: "degraded" } }).planes.d1, "degraded");
+  const heldDo = planes(70, 10);
+  assert.equal(twoPlaneStep({ ...heldDo, do: { ...heldDo.do, previous: "degraded" } }).planes.do, "degraded");
+  const clearedDo = planes(64, 10);
+  assert.equal(twoPlaneStep({ ...clearedDo, do: { ...clearedDo.do, previous: "degraded" } }).planes.do, "warning");
+  // An unconfigured plane never raises the tenant's step.
+  assert.equal(twoPlaneStep({ ...planes(10, 0), d1: { ...planes(10, 0).d1, ceiling: null } }).step, "normal");
+});
+
+test("two planes: a full D1 sheds work on the DO, naming the D1 plane", () => {
+  const r = admitTwoPlane({ op: "bulk_read", delta: 0, target: "do", planes: planes(10, 80) });
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.refusal.kind, "limit");
+  if (r.refusal.kind !== "limit") return;
+  assert.equal(r.refusal.backend, "d1");
+  assert.equal(r.refusal.store, "tenant-d1");
+  assert.equal(r.refusal.step, "degraded");
+  // Point reads and export are never shed.
+  assert.equal(admitTwoPlane({ op: "read", delta: 0, target: "do", planes: planes(10, 95) }).ok, true);
+  assert.equal(admitTwoPlane({ op: "export", delta: 0, target: "d1", planes: planes(95, 95) }).ok, true);
+});
+
+test("two planes: journal appends ride the reserve, and only their own plane's hard limit refuses them", () => {
+  // The DO is refused, but the append lands on D1 with room: allowed.
+  const ok = admitTwoPlane({ op: "journal_append", delta: 5, target: "d1", planes: planes(95, 50) });
+  assert.equal(ok.ok, true);
+  if (ok.ok) assert.equal(ok.value.step, "refused");
+  // An append that overruns D1 is refused at D1's hard limit.
+  const over = admitTwoPlane({ op: "journal_append", delta: 10, target: "d1", planes: planes(10, 95) });
+  assert.equal(over.ok, false);
+  if (!over.ok && over.refusal.kind === "limit") {
+    assert.equal(over.refusal.threshold, 1);
+    assert.equal(over.refusal.backend, "d1");
+  }
+  // A KV write that overruns the DO is refused there even with D1 empty.
+  const kv = admitTwoPlane({ op: "write", delta: 10, target: "do", planes: planes(95, 0) });
+  assert.equal(kv.ok, false);
+  if (!kv.ok && kv.refusal.kind === "limit") assert.equal(kv.refusal.backend, "do_sqlite");
+  // A non-journal write with room on its plane is still refused while
+  // the other plane is at the refused step.
+  const shed = admitTwoPlane({ op: "write", delta: 1, target: "do", planes: planes(10, 92) });
+  assert.equal(shed.ok, false);
+  if (!shed.ok && shed.refusal.kind === "limit") assert.equal(shed.refusal.backend, "d1");
 });

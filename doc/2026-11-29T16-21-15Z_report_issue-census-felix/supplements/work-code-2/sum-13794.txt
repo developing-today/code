@@ -1,0 +1,59 @@
+=== ISSUE 13794 ===
+TITLE: SAML S2 — conformance: SAMLtest.id validation for the minimal IdP
+STATE: open  ID: 6569552557
+LABELS: kind/test, status/blocked, priority/normal
+ASSIGNEES: 
+BODY:
+Build slice S2 from the SAML design record for the minimal IdP (story #13658, design issue #13687, record merged in PR #13792: `doc/2026-11-23T21-48-44Z_design_idp_saml/`). Depends on S1 (SAML core) being merged.
+
+## Scope (record §6 step 2)
+
+- Stand the merged SAML IdP up where SAMLtest.id can reach it (or drive the harness's downloadable test SP locally if the public route is impractical — record which route was used and why).
+- Upload the IdP metadata to SAMLtest.id, complete its SP-initiated SSO validation, and record the harness's full validation report on this issue.
+- Fix every finding the harness surfaces in the provider's SAML module; extend the local negative test suite with anything new the harness exposes.
+
+## Acceptance
+
+- SAMLtest.id validation passes (report linked/posted on this issue).
+- All findings fixed or explicitly dispositioned with reasons on this issue.
+- Local suite from S1 still green.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T21:51:05Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+
+--- COMMENTS (last 4) ---
+2026-11-27T01:33:35Z developing-today-fleet[bot]: SAML S2 triage refresh (oc-code-01, queue task 25646, 2026-11-27): still gated; no conformance run or implementation should start yet. Fresh check: S1 #13793 is OPEN; SP registry PR #14640 is merged, but signed metadata 
+2026-11-27T02:23:55Z developing-today[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=any-n task=25646 -->  🤖 **Triage re-verification — lane any-n, task 25646** · 2026-11-27  Third reconciliation pass; prior verdicts stand (code-j 2026-11-24, oc-code-01 2026
+2026-11-27T02:46:58Z dezren39: Triage disposition (xaltha, hourly work-loop 2026-11-26 20:41 CST, queue task 25646): **OPEN, blocked/gated on S1 — no conformance run, no code change.**  Fresh claim-check this run: - #13794 OPEN, no open PR references 
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---

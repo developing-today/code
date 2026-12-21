@@ -73,6 +73,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -92,6 +93,16 @@ _spec = importlib.util.spec_from_file_location(
 )
 validator = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(validator)
+
+# Credentialed Turso requests reuse fleet_turso.py's NoRedirect opener:
+# urlopen's default redirect handler re-sends the Authorization header
+# to the redirect target (#19277). Loaded by path, like the validator
+# above, because this script's directory is not guaranteed on sys.path.
+_ft_spec = importlib.util.spec_from_file_location(
+    "fleet_turso", os.path.join(HERE, "fleet_turso.py")
+)
+fleet_turso = importlib.util.module_from_spec(_ft_spec)
+_ft_spec.loader.exec_module(fleet_turso)
 
 CADENCE_SECONDS = 30 * 60
 STALE_AFTER_SECONDS = 2 * CADENCE_SECONDS
@@ -213,7 +224,10 @@ def run_probe(record, transport, fleet_cmd, now):
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, f"local probe failed to run: {exc}"
     else:
-        exports = " ".join(f"{k}={v}" for k, v in env.items())
+        # Every value crosses a remote shell as data: quoted, never parsed
+        # (code#20506). The registry is reviewed, but a stray `;` or `$(...)`
+        # in a value must not run on the target host.
+        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
         payload = base64.b64encode(PROBE_PY.encode()).decode()
         remote = f"{exports} python3 -c \"import base64,sys; exec(base64.b64decode('{payload}'))\""
         try:
@@ -249,10 +263,13 @@ def queue_last_done(db, settings_path):
         r.add_header("Authorization", f"Bearer {tok}")
         r.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(r, timeout=30) as resp:
-                return resp.status, resp.read().decode()
+            with fleet_turso.open_request(r, timeout=30) as resp:
+                return resp.status, resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode()
+            # A 3xx lands here too: the NoRedirect opener refuses to
+            # follow it, so the status is reported as the reason string
+            # by the caller instead of leaking the credential onward.
+            return exc.code, exc.read().decode("utf-8", "replace")
         except (urllib.error.URLError, OSError) as exc:
             return None, str(exc)
 
@@ -267,7 +284,10 @@ def queue_last_done(db, settings_path):
         return None, f"queue store unreachable at token mint: {body}"
     if status != 200:
         return None, f"queue store token mint failed (HTTP {status})"
-    dbtok = json.loads(body)["jwt"]
+    try:
+        dbtok = json.loads(body)["jwt"]
+    except (KeyError, TypeError, ValueError) as exc:
+        return None, f"queue store token mint reply unparsable: {exc}"
     sql = (
         "SELECT id, queue, worker_id, completed_at FROM tasks "
         "WHERE status = 'done' AND completed_at IS NOT NULL "
@@ -558,8 +578,13 @@ def main(argv=None):
                 file=sys.stderr,
             )
         return 1
-    with open(args.registry, "w", encoding="utf-8") as fh:
+    # Atomic write (tmp + rename in the same directory, the repo's
+    # standard for state writers): a truncate-in-place write would
+    # corrupt the registry if the run is interrupted mid-write (#19277).
+    tmp_path = f"{args.registry}.tmp-{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
         fh.write(text)
+    os.replace(tmp_path, args.registry)
     return 0
 
 

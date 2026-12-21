@@ -112,13 +112,15 @@ run_watchdog() {
 }
 run_watchdog_jobs() { # $1 jobs list
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
-    LAPTOP_STATE_MARKER="$MARKER" \
+    LAPTOP_STATE_MARKER="$MARKER" LAPTOP_BACKUPS_MESH_CLASS_B_RECORD="${MESH_CLASS_B_RECORD:-$TMP_ROOT/mesh/class-b-last-run.json}" \
+    LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD="${MESH_CLASS_B_SUCCESS_RECORD:-$TMP_ROOT/mesh/class-b-last-success.json}" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 "$1" >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
 run_watchdog_mesh() { # mesh records are independently fixture-controlled
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
     LAPTOP_BACKUPS_MESH_RECORDS="$MESH_RECORDS" \
+    LAPTOP_BACKUPS_MESH_CLASS_B_RECORD="$MESH_CLASS_B_RECORD" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 mesh >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
@@ -382,12 +384,112 @@ set_cs_result failure
 run_watchdog
 expect_ok cs-not-in-default-jobs
 
+# --- fleet-queue coverage (code#16990) ---------------------------------------
+# The fleet-queue Turso -> D1 export gets the cold-store treatment:
+# timer trigger + service Result + its own run record. A trigger
+# alone cannot see a mid-flight kill or a silently stale export.
+FQ_RECORD="$TMP_ROOT/fleet-queue-record.json"
+set_fq_trigger() { trig_ago "$1" >"$TRIG/fleet-queue-backup-export-d1.timer"; }
+set_fq_result() { printf '%s\n' "$1" >"$TRIG/fleet-queue-backup-export-d1.service"; }
+write_fq_record() { # $1 result, $2 finished spec
+  python3 - "$1" "$(iso_ago "$2")" <<'PYEOF'
+import json, os, sys
+rec = {"job": "fleet-queue-backup-export-d1",
+       "started_at": sys.argv[2], "finished_at": sys.argv[2],
+       "result": sys.argv[1], "exit_code": 0 if sys.argv[1] == "complete" else 1,
+       "failing_step": None if sys.argv[1] == "complete" else "export"}
+with open(os.environ["FQ_RECORD_OUT"], "w") as fh:
+    json.dump(rec, fh)
+PYEOF
+}
+run_watchdog_fq() {
+  HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
+    LAPTOP_BACKUPS_FLEET_QUEUE_RECORD="$FQ_RECORD" \
+    PATH="$BIN:$PATH" bash "$SCRIPT" 26 fleet-queue >"$TMP_ROOT/out.log" 2>&1
+  RC=$?
+}
+
+# fleet-queue: fresh trigger + success result + fresh complete record -> 0
+set_fq_trigger "1 hour ago"
+set_fq_result success
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "1 hour ago"
+run_watchdog_fq
+expect_ok fq-fresh
+
+# fleet-queue: stale run record -> named failure (the silent-stall shape)
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "40 hours ago"
+run_watchdog_fq
+expect_named_failure fq-stale-record fleet-queue
+
+# fleet-queue: failed run record, however fresh -> named failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record failed "10 minutes ago"
+run_watchdog_fq
+expect_named_failure fq-failed-record fleet-queue
+
+# fleet-queue: failed last Result with a fresh record -> named failure
+# (the mid-flight kill shape: fired, started, never completed)
+set_fq_result failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "10 minutes ago"
+run_watchdog_fq
+expect_named_failure fq-failed-result fleet-queue
+
+# fleet-queue: missing run record -> named failure
+set_fq_result success
+rm -f "$FQ_RECORD"
+run_watchdog_fq
+expect_named_failure fq-missing-record fleet-queue
+
+# fleet-queue: stale timer -> named failure
+set_fq_trigger "40 hours ago"
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "1 hour ago"
+run_watchdog_fq
+expect_named_failure fq-stale-timer fleet-queue
+
+# fleet-queue is not in the default job set: its violations stay
+# silent for hosts/jobs that did not opt in
+RECORD_OUT="$RECORD" write_record complete "1 hour ago"
+set_triggers "1 hour ago" "1 hour ago"
+set_fq_result failure
+run_watchdog
+expect_ok fq-not-in-default-jobs
+
 # --- mesh restore-verification rotation (code#13463) ------------------------
 # One record per leg x store pair is required. Fresh successful records
 # cover all combinations; the record format is the rotation's durable
 # evidence, not a status file synthesized by the watchdog.
 MESH_RECORDS="$TMP_ROOT/mesh"
+MESH_CLASS_B_RECORD="$MESH_RECORDS/class-b-last-run.json"
+MESH_CLASS_B_SUCCESS_RECORD="$MESH_RECORDS/class-b-last-success.json"
 mkdir -p "$MESH_RECORDS"
+set_class_b_result() { printf '%s\n' "$1" >"$TRIG/turso-mesh-restic-class-b.service"; }
+write_class_b_freshness() { # $1 last_success_at or "null"
+  local updated_at
+  updated_at="$(iso_ago "1 hour ago")"
+  python3 - "$1" "$updated_at" "$MESH_CLASS_B_SUCCESS_RECORD" <<'PYEOF'
+import json, sys
+stamp, updated_at, path = sys.argv[1:]
+last_success = None if stamp == "null" else stamp
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump({"class": "B", "updated_at": updated_at,
+               "databases": {"class-b-good-db": {"last_success_at": last_success}}}, handle)
+PYEOF
+}
+write_class_b_record() { # $1 result, $2 failing database or empty, $3 age (optional)
+  local age_spec="${3:-1 hour ago}"
+  python3 - "$1" "$2" "$(iso_ago "$age_spec")" "$MESH_CLASS_B_RECORD" <<'PYEOF'
+import json, sys
+result, failed_db, generated_at, path = sys.argv[1:]
+outcomes = {"class-b-good-db": "ok"}
+if failed_db:
+    outcomes[failed_db] = "failed: exporter exited 7"
+record = {"date": generated_at[:10], "cohort": 3, "generated_at": generated_at,
+          "class": "B", "databases": list(outcomes), "excluded_class_a": [],
+          "ok": result == "ok", "outcomes": outcomes}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(record, handle)
+PYEOF
+  write_class_b_freshness "$(iso_ago "1 hour ago")"
+}
 write_mesh_record() { # $1 leg, $2 store, $3 result, $4 verification time
   python3 - "$1" "$2" "$3" "$(iso_ago "$4")" "$MESH_RECORDS" <<'PYEOF'
 import json, os, sys
@@ -402,8 +504,49 @@ for leg in class-a class-b replicate class-d class-e embeds; do
     write_mesh_record "$leg" "$store" ok "10 days ago"
   done
 done
+# Enabling the restore matrix does not require a class-B run record.
+rm -f "$MESH_CLASS_B_RECORD" "$TRIG/turso-mesh-restic-class-b.service"
 run_watchdog_mesh
 expect_ok mesh-rotation-fresh
+
+# The daily class-B failure check is independently enabled and reports a
+# failed due-cohort database without requiring the restore matrix.
+set_class_b_result success
+write_class_b_record ok ""
+run_watchdog_jobs mesh-class-b
+expect_ok mesh-class-b-fresh
+if grep -q 'oldest_snapshot database="class-b-good-db" age_hours=' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-fresh: oldest snapshot age is reported"
+else fail "mesh-class-b-fresh: oldest snapshot age is missing: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result exit-code
+write_class_b_record failed "missing-class-b-db"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-only 'turso-mesh-restic-class-b'
+if grep -q 'database="missing-class-b-db"' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-only: output names the failed database"
+else fail "mesh-class-b-only: failed DB is not named: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result success
+write_class_b_record ok ""
+run_watchdog_jobs mesh-class-b
+expect_ok mesh-class-b-fresh
+write_class_b_record ok "" "30 hours ago"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-stale 'turso-mesh-restic-class-b'
+if grep -q 'stale generated_at=' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-stale: stale timestamp is named"
+else fail "mesh-class-b-stale: stale timestamp is not named: $(cat "$TMP_ROOT/out.log")"; fi
+rm -f "$MESH_CLASS_B_RECORD"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-missing 'no run record'
+set_class_b_result success
+write_class_b_record ok ""
+write_class_b_freshness "$(iso_ago "30 days ago")"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-old-snapshot 'database="class-b-good-db"'
+write_class_b_freshness null
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-never-snapshotted 'never_snapshot'
+write_class_b_record ok ""
 
 # Deliberately stalled leg: one leg/store record is older than the
 # quarterly rotation bound and must be named rather than hidden by other

@@ -2,6 +2,7 @@ package mcpclient_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -274,5 +275,88 @@ func TestSupervisorProtocolRefusalIsClassified(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "protocol version mismatch") {
 		t.Fatalf("error does not name the version mismatch: %v", err)
+	}
+}
+
+// A supervisor that is already exiting drops a second terminate
+// handshake without replying (#16639): it accepted an earlier
+// terminate — the e2e cleanup runs `mcpx stop --all`, which reaps,
+// immediately before StopSupervisors scans — and its process goes
+// away while the scan's terminate is in flight, so the scan's read
+// sees EOF (or a reset, when the close races the handshake write)
+// instead of a reply. The scan must classify that socket stale —
+// the reap's goal is already met — not terminate-failed, which is
+// what failed nine darwin e2e tests at cleanup in run 46226123783:
+// their assertions had passed, but the cleanup reported the EOF as
+// an error. The fake listener stands in for the exiting supervisor:
+// it accepts the scan's connection and closes it without replying,
+// either after reading the handshake (the clean-exit shape) or
+// with the handshake still unread (the reset shape).
+func TestScanClassifiesExitingSupervisorAsStale(t *testing.T) {
+	for _, mode := range []string{"close-after-read", "close-unread"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			sock := mcpclient.SupervisorSocketPath(dir, "exiting")
+			if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			ln, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ln.Close() }()
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				if mode == "close-after-read" {
+					buf := make([]byte, 4096)
+					_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+					_, _ = conn.Read(buf)
+				}
+				_ = conn.Close()
+			}()
+			outcomes := mcpclient.ScanSupervisorSockets(dir, nil, nil)
+			if len(outcomes) != 1 {
+				t.Fatalf("outcomes = %+v, want exactly one", outcomes)
+			}
+			if outcomes[0].Action != "stale-removed" {
+				t.Fatalf("exiting supervisor action = %q (detail %q), want stale-removed",
+					outcomes[0].Action, outcomes[0].Detail)
+			}
+		})
+	}
+}
+
+// Regression for #28173: TerminateSupervisorSocket must not unlink the socket
+// or return nil while the child is still alive/unreaped. A child that delays
+// exit after SIGTERM makes the former async-kill race deterministic.
+func TestSupervisedTerminateReapsBeforeReplying(t *testing.T) {
+	dir := t.TempDir()
+	opts := phase3Opts(dir, "slow-exit", "sh", "-c", `trap 'sleep 0.25; exit 0' TERM; while :; do sleep 0.1; done`)
+	sock := mcpclient.SupervisorSocketPath(dir, "slow-exit")
+
+	tr, err := mcpclient.NewSupervised(opts)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	pid := tr.PID()
+	defer killChild(t, tr)
+	if err := tr.Close(); err != nil {
+		t.Fatalf("detach: %v", err)
+	}
+	waitAttachFree(t, opts)
+
+	if err := mcpclient.TerminateSupervisorSocket(sock); err != nil {
+		t.Fatalf("terminate: %v", err)
+	}
+	// No polling: child must already be reaped (ESRCH) and socket unlinked
+	// the instant TerminateSupervisorSocket returns nil.
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("child %d not reaped when TerminateSupervisorSocket returned (kill err=%v)", pid, err)
+	}
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Fatalf("supervisor socket %s still exists after TerminateSupervisorSocket returned (err=%v)", sock, err)
 	}
 }

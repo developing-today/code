@@ -16,11 +16,12 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { actions, perform } from "./actions.ts";
 import { HOLDABLE, type Held, type MachinesAnswer, machineName, STALE_ACT_ERROR, staleAct } from "./edge-proto.ts";
-import { AuthError, type Identity, identify } from "./auth.ts";
+import { AuthError, isTailscaleServeRequest, type Identity, identify } from "./auth.ts";
 import { type Config, readConfig } from "./config.ts";
 import { Devices, Limiter } from "./devices.ts";
 import { DOC_NAMES, type DocName, Docs } from "./docs.ts";
 import { fileStore } from "./file-store.ts";
+import { MAX_JSON_BODY_BYTES, readBodyBytes } from "./request-body.ts";
 import {
   assetLinks,
   BASE,
@@ -35,7 +36,7 @@ import {
   sameEntity,
   sameSiteWrite,
 } from "./http.ts";
-import { Notifier } from "./notify.ts";
+import { dashboardTroubleSink, Notifier } from "./notify.ts";
 import { OpError, Ops } from "./ops.ts";
 import { Plan } from "./plan.ts";
 import { ownerSettingsAdopted } from "./settings.ts";
@@ -160,7 +161,7 @@ export interface Deps {
   named?: Pick<Named, "begin" | "end" | "seen"> & Partial<Pick<Named, "known" | "take" | "release">>;
   /** What this machine is called and the commit it runs, for where
    * machines are listed. */
-  self?: { name: string; version?: string };
+  self?: { name: string; version?: string; tree?: string };
 }
 
 /** Text that shrinks well. The dashboard's fragments run to a megabyte
@@ -241,10 +242,11 @@ export async function handle(req: Request, deps: Deps, peer: string | null = nul
 
   // Public, unauthenticated: nothing here says anything about the fleet.
   if (path === "/.well-known/assetlinks.json" && method === "GET") return json(assetLinks(deps.cfg));
-  // Which commit this console was started from, where it knows:
-  // install.sh waits for the console to answer as the release it has
-  // just put into service.
-  if (path === `${BASE}/health` && method === "GET") return json({ ok: true, version: deps.self?.version ?? null });
+  // Which release identities this console was started from, where it
+  // knows: install.sh waits for the console to answer as the release it
+  // has just put into service.
+  if (path === `${BASE}/health` && method === "GET")
+    return json({ ok: true, version: deps.self?.version ?? null, tree: deps.self?.tree ?? null });
   if (path === "/manifest.webmanifest" && method === "GET") return manifest();
   // Not behind the sign-in, and checked here instead: a linked phone.
   if (deps.phones && deps.docs) {
@@ -355,6 +357,7 @@ export async function handle(req: Request, deps: Deps, peer: string | null = nul
               seen: Date.now(),
               quiet: false,
               version: deps.self?.version ?? null,
+              tree: deps.self?.tree ?? null,
               actions: Object.keys(deps.actions ?? {}).sort(),
               sections: (deps.docs?.names() ?? []).sort(),
             },
@@ -377,7 +380,9 @@ export async function handle(req: Request, deps: Deps, peer: string | null = nul
     if (!sameSiteWrite(req)) return json({ error: "this request did not come from the console" }, 403);
     let body: Record<string, unknown> = {};
     try {
-      const parsed = await req.json();
+      const read = await readBodyBytes(req, MAX_JSON_BODY_BYTES);
+      if (!read.ok) return json({ error: "body: too large" }, 413);
+      const parsed = JSON.parse(new TextDecoder().decode(read.bytes));
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
       body = parsed as Record<string, unknown>;
     } catch {
@@ -576,6 +581,8 @@ export function loaders(
       },
     },
     questions: { ttlMs: 15_000, load: () => work.questions() },
+    // Decision-set discovery belongs to the edge's Worker reader.
+    questionSets: { ttlMs: 45_000, load: async () => null },
     prs: { ttlMs: 45_000, load: () => ops.prs() },
     priorities: { ttlMs: 120_000, load: () => ops.priorities() },
     done: { ttlMs: 60_000, load: () => work.done() },
@@ -674,6 +681,51 @@ export function marked(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+/** Read-only CORS for the owner page's direct Tailscale fallback. The
+ * caller is authenticated by Tailscale Serve's identity header before
+ * handle() returns; cookies and cross-origin writes are never enabled. */
+export function withTailnetCors(req: Request, res: Response, peer: string | null): Response {
+  const origin = req.headers.get("origin");
+  const path = new URL(req.url).pathname;
+  const eligiblePath = path.startsWith(`${BASE}/api/`) || path === `${BASE}/health`;
+  if (!isTailscaleServeRequest(req, peer) || origin !== "https://pm.security.cab" || !eligiblePath) {
+    return res;
+  }
+  if (req.method === "OPTIONS") {
+    // The canonical HTTPS page may need a Private Network Access preflight
+    // before reading the HTTPS tailnet endpoint. handle() has already
+    // authenticated the Serve identity; failed auth responses are kept.
+    if (res.status === 401 || res.status === 403) return res;
+    const requested = req.headers.get("access-control-request-method");
+    if (requested !== "GET" && requested !== "HEAD") return res;
+    const headers = new Headers({
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "GET, HEAD",
+      "Access-Control-Allow-Private-Network": "true",
+      "Access-Control-Max-Age": "600",
+      Vary: "Origin",
+    });
+    return new Response(null, { status: 204, headers });
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") return res;
+  const headers = new Headers(res.headers);
+  headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Expose-Headers", "ETag, X-As-Of, X-Host-Seen, X-PM-Offline");
+  const vary = new Set(
+    (headers.get("Vary") ?? "")
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean),
+  );
+  vary.add("Origin");
+  headers.set("Vary", [...vary].join(", "));
+  return new Response(req.method === "HEAD" ? null : res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 /** The signed Android build at `path`, described for the edge. Its
  * fingerprint is worked out again only when the file has changed. */
 export function androidBuild(path: string) {
@@ -709,6 +761,16 @@ export function releaseSaid(text: string): { commit: string; tree: string | null
  * a checkout (by hand, or in a test), the checkout is asked. The
  * service is restarted when a release is put into service, so this is
  * the code that is running. */
+async function runningTree(): Promise<string | undefined> {
+  try {
+    const said = releaseSaid(readFileSync(join(import.meta.dir, "..", ".release"), "utf8"));
+    return said?.tree ?? undefined;
+  } catch {
+    // A checkout has no immutable release tree metadata.
+    return undefined;
+  }
+}
+
 async function runningCommit(): Promise<string | undefined> {
   try {
     const said = releaseSaid(readFileSync(join(import.meta.dir, "..", ".release"), "utf8"));
@@ -734,6 +796,19 @@ if (import.meta.main) {
   const check = process.argv.includes("--check");
   const cfg = readConfig();
   const ops = new Ops(cfg);
+  // The edge's rounds of Worker checks (#13494 step 3) are read from
+  // its health answer, which is public and names no secret: the last
+  // round rides on it as `workerChecks`. No edge in front of this
+  // machine leaves the source unwired, and the screen and the
+  // notifier then simply have no round to show or tell of.
+  if (cfg.edgeUrl) {
+    ops.workerChecksSource = async () => {
+      const res = await fetch(`${cfg.edgeUrl}/console/health`);
+      if (!res.ok) return null;
+      const health = (await res.json()) as { workerChecks?: unknown };
+      return health.workerChecks ?? null;
+    };
+  }
   mkdirSync(dirname(cfg.auditFile), { recursive: true, mode: 0o700 });
   const work = new Work(ops);
   const docs = new Docs(loaders(ops, work, await morePages()));
@@ -745,6 +820,19 @@ if (import.meta.main) {
     fileStore(join(state, "notified.json")),
     Date.now,
     async () => (await ops.tokenExpiries()).tokens,
+    async () => {
+      const set = await ops.workerChecks();
+      return set ? set.checks.map((c) => ({ name: c.name, answering: c.answering })) : null;
+    },
+    // #14084 S3: trouble goes to the dashboard's one sender where this
+    // host fronts one; a console with no dashboard pushes it itself.
+    cfg.dashboardUrl
+      ? dashboardTroubleSink({
+          url: cfg.dashboardUrl,
+          token: () => ops.alertsIntakeToken(),
+          forget: () => ops.forgetAlertsIntakeToken(),
+        })
+      : undefined,
   );
   const devices = new Devices(fileStore(cfg.devicesFile));
   const deps: Deps = {
@@ -765,8 +853,11 @@ if (import.meta.main) {
   deps.named = named;
   // Behind an edge: report to it, and run what it held for this host.
   const version = await runningCommit();
+  // A release's immutable metadata names the exact console tree; a
+  // checkout has no such identity and must not guess from its commit.
+  const tree = await runningTree();
   // What this machine is called: what it was told to be, or its own name.
-  const self = { name: cfg.machineName || machineName(hostname()) || "machine", version };
+  const self = { name: cfg.machineName || machineName(hostname()) || "machine", version, tree };
   deps.self = self;
   // What this machine runs with of the settings the owner may change,
   // before the owner's changes: its environment's, or main's.
@@ -775,9 +866,11 @@ if (import.meta.main) {
     ? new EdgeLink({
         url: cfg.edgeUrl,
         version,
+        tree,
         machine: () => ({ name: self.name, actions: Object.keys(deps.actions ?? {}).sort() }),
         apk: androidBuild(cfg.androidApk),
         keys: fileStore(cfg.edgeKeyFile),
+        enrollCode: cfg.edgeEnrollCode,
         done: fileStore(cfg.edgeDoneFile),
         named,
         docs,
@@ -823,7 +916,10 @@ if (import.meta.main) {
     hostname: cfg.bind,
     port: cfg.port,
     idleTimeout: IDLE_TIMEOUT_SECONDS,
-    fetch: async (req, srv) => marked(await handle(req, deps, srv.requestIP(req)?.address ?? null)),
+    fetch: async (req, srv) => {
+      const peer = srv.requestIP(req)?.address ?? null;
+      return marked(withTailnetCors(req, await handle(req, deps, peer), peer));
+    },
   });
   console.log(
     `pm-console listening on http://${server.hostname}:${server.port}${BASE}/ — owners: ${cfg.owners.length}, issuers: ${cfg.issuers.map((i) => i.name).join(", ") || "none (edge requests are refused)"}, dashboard: ${cfg.dashboardUrl ?? "not fronted"}, edge: ${cfg.edgeUrl ?? "none"}`,

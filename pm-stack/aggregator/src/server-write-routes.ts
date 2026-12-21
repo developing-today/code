@@ -4,8 +4,28 @@
 // its routes do not match, so server.ts keeps the dispatch order.
 // Split out of server.ts (#13052).
 import { validateNewAction } from "./actions.ts";
+import { outageQueuedProposalNotice, proposalActionBody, validateAskProposal } from "./ask-proposals.ts";
+import type { AskSourceRow } from "./ask.ts";
+import type { DashAuthor, ProjectPoolItem } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
-import { authorizeCommentAuthor, validateNewComment } from "./comments.ts";
+import { materialFactsSnapshot, materialFingerprint } from "./card-state.ts";
+import type { TierItem } from "./model.ts";
+
+/** #24434: a dismiss accepted against a currently published item
+ *  captures that item's material-facts snapshot in its payload, so a
+ *  later render can tell "same facts, still dismissed" from "new
+ *  material fact, resurface and cite it". No snapshot is captured
+ *  when the aggregator holds no section/item for the ref — that
+ *  dismissal then reads as a legacy dismissal at render. */
+function captureDismissalSnapshot(
+  action: { verb: string; payload: import("./actions.ts").DashActionPayload },
+  item: TierItem | undefined,
+): void {
+  if (action.verb !== "dismiss" || !item) return;
+  action.payload.dismissedFacts = materialFactsSnapshot(item);
+  action.payload.dismissedFingerprint = materialFingerprint(item);
+}
+import { authorizeCommentAuthor, validateAuthor, validateNewComment } from "./comments.ts";
 import { PROMPT_STATUSES, syncBlockHttpResult, validateNewPrompt, type PromptStatus } from "./prompts.ts";
 import {
   readMultipartForm,
@@ -14,13 +34,15 @@ import {
   type PromptAttachment,
 } from "./prompt-attachments.ts";
 import { notifyPromptCompletion, promptCompletionTransition } from "./prompt-notify.ts";
+import { enqueuePrompt } from "./prompt-queue.ts";
 import { getAlertsStore } from "./alerts.ts";
 import { confirmOutageWrite, rejectOutageWrite } from "./outage-queue.ts";
 import { validateNewRoadmapAnnotation } from "./roadmap-annotations.ts";
 import { createAccessAuthorEnforcer, enforceAccessAuthor } from "./access-identity.ts";
+import { enforceIdpWriteRole } from "./idp-identity.ts";
 import { identityMappingAuditEvent, validateIdentityMapping } from "./identity-registry.ts";
 import { authorizeWithBreakGlassToken, presentedBreakGlassToken } from "./break-glass.ts";
-import { RULING_CLASS_ID, validateRulingInput } from "./conflict-rulings.ts";
+import { isRulingClassId, validateRulingInput } from "./conflict-rulings.ts";
 import { STACK_TOKEN_TTL_SECONDS, mintStackToken, type StackTokenRole } from "./stack-token.ts";
 import { resolveBwsSecretLookup } from "./secrets.ts";
 import { readJsonBody } from "./request-body.ts";
@@ -37,10 +59,17 @@ import {
 } from "./report-records.ts";
 import { renderReportReview, reportBlockReviews } from "./report-review.ts";
 import {
+  buildProjectSpaces,
+  buildTimelineView,
+  renderProjectSpaces,
+  renderTimeline,
+} from "./project-spaces-serving.ts";
+import {
   capUnits,
   cfg,
   promptsStore,
   promptAttachmentsStore,
+  promptEnqueuer,
   tryQueueOutageAction,
   roadmapAnnotationsStore,
   actionsStore,
@@ -54,8 +83,26 @@ import {
   conflictRulingsStore,
   source,
 } from "./server-wiring.ts";
-import { json, html } from "./server-respond.ts";
+import { json } from "./server-respond.ts";
+import { styledPageResponse } from "./error-boundary.ts";
 import { applyViewAction, invalidateConflictRulingViews } from "./server-contexts.ts";
+
+/** #23535/#23550: registered pages (200 and unavailable-503 alike)
+ *  render through the page layout, with a bare-fragment fallback if
+ *  provenance itself is unavailable. */
+function styledPage(title: string, fragment: string, status: number, active: string): Response {
+  let provenance: ReturnType<typeof source.provenance> | undefined;
+  try {
+    provenance = source.provenance();
+  } catch {
+    provenance = undefined;
+  }
+  return styledPageResponse(title, fragment, status, provenance, active);
+}
+
+function unavailablePage(title: string, fragment: string, active: string): Response {
+  return styledPage(title, fragment, 503, active);
+}
 
 export async function handleReportsRead(req: Request, path: string): Promise<Response> {
   try {
@@ -74,7 +121,8 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
         })),
       });
     }
-    return html(
+    return styledPage(
+      "Report review",
       renderReportReview(
         reportBlockReviews(records, current),
         records.length,
@@ -82,15 +130,64 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
         current,
         new Set(snapshots.map((snapshot) => snapshot.record.period.id)),
       ),
+      200,
+      "/reports",
     );
   } catch {
     if (path === "/api/reports.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    return unavailablePage(
+      "Report review unavailable",
+      `<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`,
+      "/reports",
+    );
+  }
+}
+
+/**
+ * C7 leaf 4 read surface (#12351): the four project-space landings and
+ * the quarter-first reports timeline, wired from the pure module in
+ * src/project-spaces-timeline.ts via src/project-spaces-serving.ts.
+ * Spaces use the caller's cached Project pool and never touch the
+ * report-record store; the timeline reads the same retained records
+ * as /reports.
+ */
+export async function handleSpacesTimelineRead(
+  req: Request,
+  path: string,
+  projectPool: readonly ProjectPoolItem[] = [],
+  projectPoolAvailable: boolean = projectPool.length > 0,
+): Promise<Response> {
+  if (path === "/api/spaces.json") {
+    return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
+  }
+  if (path === "/spaces") {
+    return styledPage(
+      "Project spaces",
+      renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)),
+      200,
+      "/spaces",
+    );
+  }
+  try {
+    const records = await readReportRecords(reportRecordsLocation);
+    const current = selectCurrentReportRecords(records);
+    const view = buildTimelineView(current, new Date().toISOString());
+    if (path === "/api/timeline.json") return json(view);
+    return styledPage("Reports timeline", renderTimeline(view), 200, "/timeline");
+  } catch {
+    if (path === "/api/timeline.json") return json({ error: "report records unavailable" }, 503);
+    return unavailablePage(
+      "Reports timeline unavailable",
+      `<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`,
+      "/timeline",
+    );
   }
 }
 
 export async function handleReportWriteRoutes(req: Request, path: string): Promise<Response | null> {
   if (req.method === "POST" && path === "/api/reports/resolve") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     const access = await enforceAccessAuthor(req, { kind: "drew", id: "drew", label: "Drew" });
     if (!access.ok || !access.verified || access.author.kind !== "drew") {
       return json({ error: "verified Access owner required" }, 403);
@@ -188,6 +285,8 @@ export async function handleReportWriteRoutes(req: Request, path: string): Promi
   }
 
   if (req.method === "POST" && path === "/api/reports/late-update") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     const access = await enforceAccessAuthor(req, { kind: "drew", id: "drew", label: "Drew" });
     if (!access.ok || !access.verified || access.author.kind !== "drew") {
       return json({ error: "verified Access owner required" }, 403);
@@ -386,6 +485,8 @@ export async function handleWriteRoutes(
   remoteAddress?: string,
 ): Promise<Response | null> {
   if (req.method === "POST" && path === "/api/conflicts/rulings") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const parsed = validateRulingInput(await readJsonBody(req));
       if (!parsed.ok) return json({ error: parsed.error }, 400);
@@ -400,9 +501,11 @@ export async function handleWriteRoutes(
     }
   }
   if (req.method === "DELETE" && path === "/api/conflicts/rulings") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const body = (await readJsonBody(req)) as { classId?: unknown };
-      if (body.classId !== RULING_CLASS_ID) return json({ error: "classId required" }, 400);
+      if (!isRulingClassId(body.classId)) return json({ error: "classId required" }, 400);
       const access = await enforceAccessAuthor(req, { kind: "drew", id: "drew", label: "Drew" });
       if (!access.ok) return json({ error: access.error }, access.status);
       const revoked = await conflictRulingsStore.revoke(body.classId);
@@ -416,6 +519,8 @@ export async function handleWriteRoutes(
 
   // --- Dashboard comment writes (#906 §2) --------------------------------
   if (req.method === "POST" && path === "/api/roadmap/annotations") {
+    const idpAnnotations = await enforceIdpWriteRole(req);
+    if (!idpAnnotations.ok) return json({ error: idpAnnotations.error }, idpAnnotations.status);
     try {
       const parsed = validateNewRoadmapAnnotation(await readJsonBody(req));
       if (!parsed.ok) return json({ error: parsed.error }, 400);
@@ -439,6 +544,8 @@ export async function handleWriteRoutes(
     }
   }
   if (req.method === "POST" && path === "/api/roadmap/annotations/alias") {
+    const idpAlias = await enforceIdpWriteRole(req);
+    if (!idpAlias.ok) return json({ error: idpAlias.error }, idpAlias.status);
     try {
       const body = (await readJsonBody(req)) as { aliasRef?: unknown; stableRef?: unknown };
       if (typeof body.aliasRef !== "string" || typeof body.stableRef !== "string") {
@@ -491,7 +598,11 @@ export async function handleWriteRoutes(
       if (!parsed.ok) return json({ error: parsed.error }, 400);
     }
     try {
-      const record = await promptsStore.add(parsed.value);
+      const stored = await promptsStore.add(parsed.value);
+      // #10032 S1 (design §3.5/§5): every mode hands the stored
+      // submission to the fleet queue as a kind: prompt task when a queue
+      // is configured; a failed enqueue marks the record failed.
+      const record = await enqueuePrompt(promptsStore, stored, promptEnqueuer);
       // #10033 S3 (design §3.5/§3.7): a sync-block submission waits
       // in-band for the answer and returns it in the response body,
       // bounded by the configured timeout. Async returns the record
@@ -502,7 +613,10 @@ export async function handleWriteRoutes(
         const result = syncBlockHttpResult(wait, cfg.promptSyncTimeoutMs);
         return json(result.body, result.status);
       }
-      return json({ prompt: record }, 201);
+      return json(
+        { id: record.id, status: record.status, queueItemId: record.queueItemId ?? null, prompt: record },
+        201,
+      );
     } catch (err) {
       // A submission that failed to persist must not orphan its blobs.
       for (const attachment of savedAttachments) {
@@ -584,6 +698,7 @@ export async function handleWriteRoutes(
     return json({
       id: prompt.id,
       status: prompt.status,
+      queueItemId: prompt.queueItemId ?? null,
       answer: prompt.answer,
       error: prompt.error,
       threadId: prompt.threadId,
@@ -633,6 +748,8 @@ export async function handleWriteRoutes(
     return json({ prompt: updated });
   }
   if (req.method === "POST" && path === "/api/comments") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const parsed = validateNewComment(await readJsonBody(req));
       if (!parsed.ok) return json({ error: parsed.error }, 400);
@@ -646,11 +763,16 @@ export async function handleWriteRoutes(
       // outage); with no secret configured the write stays unverified.
       // Runs on the Access-derived author above, so the two gates
       // compose: identity first, privilege second.
-      const authorization = authorizeCommentAuthor(
-        parsed.value.author,
-        req.headers.get("authorization"),
-        await resolveBwsSecretLookup("pm-aggregator.comments-operator-token"),
-      );
+      // A verified IdP owner/orchestrator token is the privileged proof
+      // when the IdP rollout is enabled. Keep the legacy operator token
+      // behavior for deployments that have not configured an IdP issuer.
+      const authorization = idp.configured
+        ? { ok: true as const, authorVerified: true }
+        : authorizeCommentAuthor(
+            parsed.value.author,
+            req.headers.get("authorization"),
+            await resolveBwsSecretLookup("pm-aggregator.comments-operator-token"),
+          );
       if (!authorization.ok) return json({ error: authorization.error }, authorization.status);
       // #1509: a persistence failure is a server error, not bad input -
       // only the validation/body-parse path above earns a 400.
@@ -698,6 +820,8 @@ export async function handleWriteRoutes(
   // report outcomes to /api/actions/result. The dashboard itself never
   // writes GitHub, the Project, or a session server.
   if (req.method === "POST" && path === "/api/actions") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const parsed = validateNewAction(await readJsonBody(req));
       if (!parsed.ok) return json({ error: parsed.error }, 400);
@@ -705,8 +829,9 @@ export async function handleWriteRoutes(
       // preference actions, on the configured Access identity.
       const actionAccess = await enforceAccessAuthor(req, parsed.value.author);
       if (!actionAccess.ok) {
-        // #9608 (design #1253 section 6): during an Access/IdP outage
-        // an eligible write from the stack-local network queues as an
+        // #9608 (design #1253 section 6): during an Access outage, after
+        // the IdP role gate above has verified the caller, an eligible
+        // write from the stack-local network queues as an
         // unverified claim (provenance: outage-queued) instead of
         // failing — held out of the actions store until its claimant
         // confirms it with a fresh login. Anything else keeps the
@@ -730,6 +855,24 @@ export async function handleWriteRoutes(
         return json({ error: actionAccess.error }, actionAccess.status);
       }
       parsed.value.author = actionAccess.author;
+      // A clientToken replay is the same submission even if the published
+      // item has since changed or left the tier. Resolve it before checks
+      // against today's proposal/options, but only after the request has
+      // passed the normal identity and payload validation boundaries.
+      const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+      if (replay) {
+        if (replay.duplicateOf) {
+          return json(
+            {
+              error: `duplicate answer recorded as ${replay.id}; it points to existing answer action ${replay.duplicateOf}`,
+              action: replay,
+              duplicateOf: replay.duplicateOf,
+            },
+            409,
+          );
+        }
+        return json({ action: replay, deduped: true }, 200);
+      }
       // #1291/#1293: checks that need the currently published item —
       // option/survey membership, required-question coverage, proposal
       // identity, the access/policy auto ban. Enforced only when the
@@ -747,6 +890,7 @@ export async function handleWriteRoutes(
         if (parsed.value.verb === "answer" && parsed.value.payload.optionId) {
           parsed.value.payload.questionId = questionIdForOption(item, parsed.value.payload.optionId) ?? "$options";
         }
+        captureDismissalSnapshot(parsed.value, item);
       }
       // #1509: persistence failure -> 5xx (see /api/comments above).
       let added;
@@ -821,6 +965,8 @@ export async function handleWriteRoutes(
   // its error and appends nothing, so a partial batch never silently
   // drops work — the failed items simply remain in Needs-you.
   if (req.method === "POST" && path === "/api/actions/batch") {
+    const idp = await enforceIdpWriteRole(req);
+    if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const body = (await readJsonBody(req)) as { actions?: unknown };
       if (!Array.isArray(body.actions) || body.actions.length === 0 || body.actions.length > 100) {
@@ -889,19 +1035,49 @@ export async function handleWriteRoutes(
           continue;
         }
         parsed.value.author = batchAccess.author;
+        const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+        if (replay) {
+          results.push({ index, objectRef, ok: true, action: replay, deduped: true });
+          continue;
+        }
         if (parsed.value.kind === "triage" && section) {
-          const problem = checkActionAgainstItem(
-            parsed.value,
-            findTierItem(section, parsed.value.objectRef),
-            Date.now(),
-          );
+          const batchItem = findTierItem(section, parsed.value.objectRef);
+          const problem = checkActionAgainstItem(parsed.value, batchItem, Date.now());
           if (problem) {
             results.push({ index, objectRef, ok: false, error: problem });
             continue;
           }
+          captureDismissalSnapshot(parsed.value, batchItem);
         }
         try {
           const { action, created } = await actionsStore.add(parsed.value);
+          if (
+            created &&
+            action.kind === "preference" &&
+            (action.verb === "save-view" ||
+              action.verb === "rename-view" ||
+              action.verb === "delete-view" ||
+              action.verb === "set-default-view")
+          ) {
+            try {
+              const note = await applyViewAction(action);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "applied",
+                byRun: "aggregator-views",
+                note,
+              });
+              results.push({ index, objectRef, ok: true, action: updated ?? action });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "rejected",
+                byRun: "aggregator-views",
+                note: message,
+              });
+              results.push({ index, objectRef, ok: false, action: updated ?? action, error: message });
+            }
+            continue;
+          }
           results.push({ index, objectRef, ok: true, action, ...(created ? {} : { deduped: true }) });
         } catch (err) {
           results.push({
@@ -1003,6 +1179,7 @@ export async function handleWriteRoutes(
             if (action.verb === "answer" && action.payload.optionId) {
               action.payload.questionId = questionIdForOption(item, action.payload.optionId) ?? "$options";
             }
+            captureDismissalSnapshot(action, item);
           }
           try {
             const added = await actionsStore.add(action);
@@ -1055,4 +1232,127 @@ export async function handleWriteRoutes(
     }
   }
   return null;
+}
+
+// --- #18559 (#1255 v1 slice 2): conversational proposal confirm ------
+// The confirm half of the /ask proposal flow. The policy boundary is
+// the action route's own: the IdP write-role gate, the Access-derived
+// author (caller/body role claims are ignored — the claimed author is
+// only the enforcer's input), and the #9608 outage posture. The one
+// conversational difference: when the route can only accept an
+// outage-queued claim, the response says so plainly — confirmed:
+// false, unverified — because the conversation cannot confirm an
+// outage claim; it stays out of the action ledger until its claimant
+// confirms it with a fresh login. Validation re-reads the cited
+// target through the registered ask readers (injected from server.ts,
+// where the AskService lives), so a target that moved since the
+// proposal was rendered is refused as stale before anything submits.
+export interface AskWriteDeps {
+  findRow(sourceName: string, ref: string): Promise<AskSourceRow | null>;
+}
+
+async function readAskConfirmBody(req: Request): Promise<Record<string, unknown>> {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data")) {
+    // The /ask confirmation form: flat fields, with payload and
+    // citations carried as JSON strings in hidden inputs.
+    const form = await req.formData();
+    const body: Record<string, unknown> = {};
+    for (const [key, value] of form.entries()) {
+      if (typeof value !== "string") continue;
+      if (key === "payload" || key === "citations") {
+        try {
+          body[key] = JSON.parse(value);
+        } catch {
+          body[key] = value;
+        }
+      } else if (key === "targetUpdatedAt") {
+        body[key] = value === "" ? null : value;
+      } else {
+        body[key] = value;
+      }
+    }
+    return body;
+  }
+  return (await readJsonBody(req)) as Record<string, unknown>;
+}
+
+export async function handleAskWriteRoutes(
+  req: Request,
+  path: string,
+  remoteAddress: string | undefined,
+  ask: AskWriteDeps,
+): Promise<Response | null> {
+  if (!(req.method === "POST" && path === "/api/ask/confirm")) return null;
+  const idp = await enforceIdpWriteRole(req);
+  if (!idp.ok) return json({ error: idp.error }, idp.status);
+  try {
+    const body = await readAskConfirmBody(req);
+    if (typeof body !== "object" || body === null) {
+      return json({ error: "proposal must be a JSON object" }, 400);
+    }
+    const claimedAuthor: DashAuthor = validateAuthor((body as Record<string, unknown>).author) ?? {
+      kind: "drew",
+      id: "drew",
+      label: "Drew",
+    };
+    const citations = Array.isArray(body.citations) ? body.citations : [];
+    const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+    const row = citedRef ? await ask.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+    const validated = validateAskProposal(body, row);
+    if (!validated.ok) return json({ error: validated.error }, 400);
+    const parsed = validateNewAction(proposalActionBody(validated.proposal, claimedAuthor));
+    if (!parsed.ok) return json({ error: parsed.error }, 400);
+    const actionAccess = await enforceAccessAuthor(req, parsed.value.author);
+    if (!actionAccess.ok) {
+      // #9608 posture, conversational form: queue the claim exactly as
+      // the action route would, but answer "unverified, not
+      // confirmed" — the claim is held out of the action ledger until
+      // the claimant's fresh-login confirmation.
+      try {
+        const queued = await tryQueueOutageAction(parsed.value, actionAccess.status, remoteAddress);
+        if (queued) {
+          return json(
+            {
+              confirmed: false,
+              unverified: true,
+              provenance: "outage-queued",
+              queue: queued.record,
+              message: outageQueuedProposalNotice(validated.proposal),
+              ...(queued.created ? {} : { deduped: true }),
+            },
+            202,
+          );
+        }
+      } catch (err) {
+        return json({ error: `outage queueing failed: ${err instanceof Error ? err.message : err}` }, 500);
+      }
+      return json({ error: actionAccess.error }, actionAccess.status);
+    }
+    parsed.value.author = actionAccess.author;
+    let added;
+    try {
+      added = await actionsStore.add(parsed.value);
+    } catch (err) {
+      return json({ error: `action persistence failed: ${err instanceof Error ? err.message : err}` }, 500);
+    }
+    const { action, created } = added;
+    if (added.duplicateOf) {
+      return json(
+        {
+          confirmed: false,
+          error: `duplicate answer recorded as ${action.id}; it points to existing answer action ${added.duplicateOf}`,
+          action,
+          duplicateOf: added.duplicateOf,
+        },
+        409,
+      );
+    }
+    return json(
+      created ? { confirmed: true, action } : { confirmed: true, action, deduped: true },
+      created ? 201 : 200,
+    );
+  } catch (err) {
+    return json({ error: `invalid confirm: ${err instanceof Error ? err.message : err}` }, 400);
+  }
 }

@@ -1,0 +1,30 @@
+=== ISSUE 12950 ===
+TITLE: epic: fleet orchestration & dispatch — F4 design family (tracking home)
+STATE: open  ID: 6553142466
+LABELS: priority/low, epic, kind/tracker, epic/design-register, epic/fleet-orchestration
+ASSIGNEES: 
+BODY:
+Design-lineage tracking home for the register's **F4 parent design — Fleet orchestration & dispatch** (`pm-stack/design-register-2026-11-11.md`, §F4).
+
+Created under #9068 (design-spawn backfill), gap 2 of the 2026-11-23 reconciliation: the F4 sub-design tracking issues existed but had no design-lineage parent home, so they sat under the #8986 register hub or sibling epics. Per Drew's 2026-11-22 decision record on #9068 (design-lineage tree wins for native parent links; #8986 remains the tracking/register hub, membership retained by the `epic/design-register` label), this issue is parented under #8986 and the F4 rows move under it:
+
+- #8823 — F4.1 Fleet sweep/review job family
+- #8824 — F4.2 Routine-task architecture redesign
+- #8825 — F4.5 Quota full-utilization program + burn plan
+- #8826 — F4.7 Structural redesign — ONE fleet minder
+- #8827 — F4.8 One-queue model
+- #8828 — F4.9 Lane naming law
+- #8838 — F4.18 Time-based priority schedules for route pools
+- #1334 — F4.3 Pool & routing intelligence epic
+- #8575 — F4.15 Queue-state unification — the `fleet` tool as single door
+- #2179 — F4.6 Machine pool
+
+This home is a tracking/rollup parent only; the work itself lives on the child issues.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T14:40:03Z dezren39: F4.1 reconciliation merged in PR #15630 (`2a79e01`). The record distinguishes the historical shipped family from current live operation: #2138 records permanent retirement of `issue-sweep-rotating`, PR #12713 removed its
+2026-11-26T23:21:14Z developing-today-fleet[bot]: <!-- agent-note:v1 state=triage task=24604 -->  F4 family triage (code-h, task 24604, 2026-11-26): #12950 remains the open tracking home. The prior F4.1 reconciliation landed in #15630. F4.2 child #8824 is explicitly a s
+2026-11-27T00:01:59Z developing-today[bot]: 🤖 **Triage verdict — oc-code-03, task 25116 (2026-11-27)**  **Valid open tracking parent; F4.2 reconciliation is already routed.** #12950 is a rollup whose implementation/evidence work lives on the F4 children. Its curre
+2026-11-27T01:32:32Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=1922-A task=25688 --> Lane 1922-A triage (2026-11-26 PRESS run, keep-going item 2): read issue + ALL comments. #12950 is a tracking/rollup parent only — by its body, work lives on the
+--- BLOCKED_BY ---

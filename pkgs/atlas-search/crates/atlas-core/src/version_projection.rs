@@ -113,6 +113,218 @@ pub struct AtlasVersionKey {
     pub version_seq: u64,
 }
 
+/// A C8 link bound to an existing immutable Atlas version. The source link is
+/// retained verbatim so kind, URL, locator, evidence and confidence are not lost.
+/// This is a projection descriptor, not a stored edge or a signed ID event.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProjectedC8Link {
+    pub link: crate::c8_profile::C8Link,
+    pub target: AtlasVersionKey,
+}
+
+/// Read-only URL index over one caller-provided Atlas version view. URL bindings
+/// are supplied by the caller's source index; this type never infers a URL from
+/// a row path or locator. Ambiguous URLs are deliberately unresolvable.
+#[derive(Clone, Debug, Default)]
+pub struct C8VersionUrlIndex {
+    targets: BTreeMap<String, Option<AtlasVersionKey>>,
+}
+
+impl C8VersionUrlIndex {
+    /// Bind canonical URLs to versions in `rows`, the complete scoped view.
+    /// A URL that identifies more than one version abstains instead of picking
+    /// an arbitrary row. Authorization is still checked at resolution time.
+    pub fn from_scoped_rows(
+        rows: &[AtlasVersionRow],
+        bindings: &[(String, AtlasVersionKey)],
+    ) -> Result<Self> {
+        project_versions(rows)?;
+        let keys: BTreeSet<_> = rows
+            .iter()
+            .map(|row| AtlasVersionKey {
+                file_id: row.file_id.clone(),
+                version_seq: row.version_seq,
+            })
+            .collect();
+        let mut targets = BTreeMap::new();
+        for (url, key) in bindings {
+            if !(url.starts_with("https://") || url.starts_with("http://"))
+                || crate::c8_profile::sanitize_url(url).as_deref() != Some(url.as_str())
+                || !keys.contains(key)
+            {
+                return Err(refuse(
+                    "invalid C8 URL binding or target outside scoped rows",
+                ));
+            }
+            match targets.entry(url.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Some(key.clone()));
+                }
+                Entry::Occupied(mut entry) if entry.get().as_ref() == Some(key) => {}
+                Entry::Occupied(mut entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+        Ok(Self { targets })
+    }
+
+    /// Resolve only an unambiguous binding from this scope and authorize the
+    /// exact immutable version before preserving the original C8 evidence.
+    pub fn resolve(
+        &self,
+        link: &crate::c8_profile::C8Link,
+        authorized: impl FnMut(&AtlasVersionKey) -> bool,
+    ) -> Option<ProjectedC8Link> {
+        project_c8_link(
+            link,
+            |url| self.targets.get(url).cloned().flatten(),
+            authorized,
+        )
+    }
+}
+
+/// Resolve a canonical C8 web target in the caller's Atlas view. The lookup must
+/// use the caller's scope and return an existing version, never synthesize an ID
+/// from the URL. Authorization is checked on that exact immutable version.
+/// Missing, denied, and noncanonical targets all abstain without a descriptor.
+/// No traversal, signing, or query ranking is performed here.
+pub fn project_c8_link(
+    link: &crate::c8_profile::C8Link,
+    mut lookup: impl FnMut(&str) -> Option<AtlasVersionKey>,
+    mut authorized: impl FnMut(&AtlasVersionKey) -> bool,
+) -> Option<ProjectedC8Link> {
+    if !(link.target_id.starts_with("https://") || link.target_id.starts_with("http://"))
+        || crate::c8_profile::sanitize_url(&link.target_id).as_deref()
+            != Some(link.target_id.as_str())
+    {
+        return None;
+    }
+    let target = lookup(&link.target_id)?;
+    if !authorized(&target) {
+        return None;
+    }
+    Some(ProjectedC8Link {
+        link: link.clone(),
+        target,
+    })
+}
+
+#[cfg(test)]
+mod c8_target_tests {
+    use super::*;
+    use crate::c8_profile::{C8Link, LinkKind};
+    use proptest::prelude::*;
+
+    #[test]
+    fn c8_target_preserves_evidence_and_exact_version() {
+        // Oracle: lossless source metadata + explicit immutable-version binding.
+        let mut link = C8Link::explicit(LinkKind::MentionsIssue, "https://github.com/a/b/issues/1");
+        link.source_locator = Some("report.md:12".into());
+        let key = AtlasVersionKey {
+            file_id: "issue-record".into(),
+            version_seq: 3,
+        };
+        let projected = project_c8_link(
+            &link,
+            |url| {
+                assert_eq!(url, link.target_id);
+                Some(key.clone())
+            },
+            |candidate| candidate == &key,
+        )
+        .expect("authorized target must resolve");
+        assert_eq!(projected.link, link);
+        assert_eq!(projected.target, key);
+    }
+
+    proptest! {
+        #[test]
+        fn c8_target_abstains_unless_present_and_authorized(present in any::<bool>(), allowed in any::<bool>(), seq in any::<u64>()) {
+            // Oracle invariant: a descriptor exists iff lookup AND authorization succeed.
+            let link = C8Link::inferred(LinkKind::RelatedError, "https://example.com/error", 0.75);
+            let key = AtlasVersionKey { file_id: "record".into(), version_seq: seq };
+            let result = project_c8_link(&link, |_| present.then(|| key.clone()), |_| allowed);
+            prop_assert_eq!(result.is_some(), present && allowed);
+            if let Some(result) = result {
+                prop_assert_eq!(result.link, link);
+                prop_assert_eq!(result.target, key);
+            }
+        }
+    }
+
+    fn scoped_row(key: &AtlasVersionKey) -> AtlasVersionRow {
+        AtlasVersionRow {
+            file_id: key.file_id.clone(),
+            version_seq: key.version_seq,
+            media_type: "text/plain".into(),
+            content: "fixture".into(),
+            path: format!("{}.txt", key.file_id),
+            source_locator: "fixture".into(),
+            ingested_at: "2026-01-01T00:00:00Z".into(),
+            batch_id: "fixture".into(),
+        }
+    }
+
+    #[test]
+    fn scoped_c8_url_index_resolves_only_in_scope_and_abstains_on_ambiguity() {
+        // Oracle: only explicit bindings to scoped immutable keys resolve; an
+        // ambiguous URL, an out-of-scope key, and an unauthorized key abstain.
+        let first = AtlasVersionKey {
+            file_id: "issue".into(),
+            version_seq: 1,
+        };
+        let second = AtlasVersionKey {
+            file_id: "pr".into(),
+            version_seq: 2,
+        };
+        let page = C8Link::explicit(LinkKind::LinksPage, "https://example.com/page");
+        let url = page.target_id.clone();
+        let index = C8VersionUrlIndex::from_scoped_rows(
+            &[scoped_row(&first), scoped_row(&second)],
+            &[(url.clone(), first.clone())],
+        )
+        .unwrap();
+        assert_eq!(
+            index.resolve(&page, |key| key == &first).unwrap().target,
+            first
+        );
+        assert!(index.resolve(&page, |_| false).is_none());
+
+        let ambiguous = C8VersionUrlIndex::from_scoped_rows(
+            &[scoped_row(&first), scoped_row(&second)],
+            &[(url.clone(), first.clone()), (url.clone(), second.clone())],
+        )
+        .unwrap();
+        assert!(ambiguous.resolve(&page, |_| true).is_none());
+        assert!(
+            C8VersionUrlIndex::from_scoped_rows(&[scoped_row(&first)], &[(url, second)]).is_err()
+        );
+    }
+
+    #[test]
+    fn c8_target_rejects_noncanonical_urls_before_lookup() {
+        // Oracle: canonical URL contract; invalid input never reaches the index.
+        for url in [
+            "not-a-url",
+            "HTTPS://EXAMPLE.COM/page",
+            "https://example.com/page#fragment",
+            "https://user:pass@example.com/page",
+            "https://example.com/?token=secret",
+        ] {
+            let link = C8Link::explicit(LinkKind::LinksPage, url);
+            assert!(
+                project_c8_link(
+                    &link,
+                    |_| panic!("must not look up {url}"),
+                    |_| panic!("must not authorize")
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
 /// One immutable version, with a note operation only if explicitly selected
 /// as a historical head transition.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

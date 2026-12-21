@@ -550,7 +550,7 @@ describe("intake: what the owner says, routed", () => {
     ]);
     const packet = notePacket(REPO, CFG.queue, 557, "do the latency work first", "expedite", NOW);
     expect(w.packets).toEqual([packet]);
-    expect(packet.priority).toBe(10);
+    expect(packet.priority).toBe(15);
     expect(packet.dedupe_key).toBe(`repo-health:v1:triage:${REPO}:issue:557`); // the issue's one task
     expect(packet.title).toBe(`Owner's note on ${REPO}#557: do the latency work first`);
     queueWouldTake(packet);
@@ -715,7 +715,7 @@ describe("intake: what the owner says, routed", () => {
     const none = world(filing(1));
     await none.plan.intake({ kind: "bug", text: "x", rank: "none" });
     expect((none.calls[0].body as { labels: string[] }).labels).toEqual(["kind/bug", "source/human", "owner/intake"]);
-    expect((none.packets[0] as { priority: number }).priority).toBe(30);
+    expect((none.packets[0] as { priority: number }).priority).toBe(40);
     const high = world(filing(2));
     await high.plan.intake({ kind: "note", text: "x", rank: "priority/critical" });
     expect((high.calls[0].body as { labels: string[] }).labels).toEqual([
@@ -966,6 +966,76 @@ describe("over HTTP", () => {
         origin: "https://pm.security.cab",
       },
     });
+
+  test("act streams at most 256 KiB and preserves valid, malformed, and over-cap behavior", async () => {
+    const { d, w, audited } = served((c) =>
+      c.path.includes("/issues?labels=")
+        ? []
+        : c.method === "POST" && c.path === `repos/${REPO}/issues`
+          ? { number: 13021, html_url: "https://github.com/x/y/issues/13021", title: "t" }
+          : {},
+    );
+    const headers = {
+      host: "pm.security.cab",
+      "content-type": "application/json",
+      "x-pm-console": "1",
+      origin: "https://pm.security.cab",
+    };
+    const request = (body: ReadableStream<Uint8Array>, more: Record<string, string> = {}) =>
+      new Request("https://pm.security.cab/console/api/act", {
+        method: "POST",
+        body,
+        headers: { ...headers, ...more },
+        duplex: "half",
+      } as RequestInit);
+    const textStream = (text: string) =>
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(text));
+          c.close();
+        },
+      });
+    const prefix = '{"kind":"intake.send","args":{"kind":"bug","area":"pm-stack","text":"bounded"},"padding":"';
+    const suffix = '"}';
+    const exactBody = prefix + "x".repeat(262_144 - new TextEncoder().encode(prefix + suffix).byteLength) + suffix;
+    expect(new TextEncoder().encode(exactBody).byteLength).toBe(262_144);
+    expect((await handle(request(textStream(exactBody), { "content-length": "262144" }), d)).status).toBe(200);
+    expect(w.packets).toHaveLength(1);
+
+    const tooLarge = new ReadableStream<Uint8Array>({
+      pull(c) {
+        c.enqueue(new Uint8Array(262_145));
+        c.close();
+      },
+    });
+    const oversized = await handle(request(tooLarge, { "content-length": "262145" }), d);
+    expect(oversized.status).toBe(413);
+    expect(await oversized.json()).toEqual({ error: "body: too large" });
+
+    const chunked = JSON.stringify({
+      kind: "intake.send",
+      args: { kind: "bug", text: "x" },
+      padding: "é".repeat(131_073),
+    });
+    expect(chunked.length).toBeLessThan(262_145);
+    expect(new TextEncoder().encode(chunked).byteLength).toBeGreaterThan(262_144);
+    expect((await handle(request(textStream(chunked)), d)).status).toBe(413);
+    expect(w.packets).toHaveLength(1);
+    expect(audited.filter((entry) => entry.action === "intake.send")).toHaveLength(2);
+
+    for (const body of [
+      textStream("not json"),
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.error(new Error("read failed"));
+        },
+      }),
+    ]) {
+      const malformed = await handle(request(body), d);
+      expect(malformed.status).toBe(400);
+      expect(await malformed.json()).toEqual({ error: "body: expected a JSON object" });
+    }
+  });
 
   test("the screens' reads answer as the plan does, behind sign-in, and refresh asks again", async () => {
     const { d, w } = served((c) =>

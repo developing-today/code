@@ -19,6 +19,8 @@ Covers:
 - an open PR covers its issue with a merge-watch packet, not triage;
 - a recorded verdict with a resume condition covers an effort/l or
   effort/m issue (#12233 F2b), and an issue with no verdict does not.
+- a standing bot dashboard (Renovate's Dependency Dashboard) is
+  reported and never imported for triage.
 """
 
 import importlib.util
@@ -113,7 +115,7 @@ class StubFleet:
             "}\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(json.dumps({'queue': queue, 'packet': packet, 'path': path, 'env': env}) + '\\n')\n"
-            "print('{\"ok\": true}')\n"
+            'print(\'{"id": 1, "status": "queued"}\')\n'
         )
         self.bin.chmod(self.bin.stat().st_mode | stat.S_IEXEC)
 
@@ -292,6 +294,30 @@ class CoverageReconcileTest(unittest.TestCase):
                     check_coverage._is_terminal_dedupe_response({"status": status})
                 )
 
+    def test_triage_packet_teaches_the_parkable_verdict_form(self):
+        # The template the packet hands a triage lane must be a note
+        # that coverage actually parks once filled in.
+        packet = check_coverage.triage_packet(
+            REPO, {"number": 42, "title": "still open"}, "2026-12-02T22:00:00Z"
+        )
+        acceptance = " ".join(packet["payload"]["acceptance"])
+        self.assertIn(check_coverage.VERDICT_NOTE_TEMPLATE, acceptance)
+        filled = (
+            check_coverage.VERDICT_NOTE_TEMPLATE.replace("<task-id>", "26935")
+            .replace(
+                "<slice_landed|dependency_closed|owner_decision>:<number>",
+                "dependency_closed:9502",
+            )
+            .replace("<token>", "still_blocked")
+        )
+        got = check_coverage.verdict_from_comments(
+            [{"body": filled + "\nStill blocked.", "user": {"type": "User"}}]
+        )
+        self.assertEqual(got.get("verdict"), "still_blocked")
+        self.assertEqual(got.get("resume_condition"), "dependency_closed:9502")
+        issue = {"number": 42, "labels": ["effort/m"], **got}
+        self.assertIsNotNone(check_coverage.verdict_coverage(issue))
+
     def test_terminal_dedupe_hit_retries_with_dispatch_suffix(self):
         """A completed key is not live coverage; retry once with a valid suffix."""
         import unittest.mock
@@ -346,6 +372,55 @@ class CoverageReconcileTest(unittest.TestCase):
         }
         self.assertEqual(retry_payload, calls[0]["payload"])
 
+    def test_enqueue_requires_a_live_task_acknowledgement(self):
+        """Oracle #12280: exit 0 alone does not prove live PR coverage.
+
+        Model: success iff the returned task has a positive integer ID
+        and a known live status, on either the first or retry response.
+        """
+        import unittest.mock
+
+        packet = check_coverage.shepherd_packet(
+            REPO, {"number": 900, "title": "ready PR"}, "2026-12-05T19:00:00Z"
+        )
+        invalid = [
+            "",
+            "enqueued task",
+            "{broken",
+            "[]",
+            '{"ok": true}',
+            json.dumps({"id": 8}),
+            json.dumps({"id": 8, "status": "unknown"}),
+            json.dumps({"id": 8, "status": []}),
+            json.dumps({"dedupe_match": "malformed"}),
+        ]
+        invalid += [
+            json.dumps({"id": task_id, "status": "queued"})
+            for task_id in (None, False, True, 0, -1, "8", 1.5)
+        ]
+        valid = [
+            json.dumps({"id": 8, "status": status})
+            for status in ("queued", "claimed", "parked", "blocked", "handed_off")
+        ]
+        for retry in (False, True):
+            for stdout in invalid + valid:
+                with self.subTest(retry=retry, stdout=stdout):
+                    outputs = [json.dumps({"id": 7, "status": "done"})] if retry else []
+                    outputs.append(stdout)
+                    replies = [
+                        subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+                        for text in outputs
+                    ]
+                    with unittest.mock.patch.object(
+                        check_coverage.subprocess, "run", side_effect=replies
+                    ):
+                        ok, detail = check_coverage.enqueue_packet(
+                            packet, QUEUE, "fleet", "http://broker", "/token"
+                        )
+                    self.assertEqual(ok, stdout in valid, detail)
+                    if not ok:
+                        self.assertIn("live task acknowledgement", detail)
+
     def test_terminal_pr_dedupe_hit_retries_with_dispatch_suffix(self):
         """Ready-PR coverage also suffixes a completed shepherd key."""
         import unittest.mock
@@ -368,9 +443,7 @@ class CoverageReconcileTest(unittest.TestCase):
             if len(calls) == 1:
                 stdout = (
                     "not filed: dedupe key already belongs to completed task 7\n"
-                    + json.dumps(
-                        {"dedupe_match": {"rule": "dedupe_key_terminal"}}
-                    )
+                    + json.dumps({"dedupe_match": {"rule": "dedupe_key_terminal"}})
                 )
             else:
                 stdout = (
@@ -627,6 +700,40 @@ class VerdictCoverageTest(unittest.TestCase):
         self.assertIn("Total uncovered: 0", out)
         self.assertIn("Verdict covered (#12233 F2b): 1", out)
         self.assertIn(f"{REPO}#3", out)
+
+    def test_standing_bot_dashboard_is_not_imported(self):
+        # #24: Renovate's Dependency Dashboard is kept open by the bot
+        # and rewritten on every refresh; it is reported, never
+        # imported for triage.
+        fx = self.vfixture(
+            {
+                24: {"title": "Dependency Dashboard", "author": "renovate[bot]"},
+                25: {"title": "Dependency Dashboard", "author": "someone"},
+            },
+            [24, 25],
+        )
+        code, out = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        calls = self.fleet.calls()
+        self.assertEqual(
+            [c["packet"]["payload"]["issue"]["number"] for c in calls], [25]
+        )
+        self.assertIn("Standing bot dashboards (never imported): 1", out)
+        self.assertIn(f"{REPO}#24 — Dependency Dashboard", out)
+
+    def test_is_standing_bot_issue_shapes(self):
+        f = check_coverage.is_standing_bot_issue
+        self.assertTrue(f({"title": "Dependency Dashboard", "author": "renovate[bot]"}))
+        self.assertTrue(
+            f({"title": "Dependency Dashboard", "user": {"login": "renovate[bot]"}})
+        )
+        self.assertTrue(
+            f({"title": "Dependency Dashboard", "author": {"login": "renovate[bot]"}})
+        )
+        self.assertFalse(
+            f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"})
+        )
+        self.assertFalse(f({"title": "Dependency Dashboard"}))
 
     def test_issue_with_no_verdict_is_still_uncovered(self):
         # The other half of the F2b done-test.
@@ -1010,6 +1117,77 @@ class VerdictCoverageTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(parse(bad))
 
+    def owner_gated(self, number=3, target=3, **extra):
+        return {
+            number: {
+                "labels": ["effort/m"],
+                "verdict": "awaiting_owner",
+                "resume_condition": f"owner_decision:{target}",
+                **extra,
+            }
+        }
+
+    def test_owner_gated_issue_is_covered_without_a_triage_packet(self):
+        # #18499: the owner's decision on the issue itself parks it,
+        # with no resume target to read (an empty resume map would
+        # leave any other kind unknown).
+        fx = self.vfixture(self.owner_gated(), [3], resume_targets={})
+        code, out = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fleet.calls(), [])
+        self.assertIn("Total uncovered: 0", out)
+        self.assertIn("Verdict covered (#12233 F2b): 1", out)
+
+    def test_owner_decision_on_another_issue_does_not_cover(self):
+        fx = self.vfixture(self.owner_gated(target=539), [3])
+        code, _ = self.run_cli(fx, "--import")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.fleet.calls()), 1)
+
+    def test_change_after_owner_gated_verdict_releases_it(self):
+        for kind in ("label", "body"):
+            with self.subTest(kind=kind):
+                before = len(self.fleet.calls())
+                fx = self.vfixture(
+                    self.owner_gated(
+                        verdict_at="2026-11-08T12:00:00Z",
+                        timeline_changes=[{"kind": kind, "at": "2026-11-08T12:30:00Z"}],
+                    ),
+                    [3],
+                )
+                code, out = self.run_cli(fx, "--import")
+                self.assertEqual(code, 0)
+                self.assertEqual(len(self.fleet.calls()), before + 1)
+                self.assertIn("verdict stale", out)
+
+    def test_human_comment_after_owner_gated_verdict_releases_it(self):
+        note = (
+            "<!-- agent-note:v1 state=triaged task=33333 "
+            "resume=owner_decision:8873 verdict=awaiting_owner -->\nTriaged."
+        )
+        comments = [{"body": note, "user": {"type": "User"}}]
+        self.assertEqual(
+            check_coverage.verdict_from_comments(comments)["resume_condition"],
+            "owner_decision:8873",
+        )
+        comments.append({"body": "picking option 2", "user": {"type": "User"}})
+        self.assertEqual(check_coverage.verdict_from_comments(comments), {})
+
+    def test_owner_decision_is_never_fulfilled_by_live_state(self):
+        # No lookup runs: resolve_resume answers without the fixture
+        # map or a gh call.
+        self.assertIs(
+            check_coverage.resolve_resume(REPO, "owner_decision:3", None, gh="false"),
+            False,
+        )
+        self.assertIs(
+            check_coverage.resume_fulfilled("owner_decision:3", "closed"), False
+        )
+        self.assertEqual(
+            check_coverage.parse_resume_condition("owner decision #3"),
+            "owner_decision:3",
+        )
+
     def test_verdict_from_comments_reads_the_newest_note(self):
         note = (
             "<!-- agent-note:v1 state=triaged task=11111 "
@@ -1030,6 +1208,42 @@ class VerdictCoverageTest(unittest.TestCase):
             "still_blocked",
         )
 
+    def test_verdict_value_stops_at_the_next_header_field(self):
+        # The verdict value ends at a following `key=` field, the same
+        # rule as lane_guard: `verdict=tracker resume=...` reads as
+        # `tracker`, and `verdict=none resume=...` stays a non-verdict
+        # instead of becoming `none_resume`.
+        def note(verdict):
+            return [
+                {
+                    "body": (
+                        "<!-- agent-note:v1 agent=claude lane=7 state=triaged "
+                        f"verdict={verdict} resume=dependency_closed:9458 -->"
+                    ),
+                    "user": {"type": "User"},
+                }
+            ]
+
+        self.assertEqual(
+            check_coverage.verdict_from_comments(note("tracker"))["verdict"],
+            "tracker",
+        )
+        self.assertEqual(
+            check_coverage.verdict_from_comments(note("still blocked"))["verdict"],
+            "still_blocked",
+        )
+        found = check_coverage.verdict_from_comments(note("none"))
+        self.assertEqual(found["verdict"], "none")
+        self.assertIsNone(
+            check_coverage.verdict_coverage(
+                {
+                    "labels": [{"name": "effort/l"}],
+                    "verdict": found["verdict"],
+                    "resume_condition": found["resume_condition"],
+                }
+            )
+        )
+
     def test_draft_and_young_prs_get_nothing(self):
         pulls = [
             ready_pr(951, "2026-11-01T00:00:00Z", draft=True),  # old but draft
@@ -1038,6 +1252,24 @@ class VerdictCoverageTest(unittest.TestCase):
         code, _ = self.run_cli(fixture([], [], pulls), "--import")
         self.assertEqual(code, 0)
         self.assertEqual(self.fleet.calls(), [])
+
+    def test_shepherd_age_fails_closed_when_timestamps_are_invalid(self):
+        # Oracle: without comparable timezone-aware timestamps, age is
+        # unproven, so the fallback must not file a shepherd packet.
+        cases = [
+            ("not-a-timestamp", "2026-11-07T00:00:00Z"),
+            ("2026-11-08T13:00:00Z", "not-a-timestamp"),
+            ("2026-11-08T13:00:00Z", "2026-11-07T00:00:00"),
+        ]
+        for checked_at, created_at in cases:
+            with self.subTest(checked_at=checked_at, created_at=created_at):
+                candidates = check_coverage.ready_shepherd_candidates(
+                    [ready_pr(955, created_at)],
+                    {955},
+                    set(),
+                    checked_at,
+                )
+                self.assertEqual(candidates, [])
 
     def test_pr_with_a_live_task_naming_it_gets_nothing(self):
         pulls = [ready_pr(953, "2026-11-07T00:00:00Z")]
@@ -1069,6 +1301,56 @@ class VerdictCoverageTest(unittest.TestCase):
             calls[0]["packet"]["dedupe_key"],
             f"repo-health:v1:pr:{REPO}:pr:954",
         )
+
+
+class FixtureBoundaryTests23928(unittest.TestCase):
+    """#23928: fixture presence by flag, not truthiness; --now strict."""
+
+    def _run(self, td, fixture_text, now="2026-11-08T13:00:00Z"):
+        td = Path(td)
+        fixture = td / "fixture.json"
+        if fixture_text is not None:
+            fixture.write_text(fixture_text)
+        return check_coverage.main(
+            [
+                "--fixture",
+                str(fixture),
+                "--state-dir",
+                str(td / "state"),
+                "--token-file",
+                str(td / "no-token"),
+                "--now",
+                now,
+            ]
+        )
+
+    def test_empty_and_nonobject_fixture_never_fall_through_to_live(self):
+        # With no token file present, live mode would also exit 2 — so
+        # assert no state/report is written and the fixture error path
+        # is taken for every malformed shape.
+        for bad in (
+            "{}",
+            "[]",
+            '"x"',
+            '{"issues": {}}',
+            '{"coverage": {}}',
+            "not json",
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self._run(td, bad), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_fixture_exits_2_not_traceback(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self._run(td, None), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_garbage_and_future_now_exit_2(self):
+        good = json.dumps({"issues": {}, "coverage": {}})
+        for bad in ("garbage", "2999-01-01T00:00:00Z", ""):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self._run(td, good, now=bad), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
 
 
 if __name__ == "__main__":

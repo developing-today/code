@@ -5,8 +5,8 @@
 //! opener records every wake and idle close in the root's host file
 //! ([`HostLifecycle`]). A deployed node is that one process, so it answers
 //! the same control socket `id host run` binds: `id host start`, `stop`,
-//! `archive`, `restore`, `list`, `inspect`, `pin`, `wake`, `export` and
-//! `import` act on the worlds the node is serving, with the same request
+//! `archive`, `restore`, `adopt`, `list`, `inspect`, `pin`, `wake`,
+//! `export` and `import` act on the worlds the node is serving, with the same request
 //! and response lines ([`ControlRequest`], [`ControlResponse`]). `id host
 //! snapshots` sets the node's snapshot policy, and the node takes and
 //! prunes scheduled sets of its live worlds as `id host run` does
@@ -119,6 +119,10 @@ impl NodeControl {
                 )?;
                 Ok(state_body(&world, LifecycleState::Asleep))
             }
+            ControlRequest::Adopt { world, actor } => {
+                self.host.adopt(&world, &actor)?;
+                Ok(state_body(&world, LifecycleState::Asleep))
+            }
             ControlRequest::SetPinned { world, pinned } => {
                 self.host.set_pinned(&world, pinned)?;
                 settings_body(&self.host.snapshot(), &world)
@@ -133,6 +137,25 @@ impl NodeControl {
             }
             ControlRequest::Snapshots { world } => {
                 snapshot_settings_body(self.host.root(), &self.host.snapshot(), world.as_deref())
+            }
+            ControlRequest::SetDiskLimit { world, bytes } => {
+                self.host.set_disk_limit(&world, bytes)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
+            ControlRequest::BindJurisdiction {
+                world,
+                jurisdiction,
+            } => {
+                self.host.bind_jurisdiction(&world, &jurisdiction)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
+            ControlRequest::BindRegion {
+                world,
+                region,
+                shard,
+            } => {
+                self.host.bind_region(&world, &region, &shard)?;
+                settings_body(&self.host.snapshot(), &world)
             }
             ControlRequest::Export { world, path } => {
                 let service = self.hub.open_service(&world).with_context(|| {
@@ -153,6 +176,15 @@ impl NodeControl {
                 let source = parse_source(&source)?;
                 let manifest = self.host.import(&path, source, &actor).await?;
                 export_body(&manifest, &path)
+            }
+            // A serving node holds its worlds in the hub, not a supervisor;
+            // migration runs on `id host run` for now (#20627). The fence
+            // itself is enforced here too: a restore of a migrated-out world
+            // is refused by the lifecycle transition.
+            ControlRequest::MigrateOut { .. } | ControlRequest::AbortMigration { .. } => {
+                bail!(
+                    "migration is not served by `id serve --world-host` yet: stop the node and run it under `id host run`"
+                )
             }
         }
     }

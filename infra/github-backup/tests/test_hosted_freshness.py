@@ -205,11 +205,37 @@ class LagTests(unittest.TestCase):
             entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.STALE, relation)
 
+    def test_diverged_or_ahead_copy_is_classified_diverged(self):
+        # #18167 oracle: a copy holding source-foreign commits is
+        # diverged, not merely stale — the classification and the
+        # bot-commit suspect must be on the entry.
+        for relation in ("diverged", "ahead"):
+            report = self.behind(self.lagging(1, relation=relation))
+            entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
+            self.assertEqual(entry["classification"], "diverged", relation)
+            self.assertIn("DIVERGED", entry["detail"], relation)
+            self.assertIn("bot-commit", entry["detail"], relation)
+
     def test_copy_head_unknown_to_source_is_stale(self):
         report = self.behind(lambda repo, copy_head, source_head: None)
         entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
         self.assertEqual(entry["status"], hf.STALE)
         self.assertIn("not in the source", entry["detail"])
+
+    def test_copy_head_unknown_to_source_is_classified_diverged(self):
+        # #18167 oracle: compare 404 (source has never seen the copy
+        # head) is divergence with the bot-commit suspect named.
+        report = self.behind(lambda repo, copy_head, source_head: None)
+        entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
+        self.assertEqual(entry["classification"], "diverged")
+        self.assertIn("DIVERGED", entry["detail"])
+        self.assertIn("bot-commit", entry["detail"])
+
+    def test_behind_copy_is_not_classified_diverged(self):
+        report = self.behind(self.lagging(30))
+        entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
+        self.assertEqual(entry["status"], hf.STALE)
+        self.assertNotIn("classification", entry)
 
     def test_compare_error_is_stale_not_fresh(self):
         def boom(repo, copy_head, source_head):
@@ -226,6 +252,23 @@ class LagTests(unittest.TestCase):
             report = self.behind(self.lagging(1, behind_by=behind_by))
             entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.STALE, behind_by)
+
+    def test_unmeasurable_lag_age_still_names_the_commit_count(self):
+        # #25805 oracle (run 49411947466): the compare knew the code
+        # plain mirror was 7,149 commits behind but could not walk a
+        # first-parent line that long, so moved_past_at was None and
+        # the report said only "lag unmeasurable" — the size of the
+        # hole was invisible. The entry must stay stale and must name
+        # the count and the measurement cap.
+        def lag(repo, copy_head, source_head):
+            return {"relation": "behind", "behind_by": 7149, "moved_past_at": None}
+
+        report = self.behind(lag)
+        entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
+        self.assertEqual(entry["status"], hf.STALE)
+        self.assertEqual(entry["behind_by"], 7149)
+        self.assertIn("7149 commit(s) behind", entry["detail"])
+        self.assertIn("unmeasurable", entry["detail"])
 
     def test_lagging_bundle_beyond_modtime_slo_is_stale(self):
         report = self.behind(

@@ -4,8 +4,20 @@
 //! pending-request caps) stays with the directory; this is the wire type
 //! and its signature.
 
+use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
+
 use anyhow::{Context, Result, bail};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope as SignedEnvelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +146,169 @@ impl Envelope {
         key.verify_strict(&body, &signature)
             .context("envelope signature does not verify")
     }
+}
+
+/// Signing domain of the friend-envelope admission carrier (P-ING-01,
+/// issue #10192): the payload is the UTF-8 JSON encoding of a friend
+/// [`Envelope`].
+pub const FRIEND_ENVELOPE_DOMAIN: &str = "id/friend-envelope";
+
+/// Friend-envelope ingress routed through the fixed admission pipeline
+/// (P-ING-01, issue #10192).
+///
+/// The carrier gate checks domain separation, JSON decode of the friend
+/// [`Envelope`], equality between the outer carrier signer key and the
+/// friend envelope's `from` account key, and inner [`Envelope::verify`]
+/// before any prepare hook runs or any replay-ledger entry is recorded.
+pub struct FriendEnvelopeAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for FriendEnvelopeAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FriendEnvelopeAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl FriendEnvelopeAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`FRIEND_ENVELOPE_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one friend-envelope carrier through the fixed pipeline
+    /// and invokes `commit` only after carrier, envelope, replay,
+    /// prepare-hook, and reauthorization checks all succeed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit<T>(
+        &self,
+        operation_id: OperationId,
+        carrier: &SignedEnvelope,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&Envelope) -> Result<T, String>,
+    ) -> Result<FriendEnvelopeAdmissionOutcome<T>, LifecycleRejection> {
+        let friend_env = check_friend_carrier(carrier)?;
+        let mut slot: Option<T> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, carrier, context, |_commit| {
+                let committed = commit(&friend_env)?;
+                slot = Some(committed);
+                Ok(())
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => match slot {
+                Some(result) => Ok(FriendEnvelopeAdmissionOutcome::Committed {
+                    receipt,
+                    annotations,
+                    pending_outbox,
+                    follow_ups,
+                    policy_epoch,
+                    envelope: friend_env,
+                    result,
+                }),
+                None => Err(LifecycleRejection::CommitFailed {
+                    problem: "the commit step did not record its friend-envelope outcome"
+                        .to_owned(),
+                }),
+            },
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(FriendEnvelopeAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed friend-envelope admission.
+#[derive(Debug)]
+pub enum FriendEnvelopeAdmissionOutcome<T> {
+    /// The operation committed in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The verified inner friend envelope.
+        envelope: Envelope,
+        /// The caller's commit-step result.
+        result: T,
+    },
+    /// The operation was already committed earlier; no hook or commit ran.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_friend_carrier(carrier: &SignedEnvelope) -> Result<Envelope, LifecycleRejection> {
+    if carrier.body.domain != FRIEND_ENVELOPE_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the friend-envelope carrier domain",
+            },
+        )));
+    }
+    let friend_env: Envelope = serde_json::from_slice(&carrier.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable friend envelope JSON payload",
+        }))
+    })?;
+    if hex_to_array::<32>(&friend_env.from) != Some(carrier.body.key) {
+        return Err(LifecycleRejection::Gate(
+            AdmissionRejection::SignerBinding {
+                signer_id: carrier.body.signer_id.clone(),
+                problem: "the carrier signer does not match the friend envelope sender",
+            },
+        ));
+    }
+    friend_env
+        .verify()
+        .map_err(|_| LifecycleRejection::Gate(AdmissionRejection::BadSignature))?;
+    Ok(friend_env)
 }
 
 #[cfg(test)]

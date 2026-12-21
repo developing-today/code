@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -58,11 +59,19 @@ DEFAULT_THRESHOLD_HOURS = 6.0
 # quietest normal gap between completed runs; 6h is the fleet default
 # from code#10917. Repos that legitimately run less often get a wider
 # window here rather than training operators to ignore the alert.
+# darwin-nix is 9h (darwin-nix#2369, measured 2026-11-30): GitHub
+# delivers this repo's scheduled runs sparsely (auto-format's */15
+# cron and the hourly renovate-bun sync each land only a few runs a
+# day), and over the newest 100 completed runs the largest normal
+# gap was 6.63h — over the old 6h threshold, which fired a false
+# silence. 9h clears the observed normal tail while still catching
+# a repo-level Actions disable (the 2026-11-11 openchamber blackout
+# ran ~2 days) within the same day.
 REPO_THRESHOLDS_HOURS = {
     "developing-today/code": 6.0,
     "developing-today-forks/opencode": 6.0,
     "developing-today-forks/openchamber": 6.0,
-    "dezren39/darwin-nix": 6.0,
+    "dezren39/darwin-nix": 9.0,
 }
 
 # Every gh call is bounded (code#11468): a hung gh would otherwise hang
@@ -81,18 +90,46 @@ def parse_ts(value: str) -> datetime:
     return dt
 
 
-def newest_completed_run(runs: list[dict]) -> dict | None:
-    """The newest completed run: latest updatedAt, run id breaks ties."""
-    if not runs:
+def newest_completed_run(runs: list[dict], now: datetime) -> dict | None:
+    """The newest completed run at or before `now`.
+
+    Future-dated runs are ignored, mirroring check_conductor: a
+    clock-skewed or pre-dated run must not mask a silence that has
+    already happened (#23851). Runs with a missing/unparseable
+    updatedAt are skipped the same way; if none remain, the repo
+    reads silent, never ok.
+    """
+    dated = []
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        raw = run.get("updatedAt")
+        if not isinstance(raw, str):
+            continue
+        try:
+            updated = parse_ts(raw)
+        except ValueError:
+            continue
+        if updated <= now:
+            dated.append((updated, run))
+    if not dated:
         return None
-    return max(runs, key=lambda r: (parse_ts(r["updatedAt"]), r.get("databaseId", 0)))
+    return max(
+        dated,
+        key=lambda pair: (
+            pair[0],
+            pair[1].get("databaseId")
+            if isinstance(pair[1].get("databaseId"), int)
+            else 0,
+        ),
+    )[1]
 
 
 def evaluate(
     repo: str, runs: list[dict], now: datetime, threshold_hours: float
 ) -> dict:
     """One repo's silence verdict from its completed-run history only."""
-    last = newest_completed_run(runs)
+    last = newest_completed_run(runs, now)
     if last is None:
         return {
             "repo": repo,
@@ -313,13 +350,52 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixture", help="offline fixture JSON (see module docstring)")
     args = parser.parse_args(argv)
 
-    now = parse_ts(args.now) if args.now else datetime.now(timezone.utc)
+    # Argument contract (#3352/#23851): a non-finite or non-positive
+    # threshold makes `age > threshold` always false (nan/inf) or
+    # always true (<= 0) and emits invalid JSON; it is a usage
+    # error, never a verdict. Explicitly empty values are likewise
+    # unaccounted for, not a request for the defaults.
+    if args.threshold_hours is not None and (
+        not math.isfinite(args.threshold_hours) or args.threshold_hours <= 0
+    ):
+        parser.error("--threshold-hours must be a finite number > 0")
+    if args.repos is not None:
+        for repo in args.repos:
+            owner, sep, name = repo.partition("/")
+            if (
+                not sep
+                or not owner
+                or not name
+                or "/" in name
+                or repo != repo.strip()
+                or any(ch.isspace() for ch in repo)
+            ):
+                parser.error(f"--repo must be owner/name, got {repo!r}")
+        if len(set(args.repos)) != len(args.repos):
+            parser.error("--repo values must not repeat")
+    if args.now is not None:
+        try:
+            now = parse_ts(args.now)
+        except ValueError:
+            parser.error(f"--now must be ISO8601, got {args.now!r}")
+    else:
+        now = datetime.now(timezone.utc)
     repos = args.repos or FLEET_REPOS
 
     fixture = None
-    if args.fixture:
-        with open(args.fixture) as fh:
-            fixture = json.load(fh)
+    if args.fixture is not None:
+        try:
+            with open(args.fixture) as fh:
+                fixture = json.load(fh)
+        except (OSError, ValueError) as err:
+            parser.error(f"--fixture is not readable JSON: {err}")
+        if (
+            not isinstance(fixture, dict)
+            or not isinstance(fixture.get("runs", {}), dict)
+            or not isinstance(fixture.get("tracking", {}), dict)
+            or not all(isinstance(v, list) for v in fixture.get("runs", {}).values())
+        ):
+            parser.error("--fixture must be an object with runs/tracking objects")
 
     evaluations, tracking = [], {}
     for repo in repos:
@@ -371,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
                 "apply_errors": apply_errors,
             },
             indent=2,
+            allow_nan=False,
         )
     )
     # Silence is a finding, not a failure: a completed pass exits 0

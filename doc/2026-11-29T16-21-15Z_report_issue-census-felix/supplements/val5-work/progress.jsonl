@@ -1,0 +1,134 @@
+{"issue": 8822, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8821, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8820, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8810, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8809, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8808, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8807, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8787, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8777, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8625, "old_band": ["priority/high"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/high Drewry-set \u2014 untouched"}
+{"issue": 8605, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8585, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8583, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 8581, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 8575, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8570, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8546, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8479, "old_band": ["priority/high"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/high Drewry-set \u2014 untouched; doctrine note: critical definition names security exposure, his call"}
+{"issue": 8465, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8408, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8324, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8282, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8231, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8230, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8170, "old_band": ["priority/critical"], "verdict": "CHANGED", "new_band": "priority/high", "reason": "down: critical reserved for main-broken/security/repo-wide-outage; live local fleet-stall = high"}
+{"issue": 8102, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8052, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 8043, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 7969, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 7944, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 7938, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 7849, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 7612, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 7574, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 7573, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 7572, "old_band": ["priority/high"], "verdict": "CHANGED", "new_band": "priority/low", "reason": "down: restores Drewry-set low displaced by census dedup; remainder is venue-gated evidence run"}
+{"issue": 7297, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 7079, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 7030, "old_band": ["priority/critical"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/critical Drewry-set (deliberate, replaced his own normal) \u2014 untouched"}
+{"issue": 7013, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 7011, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6992, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 6972, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6827, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6816, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 6759, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6666, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6581, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 6513, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6381, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6312, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6307, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6306, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6305, "old_band": ["priority/high"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/high Drewry-set (he added high and removed low himself) \u2014 untouched"}
+{"issue": 6304, "old_band": ["priority/high"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/high ratified by Drewry (he removed his own low after bot added high) \u2014 untouched"}
+{"issue": 6299, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6298, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6297, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6286, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6285, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6284, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6282, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6281, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6280, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6279, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6277, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6276, "old_band": ["priority/high"], "verdict": "CHANGED", "new_band": "priority/normal", "reason": "down: restores Drewry-set normal displaced by census pass; blocked issue keeps intrinsic band"}
+{"issue": 6254, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 6228, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6167, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6077, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6075, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6074, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6073, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6071, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6070, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6068, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6067, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6066, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6052, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6029, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6025, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6024, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 6018, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5964, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5955, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5893, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5783, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 5774, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5773, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5772, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5765, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5760, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 5756, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5755, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5753, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5715, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5696, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 5695, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5693, "old_band": ["priority/normal", "priority/low"], "verdict": "CHANGED", "new_band": "priority/low", "reason": "dual resolved: removed bot-added normal, kept Drewry-set low; date-gated parked remainder"}
+{"issue": 5692, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5690, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5685, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5678, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5674, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5670, "old_band": ["priority/medium"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/medium LEGACY, Drewry-set personally \u2014 untouched; doctrine assessment on merits: normal (active Atlas migration tracker, default band); needs Drewry own re-judging into ratified four"}
+{"issue": 5648, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 5536, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5535, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5534, "old_band": ["priority/high"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/high applied at creation by dezren39 (no label events) \u2014 treated as Drewry-set, untouched"}
+{"issue": 5528, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5523, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5451, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5447, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 5350, "old_band": ["priority/high"], "verdict": "FLAGGED-DREWRY-SET", "note": "priority/high Drewry-set \u2014 untouched"}
+{"issue": 5203, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5082, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 5065, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5060, "old_band": ["priority/high"], "verdict": "CONFIRMED", "new_band": ["priority/high"]}
+{"issue": 5030, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5008, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5007, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 5006, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 4989, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 4986, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 4921, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 4919, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 4904, "old_band": ["priority/low"], "verdict": "CONFIRMED", "new_band": ["priority/low"]}
+{"issue": 4825, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 4604, "old_band": ["priority/normal"], "verdict": "CONFIRMED", "new_band": ["priority/normal"]}
+{"issue": 8427, "verdict": "CLOSED-BY-CENSUS", "note": "closed as completed by census lane CODE-5 before validation; out of scope for band validation"}
+{"issue": 8242, "verdict": "CLOSED-BY-CENSUS", "note": "closed as completed by census lane CODE-5 before validation; out of scope for band validation"}
+{"issue": 6651, "verdict": "CLOSED-BY-CENSUS", "note": "closed as completed by census lane CODE-5 before validation; out of scope for band validation"}
+{"issue": 6290, "verdict": "CLOSED-BY-CENSUS", "note": "closed as completed by census lane CODE-5 before validation; out of scope for band validation"}
