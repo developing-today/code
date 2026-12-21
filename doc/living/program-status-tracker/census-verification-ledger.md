@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 2
+last-modified: 2026-12-21
+revision: 3
 ---
 
 # Census Verification Ledger (PR #28462 / `572bb8a`)
@@ -13,17 +13,17 @@ Exhaustive, append-only verification ledger covering **every single item** from 
 - **4 other memory areas** (Daily notes, People, Groups, `~/MEMORY.md`)
 - **Additional empirically verified closed engineering issues** (`#28140`, `#28142`, `#21513`, `#16612`, `#13717`, `#23241`)
 
-All statuses follow the strict scope filter and mandatory empirical validation rule. Baseline verification performed at `origin/main` = `5df45a58ec22d69403fe97ef0cf410210ed80816` on `2026-12-20`.
+All statuses follow the strict scope filter and mandatory empirical validation rule. Baseline verification performed at `origin/main` = `5df45a58ec22d69403fe97ef0cf410210ed80816` on `2026-12-20`; live Turso storage recheck updated `2026-12-21`.
 
 ## Summary Counts
 
 | Category | Total | `VERIFIED_DONE` | `IN_PROGRESS` | `GAP` | `BLOCKED` | `OUT_OF_SCOPE` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goals (Part 1) | 66 | 4 | 3 | 17 | 10 | 32 |
+| Goals (Part 1) | 66 | 5 | 3 | 17 | 9 | 32 |
 | Memory Topics (Part 2) | 88 | 16 | 3 | 1 | 2 | 66 |
 | Other Memory Areas | 4 | 0 | 0 | 0 | 0 | 4 |
 | Extra Closed Issue Audits | 6 | 6 | 0 | 0 | 0 | 0 |
-| **Total Tracked Entries** | **164** | **26** | **6** | **18** | **12** | **102** |
+| **Total Tracked Entries** | **164** | **27** | **6** | **18** | **11** | **102** |
 
 ---
 
@@ -128,7 +128,7 @@ All statuses follow the strict scope filter and mandatory empirical validation r
 | `look-into-agent-fs-and-llm-wiki-further` | `GAP` | Unstarted investigation; starter drafts created in [`../research-catalog/software-tools/agent-fs.md`](../research-catalog/software-tools/agent-fs.md) and [`../research-catalog/software-tools/llm-wiki.md`](../research-catalog/software-tools/llm-wiki.md); tracking issue queued for Wave 5. |
 | `openchamber-session-review-oct-17-24-resume-unresolved` | `OUT_OF_SCOPE` | Historical Oct 17–24 laptop session triage. |
 | `pm-stack-single-url-project-hub-own-end-to-end` | `IN_PROGRESS` | Direction folded into Unified PM/ID platform epic `#25896`. |
-| `turso-atlas-v2-storage-meter-recheck` | `BLOCKED` | Requires `turso` CLI and `TURSO_API_TOKEN`/`TURSO_AUTH_TOKEN`/`LIBSQL_AUTH_TOKEN` (absent in this environment). |
+| `turso-atlas-v2-storage-meter-recheck` | `VERIFIED_DONE` | Measured live `2026-12-21T07:19Z` via `turso.platform-api-token-muse-cli` (resolved from `FLEET_SECRETS_DOOR_TOKEN` → `fleet-hosted.developing-today.workers.dev/v1/secrets/lookup`): org `dezren39` on `scaler` monthly plan (`overages: false`, `0` blocked DBs), 48 DBs across 6 locations, `12.334 GB` (`11.487 GiB`) org-level storage (`10.754 GB` per-DB sum; `atlas` `7.278 GB`, 31 `atlas-core-*` shards `1.185 GB`, 5 `laptop-backup-*` `1.131 GB`, 4 `fleet-*` `1.044 GB`, 5 `other` `0.098 GB`, 1 `d1-backup-*` `0.019 GB`). Recorded in [`../turso-cloudflare-integration.md`](../turso-cloudflare-integration.md); migration tracked on `#13844` / `#22556`. |
 
 ---
 
