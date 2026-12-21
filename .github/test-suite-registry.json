@@ -1762,6 +1762,24 @@
       "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. Form submission state visible in a real browser snapshot is the oracle for the browser_press_key tool leg."
     },
     {
+      "id": "mcpx.realsoftware.playwright-console",
+      "paths": [
+        "pkgs/mcpx/internal/e2e/real_playwright_console_test.go"
+      ],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightConsoleMessages$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        1990
+      ],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page console marker returned by browser_console_messages is the oracle for the console tool leg."
+    },
+    {
       "id": "mcpx.container.tier2",
       "paths": [
         "pkgs/mcpx/scripts/tier2-containers.sh",
