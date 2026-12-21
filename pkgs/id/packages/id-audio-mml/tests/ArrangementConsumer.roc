@@ -234,3 +234,23 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    left : Arrangement.Score
+    left = { timeline: { length_ticks: 64, events: [] },
+        tempos: List.map_with_index(List.repeat(Bool.True, 65), |_, tick| { tick, bpm: 120 }) }
+    right : Arrangement.Score
+    right = { timeline: { length_ticks: 63, events: [] },
+        tempos: List.map_with_index(List.repeat(Bool.True, 64), |_, tick| { tick, bpm: 90 }) }
+    match (Arrangement.concat_with_tempos(left, right, 0), Arrangement.concat_with_tempos(left, right, 1)) {
+        (Ok(score), Err(Arrangement.TempoFailure.TooManyTempos)) => match Midi.encode_with_tempos(score.timeline, score.tempos) {
+            Ok(bytes) => score.timeline.length_ticks == 127 and List.len(score.timeline.events) == 0
+                and List.len(score.tempos) == 128 and
+                List.all(List.map_with_index(score.tempos, |change, tick|
+                    change.tick == tick and change.bpm == (if tick < 64 { 120 } else { 90 })), |matched| matched)
+                and List.take_first(bytes, 4) == [77, 84, 104, 100]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
