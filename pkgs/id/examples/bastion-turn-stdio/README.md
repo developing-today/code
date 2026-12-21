@@ -25,3 +25,7 @@ unchanged. These tokens are not public scores or evidence of who played.
 
 Tidegate has paired flood cells and a 12-turn limit. After sealing the
 second valve, use the forecast to find an open route to the opposite exit.
+
+Type `orders` to see safe choices for the next turn, including whether
+you can wait or seal a valve. It changes neither the board nor the
+clock. It doesn't choose a route or reveal a hidden objective.

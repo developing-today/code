@@ -119,3 +119,22 @@ expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal
     }
     _ => Bool.False
 }
+
+expect match Bastion.legal(Bastion.start(Bastion.Mission.Canal)) {
+    [Bastion.Order.Step(Bastion.Direction.South), Bastion.Order.Wait] => Bool.True
+    _ => Bool.False
+}
+
+expect match Bastion.replay(Bastion.Mission.Tidegate, [south, Bastion.Order.Seal, Bastion.Order.Wait, west,
+    south, Bastion.Order.Seal]) {
+    Ok(state) => match Bastion.legal(state) {
+        [Bastion.Order.Step(Bastion.Direction.North), Bastion.Order.Wait] => state.turn == 6
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Bastion.replay(Bastion.Mission.Canal, List.repeat(Bastion.Order.Wait, 14)) {
+    Ok(late) => List.len(Bastion.legal(late)) == 0
+    _ => Bool.False
+}
