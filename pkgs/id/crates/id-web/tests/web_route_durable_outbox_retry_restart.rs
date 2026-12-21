@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, FileOperationLedger, FileOutboxJournal,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
+    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -126,7 +126,11 @@ fn durable_outbox_pending_entry_drains_cleanly_after_restart() {
     let admission = WebRouteAdmission::new(p1);
     let alice = key(11);
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
-    let outcome = admission.admit_route(op("op-dur-retry"), &env, &ctx("alice"), |req| Ok(req.path.clone())).unwrap();
+    let outcome = admission
+        .admit_route(op("op-dur-retry"), &env, &ctx("alice"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap();
     let WebRouteAdmissionOutcome::Committed { pending_outbox, .. } = outcome else {
         panic!("expected Committed outcome");
     };
@@ -147,7 +151,7 @@ fn durable_outbox_pending_entry_drains_cleanly_after_restart() {
         calls: calls_after.clone(),
     }));
     let restarted = WebRouteAdmission::new(p2);
-    let remaining = restarted.pipeline().retry_pending_outbox(&op("op-dur-retry"));
+    let remaining = restarted.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
     assert_eq!(calls_after.load(Ordering::SeqCst), 1);
 }

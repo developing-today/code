@@ -1,6 +1,6 @@
 # Research Supplement: Roc Platform Expressiveness & Wasm Component Interop (Track F §6)
 
-- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md` (§6 *Concrete Roc Language & Platform Expressiveness Proposals*, `R1`–`R7`)
+- **Annotates (frozen record)**: `doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md` (§6 _Concrete Roc Language & Platform Expressiveness Proposals_, `R1`–`R7`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Cells covered**: `F4` (Roc platform/application purity boundary & effect isolation), `F5` (Typed capability profiles & per-viewer projections over Plaza ABI v2), `F6` (Wasm Component Model WIT alignment for polyglot hosts)
 - **Audit date**: `2026-12-11` (all external primary URLs verified live HTTP 200)
@@ -20,11 +20,11 @@ In [Roc's platform architecture](https://www.roc-lang.org/platforms), **applicat
 
 Mapping Track F proposals `R1`–`R6` onto Roc's type system:
 
-| Proposal | Current Friction | Roc Type-Level Mechanism | Confinement Benefit |
-|---|---|---|---|
-| `R1` Typed Capability Profiles | Stringly-typed `RocCap` JSON payloads fail only at runtime | Closed tag unions (`[ReadGraph, EmitAudio, StoreBlob]`) verified at compile time by platform `exposes` | Invalid or undeclared capabilities become compile-time type errors |
-| `R2` Per-Viewer Projections | Risk of leaking hidden game state (e.g., Poker hands) across viewers | Opaque `Secret a` wrapper type unwrappable only by host-supplied `ViewerId` projection boundary | Prevents accidental serialization of hidden state into broadcast diffs |
-| `R6` Binary Codec (Postcard/CBOR) | JSON encoding overhead per 60 Hz tick across Wasm boundary | Roc `Encode`/`Decode` abilities compiled against a compact binary format | Cuts per-tick host/guest marshalling overhead while staying schema-driven |
+| Proposal                          | Current Friction                                                     | Roc Type-Level Mechanism                                                                               | Confinement Benefit                                                       |
+| --------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `R1` Typed Capability Profiles    | Stringly-typed `RocCap` JSON payloads fail only at runtime           | Closed tag unions (`[ReadGraph, EmitAudio, StoreBlob]`) verified at compile time by platform `exposes` | Invalid or undeclared capabilities become compile-time type errors        |
+| `R2` Per-Viewer Projections       | Risk of leaking hidden game state (e.g., Poker hands) across viewers | Opaque `Secret a` wrapper type unwrappable only by host-supplied `ViewerId` projection boundary        | Prevents accidental serialization of hidden state into broadcast diffs    |
+| `R6` Binary Codec (Postcard/CBOR) | JSON encoding overhead per 60 Hz tick across Wasm boundary           | Roc `Encode`/`Decode` abilities compiled against a compact binary format                               | Cuts per-tick host/guest marshalling overhead while staying schema-driven |
 
 ## 4. Alignment with the WebAssembly Component Model (`F6`)
 

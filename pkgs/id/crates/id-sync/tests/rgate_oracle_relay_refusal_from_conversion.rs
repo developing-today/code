@@ -57,7 +57,9 @@ fn relay_refusal_converts_and_chain_contains_relay_matches() {
     let mut frontier = AllowlistFrontier::new();
     frontier.allow("group-1", &key_id(1));
     let mut gate = RelayGate::new(&key(7), frontier);
-    let GateDecision::Forward(out) = gate.decide(&RelayedMessage::new(make_envelope(1, "group-1", 0)), 10) else {
+    let GateDecision::Forward(out) =
+        gate.decide(&RelayedMessage::new(make_envelope(1, "group-1", 0)), 10)
+    else {
         panic!("expected Forward");
     };
     assert!(chain_contains_relay(&out.hops, &gate.relay_id()));

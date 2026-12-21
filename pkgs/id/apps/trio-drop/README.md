@@ -26,8 +26,16 @@ Inputs are `a`/`left` and `d`/`right` taps, `left+`/`right+` and
 soft drop, `x`/`drop` for a hard drop, `time.tick` events (or `tick`), and
 `reset`.
 
-Records are published as JSON: the score, lines, level, next piece, ticks and
-phase, and an `app_result` block of kind `score`. A snapshot is fixed width:
+The game returns score, lines, level, next piece, ticks and phase inside
+an `id.run/v1` record. At game over the `app_result` offers the host a
+self-reported points score in the default cohort. The game never uploads a
+score. The host controls access to live features and asks before sharing.
+The app declares `time.tick` in its manifest so the host can send gravity
+events. The game core takes these as inputs and reads no clock.
+A restored game returns the same record, so hosts should only offer a score
+when play reaches game over.
+
+A snapshot is fixed width:
 the phase, the falling piece, its turn and place, the next piece, the held
 key and how long it has been held, the gravity count, the lines, the score,
 the ticks, the well row by row, then the generator state and the seed. One
@@ -45,3 +53,7 @@ roc test main.roc
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow.
+
+For the browser fixture, run `bash web/build.sh` then `node test-web.mjs`
+from this app directory. It uses the real WASM guest to check each drop,
+the end-of-game record, a reset and a restored snapshot.

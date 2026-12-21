@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -103,10 +102,7 @@ impl PrepareHook for TiePrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.order.lock().unwrap().push(self.id.as_str().to_owned());
-        PrepareDecision::Proceed {
-            annotations: Vec::new(),
-            follow_ups: Vec::new(),
-        }
+        PrepareDecision::Proceed
     }
 }
 
@@ -129,7 +125,17 @@ fn prepare_hooks_break_priority_ties_lexically_by_hook_id() {
     let admission = WebRouteAdmission::new(pipeline);
     let alice = key(11);
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
-    let outcome = admission.admit_route(op("op-tie-prep"), &env, &ctx("alice"), |req| Ok(req.path.clone())).unwrap();
-    assert!(matches!(outcome, WebRouteAdmissionOutcome::Committed { .. }));
-    assert_eq!(*order.lock().unwrap(), vec!["low", "tie-a", "tie-b", "high"]);
+    let outcome = admission
+        .admit_route(op("op-tie-prep"), &env, &ctx("alice"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        WebRouteAdmissionOutcome::Committed { .. }
+    ));
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["low", "tie-a", "tie-b", "high"]
+    );
 }

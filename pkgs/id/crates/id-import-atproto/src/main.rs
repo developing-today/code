@@ -20,7 +20,7 @@
 //! ```text
 //! id-import-atproto apply --store <dir> --car <file.car> (--plc-log <f> | --doc <f> | --did <d> --key <k> --pds <u>)
 //! id-import-atproto show  --store <dir> --did <did>
-//! id-import-atproto follow --store <dir> --did <did> --format <jetstream|firehose> --frames <file>
+//! id-import-atproto follow --store <dir> --did <did> --format <jetstream|firehose> --frames <file> [--key <did:key>]
 //! ```
 //!
 //! `follow` (slice 5) applies a captured live stream into the store:
@@ -33,6 +33,12 @@
 //! progress is checkpointed into the store after each applied event
 //! and resumed by the next invocation, so a re-delivered older event
 //! cannot undo a mutation an earlier invocation already applied.
+//! With `--key` (the account's repo signing key, as a did:key), each
+//! firehose commit for the followed DID is verified before it is
+//! applied — its signature and every op against the signed MST (see
+//! [`id_import_atproto::live_verify`]) — and the first commit that
+//! fails stops the run. Jetstream carries no proof, so `--key` is
+//! refused with `--format jetstream`.
 //!
 //! `apply` verifies the CAR against the identity's repo key, applies it
 //! into the store (see [`id_import_atproto::apply`]), persists the new
@@ -85,7 +91,7 @@ impl From<serde_json::Error> for Failure {
 
 fn usage() -> &'static str {
     "usage:\n  id-import-atproto apply --store <dir> --car <file.car> (--plc-log <file> | --doc <file> | --did <did> --key <did:key> --pds <url>)\n  id-import-atproto show --store <dir> --did <did>
-  id-import-atproto follow --store <dir> --did <did> --format <jetstream|firehose> --frames <file>"
+  id-import-atproto follow --store <dir> --did <did> --format <jetstream|firehose> --frames <file> [--key <did:key>]"
 }
 
 /// Strict flag parser: every token must be a declared `--flag value`
@@ -266,10 +272,26 @@ fn run_show(tokens: &[String]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// One unit of a live stream for the follow loop: a parsed event on
+/// the light path, or a raw firehose frame to verify against a key.
+enum FollowInput<'a> {
+    Event(&'a id_import_atproto::LiveEvent),
+    VerifiedFrame(&'a [u8], &'a AtprotoKey),
+}
+
 fn run_follow(tokens: &[String]) -> Result<(), Failure> {
-    let flags = Flags::parse(tokens, &["store", "did", "format", "frames"])?;
+    let flags = Flags::parse(tokens, &["store", "did", "format", "frames", "key"])?;
     let did = flags.require("did")?;
     let format = flags.require("format")?;
+    let repo_key = flags
+        .get("key")
+        .map(AtprotoKey::parse_did_key)
+        .transpose()?;
+    if repo_key.is_some() && format != "firehose" {
+        return Err(Failure::Usage(
+            "--key verifies firehose commits; Jetstream events carry no signature".to_string(),
+        ));
+    }
     let frames = read_file(flags.require("frames")?)?;
     let mut store = FileRecordStore::open(flags.require("store")?)?;
     // Resume from the store's last full ingest and the progress
@@ -285,10 +307,13 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
     let mut duplicates = 0usize;
     let mut put = 0usize;
     let mut deleted = 0usize;
-    let mut apply = |store: &mut FileRecordStore,
-                     event: &id_import_atproto::LiveEvent|
-     -> Result<(), Failure> {
-        let report = follow.apply_event(store, event)?;
+    let mut apply = |store: &mut FileRecordStore, input: FollowInput<'_>| -> Result<(), Failure> {
+        let report = match input {
+            FollowInput::Event(event) => follow.apply_event(store, event)?,
+            FollowInput::VerifiedFrame(frame, key) => {
+                follow.apply_verified_frame(store, frame, key)?
+            }
+        };
         if !report.filtered {
             // Checkpoint after the event's mutations are in the
             // store: progress must never run ahead of applied data.
@@ -316,7 +341,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
                     continue;
                 }
                 let event = parse_jetstream_event(line)?;
-                apply(&mut store, &event)?;
+                apply(&mut store, FollowInput::Event(&event))?;
             }
         }
         "firehose" => {
@@ -325,12 +350,17 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
             // pair, so advance by the two values' encoded lengths.
             let mut offset = 0usize;
             while offset < frames.len() {
-                let event = parse_firehose_frame(&frames[offset..])?;
                 let (_, header_len) = id_import_atproto::cbor::Value::decode(&frames[offset..])?;
                 let (_, body_len) =
                     id_import_atproto::cbor::Value::decode(&frames[offset + header_len..])?;
+                let frame = &frames[offset..offset + header_len + body_len];
                 offset += header_len + body_len;
-                apply(&mut store, &event)?;
+                if let Some(key) = &repo_key {
+                    apply(&mut store, FollowInput::VerifiedFrame(frame, key))?;
+                } else {
+                    let event = parse_firehose_frame(frame)?;
+                    apply(&mut store, FollowInput::Event(&event))?;
+                }
             }
         }
         other => {
@@ -347,6 +377,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
         "duplicates": duplicates,
         "put": put,
         "deleted": deleted,
+        "verified": repo_key.is_some(),
         "lastRev": follow.last_rev,
         "resumeCursor": follow.resume_cursor(),
     });

@@ -116,6 +116,9 @@ fn sign_and_open_blob_object_reject_wrong_domain_and_subject_mismatch() {
     let wrong_subject_env = Envelope::sign(wrong_subject_body, payload, &key).unwrap();
     assert!(matches!(
         open_blob_object(wrong_subject_env, &ProfileDispatch::default()),
-        Err(BlobObjectError::InvalidField { field: "body.subject", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "body.subject",
+            ..
+        })
     ));
 }

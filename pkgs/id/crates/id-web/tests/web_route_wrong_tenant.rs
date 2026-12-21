@@ -101,14 +101,25 @@ fn web_route_refuses_wrong_tenant_without_running_handler() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("PUT", "/v1/cfg"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("PUT", "/v1/cfg"),
+    );
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
-    let res = admission.admit_route(op("web-wrong-tenant-1"), &env, &ctx("alice", TENANT_B), move |_| {
-        runs_c.fetch_add(1, Ordering::SeqCst);
-        Ok(1u32)
-    });
+    let res = admission.admit_route(
+        op("web-wrong-tenant-1"),
+        &env,
+        &ctx("alice", TENANT_B),
+        move |_| {
+            runs_c.fetch_add(1, Ordering::SeqCst);
+            Ok(1u32)
+        },
+    );
 
     assert!(res.is_err());
     assert_eq!(runs.load(Ordering::SeqCst), 0);

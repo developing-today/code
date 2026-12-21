@@ -272,8 +272,7 @@ mod tests {
         // redirect URIs must not contain a fragment, and the value is
         // registered and matched verbatim, never stripped.
         let mut fragment = config();
-        fragment.redirect_uri =
-            "https://id.example/login/oidc/callback#section".to_owned();
+        fragment.redirect_uri = "https://id.example/login/oidc/callback#section".to_owned();
         let refused = fragment.validate().unwrap_err();
         assert!(refused.to_string().contains("redirect URI"));
         assert!(refused.to_string().contains("fragment"));

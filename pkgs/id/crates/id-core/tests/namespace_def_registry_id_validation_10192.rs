@@ -18,7 +18,13 @@ fn registry_id_formats_server_and_handle_and_accepts_max_len() {
 #[test]
 fn registry_id_rejects_empty_spaces_controls_and_overlong() {
     let overlong = "z".repeat(MAX_REGISTRY_ID_LEN + 1);
-    for bad in ["", "has space", "has\ttab", "has\nnewline", overlong.as_str()] {
+    for bad in [
+        "",
+        "has space",
+        "has\ttab",
+        "has\nnewline",
+        overlong.as_str(),
+    ] {
         for err in [
             RegistryId::server(bad).unwrap_err(),
             RegistryId::handle(bad).unwrap_err(),

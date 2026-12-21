@@ -116,3 +116,101 @@ expect {
         }
     }
 }
+
+expect {
+    swap_a = spawn_component_entity(new_component_world(2, 2))
+    swap_b = spawn_component_entity(swap_a.world)
+    swap_ac = put_component(swap_b.world, swap_a.handle, "a")
+    swap_bc = put_component(swap_ac, swap_b.handle, "b")
+    match (ComponentWorld.swap_components(swap_ac, swap_a.handle, swap_b.handle),
+        ComponentWorld.swap_components(swap_bc, swap_a.handle, swap_b.handle)) {
+        (Err(Missing), Ok(exchanged)) =>
+            ComponentWorld.component_count(exchanged) == 2 and ComponentWorld.get(exchanged, swap_a.handle) == Ok("b") and
+                ComponentWorld.get(exchanged, swap_b.handle) == Ok("a") and ComponentWorld.get(swap_bc, swap_b.handle) == Ok("b")
+        _ => Bool.False
+    }
+}
+
+expect {
+    old_swap_actor = spawn_component_entity(new_component_world(2, 2))
+    swap_peer = spawn_component_entity(old_swap_actor.world)
+    removed_swap_actor = retire_component_entity(swap_peer.world, old_swap_actor.handle)
+    reused_swap_actor = spawn_component_entity(removed_swap_actor)
+    swap_live_world = put_component(put_component(reused_swap_actor.world, reused_swap_actor.handle, "new"), swap_peer.handle, "peer")
+    match (ComponentWorld.swap_components(swap_live_world, old_swap_actor.handle, swap_peer.handle),
+        ComponentWorld.swap_components(swap_live_world, swap_peer.handle, old_swap_actor.handle)) {
+        (Err(Stale), Err(Stale)) => ComponentWorld.get(swap_live_world, reused_swap_actor.handle) == Ok("new")
+        _ => Bool.False
+    }
+}
+
+expect {
+    blank = ComponentWorld.empty(3, 2) ?? crash "valid world"
+    first = ComponentWorld.spawn(blank) ?? crash "free entity"
+    second = ComponentWorld.spawn(first.world) ?? crash "free entity"
+    with_first = ComponentWorld.put(second.world, first.handle, "target") ?? crash "free component"
+    both = ComponentWorld.put(with_first, second.handle, "neighbor") ?? crash "free component"
+    removed = ComponentWorld.take_component(both, first.handle) ?? crash "take present component"
+    restored = ComponentWorld.put(removed.world, first.handle, "replacement") ?? crash "reinsert using same handle"
+    removed.value == "target"
+        and ComponentWorld.is_live(removed.world, first.handle)
+        and ComponentWorld.entity_count(removed.world) == 2
+        and ComponentWorld.component_count(removed.world) == 1
+        and ComponentWorld.get(removed.world, first.handle) == Err(Missing)
+        and ComponentWorld.get(removed.world, second.handle) == Ok("neighbor")
+        and ComponentWorld.get(restored, first.handle) == Ok("replacement")
+        and ComponentWorld.get(both, first.handle) == Ok("target")
+}
+
+expect {
+    blank = ComponentWorld.empty(1, 1) ?? crash "valid world"
+    old = ComponentWorld.spawn(blank) ?? crash "free entity"
+    retired = ComponentWorld.retire(old.world, old.handle) ?? crash "live entity"
+    current = ComponentWorld.spawn(retired) ?? crash "recycled entity"
+    populated = ComponentWorld.put(current.world, current.handle, "current") ?? crash "free component"
+    match (ComponentWorld.take_component(populated, old.handle), ComponentWorld.take_component(current.world, current.handle)) {
+        (Err(Stale), Err(Missing)) => ComponentWorld.get(populated, current.handle) == Ok("current")
+        _ => Bool.False
+    }
+}
+
+expect {
+    first = spawn_component_entity(new_component_world(3, 2))
+    second = spawn_component_entity(first.world)
+    third = spawn_component_entity(second.world)
+    base = put_component(third.world, first.handle, 10)
+    a = { handle: first.handle, value: 11 }
+    b = { handle: second.handle, value: 21 }
+    c = { handle: third.handle, value: 31 }
+    match (
+        ComponentWorld.put_rows(base, [a, b], 2),
+        ComponentWorld.put_rows(base, [a, b, c], 3),
+        ComponentWorld.put_rows(base, [a, a], 2),
+        ComponentWorld.put_rows(base, [b, a], 2),
+        ComponentWorld.put_rows(base, [a, b], 1),
+        ComponentWorld.put_rows(base, List.repeat(a, 257), 257),
+    ) {
+        (Ok(updated), Err(Full), Err(NonIncreasing), Err(NonIncreasing), Err(OverBudget), Err(OverBudget)) =>
+            ComponentWorld.get(updated, first.handle) == Ok(11)
+            and ComponentWorld.get(updated, second.handle) == Ok(21)
+            and ComponentWorld.get(updated, third.handle) == Err(Missing)
+            and ComponentWorld.get(base, first.handle) == Ok(10)
+            and ComponentWorld.get(base, second.handle) == Err(Missing)
+        _ => Bool.False
+    }
+}
+
+expect {
+    first = spawn_component_entity(new_component_world(2, 2))
+    second = spawn_component_entity(first.world)
+    base = put_component(second.world, first.handle, "old")
+    fresh = spawn_component_entity(retire_component_entity(base, second.handle))
+    edits = [{ handle: first.handle, value: "edited" }, { handle: second.handle, value: "stale" }]
+    match (ComponentWorld.put_rows(fresh.world, edits, 2), ComponentWorld.put_rows(fresh.world, [], 0)) {
+        (Err(Stale), Ok(unchanged)) =>
+            ComponentWorld.get(fresh.world, first.handle) == Ok("old")
+            and ComponentWorld.get(unchanged, first.handle) == Ok("old")
+            and ComponentWorld.get(unchanged, fresh.handle) == Err(Missing)
+        _ => Bool.False
+    }
+}

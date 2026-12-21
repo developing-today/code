@@ -51,7 +51,7 @@ Track E §2.1 catalogs 19 carrier families with verified frame limits, reliabili
 
 1. **Never Require Remote HTTP Key-Fetches to Verify `ID-ENV/1`:** Unlike ActivityPub's actor-document key fetch, `ID-ENV/1` (Track E §2.3) MUST carry the sender's Ed25519 `issuer_pubkey` and self-contained `CapabilityChainV1` inline (or resolve strictly from local replicated `p2panda`/Willow state) so incoming envelopes NEVER trigger outbound HTTP fetches on untrusted input — neutralizing ActivityPub's key-fetch amplification class entirely.
 2. **Enforce Strict RFC 9421 Over Canonical Bytes — Zero JSON-LD Expansion:** On HTTP/REST bridges (Track E §1.3 & §2.1 row 6), verify signatures strictly over deterministic `#5808` postcard bytes or RFC 9421 HTTP Message Signatures (S3) covering `Content-Digest`; never re-canonicalize untrusted JSON-LD before verifying a signature.
-3. **Design ID's Sync Feeds to Support *Verified* Filtered Subscriptions (Not Just Unverified Jetstream):** ATProto's Jetstream lesson (S8) shows why local-first clients cannot drink a global firehose. ID's `GraphSub` / Willow 3D-RBSR (Track C §2–§3) should provide **server-filtered, capability-scoped streams that still carry original author Ed25519 signatures and minimal Merkle/journal proofs** — giving Jetstream's low bandwidth *without* surrendering end-to-end cryptographic verification!
+3. **Design ID's Sync Feeds to Support _Verified_ Filtered Subscriptions (Not Just Unverified Jetstream):** ATProto's Jetstream lesson (S8) shows why local-first clients cannot drink a global firehose. ID's `GraphSub` / Willow 3D-RBSR (Track C §2–§3) should provide **server-filtered, capability-scoped streams that still carry original author Ed25519 signatures and minimal Merkle/journal proofs** — giving Jetstream's low bandwidth _without_ surrendering end-to-end cryptographic verification!
 4. **Add Adaptive PoW / Token-Bucket Admission on Public Rendezvous Endpoints:** Borrow Tor Proposal 327's adaptive proof-of-work concept (S10) for public ID hub introduction/invite-redemption endpoints (`id-sync/src/relay_gate.rs`) so unauthenticated floods degrade smoothly under load without locking out legitimate friends.
 5. **Treat Deletes as Replicated Tombstones / Prefix-Pruning State, Not Fire-and-Forget Push:** ActivityPub's missed-delete drift confirms why ID's sync must carry revocations and deletions inside the replicated state/journal frontier (Track B §5 / Track C §3.2 prefix pruning) rather than best-effort one-shot HTTP POSTs.
 
@@ -63,16 +63,16 @@ Track E §2.1 catalogs 19 carrier families with verified frame limits, reliabili
 
 ## 6. Sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- S1 — W3C Recommendation, *ActivityPub* (inbox/sharedInbox delivery, client-to-server & server-to-server federation): https://www.w3.org/TR/activitypub/
-- S2 — W3C Recommendation, *Activity Streams 2.0 Core* (JSON-LD data model & `@context`): https://www.w3.org/TR/activitystreams-core/
-- S3 — IETF RFC 9421, *HTTP Message Signatures* (standardized replacement for legacy draft HTTP signatures): https://www.rfc-editor.org/rfc/rfc9421.html
+- S1 — W3C Recommendation, _ActivityPub_ (inbox/sharedInbox delivery, client-to-server & server-to-server federation): https://www.w3.org/TR/activitypub/
+- S2 — W3C Recommendation, _Activity Streams 2.0 Core_ (JSON-LD data model & `@context`): https://www.w3.org/TR/activitystreams-core/
+- S3 — IETF RFC 9421, _HTTP Message Signatures_ (standardized replacement for legacy draft HTTP signatures): https://www.rfc-editor.org/rfc/rfc9421.html
 - S4 — Bluesky ATProto Specification Overview (PDS / Relay / AppView architecture): https://atproto.com/specs/atp
 - S5 — ATProto Repository Specification (signed Merkle Search Tree / MST & CAR blocks): https://atproto.com/specs/repository
 - S6 — ATProto DID Specification (`did:plc` and `did:web` trade-offs and portability): https://atproto.com/specs/did
 - S7 — ATProto Sync Specification (`subscribeRepos` firehose & cursor replay): https://atproto.com/specs/sync
 - S8 — Bluesky Jetstream repository (lightweight JSON event stream filtering raw CAR firehose): https://github.com/bluesky-social/jetstream
-- S9 — Tor Project, *Tor Rendezvous Specification — Version 3* (6-hop rendezvous, Ed25519 `.onion` addressing): https://spec.torproject.org/rend-spec/index.html
-- S10 — Tor Project, *Proposal 327: A First Take at PoW Over Introduction Circuits* (adaptive Equi-X PoW DoS defense): https://spec.torproject.org/proposals/327-pow-over-intro.html
+- S9 — Tor Project, _Tor Rendezvous Specification — Version 3_ (6-hop rendezvous, Ed25519 `.onion` addressing): https://spec.torproject.org/rend-spec/index.html
+- S10 — Tor Project, _Proposal 327: A First Take at PoW Over Introduction Circuits_ (adaptive Equi-X PoW DoS defense): https://spec.torproject.org/proposals/327-pow-over-intro.html
 - S11 — Veilid project site (P2P application framework overview): https://veilid.com/
 - S12 — Veilid core repository (`veilid/veilid`, DHT & private routes): https://gitlab.com/veilid/veilid
 - Internal — Track E record §2 (annotated text, frozen 2026-12-02): [`../2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md`](../2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md)

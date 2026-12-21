@@ -30,6 +30,7 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 | App acceptance update | 39 | 128 | 484 | 9 | 446 | 178 | 18 | 9 | 9 | 0 |
 | December 11 MCP presence removal (#22376) | 39 | 128 | 484 | 9 | 435 | 183 | 18 | 9 | 9 | 6 |
 | December 11 app and platform reconciliation | 39 | 128 | 499 | 9 | 160 | 460 | 28 | 9 | 9 | 9 |
+| Phase 4 Pass 4 merge-up (2026-12-18) | 39 | 131 | 501 | 9 | 157 | 415 | 58 | 8 | 10 | 32 |
 
 IDEA-0318 is landed by [PR #22454](https://github.com/developing-today/code/pull/22454):
 `presence.set` is removed from the pinned v1 surface instead of adding a protocol
@@ -62,6 +63,11 @@ history, with the exact-surface regression test recorded in `sources`.
 | IDEA-0680 | [#22596 Checklist glance on watch surfaces](https://github.com/developing-today/code/issues/22596) | IDEA-0267 |
 | IDEA-0681 | [#22585 Significant properties of migrated originals](https://github.com/developing-today/code/issues/22585) | IDEA-0118 |
 | IDEA-0682 | [#22587 Offline app recovery kit](https://github.com/developing-today/code/issues/22587) | IDEA-0633, IDEA-0681 |
+| IDEA-0683 | Pass 4 reflection follow-up: Browser pre-flight Parity Card UX, standalone `id world preflight`, and `notes-wall` inline `app.toml` cutover | IDEA-0536, IDEA-0579, IDEA-0651, IDEA-0652, IDEA-0653 |
+| IDEA-0684 | Pass 4 reflection follow-up: Live `WorldHub` `LeaseMap` renewal loops, `LeasePolicyTable` admission, and `DrfScheduler` `QuotaCap` runtime wiring | IDEA-0542, IDEA-0639 |
+| IDEA-0685 | Pass 4 reflection follow-up: Autonomous blob re-encryption, residency migration, and partition-aware GC operational scheduler | IDEA-0519, IDEA-0654 |
+| IDEA-0686 | Pass 4 reflection follow-up: Network-synced witness-handover gossip, fork-resolution propagation, and guided TUI/Web fork-recovery UX | IDEA-0655, IDEA-0656 |
+| IDEA-0687 | Pass 4 reflection follow-up: Offline multi-year archive verifier unifying `PrefixPruneTombstone`, `BlobLineageKind::Succeeds` chains, and `IDBUNDLE/2` | IDEA-0647, IDEA-0654, IDEA-0655 |
 
 The [December filing census](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/doc/2026-12-11_id-pickup-review/phase2-filings.json) maps 47 earlier issues to 69 distinct ideas. All 69 issue numbers are now attached to their canonical rows. Among the 42 open filings, 62 recorded ideas moved to `open-issue` and two retained their `partially-landed` classification. Five closed filings retain their recorded status until code or acceptance evidence establishes what landed. Four existing ideas also gained current pickup issues for [bounded offline working sets #21852](https://github.com/developing-today/code/issues/21852), [measured ECS performance classes #21853](https://github.com/developing-today/code/issues/21853), [invitation-based friend hosting #21855](https://github.com/developing-today/code/issues/21855), and [portable checklist localization #21857](https://github.com/developing-today/code/issues/21857). The census records historical status and issue fields at its basis commit.
 
@@ -71,7 +77,7 @@ The [BagIt wrapper](https://github.com/developing-today/code/pull/22578) and [Me
 
 ## The dependency graph
 
-All **675** canonical entries participate in one machine-checked directed acyclic graph (**547** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `9` fully `landed` rows in this update, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
+All **680** canonical entries participate in one machine-checked directed acyclic graph (**565** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `9` fully `landed` rows in this update, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
 
 Read at cluster level (a conceptual reading of the themes; not every arrow below is an encoded `IDEA-####` edge, because upstream rows keep upstream's free-text prerequisites), the Phase 2 dependency direction unifies Phase 0's substrate with the Phase 1 contract layers:
 
@@ -106,7 +112,7 @@ The load-bearing chains, with their canonical IDs:
 
 ## The priority order
 
-**The exact algorithmic ordering rule (Tier-Partitioned Priority-Queue Kahn's Topological Sort).** Every entry in `idea-inventory.toml` is ordered deterministically by script from the live `675`-node, `547`-edge DAG:
+**The exact algorithmic ordering rule (Tier-Partitioned Priority-Queue Kahn's Topological Sort).** Every entry in `idea-inventory.toml` is ordered deterministically by script from the live `680`-node, `565`-edge DAG:
 
 1. **Partition into five ordered strata:**
    - Actionable **Tier 1 foundations** (35 entries, including 8 partially landed)
@@ -114,7 +120,7 @@ The load-bearing chains, with their canonical IDs:
    - Actionable **Tier 3 items** (494 entries, including 14 partially landed)
    - **Landed** (9 entries sorted by tier and ID)
    - **Set aside** (9 entries sorted by ID)
-2. **Compute global DAG metrics once across all 675 entries:**
+2. **Compute global DAG metrics once across all 680 entries:**
    - `trans_unblocks(u)`: number of distinct nodes reachable from `u` along `unblocks` edges.
    - `direct_unblocks(u)`: number of direct `unblocks` neighbors of `u`.
    - `open_pen(u)`: `0` if `u` has `status = "open-issue"` or transitively unblocks any `open-issue` entry; else `1`.

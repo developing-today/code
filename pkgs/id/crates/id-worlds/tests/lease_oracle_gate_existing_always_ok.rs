@@ -19,8 +19,8 @@ fn existing_participants_are_admitted_without_valid_lease() {
     assert!(no_lease_gate.is_existing(7));
     assert!(no_lease_gate.admit(7, issued_at + 999_999).is_ok());
 
-    let lease = SignedAdmissionLease::issue("world-g1", &writer, issued_at, 5_000)
-        .expect("issue lease");
+    let lease =
+        SignedAdmissionLease::issue("world-g1", &writer, issued_at, 5_000).expect("issue lease");
     let expired_gate = ReplicaAdmissionGate::new(Some(lease), pinned, "world-g1", present);
     assert!(expired_gate.admit(7, issued_at + 50_000).is_ok());
 }

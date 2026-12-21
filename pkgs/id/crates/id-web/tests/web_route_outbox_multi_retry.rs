@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -120,18 +119,22 @@ fn outbox_hook_converges_after_multiple_retry_attempts() {
     let admission = WebRouteAdmission::new(pipeline);
     let alice = key(11);
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
-    let outcome = admission.admit_route(op("op-mretry"), &env, &ctx("alice"), |req| Ok(req.path.clone())).unwrap();
+    let outcome = admission
+        .admit_route(op("op-mretry"), &env, &ctx("alice"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap();
     let WebRouteAdmissionOutcome::Committed { pending_outbox, .. } = outcome else {
         panic!("expected Committed outcome");
     };
     assert_eq!(pending_outbox, vec![HookId::new("retry-hook").unwrap()]);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let still_pending = admission.pipeline().retry_pending_outbox(&op("op-mretry"));
+    let still_pending = admission.pipeline().retry_outbox().unwrap();
     assert_eq!(still_pending, vec![HookId::new("retry-hook").unwrap()]);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    let done = admission.pipeline().retry_pending_outbox(&op("op-mretry"));
+    let done = admission.pipeline().retry_outbox().unwrap();
     assert!(done.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
