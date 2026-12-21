@@ -2,8 +2,8 @@
 //! Oracles: the Pushgateway HTTP API grouping-key delete semantics
 //! and the alert expression `time() - push_time_seconds > threshold`.
 use idp_provider::pushgateway::{
-    alerts, escape_segment, evaluate_staleness, staleness_alert_expression, GroupingKey,
-    PushgatewayError, Staleness,
+    GroupingKey, PushgatewayError, Staleness, alerts, escape_segment, evaluate_staleness,
+    staleness_alert_expression,
 };
 
 #[test]

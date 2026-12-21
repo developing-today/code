@@ -54,8 +54,12 @@ fn check_and_fk_without_not_valid_are_flagged() {
 
 #[test]
 fn not_valid_requires_a_later_validate_constraint() {
-    let missing = "SET LOCAL lock_timeout = '5s';\nALTER TABLE t ADD CONSTRAINT ck CHECK (c > 0) NOT VALID;";
-    assert_eq!(rules(missing), vec![MigrationRule::MissingValidateConstraint]);
+    let missing =
+        "SET LOCAL lock_timeout = '5s';\nALTER TABLE t ADD CONSTRAINT ck CHECK (c > 0) NOT VALID;";
+    assert_eq!(
+        rules(missing),
+        vec![MigrationRule::MissingValidateConstraint]
+    );
     let ok = "SET LOCAL lock_timeout = '5s';\nALTER TABLE t ADD CONSTRAINT ck CHECK (c > 0) NOT VALID;\nALTER TABLE t VALIDATE CONSTRAINT ck;";
     assert!(lint_migration(ok).is_empty());
 }

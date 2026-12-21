@@ -1,0 +1,15 @@
+# ID finance utilities
+
+Use `UnitPrice.compare(left, right)` to compare package prices without
+rounding. An offer contains `cost_minor` (integer minor currency units,
+such as cents) and a positive `quantity`. Convert both offers to the
+same currency and quantity unit **before** comparing. For example, 299
+cents for three items is slightly cheaper per item than 399 cents for
+four, even though both prices round to 100 cents per item.
+
+`UnitPrice.fraction(offer)` returns reduced numerator and denominator
+for an exact unit price. Either API reports `ZeroQuantity` when division
+is undefined. The portable `id-foundation` ratio implementation handles
+integer boundary values without a cross-product overflow. No exchange
+rate, tax, shipping, discount, or unit conversions are applied here.
+Existing apps have not yet migrated.

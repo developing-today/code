@@ -1,0 +1,16 @@
+{
+  "checked_at": "2026-12-13T14:27:25.675768Z",
+  "d1_database_id": "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
+  "evidence_limits": "A claimed event proves use, not the row's creation path. No claim event does not prove a row is unused.",
+  "migration": "pkgs/fleet/migrations/0020_lane_identity.sql",
+  "migration_seed_count": 16,
+  "read_only": true,
+  "classification": {
+    "claimed_event_seen": 63,
+    "d1_only": 88,
+    "migration_seed": 0,
+    "no_claim_event_seen": 25
+  },
+  "table": "lanes",
+  "turso_database": "fleet-queue"
+}

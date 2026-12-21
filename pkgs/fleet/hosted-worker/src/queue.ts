@@ -3265,6 +3265,13 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
   const expectedIssue = taskIssue(payload, row.dedupe_key);
   const fixKey = followOnKey(row.dedupe_key);
   let outcome: "follow_on" | "invalid" | "already_solved" | null = null;
+  // A triage completion that records a verified follow_up already
+  // names the live successor for the issue, so the broker must not
+  // clone a fix-family packet from the triage key: that clone (seen
+  // as fleet failures 28147/28159/28470/28479) carries the triage
+  // packet's scope and can only fail "fix-class completion requires
+  // merged PR evidence".
+  let followUpRecorded = false;
   if (cls === "fix") {
     if (!evidenceRef(resultIn)) {
       fail(
@@ -3285,6 +3292,12 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
     const oc = typeof resultIn["triage_outcome"] === "string" ? resultIn["triage_outcome"] : "follow_on";
     if (oc === "follow_on") {
       if (fixKey !== null || expectedIssue === null) {
+        const disposition = resultIn["disposition"];
+        if (fixKey !== null && isObj(disposition) && isObj(disposition["follow_up"])) {
+          const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
+          if ("error" in v) fail(2, v.error);
+          followUpRecorded = v.record.followUp !== null;
+        }
         outcome = "follow_on";
       } else {
         const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
@@ -3339,7 +3352,12 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
 
   let followOnId: number | null = null;
   if (outcome === "follow_on" && cls === "triage") {
-    if (fixKey === null) {
+    if (followUpRecorded) {
+      await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
+        reason: "disposition records a follow_up successor",
+        dedupe_key: row.dedupe_key,
+      });
+    } else if (fixKey === null) {
       await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
         reason: "dedupe key has no fix-family counterpart",
         dedupe_key: row.dedupe_key,

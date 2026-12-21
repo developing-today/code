@@ -7,7 +7,7 @@
 //! SACK sequence — no randomness, no timers — and pins the
 //! scoreboard's decisions.
 
-use idp_provider::sack_scoreboard::{NextSeg, Scoreboard, DUP_THRESH};
+use idp_provider::sack_scoreboard::{DUP_THRESH, NextSeg, Scoreboard};
 
 /// Send segments `1..=n` in order.
 fn sent(n: u64) -> Scoreboard {

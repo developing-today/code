@@ -99,11 +99,11 @@ Rules:
 
 ## 5. Verification checklist (the three checks issue #25029 names)
 
-| # | Check | Pass condition |
-|---|-------|----------------|
-| 1 | Commas inside `<URI>` or quoted `title` | Parser returns one link-value for each counterexample in §1; no phantom links, no truncated URIs/titles |
-| 2 | Anchor context override | Link with `anchor` is attributed to the anchor IRI; target resolution uses the anchor as base (§2) |
-| 3 | Registered vs full-URI rel types | `rel="Next"` matches `next`; `rel="http://example.com/rels/parent"` matches only that exact URI relation and is not folded or truncated |
+| #   | Check                                   | Pass condition                                                                                                                          |
+| --- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Commas inside `<URI>` or quoted `title` | Parser returns one link-value for each counterexample in §1; no phantom links, no truncated URIs/titles                                 |
+| 2   | Anchor context override                 | Link with `anchor` is attributed to the anchor IRI; target resolution uses the anchor as base (§2)                                      |
+| 3   | Registered vs full-URI rel types        | `rel="Next"` matches `next`; `rel="http://example.com/rels/parent"` matches only that exact URI relation and is not folded or truncated |
 
 Minimum test vectors for any fleet Link parser:
 

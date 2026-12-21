@@ -52,7 +52,9 @@ POD_KINDS = (
 KIND_RE = re.compile(r"^kind:\s*(\w+)\s*$", re.M)
 AUTOMOUNT_FALSE_RE = re.compile(r"automountServiceAccountToken:\s*false\b")
 AUTOMOUNT_TRUE_RE = re.compile(r"automountServiceAccountToken:\s*true\b")
-PROJECTED_SA_TOKEN_RE = re.compile(r"serviceAccountToken:\s*\n(?:.*\n)*?\s*audience:\s*\S+")
+PROJECTED_SA_TOKEN_RE = re.compile(
+    r"serviceAccountToken:\s*\n(?:.*\n)*?\s*audience:\s*\S+"
+)
 
 
 def main() -> int:
@@ -82,7 +84,9 @@ def main() -> int:
         )
     for v in violations:
         print(f"violation: {v}")
-    print(f"pod-bearing manifest files checked: {checked}, violations: {len(violations)}")
+    print(
+        f"pod-bearing manifest files checked: {checked}, violations: {len(violations)}"
+    )
     return 1 if violations else 0
 
 

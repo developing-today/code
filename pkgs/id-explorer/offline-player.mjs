@@ -2,6 +2,7 @@
 // edition. HTML formatters may wrap the closing tag across two lines.
 export function offlinePlayer(html) {
   const shell = html
+    .replace(/<p>\s*<a\s+href="\/try\/player\/replays\/"\s*>\s*Public replay library\s*<\/a\s*>\s*<\/p\s*>/,"")
     .replace(/<link rel="stylesheet"[^>]+>/g,"")
     .replace(/<script type="module"[^>]+><\/script\s*>/,"")
     .replace(/<aside data-public-room><\/aside\s*>/,"")

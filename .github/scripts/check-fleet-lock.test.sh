@@ -125,6 +125,20 @@ else
   echo "ok: a newline MANIFEST cannot forge an OK verdict line"
 fi
 
+# An unresolvable newline-bearing BASH_SOURCE must not forge an annotation.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/fakebin/readlink"
+chmod +x "$TMP/fakebin/readlink"
+forge_script="$TMP/"$'check\n::error::FORGED-lock.sh'
+cp "$CHECK" "$forge_script"
+forge_out="$(PATH="$TMP/fakebin:/usr/bin:/bin" "$BASH" "$forge_script" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-lock.sh'; then
+  note_fail "newline BASH_SOURCE must not forge an annotation"
+else
+  echo "ok: newline BASH_SOURCE diagnostic is escaped"
+fi
+
 # Symlink anchor (#24080): invoking a symlinked copy with no
 # MANIFEST must resolve the default manifest in the script's own
 # tree, not the decoy tree beside the symlink (no manifest there).

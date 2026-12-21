@@ -124,9 +124,7 @@ pub fn parse_authorization_details(
 /// form (as carried, URL-decoded, in a request). Decoding follows
 /// RFC 8259, so `"\u0070ayment"` and `"payment"` are the same
 /// string for the uniqueness check.
-pub fn parse_authorization_details_str(
-    text: &str,
-) -> Result<Vec<AuthorizationDetail>, ParseError> {
+pub fn parse_authorization_details_str(text: &str) -> Result<Vec<AuthorizationDetail>, ParseError> {
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| ParseError::InvalidJson(e.to_string()))?;
     parse_authorization_details(&value)

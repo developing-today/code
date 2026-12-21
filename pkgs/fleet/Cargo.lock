@@ -1748,8 +1748,10 @@ dependencies = [
  "fleet-proxy-proto",
  "fleet-queue",
  "fleet-registry",
+ "fleet-release",
  "fleet-search",
  "fleet-secrets",
+ "fleet-units",
  "getrandom 0.4.4",
  "iroh",
  "jaq-core",
@@ -1805,6 +1807,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "time",
+ "ureq",
  "x509-parser",
  "zeroize",
 ]
@@ -1942,6 +1945,15 @@ name = "fleet-registry"
 version = "0.1.0"
 
 [[package]]
+name = "fleet-release"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fleet-search"
 version = "0.1.0"
 dependencies = [
@@ -1985,6 +1997,16 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fleet-units"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

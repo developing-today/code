@@ -17,7 +17,7 @@ research-supplement-gfs-sosp2003-chunks-leases-atomic-record-append-21513-b122-v
 **GFS.** A single master holds metadata; file data lives in fixed-size
 64 MB chunks on chunkservers, each chunk replicated (default 3×). The
 master grants a **lease** (initially 60 s, extendable by heartbeat) to one
-replica — the *primary* — which picks a total order for all mutations to
+replica — the _primary_ — which picks a total order for all mutations to
 that chunk and forwards that order to secondaries. Writes follow a
 data-flow / control-flow split: data is pushed along a chain for bandwidth,
 then the primary assigns sequence numbers. **Record append** is a separate
@@ -37,16 +37,16 @@ conflicting suffixes on election.
 
 ## 2. Invariant comparison
 
-| Property | GFS chunk + lease | Raft log segment |
-| --- | --- | --- |
-| Mutation ordering authority | Lease-holding primary per chunk | Leader per group per term |
-| Ordering scope | One chunk only; no cross-chunk order | Whole log of the group |
-| Write acknowledgement means | All replicas applied the mutation in the primary's order (or error) | Entry committed on a majority and applied |
-| Duplicate writes possible | Yes — record append retries produce duplicate records by design | No — leader assigns each command one log index; retries are deduplicated by the client/session or by index |
-| Gaps in the data | Yes — padding regions after failed/partial appends | No — log is a dense sequence of indices |
-| Stale reads possible | Yes — a replica may lag; GFS explicitly permits stale data | Linearizable reads available (leader lease / ReadIndex); follower reads are stale by choice, not accident |
-| Failure of ordering authority | Lease expiry; master re-grants; mutations pause or fail | Election timeout; new term; uncommitted suffix may be truncated |
-| Consistency promise to the client | "Consistent but possibly undefined" regions after concurrent/failed mutations; defined regions after successful serial mutations | State-machine safety: committed entries never change, never reorder |
+| Property                          | GFS chunk + lease                                                                                                                | Raft log segment                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Mutation ordering authority       | Lease-holding primary per chunk                                                                                                  | Leader per group per term                                                                                  |
+| Ordering scope                    | One chunk only; no cross-chunk order                                                                                             | Whole log of the group                                                                                     |
+| Write acknowledgement means       | All replicas applied the mutation in the primary's order (or error)                                                              | Entry committed on a majority and applied                                                                  |
+| Duplicate writes possible         | Yes — record append retries produce duplicate records by design                                                                  | No — leader assigns each command one log index; retries are deduplicated by the client/session or by index |
+| Gaps in the data                  | Yes — padding regions after failed/partial appends                                                                               | No — log is a dense sequence of indices                                                                    |
+| Stale reads possible              | Yes — a replica may lag; GFS explicitly permits stale data                                                                       | Linearizable reads available (leader lease / ReadIndex); follower reads are stale by choice, not accident  |
+| Failure of ordering authority     | Lease expiry; master re-grants; mutations pause or fail                                                                          | Election timeout; new term; uncommitted suffix may be truncated                                            |
+| Consistency promise to the client | "Consistent but possibly undefined" regions after concurrent/failed mutations; defined regions after successful serial mutations | State-machine safety: committed entries never change, never reorder                                        |
 
 ## 3. The invariants that actually matter
 
@@ -62,13 +62,13 @@ core of this note:
    refused, not merely distrusted.
 2. **Acknowledgement never precedes the durability boundary.** GFS ack: all
    replicas report the mutation applied (else the region becomes
-   *inconsistent* and the client is told the write failed). Raft ack: commit
+   _inconsistent_ and the client is told the write failed). Raft ack: commit
    index advanced past the entry. An ack issued before the boundary is the
    one unforgivable bug in both models.
-3. **Retries must be idempotent or detectable.** GFS chose *detectable*:
+3. **Retries must be idempotent or detectable.** GFS chose _detectable_:
    record append is at-least-once, so applications embed checksums / unique
    record IDs and filter duplicates and padding on read. Raft chose
-   *preventable*: one index per command. A system that retries with neither
+   _preventable_: one index per command. A system that retries with neither
    property will corrupt data silently.
 4. **Undefined regions must be visible as undefined.** GFS padding and
    failed-mutation regions are detectable (zero-filled padding, checksum

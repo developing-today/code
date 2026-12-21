@@ -55,7 +55,7 @@ rc=$?
 check "report-bws-match" "binary=bws pin=2.1.0 running=2.1.0 status=match" "$out" "$rc"
 check "report-restic-match" "binary=restic pin=0.20.0 running=0.20.0 status=match" "$out" 0
 check "report-tailscaled-match" "binary=tailscaled pin=1.104.7 running=1.104.7 status=match" "$out" 0
-check "report-op-unpinned" "binary=op pin=unpinned running=2.31.1 status=unpinned" "$out" 0
+check "report-op-drift" "binary=op pin=2.41.0 running=2.31.1 status=drift" "$out" 0
 check "report-no-pending-stage" "binary=bws pin=2.1.0 running=2.1.0 status=match pending=none pending_status=not-checked" "$out" 0
 
 # --- case 3: drift is reported, not hidden ---------------------------
@@ -250,6 +250,43 @@ check_rc "stage-version-mismatch" 1 $?
 version_mismatch_published=0
 [ -e "$WORK/version-mismatch-stage" ] && version_mismatch_published=1
 check_rc "version-mismatch-no-published-stage" 0 "$version_mismatch_published"
+
+# Checksum-valid archives without the requested member fail with a stable,
+# named diagnostic and never publish a partial stage.
+python3 - "$FIXTURES/bws-missing-member.zip" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("unrelated/readme.txt", "not the bws executable")
+PY
+mkdir -p "$FIXTURES/tar-missing-member"
+printf 'not the bws executable\n' >"$FIXTURES/tar-missing-member/unrelated.txt"
+tar -czf "$FIXTURES/bws-missing-member.tgz" -C "$FIXTURES/tar-missing-member" unrelated.txt
+ZIP_MISSING_SHA=$(sha256sum "$FIXTURES/bws-missing-member.zip" | cut -d' ' -f1)
+printf 'binary\tversion\turl\tsha256\tformat\tversion_args\n' >"$WORK/zip-missing-member.tsv"
+printf 'bws\t1.2.3\thttps://example.invalid/bws-missing-member.zip\t%s\tzip\t--version\n' "$ZIP_MISSING_SHA" >>"$WORK/zip-missing-member.tsv"
+out="$(FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/zip-missing-member-stage" --table "$WORK/zip-missing-member.tsv" 2>&1)"
+rc=$?
+check_rc "stage-missing-zip-member-exits-1" 1 "$rc"
+printf '%s' "$out" | grep -qF 'expected one bws member in zip'
+check_rc "stage-missing-zip-member-named-error" 0 $?
+zip_missing_published=0
+[ -e "$WORK/zip-missing-member-stage" ] && zip_missing_published=1
+check_rc "stage-missing-zip-member-no-published-directory" 0 "$zip_missing_published"
+
+TGZ_MISSING_SHA=$(sha256sum "$FIXTURES/bws-missing-member.tgz" | cut -d' ' -f1)
+printf 'binary\tversion\turl\tsha256\tformat\tversion_args\n' >"$WORK/tar-missing-member.tsv"
+printf 'bws\t1.2.3\thttps://example.invalid/bws-missing-member.tgz\t%s\ttgz\t--version\n' "$TGZ_MISSING_SHA" >>"$WORK/tar-missing-member.tsv"
+out="$(FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/tar-missing-member-stage" --table "$WORK/tar-missing-member.tsv" 2>&1)"
+rc=$?
+check_rc "stage-missing-tar-member-exits-1" 1 "$rc"
+printf '%s' "$out" | grep -qF 'expected one bws member in tarball'
+check_rc "stage-missing-tar-member-named-error" 0 $?
+tar_missing_published=0
+[ -e "$WORK/tar-missing-member-stage" ] && tar_missing_published=1
+check_rc "stage-missing-tar-member-no-published-directory" 0 "$tar_missing_published"
 
 # Existing destinations are never overwritten.
 mkdir "$WORK/existing-stage"

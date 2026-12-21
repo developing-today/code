@@ -891,6 +891,31 @@ async fn idbundle_v1_verify_before_merge_and_transport_revocation_work() {
 }
 
 #[tokio::test]
+async fn qr_decode_endpoint_rejects_unsupported_svg_dimensions_then_recovers() {
+    let (router, _dir) = make_router().await;
+    let uri = format!("id://any/graph/v2/obj/raw-blake3-256.{}", "a".repeat(64));
+    let (status, encoded, _) = post_json(&router, "/api/qr/encode", json!({ "uri": uri })).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Quiet zone 4 leaves a 181-module symbol, just above QR version 40.
+    // This is large enough to exercise the supported-dimension boundary
+    // without constructing an allocation-sized malicious viewBox.
+    let unsupported_svg = r#"<svg viewBox="0 0 189 189"><path d=""/></svg>"#;
+    let (status, error, _) =
+        post_json(&router, "/api/qr/decode", json!({ "svg": unsupported_svg })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["ok"], false);
+    assert_eq!(error["error"], "InvalidMatrixSize");
+
+    // The same router still accepts a valid decode after rejecting the SVG.
+    let (status, decoded, _) =
+        post_json(&router, "/api/qr/decode", json!({ "svg": encoded["svg"] })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(decoded["ok"], true);
+    assert_eq!(decoded["text"], uri.to_ascii_uppercase());
+}
+
+#[tokio::test]
 async fn layout_caps_d1_qr_and_drafts_routes_work() {
     let (router, _dir) = make_router().await;
 

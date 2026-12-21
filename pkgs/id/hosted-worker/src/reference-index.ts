@@ -296,11 +296,15 @@ export class ReferenceIndex {
     let replayed = 0;
     for (;;) {
       const events = store.outboxAfter(cursor, batch);
+      let batchCursor = cursor;
       for (const ev of events) {
         read++;
         if (this.applyEvent(store.dbId, ev, now)) applied++;
         else replayed++;
-        cursor = ev.seq;
+        batchCursor = ev.seq;
+      }
+      if (batchCursor !== cursor) {
+        cursor = batchCursor;
         this.setCursor(store.dbId, cursor, now);
       }
       if (events.length < batch) break;
@@ -384,7 +388,14 @@ export class ReferenceIndex {
         provenance: String(r.provenance),
         updatedAt: String(r.updated_at),
       }));
-    const referencingDbs = [...new Set(references.map((r) => r.dbId))].sort();
+    // `references` is already ordered by (db_id, reference_id), so unique
+    // dbIds can be extracted in a single linear pass without re-sorting.
+    const referencingDbs: string[] = [];
+    for (const r of references) {
+      if (referencingDbs.length === 0 || referencingDbs[referencingDbs.length - 1] !== r.dbId) {
+        referencingDbs.push(r.dbId);
+      }
+    }
     return { contentId: id, partition: this.partition, referencingDbs, references, locations };
   }
 
@@ -457,7 +468,9 @@ export class ReferenceIndex {
     stale.sort(byKey);
     mismatched.sort(byKey);
 
-    const union = new Set([...auth.keys(), ...indexed.keys()]).size;
+    // Every stale entry is in `indexed` and absent from `auth`, so the
+    // union cardinality is auth.size + stale.length in O(1) without allocating.
+    const union = auth.size + stale.length;
     const drifted = missing.length + stale.length + mismatched.length;
     const driftRatio = union === 0 ? 0 : drifted / union;
     const affected = new Set<string>();
@@ -468,6 +481,16 @@ export class ReferenceIndex {
 
     const repair = opts.repair === true;
     if (repair) {
+      // Cache each source's cursor once per dbId instead of issuing a SELECT
+      // per drifted entry during repair.
+      const cursorByDb = new Map<string, number>();
+      const cursorFor = (dbId: string): number => {
+        const cached = cursorByDb.get(dbId);
+        if (cached !== undefined) return cached;
+        const seq = this.cursor(dbId);
+        cursorByDb.set(dbId, seq);
+        return seq;
+      };
       // Repaired entries take the source's current cursor as their
       // sequence, so any outbox event not yet consumed (sequence above
       // the cursor) still applies on top of the repair.
@@ -482,14 +505,14 @@ export class ReferenceIndex {
           e.referenceId,
           e.contentId,
           e.class,
-          this.cursor(e.dbId),
+          cursorFor(e.dbId),
           now,
         );
       }
       for (const e of stale) {
         this.sql.exec(
           "UPDATE reference_index_entry SET live = 0, source_seq = ?, updated_at = ? WHERE db_id = ? AND reference_id = ?",
-          this.cursor(e.dbId),
+          cursorFor(e.dbId),
           now,
           e.dbId,
           e.referenceId,

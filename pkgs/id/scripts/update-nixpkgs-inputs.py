@@ -160,8 +160,11 @@ def hydra_cached_revision(base_url=None):
     try:
         eval_data = fetch_hydra_json(f"{base}/eval/{eval_id}")
     except Exception as e:
-        raise HydraGateError(f"cannot fetch {base + '/eval/' + str(eval_id)!r}: {e!r}") from e
+        raise HydraGateError(
+            f"cannot fetch {base + '/eval/' + str(eval_id)!r}: {e!r}"
+        ) from e
     return parse_eval_revision(eval_data), eval_id
+
 
 # The closed schema of a github locked entry in flake.lock. pin_input
 # writes the locked dict back verbatim, so every field must be checked
@@ -183,19 +186,21 @@ def _locked_entry_ok(locked, *, require_complete):
         return False
     if not isinstance(locked.get("rev"), str) or not locked["rev"]:
         return False
-    if "narHash" in locked and (not isinstance(locked["narHash"], str)
-                                 or not locked["narHash"]):
+    if "narHash" in locked and (
+        not isinstance(locked["narHash"], str) or not locked["narHash"]
+    ):
         return False
     if "lastModified" in locked and (
-            isinstance(locked["lastModified"], bool)
-            or not isinstance(locked["lastModified"], int)
-            or locked["lastModified"] < 0):
+        isinstance(locked["lastModified"], bool)
+        or not isinstance(locked["lastModified"], int)
+        or locked["lastModified"] < 0
+    ):
         return False
     if "type" in locked and locked["type"] != "github":
         return False
     if "owner" in locked and not (
-            isinstance(locked["owner"], str)
-            and locked["owner"].lower() == "nixos"):
+        isinstance(locked["owner"], str) and locked["owner"].lower() == "nixos"
+    ):
         return False
     if "repo" in locked and locked["repo"] != "nixpkgs":
         return False
@@ -228,8 +233,7 @@ def fetch_locked_for_rev(rev):
     # `nix flake metadata` annotates its result with __final; flake.lock
     # locked entries do not carry it.
     locked = {k: v for k, v in locked.items() if k != "__final"}
-    if locked.get("rev") != rev or not _locked_entry_ok(
-            locked, require_complete=True):
+    if locked.get("rev") != rev or not _locked_entry_ok(locked, require_complete=True):
         return None
     return locked
 
@@ -245,7 +249,9 @@ def load_flake_lock(repo_dir):
         with open(repo_dir / "flake.lock", encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError, RecursionError) as e:
-        raise FlakeLockError(f"cannot read {str(repo_dir / 'flake.lock')!r}: {e!r}") from e
+        raise FlakeLockError(
+            f"cannot read {str(repo_dir / 'flake.lock')!r}: {e!r}"
+        ) from e
 
 
 # --- flake.lock shape discipline (#6847) -----------------------------------
@@ -418,6 +424,33 @@ def update_input(input_name, repo_dir):
     return result.returncode == 0
 
 
+# A real flake.lock nests only a handful of levels (nodes -> node ->
+# locked/original -> scalars). Anything remotely this deep is a hostile
+# or corrupt hand-edited lock, not data nix wrote.
+MAX_LOCK_DEPTH = 100
+
+
+def _exceeds_depth(data, max_depth):
+    """True if a parsed-JSON value nests deeper than max_depth.
+
+    Iterative on purpose: the check itself must not recurse on the
+    hostile input it exists to reject.
+    """
+    stack = [(data, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth + 1 > max_depth:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def pin_input(input_name, repo_dir, locked):
     """Pin an input to a pre-fetched locked entry, rewriting only the
     node's `locked` in flake.lock (`original` stays untouched, so the
@@ -427,6 +460,13 @@ def pin_input(input_name, repo_dir, locked):
     if not _locked_entry_ok(locked, require_complete=False):
         return False
     lock_data = load_flake_lock(repo_dir)
+    # Refuse absurdly deep locks explicitly instead of relying on
+    # json.dumps to fail: whether the encoder raises RecursionError at
+    # a given depth depends on the CPython version (3.14's C encoder
+    # happily serializes a 3000-deep lock that 3.12 rejects), so the
+    # fail-closed boundary must not ride on encoder internals.
+    if _exceeds_depth(lock_data, MAX_LOCK_DEPTH):
+        return False
     node = get_input_node(lock_data, input_name)
     if node is None:
         return False
@@ -441,7 +481,8 @@ def pin_input(input_name, repo_dir, locked):
         return False
     try:
         fd, tmp_name = tempfile.mkstemp(
-            dir=repo_dir, prefix=".flake.lock.", suffix=".tmp")
+            dir=repo_dir, prefix=".flake.lock.", suffix=".tmp"
+        )
     except OSError:
         return False
     try:
@@ -487,7 +528,8 @@ def format_result_lines(results):
             elif r["status"] == "failed":
                 lines.append(
                     f"   ✗ {_display(r['name'])}  {_display(r['old_rev'])}"
-                    f"  [ref: {_display(r['ref'])}]")
+                    f"  [ref: {_display(r['ref'])}]"
+                )
     return lines
 
 
@@ -631,8 +673,10 @@ def _main():
             all_ref_data.append(ref_data)
             continue
 
-        print(f"Updating NixOS/nixpkgs ({_display(label)}) inputs: "
-              f"{' '.join(_display(i) for i in new_inputs)}")
+        print(
+            f"Updating NixOS/nixpkgs ({_display(label)}) inputs: "
+            f"{' '.join(_display(i) for i in new_inputs)}"
+        )
 
         for input_name in new_inputs:
             print(f"--- Updating {_display(input_name)} ---")
@@ -719,7 +763,9 @@ def _main():
                         "ref": input_ref,
                     }
                 )
-                print(f"WARNING: failed to update {_display(input_name)}", file=sys.stderr)
+                print(
+                    f"WARNING: failed to update {_display(input_name)}", file=sys.stderr
+                )
 
         all_ref_data.append(ref_data)
 

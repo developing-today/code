@@ -30,6 +30,130 @@ export function fileListUrl(pager = window.location.search): string {
   return search ? `/api/files?${search}` : "/api/files";
 }
 
+/**
+ * Keyboard + screen-reader model for the SSR file list (#26257).
+ *
+ * The server renders the list as a <ul> of <li class="file-item"> rows
+ * (templates.rs), each holding a bulk-select checkbox and a primary
+ * link. Before this binding the rows had no keyboard model at all:
+ * a keyboard user had to tab through every checkbox and link, and a
+ * screen reader got a plain list with no selection state.
+ *
+ * The binding upgrades the list in place to the ARIA listbox pattern:
+ * the <ul> becomes role="listbox", each row role="option" with
+ * aria-selected, and a roving tabindex (only the active row is in the
+ * tab order). Arrow keys move, Home/End jump, type-ahead selects the
+ * next row whose name starts with the typed prefix, and Enter/Space
+ * activates the active row's link. An aria-live region announces the
+ * current folder and every active-row change. Hidden rows (the
+ * show-auto filter sets display:none) are skipped. Returns cleanup.
+ */
+export function bindFileListKeyboard(): () => void {
+  const list = document.querySelector<HTMLElement>("#file-list-content ul");
+  if (!list) return () => {};
+  const rows = Array.from(list.querySelectorAll<HTMLElement>(".file-item")).filter(
+    (row) => row.style.display !== "none",
+  );
+  if (rows.length === 0) return () => {};
+
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Files");
+
+  let live = document.getElementById("file-list-live");
+  if (!live) {
+    live = document.createElement("div");
+    live.id = "file-list-live";
+    live.setAttribute("aria-live", "polite");
+    live.setAttribute("role", "status");
+    live.className = "sr-only";
+    list.before(live);
+  }
+  const folder = window.location.pathname || "/";
+  const announce = (message: string): void => {
+    if (live) live.textContent = message;
+  };
+
+  let active = 0;
+  const applyActive = (index: number, focus: boolean): void => {
+    active = Math.max(0, Math.min(index, rows.length - 1));
+    rows.forEach((row, i) => {
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(i === active));
+      row.tabIndex = i === active ? 0 : -1;
+    });
+    const name = rows[active].getAttribute("data-name") ?? "";
+    announce(`${folder}: ${name}, ${active + 1} of ${rows.length}`);
+    if (focus) rows[active].focus();
+  };
+
+  let typeBuffer = "";
+  let typeTimer: ReturnType<typeof setTimeout> | undefined;
+  const typeAhead = (key: string): void => {
+    typeBuffer += key.toLowerCase();
+    clearTimeout(typeTimer);
+    typeTimer = setTimeout(() => {
+      typeBuffer = "";
+    }, 500);
+    for (let step = 1; step <= rows.length; step++) {
+      const i = (active + step) % rows.length;
+      const name = (rows[i].getAttribute("data-name") ?? "").toLowerCase();
+      if (name.startsWith(typeBuffer)) {
+        applyActive(i, true);
+        return;
+      }
+    }
+  };
+
+  const onKeydown = (event: KeyboardEvent): void => {
+    const target = event.target as HTMLElement | null;
+    // Leave the checkbox and link to their native keyboard behaviour;
+    // the listbox keys operate when the row itself holds focus.
+    if (target && target !== rows[active] && !rows.includes(target as HTMLElement)) return;
+    if (target instanceof HTMLInputElement || target instanceof HTMLAnchorElement) return;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        applyActive(active + 1, true);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        applyActive(active - 1, true);
+        break;
+      case "Home":
+        event.preventDefault();
+        applyActive(0, true);
+        break;
+      case "End":
+        event.preventDefault();
+        applyActive(rows.length - 1, true);
+        break;
+      case "Enter":
+      case " ": {
+        event.preventDefault();
+        rows[active].querySelector<HTMLAnchorElement>("a")?.click();
+        break;
+      }
+      default:
+        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) typeAhead(event.key);
+    }
+  };
+
+  const onFocusIn = (event: FocusEvent): void => {
+    const row = (event.target as HTMLElement | null)?.closest?.(".file-item");
+    const index = row ? rows.indexOf(row as HTMLElement) : -1;
+    if (index >= 0 && index !== active) applyActive(index, false);
+  };
+
+  applyActive(0, false);
+  list.addEventListener("keydown", onKeydown);
+  list.addEventListener("focusin", onFocusIn);
+  return () => {
+    clearTimeout(typeTimer);
+    list.removeEventListener("keydown", onKeydown);
+    list.removeEventListener("focusin", onFocusIn);
+  };
+}
+
 /** Pager links from SSR have no href. Make them reachable with Tab and Enter. */
 export function hydratePager(): void {
   for (const link of document.querySelectorAll<HTMLAnchorElement>("#file-list-content a[data-page-nav]")) {

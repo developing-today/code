@@ -105,7 +105,12 @@ fn honor_labels_flagged_outside_federation_and_pushgateway() {
     );
 
     // Federation and Pushgateway jobs are the legitimate cases.
-    for name in ["federation", "prod-federate", "pushgateway", "Pushgateway-main"] {
+    for name in [
+        "federation",
+        "prod-federate",
+        "pushgateway",
+        "Pushgateway-main",
+    ] {
         assert!(is_honor_labels_exempt(name), "{name}");
         let mut job = production_job();
         job.job_name = name.to_string();

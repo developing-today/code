@@ -1,0 +1,57 @@
+## One replacement span over two bounded UTF-8 strings.
+EditSpan := {}.{
+    Span := { start : U64, old_end : U64, new_end : U64 }.{}
+    Failure := [TooManyBytes].{}
+
+    ## All offsets are UTF-8 scalar boundaries. End offsets are exclusive.
+    ## This is not a shortest edit script or a grapheme-aware diff.
+    between : Str, Str -> Try(Span, Failure)
+    between = |old, new| {
+        a = Str.to_utf8(old)
+        b = Str.to_utf8(new)
+        na = List.len(a)
+        nb = List.len(b)
+        if na > 4096 or nb > 4096 { Err(Failure.TooManyBytes) }
+        else {
+            limit = if na < nb { na } else { nb }
+            raw_start = common_front(a, b, 0, limit)
+            first = front_boundary(a, b, raw_start)
+            raw_tail = common_back(a, b, na, nb, first, 0)
+            tail = tail_boundary(a, b, na, nb, raw_tail)
+            Ok({ start: first, old_end: na - tail, new_end: nb - tail })
+        }
+    }
+}
+
+is_continuation : List(U8), U64 -> Bool
+is_continuation = |bytes, i| {
+    b = List.get(bytes, i) ?? 0
+    b >= 128 and b < 192
+}
+
+common_front : List(U8), List(U8), U64, U64 -> U64
+common_front = |a, b, at, limit| {
+    if at >= limit { at }
+    else if List.get(a, at) == List.get(b, at) { common_front(a, b, at + 1, limit) }
+    else { at }
+}
+
+front_boundary : List(U8), List(U8), U64 -> U64
+front_boundary = |a, b, at| {
+    if at > 0 and (is_continuation(a, at) or is_continuation(b, at)) { front_boundary(a, b, at - 1) }
+    else { at }
+}
+
+common_back : List(U8), List(U8), U64, U64, U64, U64 -> U64
+common_back = |a, b, ea, eb, first, count| {
+    if ea <= first or eb <= first { count }
+    else if List.get(a, ea - 1) == List.get(b, eb - 1) { common_back(a, b, ea - 1, eb - 1, first, count + 1) }
+    else { count }
+}
+
+tail_boundary : List(U8), List(U8), U64, U64, U64 -> U64
+tail_boundary = |a, b, na, nb, tail| {
+    if tail > 0 and (is_continuation(a, na - tail) or is_continuation(b, nb - tail)) {
+        tail_boundary(a, b, na, nb, tail - 1)
+    } else { tail }
+}
