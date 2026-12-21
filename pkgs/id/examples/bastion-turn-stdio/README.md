@@ -29,3 +29,8 @@ second valve, use the forecast to find an open route to the opposite exit.
 Type `orders` to see safe choices for the next turn, including whether
 you can wait or seal a valve. It changes neither the board nor the
 clock. It doesn't choose a route or reveal a hidden objective.
+
+In terminal practice, `undo` reverts the latest accepted order, including
+sealing a valve, evacuation, or the last turn before timeout. Refusals do
+not enter history. You can undo after loading a checkpoint; the next
+checkpoint reflects the shortened history. Undo does not submit a score.

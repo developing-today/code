@@ -79,3 +79,17 @@ assert orders[5][:-1] == orders[4][:-1] and orders[5][-1] == "ORDERS n, s, wait"
 assert orders[7][:-1] == orders[6][:-1] and orders[7][-1] == "ORDERS n, wait", orders
 assert orders[9][:-1] == orders[8][:-1] and orders[9][-1] == "ORDERS none", orders
 print("ID_BASTION_ORDERS_NATIVE_OK")
+
+undo = transcript(("undo", "e", "s", "seal", "seal", "undo", "checkpoint", "seal",
+                   "load|" + done, "undo", "checkpoint", "e", "load|" + deadline,
+                   "undo", "checkpoint", "wait", "quit"))
+assert undo[1][:-1] == undo[0][:-1] and undo[1][-1] == "Nothing to undo.", undo
+assert undo[2][:-1] == undo[0][:-1] and undo[5][:-1] == undo[4][:-1], undo
+assert undo[6][:-1] == undo[3][:-1] and undo[6][-1] == "UNDONE", undo
+assert undo[7][-1] == "BT1|canal|s" and undo[8][:-1] == undo[4][:-1], undo
+assert undo[10][0] == "BASTION TURN relay turn=10/13 sealed=2/2", undo
+assert undo[11][-1] == done.rsplit(",", 1)[0] and undo[12][:-1] == undo[9][:-1], undo
+assert undo[12][-1] == "EVACUATED both valves sealed", undo
+assert undo[14][0] == "BASTION TURN relay turn=12/13 sealed=0/2", undo
+assert undo[15][-1] == deadline.rsplit(",", 1)[0] and undo[16][-1] == "OUT OF TIME", undo
+print("ID_BASTION_UNDO_NATIVE_OK")
