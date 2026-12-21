@@ -23,24 +23,44 @@ const LIMITS: GtfsFeedLimits = GtfsFeedLimits {
     max_total_bytes: 1024 * 1024,
     max_rows_per_table: 2_000,
 };
-const TABLES: [&str; 4] = ["calendar.txt", "calendar_dates.txt", "trips.txt", "stop_times.txt"];
+const TABLES: [&str; 4] = [
+    "calendar.txt",
+    "calendar_dates.txt",
+    "trips.txt",
+    "stop_times.txt",
+];
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
 fn argument(value: std::ffi::OsString) -> io::Result<String> {
-    value.into_string().map_err(|_| invalid("zone, date, and stop id must be UTF-8"))
+    value
+        .into_string()
+        .map_err(|_| invalid("zone, date, and stop id must be UTF-8"))
 }
 
 enum BoardPositionals {
-    Favorite { favorite: PathBuf, directory: PathBuf, day: std::ffi::OsString },
-    Direct { directory: PathBuf, zone: std::ffi::OsString, day: std::ffi::OsString, stop: std::ffi::OsString },
+    Favorite {
+        favorite: PathBuf,
+        directory: PathBuf,
+        day: std::ffi::OsString,
+    },
+    Direct {
+        directory: PathBuf,
+        zone: std::ffi::OsString,
+        day: std::ffi::OsString,
+        stop: std::ffi::OsString,
+    },
 }
 
-fn parse_board_positionals(args: impl IntoIterator<Item = std::ffi::OsString>) -> io::Result<BoardPositionals> {
+fn parse_board_positionals(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> io::Result<BoardPositionals> {
     let mut args = args.into_iter();
-    let first = args.next().ok_or_else(|| invalid("missing board arguments"))?;
+    let first = args
+        .next()
+        .ok_or_else(|| invalid("missing board arguments"))?;
     let mut remaining: Vec<_> = args.collect();
     if first == "--favorite" {
         if remaining.len() != 3 {
@@ -49,7 +69,11 @@ fn parse_board_positionals(args: impl IntoIterator<Item = std::ffi::OsString>) -
         let day = remaining.pop().unwrap();
         let directory = PathBuf::from(remaining.pop().unwrap());
         let favorite = PathBuf::from(remaining.pop().unwrap());
-        Ok(BoardPositionals::Favorite { favorite, directory, day })
+        Ok(BoardPositionals::Favorite {
+            favorite,
+            directory,
+            day,
+        })
     } else {
         if remaining.len() != 3 {
             return Err(invalid("expected DIR IANA_TZ YYYY-MM-DD STOP_ID"));
@@ -57,7 +81,12 @@ fn parse_board_positionals(args: impl IntoIterator<Item = std::ffi::OsString>) -
         let stop = remaining.pop().unwrap();
         let day = remaining.pop().unwrap();
         let zone = remaining.pop().unwrap();
-        Ok(BoardPositionals::Direct { directory: PathBuf::from(first), zone, day, stop })
+        Ok(BoardPositionals::Direct {
+            directory: PathBuf::from(first),
+            zone,
+            day,
+            stop,
+        })
     }
 }
 
@@ -84,7 +113,10 @@ fn parse_favorite(bytes: &[u8]) -> Result<(Tz, String), Box<dyn Error>> {
     {
         return Err(invalid("expected a v1 favorite with a bounded stop id").into());
     }
-    let zone = favorite.agency_timezone.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+    let zone = favorite
+        .agency_timezone
+        .parse()
+        .map_err(|_| invalid("expected an IANA agency timezone"))?;
     Ok((zone, favorite.stop_id))
 }
 
@@ -93,7 +125,9 @@ fn read_favorite(path: PathBuf) -> Result<(Tz, String), Box<dyn Error>> {
         return Err(invalid("favorite must be a regular local file").into());
     }
     let mut bytes = Vec::new();
-    File::open(path)?.take(FAVORITE_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    File::open(path)?
+        .take(FAVORITE_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     parse_favorite(&bytes)
 }
 
@@ -112,11 +146,22 @@ fn escape_html(text: &str) -> String {
     escaped
 }
 
-fn feed_age(as_of: NaiveDate, range: Option<(NaiveDate, NaiveDate)>) -> (&'static str, &'static str) {
+fn feed_age(
+    as_of: NaiveDate,
+    range: Option<(NaiveDate, NaiveDate)>,
+) -> (&'static str, &'static str) {
     match range {
-        Some((start, _)) if as_of < start => ("before_feed_dates", "The feed dates had not started."),
-        Some((_, end)) if as_of > end => ("past_feed_dates", "The feed dates have ended. Use a current feed for travel."),
-        Some(_) => ("within_feed_dates", "The check date falls inside the feed dates."),
+        Some((start, _)) if as_of < start => {
+            ("before_feed_dates", "The feed dates had not started.")
+        }
+        Some((_, end)) if as_of > end => (
+            "past_feed_dates",
+            "The feed dates have ended. Use a current feed for travel.",
+        ),
+        Some(_) => (
+            "within_feed_dates",
+            "The check date falls inside the feed dates.",
+        ),
         None => ("unknown", "The feed dates are unknown."),
     }
 }
@@ -137,7 +182,11 @@ fn html_board(
         "<title>Scheduled departures</title></head><body><main>",
         "<h1>Scheduled departures</h1>",
     ));
-    write!(out, "<p>Stop: {}. Service day: {day}. Time zone: {zone}.</p>", escape_html(stop))?;
+    write!(
+        out,
+        "<p>Stop: {}. Service day: {day}. Time zone: {zone}.</p>",
+        escape_html(stop)
+    )?;
     if let Some((start, end)) = range {
         write!(out, "<p>Feed dates: {start} through {end}.</p>")?;
     }
@@ -181,7 +230,10 @@ fn emit_board(board: &str, destination: Option<&Path>) -> io::Result<()> {
     if path.file_name().is_none() {
         return Err(invalid("output must name a new board file"));
     }
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     writeln!(staged, "{board}")?;
     staged.as_file().sync_all()?;
@@ -206,22 +258,35 @@ fn stop_search(data: &[u8], query: &str) -> Result<serde_json::Value, Box<dyn Er
     for stop in parse_gtfs_stops(data, LIMITS)? {
         let name = stop.name.to_lowercase();
         let id = stop.id.to_lowercase();
-        let rank = if id == key { 0 } else if name == key { 1 }
-            else if id.contains(&key) || name.contains(&key) { 2 } else { continue };
+        let rank = if id == key {
+            0
+        } else if name == key {
+            1
+        } else if id.contains(&key) || name.contains(&key) {
+            2
+        } else {
+            continue;
+        };
         count += 1;
         let candidate = (rank, stop.id);
         if best.len() == STOP_RESULT_LIMIT {
-            if best.last_key_value().is_some_and(|(last, _)| &candidate >= last) {
+            if best
+                .last_key_value()
+                .is_some_and(|(last, _)| &candidate >= last)
+            {
                 continue;
             }
             best.pop_last();
         }
         best.insert(candidate, stop.name);
     }
-    let stops: Vec<_> = best.into_iter().map(|((_, id), name)| {
-        json!({ "stop_id": id, "stop_name": name })
-    }).collect();
-    Ok(json!({ "kind": "stop_directory", "match_count": count, "truncated": count > stops.len(), "stops": stops }))
+    let stops: Vec<_> = best
+        .into_iter()
+        .map(|((_, id), name)| json!({ "stop_id": id, "stop_name": name }))
+        .collect();
+    Ok(
+        json!({ "kind": "stop_directory", "match_count": count, "truncated": count > stops.len(), "stops": stops }),
+    )
 }
 
 fn read_stop_directory(directory: &Path) -> io::Result<Vec<u8>> {
@@ -230,7 +295,9 @@ fn read_stop_directory(directory: &Path) -> io::Result<Vec<u8>> {
         return Err(invalid("stops.txt must be a regular local file"));
     }
     let mut bytes = Vec::new();
-    File::open(path)?.take(LIMITS.max_total_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    File::open(path)?
+        .take(LIMITS.max_total_bytes as u64 + 1)
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -239,7 +306,8 @@ fn favorite_for_stop(directory: &[u8], zone: Tz, stop_id: &str) -> Result<String
         "format": FAVORITE_FORMAT,
         "stop_id": stop_id,
         "agency_timezone": zone.to_string(),
-    }).to_string();
+    })
+    .to_string();
     // Use the same validation as a later reader, before creating anything.
     parse_favorite(encoded.as_bytes())?;
     let stops = parse_gtfs_stops(directory, LIMITS)?;
@@ -269,40 +337,71 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    if args.peek().is_some_and(|arg| arg.as_os_str() == "--find-stop") {
+    if args
+        .peek()
+        .is_some_and(|arg| arg.as_os_str() == "--find-stop")
+    {
         args.next();
-        let [query, directory]: [std::ffi::OsString; 2] = args.take(3).collect::<Vec<_>>()
-            .try_into().map_err(|_| invalid("usage: gtfs_stop_board --find-stop TEXT DIR"))?;
+        let [query, directory]: [std::ffi::OsString; 2] = args
+            .take(3)
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| invalid("usage: gtfs_stop_board --find-stop TEXT DIR"))?;
         if html || output.is_some() || as_of.is_some() {
             return Err(invalid("--find-stop writes JSON to stdout and does not accept --html, --output, or --as-of").into());
         }
-        let query = query.into_string().map_err(|_| invalid("stop search text must be UTF-8"))?;
+        let query = query
+            .into_string()
+            .map_err(|_| invalid("stop search text must be UTF-8"))?;
         let matches = stop_search(&read_stop_directory(Path::new(&directory))?, &query)?;
         emit_board(&matches.to_string(), None)?;
         return Ok(());
     }
-    if args.peek().is_some_and(|arg| arg.as_os_str() == "--create-favorite") {
-        const FAVORITE_USAGE: &str = "usage: gtfs_stop_board --output NEW_FILE --create-favorite DIR IANA_TZ STOP_ID";
+    if args
+        .peek()
+        .is_some_and(|arg| arg.as_os_str() == "--create-favorite")
+    {
+        const FAVORITE_USAGE: &str =
+            "usage: gtfs_stop_board --output NEW_FILE --create-favorite DIR IANA_TZ STOP_ID";
         if as_of.is_some() {
             return Err(invalid(FAVORITE_USAGE).into());
         }
         args.next();
-        let [directory, zone, stop]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
-            .try_into().map_err(|_| invalid(FAVORITE_USAGE))?;
-        let destination = output.as_deref().filter(|_| !html).ok_or_else(|| invalid(FAVORITE_USAGE))?;
-        let zone = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+        let [directory, zone, stop]: [std::ffi::OsString; 3] = args
+            .take(4)
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| invalid(FAVORITE_USAGE))?;
+        let destination = output
+            .as_deref()
+            .filter(|_| !html)
+            .ok_or_else(|| invalid(FAVORITE_USAGE))?;
+        let zone = argument(zone)?
+            .parse()
+            .map_err(|_| invalid("expected an IANA agency timezone"))?;
         let stop = argument(stop)?;
         let file = favorite_for_stop(&read_stop_directory(Path::new(&directory))?, zone, &stop)?;
         emit_board(&file, Some(destination))?;
         return Ok(());
     }
     let (directory, zone, day, stop) = match parse_board_positionals(args) {
-        Ok(BoardPositionals::Favorite { favorite, directory, day }) => {
+        Ok(BoardPositionals::Favorite {
+            favorite,
+            directory,
+            day,
+        }) => {
             let (zone, stop) = read_favorite(favorite)?;
             (directory, zone, day, stop)
         }
-        Ok(BoardPositionals::Direct { directory, zone, day, stop }) => {
-            let zone = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+        Ok(BoardPositionals::Direct {
+            directory,
+            zone,
+            day,
+            stop,
+        }) => {
+            let zone = argument(zone)?
+                .parse()
+                .map_err(|_| invalid("expected an IANA agency timezone"))?;
             (directory, zone, day, argument(stop)?)
         }
         Err(_) => return Err(invalid(USAGE).into()),
@@ -318,29 +417,53 @@ fn main() -> Result<(), Box<dyn Error>> {
         if !path.symlink_metadata()?.file_type().is_file() {
             return Err(invalid("each table must be a regular local file").into());
         }
-        File::open(path)?.take(remaining as u64 + 1).read_to_end(bytes)?;
-        remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| invalid("combined feed exceeds 1 MiB"))?;
+        File::open(path)?
+            .take(remaining as u64 + 1)
+            .read_to_end(bytes)?;
+        remaining = remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(|| invalid("combined feed exceeds 1 MiB"))?;
     }
     let [calendar, exceptions, trips, times] = &data;
     let schedule = parse_gtfs_tables(zone, calendar, exceptions, trips, times, LIMITS)?;
-    let start = schedule.calendars.iter().map(|x| x.start_date)
-        .chain(schedule.calendar_dates.iter().map(|x| x.date)).min();
-    let end = schedule.calendars.iter().map(|x| x.end_date)
-        .chain(schedule.calendar_dates.iter().map(|x| x.date)).max();
+    let start = schedule
+        .calendars
+        .iter()
+        .map(|x| x.start_date)
+        .chain(schedule.calendar_dates.iter().map(|x| x.date))
+        .min();
+    let end = schedule
+        .calendars
+        .iter()
+        .map(|x| x.end_date)
+        .chain(schedule.calendar_dates.iter().map(|x| x.date))
+        .max();
     let within = matches!((start, end), (Some(a), Some(b)) if (a..=b).contains(&day));
-    let rows = if within { schedule.next_departures(&stop, day, 3)? } else { Vec::new() };
+    let rows = if within {
+        schedule.next_departures(&stop, day, 3)?
+    } else {
+        Vec::new()
+    };
     if html {
-        emit_board(&html_board(&stop, day, zone, start.zip(end), within, as_of, &rows)?, output.as_deref())?;
+        emit_board(
+            &html_board(&stop, day, zone, start.zip(end), within, as_of, &rows)?,
+            output.as_deref(),
+        )?;
         return Ok(());
     }
-    let departures: Vec<_> = rows.into_iter().map(|row| json!({
-        "route_id": row.route_id,
-        "trip_id": row.trip_id,
-        "headsign": row.headsign,
-        "scheduled_time": row.scheduled_time,
-        "departure_utc": row.departure_utc.to_rfc3339(),
-        "departure_local": row.departure_utc.with_timezone(&zone).to_rfc3339(),
-    })).collect();
+    let departures: Vec<_> = rows
+        .into_iter()
+        .map(|row| {
+            json!({
+                "route_id": row.route_id,
+                "trip_id": row.trip_id,
+                "headsign": row.headsign,
+                "scheduled_time": row.scheduled_time,
+                "departure_utc": row.departure_utc.to_rfc3339(),
+                "departure_local": row.departure_utc.with_timezone(&zone).to_rfc3339(),
+            })
+        })
+        .collect();
     let mut board = json!({
         "kind": "scheduled",
         "feed_coverage": if within { "within_feed_dates" } else { "outside_or_unknown" },
@@ -376,8 +499,7 @@ mod tests {
 
     #[test]
     fn documented_board_invocations_accept_exact_arguments_and_reject_trailing_ones() {
-        let direct = ["feed", "America/Chicago", "2026-12-13", "S1"]
-            .map(std::ffi::OsString::from);
+        let direct = ["feed", "America/Chicago", "2026-12-13", "S1"].map(std::ffi::OsString::from);
         assert!(matches!(
             parse_board_positionals(direct.clone()),
             Ok(BoardPositionals::Direct { directory, zone, day, stop })
@@ -390,8 +512,8 @@ mod tests {
         direct_with_extra.push("extra".into());
         assert!(parse_board_positionals(direct_with_extra).is_err());
 
-        let favorite = ["--favorite", "saved.json", "feed", "2026-12-13"]
-            .map(std::ffi::OsString::from);
+        let favorite =
+            ["--favorite", "saved.json", "feed", "2026-12-13"].map(std::ffi::OsString::from);
         assert!(matches!(
             parse_board_positionals(favorite.clone()),
             Ok(BoardPositionals::Favorite { favorite, directory, day })
@@ -409,14 +531,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("board.html");
         emit_board("first complete board", Some(&path)).unwrap();
-        assert_eq!(emit_board("different board", Some(&path)).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "first complete board\n");
+        assert_eq!(
+            emit_board("different board", Some(&path))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "first complete board\n"
+        );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
     fn stop_directory_ranks_exact_matches_and_bounds_partial_results() {
-        let mut data = String::from("stop_name,stop_id\n\"Depot, North\",north\nDepot,depot\nDepot,different\n");
+        let mut data = String::from(
+            "stop_name,stop_id\n\"Depot, North\",north\nDepot,depot\nDepot,different\n",
+        );
         for i in (0..24).rev() {
             writeln!(data, "Depot South,{i:02}").unwrap();
         }
@@ -430,7 +562,10 @@ mod tests {
         assert_eq!(matches[2]["stop_id"], "00");
         let north = stop_search(data.as_bytes(), "north").unwrap();
         assert_eq!(north["stops"][0]["stop_name"], "Depot, North");
-        assert_eq!(stop_search(data.as_bytes(), "missing").unwrap()["match_count"], 0);
+        assert_eq!(
+            stop_search(data.as_bytes(), "missing").unwrap()["match_count"],
+            0
+        );
     }
 
     #[test]
@@ -443,10 +578,16 @@ mod tests {
         let report = stop_search(data.as_bytes(), "depot").unwrap();
         assert_eq!(report["match_count"], 1_982);
         assert_eq!(report["truncated"], true);
-        let actual: Vec<_> = report["stops"].as_array().unwrap().iter()
-            .map(|row| row["stop_id"].as_str().unwrap().to_owned()).collect();
+        let actual: Vec<_> = report["stops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["stop_id"].as_str().unwrap().to_owned())
+            .collect();
         let expected: Vec<_> = ["DEPOT".to_owned(), "name-match".to_owned()]
-            .into_iter().chain((0..18).map(|i| format!("part-{i:04}"))).collect();
+            .into_iter()
+            .chain((0..18).map(|i| format!("part-{i:04}")))
+            .collect();
         assert_eq!(actual, expected);
 
         data.push_str("part-0000,Depot duplicate\n");
@@ -473,10 +614,16 @@ mod tests {
         let directory = b"stop_id,stop_name\nS1,Depot\ns2,Depot\n";
         let zone: Tz = "America/Chicago".parse().unwrap();
         let encoded = favorite_for_stop(directory, zone, "S1").unwrap();
-        assert_eq!(parse_favorite(encoded.as_bytes()).unwrap(), (zone, "S1".to_owned()));
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&encoded).unwrap(), json!({
-            "format": FAVORITE_FORMAT, "stop_id": "S1", "agency_timezone": "America/Chicago",
-        }));
+        assert_eq!(
+            parse_favorite(encoded.as_bytes()).unwrap(),
+            (zone, "S1".to_owned())
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&encoded).unwrap(),
+            json!({
+                "format": FAVORITE_FORMAT, "stop_id": "S1", "agency_timezone": "America/Chicago",
+            })
+        );
         assert!(favorite_for_stop(directory, zone, "s1").is_err());
         assert!(favorite_for_stop(directory, zone, "Depot").is_err());
         assert!(favorite_for_stop(b"stop_id,stop_name\nS1,One\nS1,Two\n", zone, "S1").is_err());
@@ -490,7 +637,8 @@ mod tests {
         assert_eq!(stop, "S1");
         let duplicate = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","stop_id":"T","agency_timezone":"UTC"}"#;
         let external = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","agency_timezone":"UTC","directory":"elsewhere"}"#;
-        let bad_zone = br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","agency_timezone":"XYZ"}"#;
+        let bad_zone =
+            br#"{"format":"id.gtfs-stop-favorite.v1","stop_id":"S","agency_timezone":"XYZ"}"#;
         assert!(parse_favorite(duplicate).is_err());
         assert!(parse_favorite(external).is_err());
         assert!(parse_favorite(bad_zone).is_err());

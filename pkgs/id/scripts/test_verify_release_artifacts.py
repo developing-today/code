@@ -116,12 +116,75 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
                 data = stream.read()
         self.assertEqual(data, b"checked")
 
+    def test_readback_enforces_the_combined_artifact_byte_budget(self):
+        import importlib.util
+        import unittest.mock
+
+        spec = importlib.util.spec_from_file_location("verify_release_artifacts", SCRIPT)
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        args = [f"guest={self.module}", f"helper={self.dependency}"]
+
+        # The two mapped files individually fit both budgets (5 and 6 bytes).
+        with unittest.mock.patch.object(verifier, "MAX_BYTES", 11):
+            self.assertEqual(verifier.readback(self.manifest, "test-wasm", args),
+                             (2, hashlib.sha256(self.raw).hexdigest(), 11))
+        with unittest.mock.patch.object(verifier, "MAX_BYTES", 10):
+            with self.assertRaisesRegex(ValueError, "combined artifact bytes exceed"):
+                verifier.readback(self.manifest, "test-wasm", args)
+
+    def test_dependency_free_receipt_is_profile_specific(self):
+        manifest = json.loads(self.raw)
+        manifest["dependencies"] = []
+        raw = json.dumps(manifest).encode()
+        self.manifest.write_bytes(raw)
+
+        def readback(profile, *mappings):
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--receipt", str(self.manifest), profile,
+                 f"guest={self.module}", *mappings],
+                capture_output=True,
+                text=True,
+            )
+
+        accepted = readback("test-wasm")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(json.loads(accepted.stdout), {
+            "artifact_count": 1,
+            "profile": "test-wasm",
+            "scope": "declared_digest_readback_only",
+            "promoted": False,
+            "receipt_format": "id.release-artifact-readback.v1",
+            "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+            "checked_bytes": 5,
+        })
+
+        wrong_profile = readback("other-wasm")
+        self.assertEqual(wrong_profile.returncode, 2)
+        self.assertEqual(wrong_profile.stdout, "")
+        self.assertIn("runtime profile does not match", wrong_profile.stderr)
+
+        extra_mapping = readback("test-wasm", f"helper={self.dependency}")
+        self.assertEqual(extra_mapping.returncode, 2)
+        self.assertEqual(extra_mapping.stdout, "")
+        self.assertIn("exactly one explicit path", extra_mapping.stderr)
+
     def test_refused_artifact_has_no_receipt(self):
         self.dependency.write_bytes(b"changed")
         result = self.call("--receipt")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("artifact digest mismatch: helper", result.stderr)
+
+
+
+    def test_abbreviated_receipt_flag_is_rejected(self):
+        # Operator script argument contract (#3352): allow_abbrev=False rejects
+        # partial flag prefixes such as --rec with exit code 2 and empty stdout.
+        result = self.call("--rec")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unrecognized arguments: --rec", result.stderr)
 
 
 if __name__ == "__main__":

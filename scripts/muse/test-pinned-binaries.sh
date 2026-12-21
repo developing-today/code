@@ -55,7 +55,7 @@ rc=$?
 check "report-bws-match" "binary=bws pin=2.1.0 running=2.1.0 status=match" "$out" "$rc"
 check "report-restic-match" "binary=restic pin=0.20.0 running=0.20.0 status=match" "$out" 0
 check "report-tailscaled-match" "binary=tailscaled pin=1.104.7 running=1.104.7 status=match" "$out" 0
-check "report-op-unpinned" "binary=op pin=unpinned running=2.31.1 status=unpinned" "$out" 0
+check "report-op-drift" "binary=op pin=2.41.0 running=2.31.1 status=drift" "$out" 0
 check "report-no-pending-stage" "binary=bws pin=2.1.0 running=2.1.0 status=match pending=none pending_status=not-checked" "$out" 0
 
 # --- case 3: drift is reported, not hidden ---------------------------

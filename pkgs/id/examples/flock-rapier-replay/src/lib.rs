@@ -640,16 +640,23 @@ mod tests {
     fn resume_around_wake_impulse_matches_every_suffix_tick() {
         // Test the action cursor on both sides of the same scheduled impulse.
         // A final-only check can miss a transient duplicate contact or sleep event.
-        let cuts = [RESTING_BODY_WAKE_TICK - 1, RESTING_BODY_WAKE_TICK,
-            RESTING_BODY_WAKE_TICK + 1];
+        let cuts = [
+            RESTING_BODY_WAKE_TICK - 1,
+            RESTING_BODY_WAKE_TICK,
+            RESTING_BODY_WAKE_TICK + 1,
+        ];
         let mut uninterrupted = Replay::from_shared_policy(7).unwrap();
         let mut timeline = vec![(uninterrupted.body_states(), Vec::new())];
         for _ in 0..TOTAL_TICKS {
             uninterrupted.step().unwrap();
-            timeline.push((uninterrupted.body_states(), uninterrupted.application_events().to_vec()));
+            timeline.push((
+                uninterrupted.body_states(),
+                uninterrupted.application_events().to_vec(),
+            ));
         }
         assert!(uninterrupted.application_events().iter().any(|event| {
-            event.kind == EventKind::BodyWoke && event.first == RESTING_BODY_ID
+            event.kind == EventKind::BodyWoke
+                && event.first == RESTING_BODY_ID
                 && event.tick == RESTING_BODY_WAKE_TICK
         }));
 
@@ -661,16 +668,29 @@ mod tests {
             let mut resumed = Replay::resume(&checkpoint).unwrap();
             for tick in cut..=TOTAL_TICKS {
                 let (bodies, events) = &timeline[tick as usize];
-                assert_eq!(&resumed.body_states(), bodies, "body drift after cut {cut}, tick {tick}");
-                assert_eq!(resumed.application_events(), events.as_slice(),
-                    "contact or sleep drift after cut {cut}, tick {tick}");
+                assert_eq!(
+                    &resumed.body_states(),
+                    bodies,
+                    "body drift after cut {cut}, tick {tick}"
+                );
+                assert_eq!(
+                    resumed.application_events(),
+                    events.as_slice(),
+                    "contact or sleep drift after cut {cut}, tick {tick}"
+                );
                 assert_eq!(resumed.tick(), tick);
                 if tick < TOTAL_TICKS {
                     resumed.step().unwrap();
                 }
             }
-            assert_eq!(resumed.checkpoint().unwrap(), uninterrupted.checkpoint().unwrap());
-            eprintln!("RAPIER_SUFFIX_CUT_OK cut={cut} compared_ticks={}", TOTAL_TICKS - cut + 1);
+            assert_eq!(
+                resumed.checkpoint().unwrap(),
+                uninterrupted.checkpoint().unwrap()
+            );
+            eprintln!(
+                "RAPIER_SUFFIX_CUT_OK cut={cut} compared_ticks={}",
+                TOTAL_TICKS - cut + 1
+            );
         }
     }
 

@@ -5,7 +5,13 @@ use id_core::typed_value::{MAX_TUPLE_DEPTH, TypedValue, ValueError};
 #[test]
 fn empty_and_nested_tuples_roundtrip_and_enforce_max_depth() {
     let empty = TypedValue::tuple(Vec::new());
-    assert_eq!(TypedValue::decode(&empty.encode()).unwrap().as_tuple().unwrap(), Vec::new());
+    assert_eq!(
+        TypedValue::decode(&empty.encode())
+            .unwrap()
+            .as_tuple()
+            .unwrap(),
+        Vec::new()
+    );
 
     let mut at_limit = TypedValue::null();
     for _ in 0..MAX_TUPLE_DEPTH {

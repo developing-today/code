@@ -22,6 +22,7 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
+  "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",
   "crates/id-store",
@@ -53,6 +54,9 @@ members = [
   "crates/id-bridge-irc",
   "crates/id-transport-nats",
   "examples/flock-rapier-replay",
+  "examples/flock-avian",
+  "examples/flock-comparison",
+  "examples/flock-component",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -383,12 +387,12 @@ unused_qualifications = "warn"
 [lints.clippy]
 # Correctness lints indicate likely bugs: they stay at deny even
 # though the broader groups warn (workspace audit, #25105).
-correctness = { level = "deny", priority = 0 }
+correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]

@@ -1,4 +1,4 @@
-import {WIDTH, HEIGHT} from "./engine.mjs";
+import {WIDTH, HEIGHT, bodyDiameter} from "./engine.mjs";
 import {paintLandscape} from "./landscape.mjs";
 
 // Each instance expands one position/velocity pair into two swept wings
@@ -66,7 +66,7 @@ function accelerated(canvas) {
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0);
-  return (flocks,size) => {
+  return (flocks,size,total) => {
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
     for(const f of flocks) {
@@ -75,7 +75,7 @@ function accelerated(canvas) {
       const point=f.config.count>24000;
       gl.uniform1f(scale,size(f));
       gl.uniform1f(tick,f.tick%65536);
-      gl.uniform1f(pointSize,point?Math.max(1,canvas.width/800):0);
+      gl.uniform1f(pointSize,point?Math.max(1,canvas.width/WIDTH*Math.min(1.5,bodyDiameter(total)*.7)):0);
       gl.bufferData(gl.ARRAY_BUFFER,f.data,gl.STREAM_DRAW);
       // For dense flocks draw a single stream. Hundreds of thousands of
       // single-point instances are prohibitively slow on software GL.
@@ -101,10 +101,10 @@ function flat(canvas) {
       const n=Math.min(count,Math.ceil(count*22000/total)), span=size(f);
       g.fillStyle=color;
       if (count>4000) {
-        const d=Math.max(1.8,WIDTH/canvas.width);
+        const d=Math.max(WIDTH/canvas.width,Math.min(1.8,bodyDiameter(total)*.7));
         for(let k=0;k<n;k++) {
           const i=4*index(k,count,n);
-          g.fillRect(a[i],a[i+1],d,d);
+          g.fillRect(a[i]-d/2,a[i+1]-d/2,d,d);
         }
         continue;
       }
@@ -113,8 +113,9 @@ function flat(canvas) {
         const i=4*index(k,count,n), x=a[i], y=a[i+1];
         const s=(k*.618034)%1;
         const wave=Math.sin(f.tick*(.22+.14*s)+45*s);
-        const r=span*(.71+.46*s)/Math.sqrt(.001+a[i+2]**2+a[i+3]**2);
-        const u=r*a[i+2],v=r*a[i+3], p=.77+.23*wave;
+        const speed=Math.hypot(a[i+2],a[i+3]);
+        const r=span*(.71+.46*s)/(speed || 1);
+        const u=speed?r*a[i+2]:r,v=r*a[i+3], p=.77+.23*wave;
         g.moveTo(x+u*.5,y+v*.5);
         g.lineTo(x+.05*u-.54*v*p,y+.05*v+.54*u*p);
         g.lineTo(x-.6*u-v*p,y-.6*v+u*p);
@@ -161,7 +162,7 @@ export function renderer(land,birds,sky,redraw) {
     redraw();
   }
   new ResizeObserver(resize).observe(sky);
-  const size=f=>Math.max(1,Math.min(1.85,px()*.8))*Math.max(2.1,Math.min(12,37/Math.pow(f.config.count,.29)));
+  const idealSize=f=>Math.max(1,Math.min(1.85,px()*.8))*Math.max(2.1,Math.min(12,37/Math.pow(f.config.count,.29)));
 
   function trails(f,total) {
     const n=Math.min(f.config.count, Math.ceil(650*f.config.count/total));
@@ -241,7 +242,10 @@ export function renderer(land,birds,sky,redraw) {
   return {
     reset(){past=new WeakMap();},
     paint(world,focus,total){
-      draw(world.flocks,size,total);
+      // Furthest body vertex is sqrt(.68²+.135²) times at most
+      // 1.17 * span. Keep that vertex inside the physical radius.
+      const maxSpan=bodyDiameter(total)/1.64;
+      draw(world.flocks,f=>Math.min(maxSpan,idealSize(f)),total);
       overlay.clearRect(0,0,WIDTH,HEIGHT);
       if(world.trails) for(const f of world.flocks) trails(f,total);
       if(world.guides) markers(world.flocks[world.selected],focus);

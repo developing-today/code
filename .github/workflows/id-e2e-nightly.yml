@@ -155,6 +155,21 @@ jobs:
       # only_checks set, each named check runs on its own under a
       # per-check GNU timeout budget and the step ends with a summary
       # naming every failed check.
+      - name: Verify Cargo workspace manifest before full compilation
+        run: |
+          set -euo pipefail
+          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
+          printf '%s\n' "$cargo_json"
+          printf '%s\n' "$cargo_json" | python3 -c '
+          import json
+          import sys
+
+          expected = {"success": "true"}
+          actual = json.load(sys.stdin)
+          if actual != expected:
+              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
+          '
+
       - name: Run nix flake check (watchdog, log capture)
         timeout-minutes: 270
         env:

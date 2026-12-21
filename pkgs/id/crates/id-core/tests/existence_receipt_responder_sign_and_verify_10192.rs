@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{
-    ASSERTION_VERIFIED_PRESENT, AckContext, Responder, verify,
-};
+use id_core::existence_receipt::{ASSERTION_VERIFIED_PRESENT, AckContext, Responder, verify};
 
 #[test]
 fn responder_issues_verifiable_ack_binding_identity_scope_and_epoch() {

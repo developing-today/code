@@ -16,6 +16,8 @@ import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
 export const SUPPORTED_JURISDICTIONS = ["us", "eu", "fedramp"] as const;
 export type Jurisdiction = (typeof SUPPORTED_JURISDICTIONS)[number];
 
+const SUPPORTED_JURISDICTION_SET: ReadonlySet<string> = new Set(SUPPORTED_JURISDICTIONS);
+
 /** Required production R2 binding for each jurisdiction (#3401). */
 export const BLOBS_BINDING_FOR_JURISDICTION = {
   us: "BLOBS_US",
@@ -30,6 +32,7 @@ export class FailClosed extends Error {
   readonly code: string;
   constructor(status: number, code: string, message: string) {
     super(message);
+    this.name = "FailClosed";
     this.status = status;
     this.code = code;
   }
@@ -49,7 +52,7 @@ export function parseJurisdiction(raw: string | null): Jurisdiction {
   if (raw === null || raw === "") {
     throw new FailClosed(403, "missing_jurisdiction", "account jurisdiction is missing; failing closed");
   }
-  if (!(SUPPORTED_JURISDICTIONS as readonly string[]).includes(raw)) {
+  if (!SUPPORTED_JURISDICTION_SET.has(raw)) {
     throw new FailClosed(403, "unsupported_jurisdiction", "account jurisdiction is not supported; failing closed");
   }
   return raw as Jurisdiction;
@@ -77,8 +80,11 @@ export interface BlobsEnv {
 }
 
 export function blobsBindingFor(env: BlobsEnv, jurisdiction: Jurisdiction): R2BucketLike {
+  if (!Object.prototype.hasOwnProperty.call(BLOBS_BINDING_FOR_JURISDICTION, jurisdiction)) {
+    throw new FailClosed(403, "unsupported_jurisdiction", "account jurisdiction is not supported; failing closed");
+  }
   const binding = BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
-  const bucket = env[binding];
+  const bucket = env?.[binding];
   if (!bucket) {
     throw new FailClosed(
       503,
@@ -130,30 +136,44 @@ export function tenantWorkerStub(
 // namespace only. jurisdiction() throwing (e.g. local workerd, which
 // does not implement jurisdiction restrictions) is a fail-closed
 // error, never a reason to use the unrestricted namespace.
-export function userStub(
+function restrictedStub(
   ns: ObjectNamespaceLike,
-  bindingId: string,
+  objectName: string,
   jurisdiction: Jurisdiction,
+  unavailableMessage: string,
 ): { fetch(req: Request): Promise<Response> } {
   let restricted: ObjectNamespaceLike;
   try {
     restricted = ns.jurisdiction(jurisdiction);
   } catch {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted namespace unavailable; failing closed",
-    );
+    throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
   }
   if (!restricted || typeof restricted.idFromName !== "function" || typeof restricted.get !== "function") {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted namespace unavailable; failing closed",
-    );
+    throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
   }
-  const id = restricted.idFromName(bindingId);
-  return restricted.get(id);
+  try {
+    const id = restricted.idFromName(objectName);
+    const stub = restricted.get(id);
+    if (!stub || typeof stub.fetch !== "function") {
+      throw new Error("missing fetch stub");
+    }
+    return stub;
+  } catch {
+    throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
+  }
+}
+
+export function userStub(
+  ns: ObjectNamespaceLike,
+  bindingId: string,
+  jurisdiction: Jurisdiction,
+): { fetch(req: Request): Promise<Response> } {
+  return restrictedStub(
+    ns,
+    bindingId,
+    jurisdiction,
+    "jurisdiction-restricted namespace unavailable; failing closed",
+  );
 }
 
 // Obtain the public plane stub for one jurisdiction from the
@@ -166,25 +186,12 @@ export function publicPlaneStub(
   ns: ObjectNamespaceLike,
   jurisdiction: Jurisdiction,
 ): { fetch(req: Request): Promise<Response> } {
-  let restricted: ObjectNamespaceLike;
-  try {
-    restricted = ns.jurisdiction(jurisdiction);
-  } catch {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted public plane namespace unavailable; failing closed",
-    );
-  }
-  if (!restricted || typeof restricted.idFromName !== "function" || typeof restricted.get !== "function") {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted public plane namespace unavailable; failing closed",
-    );
-  }
-  const id = restricted.idFromName(jurisdiction);
-  return restricted.get(id);
+  return restrictedStub(
+    ns,
+    jurisdiction,
+    jurisdiction,
+    "jurisdiction-restricted public plane namespace unavailable; failing closed",
+  );
 }
 
 // Obtain the per-tenant operations stub for (bindingId, jurisdiction)
@@ -197,23 +204,10 @@ export function tenantOpsStub(
   bindingId: string,
   jurisdiction: Jurisdiction,
 ): { fetch(req: Request): Promise<Response> } {
-  let restricted: ObjectNamespaceLike;
-  try {
-    restricted = ns.jurisdiction(jurisdiction);
-  } catch {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted tenancy namespace unavailable; failing closed",
-    );
-  }
-  if (!restricted || typeof restricted.idFromName !== "function" || typeof restricted.get !== "function") {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted tenancy namespace unavailable; failing closed",
-    );
-  }
-  const id = restricted.idFromName(bindingId);
-  return restricted.get(id);
+  return restrictedStub(
+    ns,
+    bindingId,
+    jurisdiction,
+    "jurisdiction-restricted tenancy namespace unavailable; failing closed",
+  );
 }

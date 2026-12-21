@@ -6,7 +6,14 @@ use id_worlds::chat_anchor_render::render_anchor_header;
 #[test]
 fn renders_anchor_headers_for_all_link_states() {
     assert_eq!(
-        render_anchor_header("obj-1", "about", LinkState::Unbound, Some("Title"), None, None),
+        render_anchor_header(
+            "obj-1",
+            "about",
+            LinkState::Unbound,
+            Some("Title"),
+            None,
+            None
+        ),
         None
     );
 
@@ -19,7 +26,10 @@ fn renders_anchor_headers_for_all_link_states() {
         Some("p1"),
     )
     .unwrap();
-    assert_eq!(current, "anchored: [Line1 Line2 Sec 2](id://obj-1#p1) (about)");
+    assert_eq!(
+        current,
+        "anchored: [Line1 Line2 Sec 2](id://obj-1#p1) (about)"
+    );
 
     let unresolved =
         render_anchor_header("obj-2", "talk-for", LinkState::Disputed, None, None, None).unwrap();
@@ -34,5 +44,8 @@ fn renders_anchor_headers_for_all_link_states() {
         None,
     )
     .unwrap();
-    assert_eq!(tomb, "anchored: [deleted](id://obj-3) (derived-from) [tombstoned]");
+    assert_eq!(
+        tomb,
+        "anchored: [deleted](id://obj-3) (derived-from) [tombstoned]"
+    );
 }

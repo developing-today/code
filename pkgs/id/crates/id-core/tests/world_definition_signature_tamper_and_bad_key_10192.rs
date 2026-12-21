@@ -41,7 +41,10 @@ fn mutated_payload_fields_fail_verification() {
 
     let mut mod_root = original.clone();
     mod_root.definition.root_ref = ContentId::new(HashProfile::RawBlake3_256, [0xcc; 32]);
-    assert_eq!(mod_root.verify().unwrap_err(), WorldDefinitionError::BadSignature);
+    assert_eq!(
+        mod_root.verify().unwrap_err(),
+        WorldDefinitionError::BadSignature
+    );
 
     let mut mod_signer = original.clone();
     mod_signer.definition.signer_id = "other-signer".to_owned();
@@ -64,5 +67,8 @@ fn substituted_verifying_key_fails_verification() {
     let key_b = SigningKey::from_bytes(&[0x24; 32]);
     let mut signed = SignedWorldDefinition::sign(base_def(), &key_a).unwrap();
     signed.signer_key = key_b.verifying_key().to_bytes();
-    assert_eq!(signed.verify().unwrap_err(), WorldDefinitionError::BadSignature);
+    assert_eq!(
+        signed.verify().unwrap_err(),
+        WorldDefinitionError::BadSignature
+    );
 }

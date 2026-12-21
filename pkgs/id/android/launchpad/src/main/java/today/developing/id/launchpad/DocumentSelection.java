@@ -6,10 +6,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /** Deliver a bounded, ordered selection only if every document has a read grant. */
 final class DocumentSelection {
     static final int LIMIT = 500;
+    private static final Pattern IMAGE_ACCEPT =
+            Pattern.compile("(?i)image/(?:\\*|[a-z0-9.+-]+)|\\.(?:png|jpe?g|gif|webp|avif)");
 
     private DocumentSelection() {}
 
@@ -20,7 +23,7 @@ final class DocumentSelection {
         for (String value : accept) {
             if (value == null) return "*/*";
             for (String type : value.split(",", -1)) {
-                if (!type.trim().matches("(?i)image/(?:\\*|[a-z0-9.+-]+)|\\.(?:png|jpe?g|gif|webp|avif)")) {
+                if (!IMAGE_ACCEPT.matcher(type.trim()).matches()) {
                     return "*/*";
                 }
             }
@@ -29,7 +32,9 @@ final class DocumentSelection {
     }
 
     static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
-        if (count < 1 || count > (multiple ? LIMIT : 1)) return Collections.emptyList();
+        if (item == null || readable == null || count < 1 || count > (multiple ? LIMIT : 1)) {
+            return Collections.emptyList();
+        }
         LinkedHashSet<T> accepted = new LinkedHashSet<>();
         for (int i = 0; i < count; i++) {
             T value = item.apply(i);

@@ -1575,7 +1575,9 @@ mod tests {
         assert_eq!(chronological.basis, Basis::WitnessPartial);
         assert_eq!(
             chronological.finality,
-            Finality::Proven { closure: h("closure") },
+            Finality::Proven {
+                closure: h("closure")
+            },
         );
         assert_eq!(chronological.outcome, Some(win(A)));
         assert_eq!(chronological.late_objections, vec![h("objection")]);

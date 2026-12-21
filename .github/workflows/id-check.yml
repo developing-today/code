@@ -300,14 +300,29 @@ jobs:
             exit 2
           fi
           .github/scripts/check-id-source-snapshot.sh verify "$GITHUB_WORKSPACE" "$RUNNER_TEMP/id-source-manifest.txt" "$src"
+      - name: Verify Cargo workspace manifest before full compilation
+        run: |
+          set -euo pipefail
+          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
+          printf '%s\n' "$cargo_json"
+          printf '%s\n' "$cargo_json" | python3 -c '
+          import json
+          import sys
+
+          expected = {"success": "true"}
+          actual = json.load(sys.stdin)
+          if actual != expected:
+              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
+          '
+
       # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
       # #1372 shape): heartbeat every 5 minutes naming the phase,
       # output tee'd to flake-check.log (uploaded below even when the
-      # job is cancelled), step timeout 330 < job timeout 360 so the
-      # always() upload still runs and an overrun concludes as a named
+      # job is cancelled), step timeout 350 < job timeout 360 so the
+      # always() upload still has time to run and an overrun concludes as a named
       # failure of this step, not a silent job cancellation.
       - name: Run full nix flake check
-        timeout-minutes: 330
+        timeout-minutes: 350
         run: |
           set -uo pipefail
           set +e

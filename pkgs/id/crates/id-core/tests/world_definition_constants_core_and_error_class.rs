@@ -19,14 +19,20 @@ fn constants_core_kind_and_error_classes_match_contract() {
             },
             "malformed",
         ),
-        (WorldDefinitionError::UnsupportedVersion(2), "unsupported_version"),
+        (
+            WorldDefinitionError::UnsupportedVersion(2),
+            "unsupported_version",
+        ),
         (
             WorldDefinitionError::UnsupportedCore {
                 core: "content".to_owned(),
             },
             "unsupported_core",
         ),
-        (WorldDefinitionError::MissingParent { version: 2 }, "missing_parent"),
+        (
+            WorldDefinitionError::MissingParent { version: 2 },
+            "missing_parent",
+        ),
         (WorldDefinitionError::BadSignature, "bad_signature"),
         (WorldDefinitionError::BadKey, "bad_key"),
         (WorldDefinitionError::TrustDenied, "trust_denied"),

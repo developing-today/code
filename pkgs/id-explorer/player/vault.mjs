@@ -128,6 +128,83 @@ export function matchesNote(note,query) {
   return [note.name,note.content].some(s=>s.normalize().toLowerCase().includes(term));
 }
 
+// Detect an unclosed `[[<query>` immediately before the cursor on the same line.
+export function findWikilinkQuery(text, cursor) {
+  if (typeof text !== "string" || !Number.isInteger(cursor) || cursor < 0) return null;
+  const pos = Math.min(cursor, text.length);
+  const before = text.slice(0, pos);
+  const open = before.lastIndexOf("[[");
+  if (open < 0) return null;
+  const afterOpen = before.slice(open + 2);
+  if (afterOpen.includes("]]") || afterOpen.includes("\n") || afterOpen.includes("\r")) return null;
+  const trailing = text.slice(pos, pos + 2) === "]]" ? 2 : 0;
+  return { start: open, end: pos + trailing, query: afterOpen };
+}
+
+export function rankLocalWikilinkMatches(notes, drafts, query, limit = 8) {
+  const term = String(query ?? "").trim().normalize().toLowerCase();
+  const seen = new Set();
+  const names = [];
+  const add = name => {
+    const clean = typeof name === "string" ? name.trim() : "";
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    names.push(clean);
+  };
+  if (drafts) for (const d of drafts.values()) add(d?.name);
+  if (notes) for (const name of notes.keys()) add(name);
+  const scored = [];
+  for (const name of names) {
+    const lower = name.normalize().toLowerCase();
+    let score = -1;
+    if (!term) score = 0;
+    else if (lower === term) score = 100;
+    else if (lower.startsWith(term)) score = 60;
+    else if (lower.includes(term)) score = 30;
+    if (score >= 0) scored.push({ name, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  return scored.slice(0, limit).map(({ name }) => ({
+    id: name,
+    label: name,
+    kind: "note",
+    insert: name,
+    source: "local",
+  }));
+}
+
+export function filterGraphWikilinkResults(items, limit = 8) {
+  if (!Array.isArray(items)) return [];
+  const results = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (!item || typeof item.id !== "string" || !item.id || seen.has(item.id)) continue;
+    const obj = item.object && typeof item.object === "object" ? item.object : {};
+    const kind = String(obj.kind ?? item.kind ?? "");
+    // Strictly keep graph objects and exclude submitted external code/docs.
+    if (["external_code", "external_doc", "code", "source", "submission"].includes(kind.toLowerCase())) continue;
+    if (item.room === "code" || item.external === true) continue;
+    const label = String(obj.label || obj.title || obj.key || item.text || item.id).replace(/\s+/g, " ").trim().slice(0, 64);
+    seen.add(item.id);
+    results.push({
+      id: item.id,
+      label: label || item.id,
+      kind: kind || "graph",
+      insert: item.id,
+      source: "graph",
+    });
+    if (results.length >= limit) break;
+  }
+  return results;
+}
+
+export function applyWikilinkCompletion(text, match, target) {
+  const safeText = typeof text === "string" ? text : "";
+  const insertion = "[[" + String(target ?? "") + "]]";
+  const value = safeText.slice(0, match.start) + insertion + safeText.slice(match.end);
+  return { value, cursor: match.start + insertion.length };
+}
+
 export function markdownFileName(name) {
   const clean = name.replace(/[\u0000-\u001f\\/:*?"<>|\u202a-\u202e\u2066-\u2069]/gu,"-")
     .replace(/\.md$/i,"").replace(/^[. ]+|[. ]+$/g,"");
@@ -411,11 +488,137 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     if (current && !s.query && (stored || s.drafts.has(key))) labelItem(current,key,draft);
     else browse();
   }
+  const acBox = element("div", "vault-ac");
+  acBox.setAttribute("role", "listbox");
+  acBox.setAttribute("aria-label", "Link suggestions");
+  acBox.hidden = true;
+  let acMatch = null;
+  let acItems = [];
+  let acIndex = 0;
+  let acTimer = null;
+  let acBlurTimer = null;
+  let acAbort = null;
+
+  function hideAC() {
+    acMatch = null;
+    acItems = [];
+    acIndex = 0;
+    acBox.hidden = true;
+    acBox.replaceChildren();
+    body.setAttribute("aria-expanded", "false");
+    if (acTimer) { clearTimeout(acTimer); acTimer = null; }
+    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
+    if (acAbort) { acAbort.abort(); acAbort = null; }
+  }
+
+  function renderAC() {
+    if (!acMatch || !acItems.length) {
+      acBox.hidden = true;
+      acBox.replaceChildren();
+      body.setAttribute("aria-expanded", "false");
+      return;
+    }
+    acIndex = Math.max(0, Math.min(acIndex, acItems.length - 1));
+    const frag = document.createDocumentFragment();
+    acItems.forEach((item, idx) => {
+      const opt = element("button", "", "");
+      opt.type = "button";
+      opt.setAttribute("role", "option");
+      opt.setAttribute("aria-selected", String(idx === acIndex));
+      opt.append(
+        element("span", "", item.label),
+        element("small", "", item.source === "graph" ? item.kind : "Note"),
+      );
+      opt.onmousedown = event => {
+        event.preventDefault();
+        pickAC(idx);
+      };
+      opt.onclick = () => pickAC(idx);
+      frag.append(opt);
+    });
+    acBox.replaceChildren(frag);
+    acBox.hidden = false;
+    body.setAttribute("aria-expanded", "true");
+  }
+
+  function pickAC(idx) {
+    const item = acItems[idx];
+    if (!item || !acMatch) return;
+    const completed = applyWikilinkCompletion(body.value, acMatch, item.insert);
+    body.value = completed.value;
+    draft.content = completed.value;
+    if (typeof body.setSelectionRange === "function") {
+      body.setSelectionRange(completed.cursor, completed.cursor);
+    }
+    hideAC();
+    changed();
+    body.focus();
+  }
+
+  function updateAC() {
+    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
+    const cursor = typeof body.selectionStart === "number" ? body.selectionStart : body.value.length;
+    const match = findWikilinkQuery(body.value, cursor);
+    if (!match) { hideAC(); return; }
+    acMatch = match;
+    const localItems = rankLocalWikilinkMatches(notes, s.drafts, match.query, 8);
+    acItems = localItems;
+    acIndex = 0;
+    renderAC();
+
+    if (acTimer) { clearTimeout(acTimer); acTimer = null; }
+    if (acAbort) { acAbort.abort(); acAbort = null; }
+    const q = match.query.trim();
+    const canFetch = typeof fetch === "function" && q.length >= 1 &&
+      (typeof navigator !== "object" || navigator.onLine !== false);
+    if (!canFetch) return;
+    const snapshotQuery = match.query;
+    const snapshotStart = match.start;
+    acTimer = setTimeout(async () => {
+      if (!root.isConnected || !acMatch || acMatch.query !== snapshotQuery || acMatch.start !== snapshotStart) return;
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      acAbort = controller;
+      try {
+        const res = await fetch("/try/graph/api?q=" + encodeURIComponent(q) + "&scope=graph&limit=8", {
+          signal: controller?.signal,
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!root.isConnected || !acMatch || acMatch.query !== snapshotQuery || acMatch.start !== snapshotStart) return;
+        const remote = filterGraphWikilinkResults(data?.items, 8)
+          .filter(r => !localItems.some(l => l.insert === r.insert));
+        if (remote.length) {
+          acItems = [...localItems, ...remote].slice(0, 12);
+          renderAC();
+        }
+      } catch { /* Graceful fallback to local notes when offline or unreachable. */ }
+      finally { if (acAbort === controller) acAbort = null; }
+    }, 150);
+  }
+
   title.oninput = ()=>{draft.name=title.value;changed();};
-  body.oninput = ()=>{draft.content=body.value;changed();};
+  body.oninput = ()=>{draft.content=body.value;changed();updateAC();};
+  body.onclick = updateAC;
+  body.onkeyup = event => {
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updateAC();
+  };
+  body.onfocus = () => {
+    if (acBlurTimer) { clearTimeout(acBlurTimer); acBlurTimer = null; }
+  };
+  body.onblur = () => {
+    if (acBlurTimer) clearTimeout(acBlurTimer);
+    acBlurTimer = setTimeout(() => { acBlurTimer = null; hideAC(); }, 120);
+  };
+  body.setAttribute("role", "combobox");
+  body.setAttribute("aria-autocomplete", "list");
+  body.setAttribute("aria-expanded", "false");
+
   form.onsubmit = event=>{
     event.preventDefault();
     if (save.disabled) return;
+    hideAC();
     const name = draft.name.trim() ? draft.name : "";
     if (name!==key && notes.has(name)) {
       status.textContent = "That title is already saved. Choose a different name.";
@@ -426,6 +629,30 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
     input(JSON.stringify({kind:"save",name,content:draft.content,policy:"private"}));
   };
   body.onkeydown = event=>{
+    if (!acBox.hidden && acItems.length && !event.isComposing) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        acIndex = (acIndex + 1) % acItems.length;
+        renderAC();
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        acIndex = (acIndex - 1 + acItems.length) % acItems.length;
+        renderAC();
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        pickAC(acIndex);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        hideAC();
+        return;
+      }
+    }
     if (event.key==="Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
       event.preventDefault();
       form.requestSubmit();
@@ -433,7 +660,7 @@ export function renderVault(surface,app,input,preserve=false,scope="local") {
   };
   describe();
   tools.append(save,button("Export .md",()=>download(draft),"vault-export"),discard);
-  form.append(title,body,tools,status);
+  form.append(title,body,acBox,tools,status);
   pane.append(form);
   if (stored && (stored.links.length || index.incoming.has(stored.name))) {
     pane.append(connections(stored.name,index,follow));

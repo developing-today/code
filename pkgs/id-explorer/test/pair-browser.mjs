@@ -14,7 +14,7 @@ export async function checkPair(page,base) {
   await context.route("**/*",async route=>{
     try {
       const url=route.request().url();
-      assert.ok(url.startsWith(base) || ["target","portraits"].some(name=>url===new URL("../community/"+name+".mjs",base).href),url);
+      assert.ok(url.startsWith(base) || ["target","portraits","audio"].some(name=>url===new URL("../community/"+name+".mjs",base).href),url);
       assert.ok(!url.includes("iroh"),"No relay for a local table");
       const reply=await starterResponse(new Request(url),{
         fetch:async req=>{
