@@ -61,3 +61,24 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (QuestLog.page_containing(fixtures, QuestLog.Filter.All, "a", 2),
+    QuestLog.page_containing(fixtures, QuestLog.Filter.Current, "c", 2),
+    QuestLog.page_containing(fixtures, QuestLog.Filter.All, "b", 2)) {
+    (Ok(last), Ok(current), Ok(first)) => last.offset == 2 and ids(last.page) == ["d", "a"] and last.page.remaining == 0
+        and current.offset == 0 and ids(current.page) == ["c", "d"] and current.page.remaining == 1
+        and first.offset == 0 and ids(first.page) == ["b", "c"] and first.page.total_matches == 4
+    _ => Bool.False
+}
+
+expect {
+    hidden = List.append(fixtures, entry("secret", QuestLog.Status.Hidden, Bool.True))
+    match (QuestLog.page_containing(hidden, QuestLog.Filter.All, "secret", 2),
+        QuestLog.page_containing(hidden, QuestLog.Filter.All, "missing", 2),
+        QuestLog.page_containing(hidden, QuestLog.Filter.Completed, "a", 2),
+        QuestLog.page_containing(hidden, QuestLog.Filter.All, "a", 0)) {
+        (Err(QuestLog.LocateFailure.NotVisible), Err(QuestLog.LocateFailure.NotVisible),
+            Err(QuestLog.LocateFailure.NotVisible), Err(QuestLog.LocateFailure.Projection(QuestLog.Failure.BadPageSize))) => Bool.True
+        _ => Bool.False
+    }
+}
