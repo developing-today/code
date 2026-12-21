@@ -192,7 +192,7 @@ public final class HostedActivity extends Activity {
 
     private void more() {
         if (isFinishing() || isDestroyed() || badge == null) return;
-        new AlertDialog.Builder(this).setTitle(badge.description())
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle(badge.description())
                 .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
                         "Sound & music", "View settings", "Sign-in help", "Open in browser", "Close page"},
                         (dialog, which) -> {
@@ -201,13 +201,18 @@ public final class HostedActivity extends Activity {
                         case 1: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PROFILE)); break;
                         case 2: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PAGES)); break;
                         case 3: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.APPEARANCE)); break;
-                        case 4: viewer.audioSettings(audioBridge, audio); break;
-                        case 5: viewer.settings(); break;
+                        case 4: if (viewer != null) viewer.audioSettings(audioBridge, audio); break;
+                        case 5: if (viewer != null) viewer.settings(); break;
                         case 6: signInHelp(); break;
                         case 7: browser(); break;
                         case 8: leavePage(this::finish); break;
                     }
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton("Cancel", null).create();
+        menu.setOnDismissListener(dialog -> {
+            if (viewer != null) viewer.menuClosed();
+        });
+        if (viewer != null) viewer.menuOpened();
+        menu.show();
     }
 
     private void signInHelp() {

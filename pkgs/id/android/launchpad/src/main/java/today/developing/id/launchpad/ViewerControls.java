@@ -7,7 +7,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.DisplayCutout;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -36,6 +38,9 @@ final class ViewerControls {
     private final SharedPreferences prefs;
     private final WebView web;
     private final int originalZoom;
+    private final ViewerControlsVisibility visibility;
+    private final int touchSlop;
+    private float touchDownX, touchDownY;
     private final int baseLeft, baseTop, baseRight, baseBottom;
     private boolean full;
     private int originalBehavior = -1, originalUi;
@@ -48,13 +53,34 @@ final class ViewerControls {
         this.toolbar = toolbar;
         this.web = web;
         originalZoom = web.getSettings().getTextZoom();
+        touchSlop = ViewConfiguration.get(host).getScaledTouchSlop();
         baseLeft = root.getPaddingLeft();
         baseTop = root.getPaddingTop();
         baseRight = root.getPaddingRight();
         baseBottom = root.getPaddingBottom();
         prefs = host.getSharedPreferences("viewer.v1", Activity.MODE_PRIVATE);
+        visibility = new ViewerControlsVisibility(new ViewerControlsVisibility.Scheduler() {
+            @Override public void postDelayed(Runnable action, long delayMillis) {
+                root.postDelayed(action, delayMillis);
+            }
+            @Override public void removeCallbacks(Runnable action) { root.removeCallbacks(action); }
+        }, visible -> toolbar.setVisibility(visible ? View.VISIBLE : View.GONE));
+        web.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                touchDownX = event.getX();
+                touchDownY = event.getY();
+            } else if (event.getAction() == MotionEvent.ACTION_UP
+                    && Math.abs(event.getX() - touchDownX) <= touchSlop
+                    && Math.abs(event.getY() - touchDownY) <= touchSlop) {
+                visibility.toggleFromTap();
+            }
+            return false;
+        });
         configureEdgeToEdge();
     }
+
+    void menuOpened() { visibility.menuOpened(); }
+    void menuClosed() { visibility.menuClosed(); }
 
     private static int dp(View view, int value) {
         return Math.round(value * view.getResources().getDisplayMetrics().density);
@@ -281,7 +307,8 @@ final class ViewerControls {
         if (enabled && Build.VERSION.SDK_INT < 30)
             originalUi = host.getWindow().getDecorView().getSystemUiVisibility();
         full = enabled;
-        toolbar.setVisibility(enabled ? View.GONE : View.VISIBLE);
+        if (enabled) visibility.enterFullScreen();
+        else visibility.exitFullScreen();
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
         if (root.isAttachedToWindow()) bars();
         else root.post(() -> { if (full == enabled) bars(); });
@@ -358,7 +385,7 @@ final class ViewerControls {
         hint.setPadding(0, dp(root, 10), 0, 0);
         hint.setText("Applies to Live and Offline views on this device. Use Android Back to exit full screen.");
         content.addView(hint);
-        new AlertDialog.Builder(host).setTitle("View settings").setView(scroll)
+        AlertDialog settingsDialog = new AlertDialog.Builder(host).setTitle("View settings").setView(scroll)
                 .setNeutralButton("Reset", (dialog, which) -> {
                     prefs.edit().remove("textScale").remove("startFull").remove("keepAwake").apply();
                     apply();
@@ -369,7 +396,10 @@ final class ViewerControls {
                             .putBoolean("startFull", start.isChecked())
                             .putBoolean("keepAwake", awake.isChecked()).apply();
                     apply();
-                }).show();
+                }).create();
+        settingsDialog.setOnDismissListener(ignored -> menuClosed());
+        menuOpened();
+        settingsDialog.show();
     }
 
     void audioSettings(AudioBridge bridge, LaunchpadAudio audio) {

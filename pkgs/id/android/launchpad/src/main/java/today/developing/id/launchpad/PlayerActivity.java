@@ -298,7 +298,7 @@ public final class PlayerActivity extends Activity {
         if (isFinishing() || isDestroyed() || player == null || history == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
-        new AlertDialog.Builder(this).setTitle("Offline · Local saves")
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle("Offline · Local saves")
                 .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
                                 "View settings", "Appearance"},
                         (d, which) -> {
@@ -307,7 +307,12 @@ public final class PlayerActivity extends Activity {
                             else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
                             else if (which == 0 || which == 1) handoff(path, which == 0);
                         })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancel", null).create();
+        menu.setOnDismissListener(dialog -> {
+            if (viewer != null) viewer.menuClosed();
+        });
+        if (viewer != null) viewer.menuOpened();
+        menu.show();
     }
 
     private void handoff(String path, boolean inApp) {
