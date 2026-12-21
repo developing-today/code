@@ -51,29 +51,64 @@ export function bindDialogClose({
       canvas.focus({ preventScroll: true })
     }
   }
+  function resetCycle() {
+    closeHandled = false
+  }
   function finish(runClean) {
     if (runClean) clean()
-    if (!isRoomClosed()) canvas.focus({ preventScroll: true })
+    refocusIfReady()
     wake()
     defer(refocusIfReady)
   }
   function close() {
     const wasOpen = Boolean(dialog.open)
-    if (wasOpen) closeHandled = true
-    clean()
-    if (wasOpen) dialog.close()
+    if (wasOpen) {
+      clean()
+      closeHandled = true
+      try {
+        dialog.close()
+      } catch (err) {
+        closeHandled = false
+        throw err
+      }
+    } else {
+      clean()
+    }
     finish(false)
   }
   function onClose() {
+    if (dialog.open) return
     if (closeHandled) {
-      closeHandled = false
       defer(refocusIfReady)
       return
     }
-    finish(true)
+    closeHandled = true
+    try {
+      finish(true)
+    } catch (err) {
+      closeHandled = false
+      throw err
+    }
+  }
+  function onCancel() {
+    if (dialog.open) closeHandled = false
   }
   dialog.addEventListener('close', onClose)
-  return { close, onClose }
+  dialog.addEventListener('cancel', onCancel)
+  for (const method of ['showModal', 'show']) {
+    if (typeof dialog[method] === 'function') {
+      const original = dialog[method].bind(dialog)
+      try {
+        dialog[method] = (...args) => {
+          closeHandled = false
+          return original(...args)
+        }
+      } catch {
+        // Non-writable dialog method; callers can invoke resetCycle() if needed.
+      }
+    }
+  }
+  return { close, onClose, resetCycle }
 }
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))

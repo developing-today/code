@@ -215,7 +215,7 @@ async function persistLocalRun(finalized = false) {
 }
 
 function verifiedRunSyncOwner() {
-  return !device && recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
+  return !device && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
 }
 
 function flushRunToServer({ keepalive = false } = {}) {

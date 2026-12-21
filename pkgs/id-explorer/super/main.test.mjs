@@ -211,13 +211,84 @@ test('main.mjs bindDialogClose oracle • native close event restores canvas foc
   const composing = makeHarness({ open: true, composeHidden: false })
   composing.fireNativeClose()
   composing.flushDeferred()
-  assert.equal(composing.focusCalls.length, 1)
+  assert.equal(composing.focusCalls.length, 0)
+
+  const composingClose = makeHarness({ open: true, composeHidden: false })
+  composingClose.api.close()
+  composingClose.flushDeferred()
+  assert.equal(composingClose.focusCalls.length, 0)
 
   // 4) roomClosed prevents focusing a hidden canvas both immediately and in deferred task.
   const closedRoom = makeHarness({ open: true, roomClosed: true })
   closedRoom.fireNativeClose()
   closedRoom.flushDeferred()
   assert.deepEqual(closedRoom.counts(), { cleans: 1, wakes: 1, closes: 0, focuses: 0 })
+
+  // 5) Throwing clean() during close() must not poison closeHandled for the next native close.
+  let throwClean = true
+  const throwListeners = new Map()
+  let throwCleans = 0
+  let throwWakes = 0
+  let throwCloses = 0
+  const throwFocuses = []
+  const throwDialog = {
+    open: true,
+    addEventListener(type, fn) { throwListeners.set(type, fn) },
+    close() { throwCloses++; this.open = false },
+  }
+  const throwApi = bindDialogClose({
+    dialog: throwDialog,
+    canvas: { focus(opts) { throwFocuses.push(opts) } },
+    compose: { hidden: true },
+    clean: () => {
+      throwCleans++
+      if (throwClean) throw new Error('clean boom')
+    },
+    wake: () => throwWakes++,
+    defer: () => {},
+  })
+  assert.throws(() => throwApi.close(), /clean boom/)
+  assert.equal(throwDialog.open, true)
+  assert.equal(throwCloses, 0)
+  throwClean = false
+  throwDialog.open = false
+  throwListeners.get('close')?.()
+  assert.equal(throwCleans, 2)
+  assert.equal(throwWakes, 1)
+  assert.equal(throwFocuses.length, 1)
+
+  // 6) Double native close event runs clean() and wake() at most once per open cycle,
+  //    and re-opening via showModal() starts a fresh cycle.
+  const dblListeners = new Map()
+  let dblCleans = 0
+  let dblWakes = 0
+  const dblFocuses = []
+  const dblDialog = {
+    open: true,
+    addEventListener(type, fn) { dblListeners.set(type, fn) },
+    showModal() { this.open = true },
+    close() { this.open = false },
+  }
+  bindDialogClose({
+    dialog: dblDialog,
+    canvas: { focus(opts) { dblFocuses.push(opts) } },
+    compose: { hidden: true },
+    clean: () => dblCleans++,
+    wake: () => dblWakes++,
+    defer: () => {},
+  })
+  dblDialog.open = false
+  dblListeners.get('close')?.()
+  dblListeners.get('close')?.()
+  assert.equal(dblCleans, 1)
+  assert.equal(dblWakes, 1)
+  assert.equal(dblFocuses.length, 1)
+  dblDialog.showModal()
+  dblDialog.open = false
+  dblListeners.get('close')?.()
+  assert.equal(dblCleans, 2)
+  assert.equal(dblWakes, 2)
+  assert.equal(dblFocuses.length, 2)
 })
 
 test('floor.mjs & play.mjs gate oracle • pitch gates use directional labels, tighten near() range to 64px, and paint breakroom open doorway trim', () => {
