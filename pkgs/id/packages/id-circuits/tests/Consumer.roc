@@ -61,3 +61,22 @@ expect match (Series.resistance(List.repeat(1, 64)), Series.current(18_446_744_0
         exact.whole_microamps == 18_446_744_073_709_551_615 and exact.remainder == 0 and exact.denominator == 1
     _ => Bool.False
 }
+
+expect match Series.voltage_drops(12, [2, 0, 3]) {
+    Ok([first_drop, zero_drop, last_drop]) =>
+        first_drop.whole_microvolts == 4 and first_drop.remainder == 4 and first_drop.denominator == 5
+        and zero_drop.whole_microvolts == 0 and zero_drop.remainder == 0
+        and last_drop.whole_microvolts == 7 and last_drop.remainder == 1 and last_drop.denominator == 5
+    _ => Bool.False
+}
+
+expect match (
+    Series.voltage_drops(18446744073709551615, [18446744073709551615]),
+    Series.voltage_drops(1, [0, 0]),
+    Series.voltage_drops(1, []),
+    Series.voltage_drops(1, [18446744073709551615, 1]),
+) {
+    (Ok([whole_drop]), Err(Series.Failure.ZeroResistance), Err(Series.Failure.Empty), Err(Series.Failure.Overflow)) =>
+        whole_drop.whole_microvolts == 18446744073709551615 and whole_drop.remainder == 0
+    _ => Bool.False
+}
