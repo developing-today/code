@@ -202,7 +202,11 @@ describe("DraftStore quota eviction (#26291)", () => {
     };
     const store = new DraftStore(failing);
     await port.commitBatch("seed:1", [
-      { namespace: DRAFT_NAMESPACE, id: "keep.md", value: JSON.stringify({ name: "keep.md", baseHash: "h", doc: DOC, updatedAt: 1 }) },
+      {
+        namespace: DRAFT_NAMESPACE,
+        id: "keep.md",
+        value: JSON.stringify({ name: "keep.md", baseHash: "h", doc: DOC, updatedAt: 1 }),
+      },
     ]);
     await expect(store.saveDraft("x.md", "h", DOC, 2)).rejects.toThrow("adapter exploded");
     expect(await store.loadDraft("keep.md")).not.toBeNull();

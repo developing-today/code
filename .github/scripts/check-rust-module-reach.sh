@@ -72,6 +72,9 @@ root = Path(sys.argv[1])
 packages = sys.argv[2:] or ["pkgs/id", "pkgs/fleet"]
 
 SKIP_DIRS = {"target", "node_modules", ".git", "result", "vendor"}
+# These are partial source snapshots used by the offline recovery exercise,
+# not workspace crates. Generic fixture directories remain in scope.
+PRESERVATION_FIXTURES = root.resolve() / "pkgs/id/preservation/fixtures"
 
 
 def mask(text):
@@ -245,6 +248,8 @@ def crates(package):
     stack = [package]
     while stack:
         d = stack.pop()
+        if d.resolve().is_relative_to(PRESERVATION_FIXTURES):
+            continue
         if (d / "Cargo.toml").exists() and (d / "src").is_dir():
             found.append(d)
         for child in sorted(d.iterdir()):

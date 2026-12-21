@@ -13,7 +13,10 @@ fn directory_sign_up_verify_and_email_confirmation_update_ceiling() {
     assert_eq!(dir.anonymous_ceiling(), WorldScopes::GUEST);
 
     // Non-server actor cannot verify accounts.
-    assert!(dir.verify_account(Actor::Account(&account_id), &account_id).is_err());
+    assert!(
+        dir.verify_account(Actor::Account(&account_id), &account_id)
+            .is_err()
+    );
 
     dir.verify_account(Actor::Server, &account_id)
         .expect("server verifies account");

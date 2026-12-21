@@ -88,16 +88,20 @@ final class AppearanceChoice {
     String font(Role role, Palette palette) {
         String requested = role == Role.TITLE ? title : role == Role.CODE ? code : body;
         if (!"theme".equals(requested) || "app".equals(theme)) return requested;
-        return role == Role.TITLE ? palette.title : role == Role.CODE ? "mono" : palette.body;
+        if (role == Role.CODE) return "mono";
+        if (palette == null) return "system";
+        return role == Role.TITLE ? palette.title : palette.body;
     }
 
     float scaleSp(float original, Role role) {
+        if (!Float.isFinite(original) || original <= 0f) return 0f;
         int percent = role == Role.TITLE ? titleScale : role == Role.CODE ? codeScale : 100;
         return original * (size / 16f) * (percent / 100f);
     }
 
     private static String face(JSONObject data, String key) throws JSONException {
-        String value = data.getString(key);
+        Object raw = data.get(key);
+        if (!(raw instanceof String value)) throw new JSONException("Expected a font name");
         switch (value) {
             case "theme": case "system": case "sans": case "serif": case "mono":
             case "rounded": case "humanist": case "book": case "terminal": case "condensed":
@@ -118,10 +122,13 @@ final class AppearanceChoice {
 
     // Missing or incompatible web storage must never reset a previously working preference.
     static AppearanceChoice decode(String raw) {
-        if (raw == null || raw.length() > LIMIT || !raw.startsWith("{")) return null;
+        if (raw == null || raw.length() > LIMIT) return null;
+        String trimmed = raw.trim();
+        if (!trimmed.startsWith("{")) return null;
         try {
-            JSONObject data = new JSONObject(raw);
-            String theme = data.getString("theme");
+            JSONObject data = new JSONObject(trimmed);
+            Object rawTheme = data.get("theme");
+            if (!(rawTheme instanceof String theme)) return null;
             if (!"auto".equals(theme) && !PALETTES.containsKey(theme)) return null;
             return new AppearanceChoice(theme, face(data, "body"), face(data, "title"), face(data, "code"),
                     number(data, "size", 14, 24), number(data, "titleScale", 80, 150),

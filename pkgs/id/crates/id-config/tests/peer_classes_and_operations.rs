@@ -112,7 +112,11 @@ fn resolved_peers_and_operations_are_sorted_deterministically() {
         PeerClass::FullyTrusted,
         vec![PeerOperation::QueryAnswer, PeerOperation::SyncAccept],
     ));
-    doc.peers.push(peer("peer-a", PeerClass::SendOnly, vec![PeerOperation::SyncSend]));
+    doc.peers.push(peer(
+        "peer-a",
+        PeerClass::SendOnly,
+        vec![PeerOperation::SyncSend],
+    ));
 
     let resolved = doc.resolve().unwrap();
     assert_eq!(resolved.peers[0].peer_id, "peer-a");

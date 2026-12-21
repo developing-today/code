@@ -61,3 +61,94 @@ expect VersionRange.highest_any("* || >=1.2.3 <=broken", []) == Err(InvalidRange
 expect VersionRange.satisfies(">=1.2.3  <2.0.0", "1.3.0") == Err(InvalidRange)
 expect VersionRange.satisfies(Str.join_with(List.repeat(">=1.2.3", 8), " "), "1.2.3") == Ok(Bool.True)
 expect VersionRange.satisfies(Str.join_with(List.repeat(">=1.2.3", 9), " "), "1.2.3") == Err(InvalidRange)
+
+expect VersionRange.matching_any("^1.0.0 || ~3.1.0", ["3.1.9", "2.0.0", "1.7.2+a", "1.0.0", "1.7.2+b"]) == Ok(["3.1.9", "1.7.2+a", "1.0.0", "1.7.2+b"])
+expect VersionRange.matching_any("^1.0.0 || 1.x", ["1.8.0", "1.8.0"]) == Ok(["1.8.0", "1.8.0"])
+expect VersionRange.matching_any(">=1.2.3-rc.1 <1.2.3 || 1.x", ["1.8.0-rc.9", "1.2.3-rc.2", "1.8.0"]) == Ok(["1.2.3-rc.2", "1.8.0"])
+expect VersionRange.matching_any("3.x", ["1.0.0"]) == Ok([])
+expect VersionRange.matching_any("3.x", []) == Ok([])
+expect VersionRange.matching_any("1.x", ["1.2.0", "broken"]) == Err(InvalidVersion)
+expect VersionRange.matching_any("1.x || broken", []) == Err(InvalidRange)
+
+expect VersionRange.lowest_any("^1.2.3 || >=3.1.0-rc.1 <4.0.0",
+    ["3.1.0-rc.2", "2.0.0", "1.3.0", "1.2.3+first", "1.2.3+later"]) == Ok(Found("1.2.3+first"))
+
+expect VersionRange.lowest_any(">=3.1.0-rc.1 <4.0.0",
+    ["3.1.0", "3.2.0-rc.1", "3.1.0-rc.2", "3.1.0-rc.1"]) == Ok(Found("3.1.0-rc.1"))
+
+expect VersionRange.lowest_any("^1.2.3", ["2.0.0", "3.0.0"]) == Ok(NoMatch)
+expect VersionRange.lowest_any("^1.2.3", []) == Ok(NoMatch)
+expect VersionRange.lowest_any("^1.2.3 || bad", []) == Err(InvalidRange)
+expect VersionRange.lowest_any("^1.2.3", ["1.2.3", "bad"]) == Err(InvalidVersion)
+
+expect VersionRange.matching_any(">=1.2.3-rc.2 <1.2.3 || 2.1.x", [
+    "1.2.3-rc.10+build.7", "1.2.3-rc.1", "1.2.3", "1.2.4-rc.3", "2.1.9+ci", "2.2.0",
+]) == Ok(["1.2.3-rc.10+build.7", "2.1.9+ci"])
+
+expect {
+    versions = ["2.0.0", "1.9.0+first", "1.9.0+later", "1.2.3+old", "1.2.3+alternate"]
+    VersionRange.highest("^1.0.0", versions) == Ok(Found("1.9.0+first")) and
+        VersionRange.highest_any("^1.0.0 || ^0.4.0", versions) == Ok(Found("1.9.0+first")) and
+        VersionRange.lowest_any("^1.0.0 || ^0.4.0", versions) == Ok(Found("1.2.3+old")) and
+        VersionRange.highest("^1.0.0", List.append(versions, "invalid")) == Err(InvalidVersion)
+}
+
+expect match VersionRange.partition_any("1.* || 2.0.0", ["2.0.0+x", "3.0.0", "1.2.3+old", "2.0.0+x", "2.0.1"]) {
+    Ok(result) => result.matching == ["2.0.0+x", "1.2.3+old", "2.0.0+x"] and result.excluded == ["3.0.0", "2.0.1"]
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_any("1.* || 2.0.0", ["1.2.3", "2.0.1", "bad"]) {
+    Err(InvalidVersion) => Bool.True
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_any(">=1.2.3-beta.1 <1.2.3-beta.2 || <2.0.0",
+    ["1.2.3-beta.1+same", "1.2.3-beta.3", "1.2.3", "1.2.3-beta.1+same", "2.0.0"]) {
+    Ok(result) =>
+        result.matching == ["1.2.3-beta.1+same", "1.2.3", "1.2.3-beta.1+same"] and
+        result.excluded == ["1.2.3-beta.3", "2.0.0"]
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_any("1.* || malformed", []) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0+one", "3.0.0", "1.2.0+one"], 3) {
+    Ok(groups) => groups.matching == ["1.2.0+one", "1.2.0+one"] and groups.excluded == ["3.0.0"]
+    Err(_) => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0", "not-a-version"], 1) {
+    Err(CandidateBudgetExceeded) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", ["1.2.0", "not-a-version"], 2) {
+    Err(InvalidVersion) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0 || nope", ["1.2.0"], 0) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+expect match VersionRange.partition_bounded("^1.2.0", [], 0) {
+    Ok(groups) => List.is_empty(groups.matching) and List.is_empty(groups.excluded)
+    Err(_) => Bool.False
+}
+
+expect {
+    candidates = ["1.2.0+first", "1.2.0+later", "1.8.0", "2.0.0"]
+    match (VersionRange.highest_bounded("^1.2.0", candidates, 4), VersionRange.lowest_bounded("^1.2.0", candidates, 4)) {
+        (Ok(Found("1.8.0")), Ok(Found("1.2.0+first"))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (VersionRange.highest_bounded("^1.2.0", ["1.2.0", "bad"], 1),
+    VersionRange.lowest_bounded("^1.2.0", ["1.2.0", "bad"], 2),
+    VersionRange.highest_bounded("^1.2.0 || bad", ["1.2.0"], 0),
+    VersionRange.lowest_bounded("^1.2.0", [], 0)) {
+    (Err(CandidateBudgetExceeded), Err(InvalidVersion), Err(InvalidRange), Ok(NoMatch)) => Bool.True
+    _ => Bool.False
+}

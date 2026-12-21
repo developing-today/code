@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -96,8 +95,19 @@ fn bare_pipeline_with_no_hooks_commits_with_empty_annotations_and_outbox() {
     let admission = WebRouteAdmission::new(pipeline);
     let alice = key(11);
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
-    let outcome = admission.admit_route(op("op-bare"), &env, &ctx("alice"), |req| Ok(req.path.clone())).unwrap();
-    let WebRouteAdmissionOutcome::Committed { annotations, pending_outbox, follow_ups, policy_epoch, .. } = outcome else {
+    let outcome = admission
+        .admit_route(op("op-bare"), &env, &ctx("alice"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap();
+    let WebRouteAdmissionOutcome::Committed {
+        annotations,
+        pending_outbox,
+        follow_ups,
+        policy_epoch,
+        ..
+    } = outcome
+    else {
         panic!("expected Committed outcome");
     };
     assert!(annotations.is_empty());

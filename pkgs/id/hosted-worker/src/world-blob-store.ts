@@ -126,11 +126,18 @@ export class WorldBlobStore {
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND created_by = ? AND tombstoned_at IS NULL`,
         this.world.jurisdiction, this.world.name, contentId, createdBy,
       ).toArray()[0];
-      // Same-world content addressing makes repeated puts converge on one key.
-      await this.bucket.put(worldBlobObjectKey(this.world, contentId), bytes);
+      const key = worldBlobObjectKey(this.world, contentId);
       if (existing) {
+        // Avoid re-uploading identical bytes when the object already exists in R2;
+        // still self-heal by writing if the replica is missing.
+        if (await this.bucket.head(key)) {
+          return { contentId, referenceId: String(existing.reference_id), created: false };
+        }
+        await this.bucket.put(key, bytes);
         return { contentId, referenceId: String(existing.reference_id), created: false };
       }
+      // Same-world content addressing makes repeated puts converge on one key.
+      await this.bucket.put(key, bytes);
       const referenceId = randomId();
       this.sql.exec(
         `INSERT INTO world_blob_reference
@@ -178,7 +185,8 @@ export class WorldBlobStore {
       if (!row) throw new FailClosed(404, "world_blob_reference_not_found", "world blob reference not found");
       if (row.tombstoned_at !== null) return false;
       const contentId = parseContentId(String(row.content_id));
-      this.sql.exec("UPDATE world_blob_reference SET tombstoned_at = ? WHERE reference_id = ?", opts.now ?? new Date().toISOString(), referenceId);
+      const now = opts.now ?? new Date().toISOString();
+      this.sql.exec("UPDATE world_blob_reference SET tombstoned_at = ? WHERE reference_id = ?", now, referenceId);
       const live = this.sql.exec(
         `SELECT 1 AS live FROM world_blob_reference
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
@@ -187,7 +195,7 @@ export class WorldBlobStore {
       if (!live) {
         this.sql.exec(
           `INSERT OR IGNORE INTO world_blob_gc_candidate (jurisdiction, world_name, content_id, candidate_at) VALUES (?, ?, ?, ?)`,
-          this.world.jurisdiction, this.world.name, contentId, opts.now ?? new Date().toISOString(),
+          this.world.jurisdiction, this.world.name, contentId, now,
         );
       }
       return true;
@@ -220,35 +228,49 @@ export class WorldBlobStore {
         const suffix = key.slice(prefix.length);
         try { return [parseContentId(suffix)]; } catch { return []; }
       }))].sort();
+      // Batch-load live references and existing GC candidates once under the
+      // exclusive lock instead of issuing per-object SQL queries and redundant
+      // candidate deletes for healthy live blobs.
+      const liveIds = new Set(
+        this.sql.exec(
+          `SELECT DISTINCT content_id FROM world_blob_reference
+           WHERE jurisdiction = ? AND world_name = ? AND tombstoned_at IS NULL`,
+          this.world.jurisdiction, this.world.name,
+        ).toArray().map((row) => String(row.content_id)),
+      );
+      const candidates = new Map(
+        this.sql.exec(
+          `SELECT content_id, candidate_at FROM world_blob_gc_candidate
+           WHERE jurisdiction = ? AND world_name = ?`,
+          this.world.jurisdiction, this.world.name,
+        ).toArray().map((row) => [String(row.content_id), String(row.candidate_at)] as const),
+      );
       for (const contentId of contentIds) {
-        const live = this.sql.exec(
-          `SELECT 1 AS live FROM world_blob_reference
-           WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
-          this.world.jurisdiction, this.world.name, contentId,
-        ).toArray()[0];
-        if (live) {
-          this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+        if (liveIds.has(contentId)) {
+          if (candidates.has(contentId)) {
+            this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+            candidates.delete(contentId);
+          }
           continue;
         }
-        const candidate = this.sql.exec(
-          `SELECT candidate_at FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?`,
-          this.world.jurisdiction, this.world.name, contentId,
-        ).toArray()[0];
-        if (!candidate) {
+        const candidateAt = candidates.get(contentId);
+        if (candidateAt === undefined) {
           this.sql.exec(
             `INSERT INTO world_blob_gc_candidate (jurisdiction, world_name, content_id, candidate_at) VALUES (?, ?, ?, ?)`,
             this.world.jurisdiction, this.world.name, contentId, now,
           );
+          candidates.set(contentId, now);
           marked++;
           continue;
         }
-        const candidateMs = Date.parse(String(candidate.candidate_at));
+        const candidateMs = Date.parse(candidateAt);
         if (!Number.isFinite(candidateMs)) throw new FailClosed(503, "world_blob_gc_state_invalid", "world blob GC candidate time is invalid");
         if (nowMs - candidateMs < graceMs) continue;
-        // Lock + a fresh live-reference query above fence adds/removes within
-        // this world's DO. Never delete by content id without its world prefix.
+        // Exclusive lock + fresh live-reference snapshot above fence adds/removes
+        // within this world's DO. Never delete by content id without its world prefix.
         await this.bucket.delete(worldBlobObjectKey(this.world, contentId));
         this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+        candidates.delete(contentId);
         deleted++;
       }
       return { marked, deleted };

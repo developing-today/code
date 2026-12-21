@@ -42,7 +42,8 @@
 //!   last-presence mark per visitor key.
 //!
 //! Standing-population caps and per-role event-rate budgets (§2.5,
-//! decision 5) are later slices of #10052; they extend this profile.
+//! decision 5) live in [`crate::population_budget`] and ride on the
+//! profile as [`WorldProfile::population`] (#22394).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_delegation::{AgentId, MIN_LIFETIME_SECS};
 use crate::mcp_policy::Quota;
+use crate::population_budget::{PolicyError, PopulationPolicy};
 use crate::role_config::{QuotaClass, ReviewPolicy, RoleDefinition, RoleRegistry};
 use crate::work_surfaces::{
     EVENT_CLAIM_EXPIRE, SurfaceActor, SurfaceError, SurfaceEvent, SurfaceId, WorkSurfaces,
@@ -133,6 +135,10 @@ pub struct WorldProfile {
     /// Defaults for visitors' clients.
     #[serde(default)]
     pub visitor_defaults: VisitorDefaults,
+    /// Standing-population caps and per-role event-rate budgets (#22394).
+    /// Empty, the default, limits no role.
+    #[serde(default, skip_serializing_if = "PopulationPolicy::is_unlimited")]
+    pub population: PopulationPolicy,
 }
 
 impl WorldProfile {
@@ -144,6 +150,7 @@ impl WorldProfile {
             agent_majority: false,
             visitor_role: VISITOR_ROLE.to_owned(),
             visitor_defaults: VisitorDefaults::default(),
+            population: PopulationPolicy::default(),
         }
     }
 
@@ -159,6 +166,7 @@ impl WorldProfile {
                 summary_cadence_secs: DEFAULT_SUMMARY_CADENCE_SECS,
                 review_prominence: ReviewProminence::Prominent,
             },
+            population: PopulationPolicy::default(),
         }
     }
 
@@ -172,7 +180,12 @@ impl WorldProfile {
         if registry.record(&self.visitor_role).is_none() {
             return Err(VisitorError::UnknownRole);
         }
-        Ok(())
+        self.population
+            .validate(registry)
+            .map_err(|error| match error {
+                PolicyError::UnknownRole(_) => VisitorError::UnknownRole,
+                PolicyError::BadRoleName | PolicyError::BadWindow(_) => VisitorError::BadProfile,
+            })
     }
 }
 
@@ -1102,6 +1115,60 @@ mod tests {
     /// Acceptance 1: the declaration is world configuration — owner-set,
     /// versioned, audited, readable by any client as plain JSON, with no
     /// transport field it would accept.
+    #[test]
+    fn profile_carries_population_caps_and_event_budgets() {
+        use crate::population_budget::EventBudget;
+
+        let registry = registry();
+        let mut store = ProfileStore::new(WORLD, OWNER);
+
+        let mut ghost = WorldProfile::agent_majority();
+        ghost
+            .population
+            .population_caps
+            .insert("ghost".to_owned(), 2);
+        assert_eq!(
+            store.set(&registry, OWNER, ghost, T0),
+            Err(VisitorError::UnknownRole)
+        );
+        let mut no_window = WorldProfile::agent_majority();
+        no_window.population.event_budgets.insert(
+            VISITOR_ROLE.to_owned(),
+            EventBudget {
+                events: 5,
+                window_secs: 0,
+            },
+        );
+        assert_eq!(
+            store.set(&registry, OWNER, no_window, T0),
+            Err(VisitorError::BadProfile)
+        );
+
+        let mut limited = WorldProfile::agent_majority();
+        limited
+            .population
+            .population_caps
+            .insert(VISITOR_ROLE.to_owned(), 3);
+        limited.population.event_budgets.insert(
+            VISITOR_ROLE.to_owned(),
+            EventBudget {
+                events: 20,
+                window_secs: 60,
+            },
+        );
+        assert_eq!(store.set(&registry, OWNER, limited.clone(), T0 + 1), Ok(1));
+        assert_eq!(store.profile().population.cap(VISITOR_ROLE), Some(3));
+
+        // An unlimited profile serializes without the field, so existing
+        // readers see the same shape; a limited one round-trips.
+        let plain = serde_json::to_value(WorldProfile::agent_majority()).unwrap();
+        assert!(plain.get("population").is_none());
+        let json = serde_json::to_value(&limited).unwrap();
+        assert_eq!(json["population"]["population_caps"]["visitor"], 3);
+        let back: WorldProfile = serde_json::from_value(json).unwrap();
+        assert_eq!(back, limited);
+    }
+
     #[test]
     fn profile_is_world_configuration() {
         let registry = registry();

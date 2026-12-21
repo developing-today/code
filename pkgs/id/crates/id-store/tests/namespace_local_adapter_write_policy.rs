@@ -56,12 +56,7 @@ fn write_through_local_adapter(
     // `unwrap` panicking on any other failure is the test failing
     // loudly, exactly as it should.
     Ok(state
-        .update(
-            &authorizer(),
-            &context(),
-            expected_generation,
-            definition,
-        )
+        .update(&authorizer(), &context(), expected_generation, definition)
         .unwrap())
 }
 
@@ -86,12 +81,8 @@ fn non_enforcing_local_adapter_is_refused_before_any_side_effect() {
     assert!(profile.is_local());
     assert!(!profile.enforces_write_policy("owner"));
 
-    let refused = write_through_local_adapter(
-        &mut state,
-        &profile,
-        1,
-        definition("docs", "wiki", "owner"),
-    );
+    let refused =
+        write_through_local_adapter(&mut state, &profile, 1, definition("docs", "wiki", "owner"));
 
     assert_eq!(
         refused,
@@ -115,13 +106,9 @@ fn enforcing_local_adapter_write_succeeds() {
     assert!(profile.enforces_write_policy("owner"));
     assert_eq!(profile.enforced_write_policies(), ["owner"]);
 
-    let generation = write_through_local_adapter(
-        &mut state,
-        &profile,
-        1,
-        definition("docs", "wiki", "owner"),
-    )
-    .unwrap();
+    let generation =
+        write_through_local_adapter(&mut state, &profile, 1, definition("docs", "wiki", "owner"))
+            .unwrap();
 
     assert_eq!(generation, 2);
     let name = NamespaceId::new("docs").unwrap();
@@ -136,12 +123,8 @@ fn a_declaration_for_another_policy_does_not_cover_this_one() {
     let before = state.encode().unwrap();
     let profile = redb_profile().with_enforced_write_policies(["admin-only"]);
 
-    let refused = write_through_local_adapter(
-        &mut state,
-        &profile,
-        1,
-        definition("docs", "wiki", "owner"),
-    );
+    let refused =
+        write_through_local_adapter(&mut state, &profile, 1, definition("docs", "wiki", "owner"));
 
     assert_eq!(
         refused,

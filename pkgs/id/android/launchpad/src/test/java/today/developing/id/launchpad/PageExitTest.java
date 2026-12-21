@@ -90,4 +90,32 @@ public class PageExitTest {
         editor.leave.run();
         assertEquals(0, editor.exits);
     }
+
+    @Test public void nullActionIsIgnoredAndStateHelpersTrackTransitions() {
+        Editor editor = new Editor();
+        assertFalse(editor.guard.isPending());
+        assertFalse(editor.guard.isConfirming());
+
+        editor.guard.leave(null);
+        assertEquals(0, editor.checks);
+        assertEquals(0, editor.prompts);
+        assertFalse(editor.guard.isPending());
+
+        editor.back();
+        assertTrue(editor.guard.isPending());
+        assertFalse(editor.guard.isConfirming());
+
+        editor.answer.accept("-1");
+        assertTrue(editor.guard.isPending());
+        assertTrue(editor.guard.isConfirming());
+
+        editor.stay.run();
+        assertFalse(editor.guard.isPending());
+        assertFalse(editor.guard.isConfirming());
+    }
+
+    @Test(expected = NullPointerException.class)
+    public void nullHostIsRejectedAtConstruction() {
+        new PageExit(null);
+    }
 }

@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developing.today/schemas/deploy-units/v1.json",
+  "title": "Deploy Unit Registry (deploy-units/v1)",
+  "description": "Versioned deployable-unit ownership, dependency, and path-classification registry consumed by `fleet deploy plan` and `fleet deploy registry check`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "map_version", "defaults", "shared", "units", "exclusions", "classified_paths"],
+  "properties": {
+    "schema": {
+      "const": "deploy-units/v1"
+    },
+    "map_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unmapped_policy", "ignored_globs", "bot_globs"],
+      "properties": {
+        "unmapped_policy": {
+          "type": "string",
+          "enum": ["conservative", "block"]
+        },
+        "unmapped_scope": {
+          "type": "string",
+          "enum": ["all", "nearest-or-all"],
+          "default": "all"
+        },
+        "ignored_globs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" }
+        },
+        "bot_globs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" }
+        },
+        "mirror_files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        }
+      }
+    },
+    "shared": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["globs", "explain", "affects"],
+        "properties": {
+          "globs": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/glob" }
+          },
+          "explain": {
+            "type": "string",
+            "minLength": 1
+          },
+          "affects": {
+            "type": "string",
+            "enum": ["all", "users"]
+          }
+        }
+      }
+    },
+    "units": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/unit" }
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reason"],
+        "properties": {
+          "id": { "$ref": "#/$defs/unit_id" },
+          "reason": { "type": "string", "minLength": 1 },
+          "paths": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/glob" },
+            "default": []
+          },
+          "review_by": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "classified_paths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["globs", "class", "reason"],
+        "properties": {
+          "globs": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/glob" }
+          },
+          "class": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "unit_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "glob": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "owner",
+        "paths",
+        "build",
+        "test",
+        "artifact",
+        "destination",
+        "verify",
+        "tags",
+        "migration"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/unit_id" },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "binary",
+            "worker",
+            "container",
+            "iac",
+            "laptop-service",
+            "systemd-set",
+            "pages",
+            "record-only",
+            "android",
+            "pkg"
+          ]
+        },
+        "owner": { "type": "string", "minLength": 1 },
+        "paths": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" }
+        },
+        "excludes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "keep_ignored": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "mirror_files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "depends_on": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unit_id" },
+          "default": []
+        },
+        "uses_shared": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "lockfiles": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "tooling": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "iac_inputs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tool", "target", "remote_only"],
+          "properties": {
+            "tool": { "type": "string", "minLength": 1 },
+            "target": { "type": ["string", "null"] },
+            "remote_only": { "type": "boolean" }
+          }
+        },
+        "test": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suite", "registry"],
+          "properties": {
+            "suite": { "type": ["string", "null"] },
+            "registry": { "type": ["string", "null"] }
+          }
+        },
+        "artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "name", "identity"],
+          "properties": {
+            "type": { "type": "string", "minLength": 1 },
+            "name": { "type": "string", "minLength": 1 },
+            "identity": { "type": "string", "minLength": 1 }
+          }
+        },
+        "destination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "serialize_key"],
+          "properties": {
+            "class": { "type": "string", "minLength": 1 },
+            "environment": { "type": ["string", "null"] },
+            "channel": { "type": ["string", "null"] },
+            "serialize_key": { "type": "string", "minLength": 1 }
+          }
+        },
+        "verify": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "url", "expect"],
+          "properties": {
+            "kind": { "type": "string", "minLength": 1 },
+            "url": { "type": ["string", "null"] },
+            "expect": { "type": ["string", "null"] }
+          }
+        },
+        "tags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prefix", "legacy_ignore"],
+          "properties": {
+            "prefix": { "type": "string", "minLength": 1 },
+            "legacy_ignore": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "migration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "issue", "exclusion_reason"],
+          "properties": {
+            "status": { "type": "string", "minLength": 1 },
+            "issue": { "type": ["integer", "null"] },
+            "exclusion_reason": { "type": ["string", "null"] }
+          }
+        },
+        "workflows": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/glob" },
+          "default": []
+        },
+        "services_nix_target": {
+          "type": ["string", "null"],
+          "default": null
+        },
+        "live_resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "id", "iac"],
+            "properties": {
+              "type": { "type": "string", "minLength": 1 },
+              "id": { "type": "string", "minLength": 1 },
+              "iac": {
+                "type": "string",
+                "enum": ["unmanaged", "imported", "managed"]
+              }
+            }
+          },
+          "default": []
+        }
+      }
+    }
+  }
+}

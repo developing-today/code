@@ -1,7 +1,13 @@
 //! Sequential multi-operation ledger independence oracle for SyncAdmission::admit_shared
 //! (P-ING-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -170,7 +176,13 @@ fn three_sequential_operations_commit_independently() {
     assert_eq!(receipts.len(), 3);
     assert_ne!(receipts[0].payload_id(), receipts[1].payload_id());
     assert_ne!(receipts[1].payload_id(), receipts[2].payload_id());
-    assert!(shared.read(|s| Ok(s.event_by_id(&events[2].id))).unwrap().unwrap().is_some());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&events[2].id)))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
     for idx in 1..=3 {
         assert!(ledger.entry(&op(&format!("op-seq-{idx}"))).is_some());
     }

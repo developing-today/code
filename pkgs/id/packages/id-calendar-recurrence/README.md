@@ -9,6 +9,7 @@ Pure civil-date calculation and local event data. No timezone conversion, alarms
 | `Weekly` | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md). |
 | `Monthly` | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md). |
 | `Yearly` | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md). |
+| `DateSet` | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied. |
 | `Journal` | Replay typed edits into event state. |
 | `Agenda` | Derive dated entries from journal state over a caller-specified window. |
 | `AgendaText` | Format agenda results as text. |
@@ -40,3 +41,5 @@ expect match next {
     Err(_) => Bool.False
 }
 ```
+
+For a portable import backed by an existing trusted journal log, use `ImportAccept.accept_edits` to get the exact confirmed additions in wire order. The host can append those edits when committing the new state. The pure helper does not persist either value or promise at-most-once behavior across concurrent host processes.
