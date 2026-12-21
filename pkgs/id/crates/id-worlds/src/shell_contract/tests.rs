@@ -28,12 +28,15 @@ fn client_frame_variants() -> BTreeSet<String> {
 fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
     match frame {
         ServerFrame::Snapshot { .. } => "snapshot",
+        ServerFrame::PreflightManifest { .. } => "preflight_manifest",
         ServerFrame::Event { .. } => "event",
         ServerFrame::FormResultStatus { .. } => "form_result_status",
+        ServerFrame::BlobStored { .. } => "blob_stored",
         ServerFrame::View { .. } => "view",
         ServerFrame::ModuleInfo { .. } => "module_info",
         ServerFrame::Metrics { .. } => "metrics",
         ServerFrame::Records { .. } => "records",
+        ServerFrame::SelectedRecords { .. } => "selected_records",
         ServerFrame::RecordsTicket { .. } => "records_ticket",
         ServerFrame::Documents { .. } => "documents",
         ServerFrame::Document { .. } => "document",
@@ -45,6 +48,11 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::WorldCreated { .. } => "world_created",
         ServerFrame::Isolation { .. } => "isolation",
         ServerFrame::Policy { .. } => "policy",
+        ServerFrame::WorldLock { .. } => "world_lock",
+        ServerFrame::WorldLockCleared { .. } => "world_lock_cleared",
+        ServerFrame::WorldLocks { .. } => "world_locks",
+        ServerFrame::WorldLockTest { .. } => "world_lock_test",
+        ServerFrame::Tag { .. } => "tag",
         ServerFrame::Caps { .. } => "caps",
         ServerFrame::ExecutionProfile { .. } => "execution_profile",
         ServerFrame::PresentationPolicy { .. } => "presentation_policy",
@@ -58,6 +66,8 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::ProgramChanged { .. } => "program_changed",
         ServerFrame::EventHistoryBegin { .. } => "event_history_begin",
         ServerFrame::UpdatesDiscovered { .. } => "updates_discovered",
+        ServerFrame::UpdateApplied { .. } => "update_applied",
+        ServerFrame::UpdateApprovalRequired { .. } => "update_approval_required",
         ServerFrame::EventHistoryEvent { .. } => "event_history_event",
         ServerFrame::Error { .. } => "error",
         ServerFrame::ProviderRequest { .. } => "provider_request",
@@ -69,12 +79,15 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
 
 const SERVER_FRAME_TYPES: &[&str] = &[
     "snapshot",
+    "preflight_manifest",
     "event",
     "form_result_status",
+    "blob_stored",
     "view",
     "module_info",
     "metrics",
     "records",
+    "selected_records",
     "records_ticket",
     "documents",
     "document",
@@ -86,6 +99,11 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "world_created",
     "isolation",
     "policy",
+    "world_lock",
+    "world_lock_cleared",
+    "world_locks",
+    "world_lock_test",
+    "tag",
     "caps",
     "execution_profile",
     "presentation_policy",
@@ -98,6 +116,8 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "revoked",
     "program_changed",
     "updates_discovered",
+    "update_applied",
+    "update_approval_required",
     "event_history_begin",
     "event_history_event",
     "error",
@@ -253,14 +273,41 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         participant_id: 1,
         kind: crate::world::WorldEventKind::Chat("x".to_owned()),
     };
-    for frame in [
+    let update_summary = crate::program_update::UpdateSummary {
+        from: crate::program_bundle::ProgramIdentity {
+            author: "00".repeat(32),
+            name: "counter".to_owned(),
+            version: 1,
+            content_hash: "11".repeat(32),
+        },
+        to: crate::program_bundle::ProgramIdentity {
+            author: "00".repeat(32),
+            name: "counter".to_owned(),
+            version: 2,
+            content_hash: "22".repeat(32),
+        },
+        changelog: crate::program_update::NO_CHANGELOG.to_owned(),
+        policy: crate::world::InstallPolicy::Tracking,
+        breaches: vec![],
+    };
+    for frame in vec![
         ServerFrame::UpdatesDiscovered {
             candidates: vec![],
             unverified: vec![],
         },
+        ServerFrame::UpdateApplied {
+            module_hash: "22".repeat(32),
+            sequence: 2,
+            summary: update_summary.clone(),
+        },
+        ServerFrame::UpdateApprovalRequired {
+            summary: update_summary,
+        },
         ServerFrame::FormResultStatus {
             form_id: "form-1",
             ok: false,
+            attempt_id: None,
+            revision: None,
             presentation_token: Some("0123456789abcdef0123456789abcdef"),
             error: Some("bad_args"),
             reason: Some("field_invalid"),
@@ -377,11 +424,55 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
             participant_id: 7,
             revoked: true,
         },
+        ServerFrame::WorldLock {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Speak,
+            version: 1,
+        },
+        ServerFrame::WorldLockCleared {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Enter,
+            cleared: false,
+        },
+        ServerFrame::WorldLocks {
+            world: "w",
+            locks: vec![],
+        },
+        ServerFrame::WorldLockTest {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Speak,
+            subject: "ada".to_owned(),
+            locked: true,
+            admitted: false,
+            deciding: Some(id_caps::admission_lock::LockExpr::Tag("muted".to_owned())),
+        },
+        ServerFrame::WorldLockTest {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Use,
+            subject: "ada".to_owned(),
+            locked: false,
+            admitted: true,
+            deciding: None,
+        },
+        ServerFrame::Tag {
+            world: "w",
+            subject: "ada".to_owned(),
+            tag: "muted".to_owned(),
+            carried: true,
+            changed: true,
+        },
         ServerFrame::ModuleInfo {
             world_id: "w".to_owned(),
             active_module_hash: None,
             active_module_provenance: None,
             current_sequence: 0,
+        },
+        ServerFrame::PreflightManifest {
+            manifest: serde_json::json!({"schema_version": 1, "world_id": "w"}),
+            manifest_digest: "a".repeat(64),
+            etag: format!("\"{}\"", "a".repeat(64)),
+            agreement_digest: Some("b".repeat(64)),
+            parity_card: Some("[cli_terminal] world w — cosmetic-only\n".to_owned()),
         },
     ] {
         let value = serde_json::to_value(&frame).unwrap();
@@ -815,7 +906,7 @@ fn agent_profile_frames_conform_and_are_additive() {
     // stale-decision token on agent input frames. Human shells, which
     // never set the flag or send the new frames, are unaffected.
     let contract = contract();
-    assert!(contract.revision >= 18, "additive revisions only grow");
+    assert!(contract.revision >= 27, "additive revisions only grow");
     assert_eq!(
         contract.client_frames["screen_subscribe"].class,
         FrameClass::Ephemeral
@@ -837,6 +928,19 @@ fn agent_profile_frames_conform_and_are_additive() {
             "{kind}.screen_revision is the optional stale-decision token"
         );
     }
+    let retry = json!({
+        "type": "form_result",
+        "form_id": "signup",
+        "presentation_token": "0123456789abcdef0123456789abcdef",
+        "action": "submit",
+        "values": {"name": "Ada"},
+        "attempt_id": "attempt-1",
+        "revision": 4
+    });
+    assert_eq!(
+        contract.check_client_frame(&retry, Phase::Joined).unwrap(),
+        "form_result"
+    );
 
     // A full agent-profile session transcript conforms end to end.
     let transcript = [

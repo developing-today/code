@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,26 +11,101 @@ import (
 	"github.com/tailscale/hujson"
 )
 
-// CmdUninstall removes only mcpx's recognized OpenCode project registration.
-// The entire argument contract is validated before reading or changing files.
+// CmdUninstall removes only mcpx's recognized project registration for one
+// named harness: OpenCode (opencode.jsonc/opencode.json) or Claude Code
+// (.mcp.json). Exactly one harness argument is accepted. The entire
+// argument contract is validated before reading or changing files.
 func (a *App) CmdUninstall(_ context.Context, args []string) error {
-	if len(args) != 1 || args[0] != "opencode" {
-		return errors.New("usage: mcpx uninstall opencode (run from the OpenCode project root)")
+	if len(args) != 1 {
+		return errors.New("usage: mcpx uninstall opencode|claude (run from the project root)")
 	}
-	path, err := openCodeProjectConfigPath()
+	switch args[0] {
+	case "opencode":
+		path, err := openCodeProjectConfigPath()
+		if err != nil {
+			return err
+		}
+		changed, err := uninstallOpenCodeConfig(path)
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Printf("removed mcpx from %s; lower-precedence registrations, if any, are unchanged\n", path)
+		} else {
+			fmt.Printf("no mcpx registration in %s; unchanged\n", path)
+		}
+		return nil
+	case "claude":
+		path := claudeCodeProjectConfigPath()
+		changed, err := uninstallClaudeConfig(path)
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Printf("removed mcpx from %s\n", path)
+		} else {
+			fmt.Printf("no mcpx registration in %s; unchanged\n", path)
+		}
+		return nil
+	default:
+		return errors.New("usage: mcpx uninstall opencode|claude (run from the project root)")
+	}
+}
+
+// uninstallClaudeConfig removes only the exact mcpServers.mcpx entry
+// `mcpx install claude` writes from the project .mcp.json. .mcp.json is
+// strict JSON (not JSONC): the file is parsed with encoding/json only.
+// An absent file or an absent entry is a no-op and creates nothing; a
+// customized entry is refused and left unchanged; unrelated content
+// (other servers, other top-level keys) and the file itself are
+// preserved — an emptied mcpServers object is retained, mirroring the
+// OpenCode path. A changed file is rewritten in install's canonical
+// form: two-space indent, encoding/json key order, trailing newline.
+func uninstallClaudeConfig(path string) (bool, error) {
+	original, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return err
+		return false, fmt.Errorf("read Claude Code config %s: %w", path, err)
 	}
-	changed, err := uninstallOpenCodeConfig(path)
+	var top map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(original))
+	decoder.UseNumber()
+	if err := decoder.Decode(&top); err != nil {
+		return false, fmt.Errorf("parse Claude Code config %s: %w", path, err)
+	}
+	if top == nil {
+		return false, fmt.Errorf("parse Claude Code config %s: top-level value must be an object", path)
+	}
+	if decoder.More() {
+		return false, fmt.Errorf("parse Claude Code config %s: unexpected content after the top-level object", path)
+	}
+	servers, ok := top["mcpServers"].(map[string]any)
+	if top["mcpServers"] != nil && !ok {
+		return false, fmt.Errorf("parse Claude Code config %s: mcpServers must be an object", path)
+	}
+	existing, ok := servers[claudeCodeServerName]
+	if !ok {
+		return false, nil
+	}
+	if !sameClaudeServer(existing) {
+		return false, fmt.Errorf("uninstall from Claude Code config %s: mcpServers.%s is customized, differs from mcpx install and was left unchanged", path, claudeCodeServerName)
+	}
+	delete(servers, claudeCodeServerName)
+	rewritten, err := json.MarshalIndent(top, "", "  ")
 	if err != nil {
-		return err
+		return false, fmt.Errorf("prepare Claude Code config %s: %w", path, err)
 	}
-	if changed {
-		fmt.Printf("removed mcpx from %s; lower-precedence registrations, if any, are unchanged\n", path)
-	} else {
-		fmt.Printf("no mcpx registration in %s; unchanged\n", path)
+	rewritten = append(rewritten, '\n')
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, fmt.Errorf("stat Claude Code config %s: %w", path, err)
 	}
-	return nil
+	if err := atomicWriteConfig(path, rewritten, info.Mode().Perm()); err != nil {
+		return false, fmt.Errorf("write Claude Code config %s: %w", path, err)
+	}
+	return true, nil
 }
 
 // uninstallOpenCodeConfig edits one entry, retaining empty parent objects and

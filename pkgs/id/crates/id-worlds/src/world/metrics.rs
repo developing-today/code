@@ -206,8 +206,9 @@ fn region_hash(name: &str) -> u64 {
 pub struct MetricsSnapshot {
     /// Actor commands handled since the world opened.
     pub commands_total: u64,
-    /// Actor commands a participant's abuse bucket refused before any
-    /// world work (#20616). Not part of `commands_total` or the command
+    /// Actor commands refused before any world work: chats a
+    /// participant's abuse bucket refused (#20616) and delegations
+    /// refused before minting (#20622). Not part of `commands_total` or the command
     /// latency, so a refused flood does not read as world load. Absent
     /// (0) in snapshots from binaries before #20616.
     #[serde(default)]
@@ -595,8 +596,8 @@ impl WorldMetrics {
         self.inner.command_latency.observe(latency);
     }
 
-    /// Record one actor command that a participant's abuse bucket
-    /// refused before any world work (#20616). It stays out of
+    /// Record one actor command refused before any world work (#20616,
+    /// #20622). It stays out of
     /// `commands_total` and the latency histogram, which feed the
     /// command-rate hotness signal and the host overload controller.
     pub fn record_refused_command(&self) {

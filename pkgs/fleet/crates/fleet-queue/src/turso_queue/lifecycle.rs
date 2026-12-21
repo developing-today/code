@@ -580,7 +580,36 @@ pub(crate) fn claim_preamble(
     Ok(())
 }
 
+/// What one default pick spent on contention (#26841, design
+/// `doc/2026-12-16T20-05-00Z_design_fleet-scheduler-optimistic-commits/`).
+/// Lost races stay event-free; their count rides the claim response
+/// instead, so a client can tell an empty stream from one it lost to
+/// other claimers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PickStats {
+    /// Conditional claim UPDATEs that matched no row because another
+    /// claimer took the picked row first.
+    pub race_losses: u32,
+    /// The pick stopped because the race budget ran out, not because
+    /// no eligible row was left.
+    pub contention_exhausted: bool,
+}
+
+impl PickStats {
+    /// Add this pick's contention fields to a claim response.
+    pub(crate) fn annotate(self, resp: &mut Value) {
+        if let Some(obj) = resp.as_object_mut() {
+            obj.insert("race_losses".to_string(), json!(self.race_losses));
+            if self.contention_exhausted {
+                obj.insert("outcome".to_string(), json!("contention_exhausted"));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_pick_once(
+    stats: &mut PickStats,
     t: &TursoBackend,
     scope: &ClaimScope,
     worker: String,
@@ -711,7 +740,9 @@ pub(crate) fn claim_pick_once(
         if upd.affected == 0 {
             // Lost the race for the picked row; re-pick.
             skipped += 1;
+            stats.race_losses = stats.race_losses.saturating_add(1);
             if skipped >= 32 {
+                stats.contention_exhausted = true;
                 return Ok(None);
             }
             continue;
@@ -1020,6 +1051,7 @@ pub(crate) fn verb_claim_batch(
     remaining_budget_minutes: Option<i64>,
     count: i64,
 ) -> Value {
+    let mut stats = PickStats::default();
     let work = (|| -> Result<Vec<Value>, TErr> {
         claim_preamble(t, queue, worker, lane)?;
         // #11333: a batch may not carry a launch past its
@@ -1042,6 +1074,7 @@ pub(crate) fn verb_claim_batch(
         let mut rows = Vec::new();
         for _ in 0..take {
             let Some(row) = claim_pick_once(
+                &mut stats,
                 t,
                 scope,
                 worker.to_string(),
@@ -1069,6 +1102,7 @@ pub(crate) fn verb_claim_batch(
                 "claimed": claimed,
                 "requested": count,
             });
+            stats.annotate(&mut env);
             // #8154: an empty batch names why, same as a single claim.
             if claimed == 0 {
                 let counts = no_claim_counts(t, &iso(now_unix()), scope);
@@ -1534,6 +1568,10 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         );
     }
 
+    // #26841: set when the pick path (not a by-id or transfer claim)
+    // ran, so only a pick's response carries its contention fields.
+    let mut stats = PickStats::default();
+    let mut picked = false;
     let work = (|| -> Result<Option<Value>, TErr> {
         claim_preamble(t, queue.as_deref(), &worker, &lane)?;
         // By-id claim — the SPECIAL CASE (#8097 Rule 1): when the
@@ -1577,7 +1615,9 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
                 req_str(req, "manual_override"),
             );
         }
+        picked = true;
         claim_pick_once(
+            &mut stats,
             t,
             &scope,
             worker.clone(),
@@ -1592,13 +1632,22 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         )
     })();
     match work {
-        Ok(Some(row)) => ok(json!({"row": row})),
+        Ok(Some(row)) => {
+            let mut resp = json!({"row": row});
+            if picked {
+                stats.annotate(&mut resp);
+            }
+            ok(resp)
+        }
         Ok(None) => {
             // #3418 (#4712): surface the budget-skip summary on an
             // empty default pick so impossible-fit work escalates
             // instead of skipping silently forever. By-id and
             // handoff picks name their row/mode, so no summary.
             let mut resp = json!({"row": Value::Null});
+            if picked {
+                stats.annotate(&mut resp);
+            }
             if !handoff_pick && req_i64(req, "task_id").is_none() {
                 let summary =
                     budget_skip_summary(t, &iso(now_unix()), &scope, remaining_budget_minutes);
@@ -5266,6 +5315,77 @@ mod task_resolution_tests {
         assert_eq!(routed.len(), 1, "{routed:?}");
         let detail: Value = serde_json::from_str(routed[0]["detail"].as_str().unwrap()).unwrap();
         assert_eq!(detail["follow_on_task_id"], json!(holder_id));
+    }
+
+    #[test]
+    fn triage_completion_follow_on_matches_same_queue_dispatch_suffixed_key_20632() {
+        // #20632 oracle (the #13879 pattern): the live work for the
+        // issue sits in the SAME queue under a dispatch-suffixed
+        // dedupe key, so the base-key follow-on must route to it
+        // instead of inserting a duplicate follow-on row.
+        let (t, _) = fake_backend();
+        let issue = 27632;
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        let holder = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": fix}));
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+    }
+
+    #[test]
+    fn enqueue_base_key_filing_absorbed_by_dispatch_key_holder_20667() {
+        // #20667 oracle (follow-on to #20632): a live task holds the
+        // work under a dispatch-suffixed dedupe key and its packet
+        // yields no work identity (the documented dedupe exemption —
+        // dispatcher-shaped packets likewise yield none). A base-key
+        // filing of the same work must be absorbed by that holder at
+        // ENQUEUE time: no duplicate row, and the envelope names the
+        // key-variant match.
+        let (t, _) = fake_backend();
+        let issue = 20667;
+        let mut dispatch = packet(issue);
+        dispatch["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        dispatch["payload"]["dedupe_exempt"] = json!(true);
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let filing = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(issue)}));
+        assert_eq!(filing["ok"], true, "{filing}");
+        assert_eq!(filing["row"]["id"], json!(holder_id), "{filing}");
+        assert_eq!(
+            filing["dedupe_match"]["rule"],
+            json!("dedupe_key_dispatch_variant"),
+            "{filing}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
     }
 
     #[test]

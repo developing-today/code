@@ -91,7 +91,40 @@ The `web/package.json` build script is three steps:
 
 Output lands in `web/dist`. The root package's `build.rs` enforces the ordering: with the `web` feature on, a release-profile build fails when `web/dist` is missing or holds nothing but its `.gitkeep` placeholder, and the failure message names the `bun install && bun run build` command above. A non-release build creates the directory when it is absent, so `cargo check` and `cargo test` compile on a clean checkout.
 
+## Presenter focus and companion simulator
+
+From `pkgs/id`, run `cargo run -p id-bevy-presenter -- focus-tour` for the public-only D-pad/arrow focus window, or `cargo run -p id-bevy-presenter -- companion-script XAXD` for the headless companion state oracle (`A` approve, `X` synthetic action, `D` disconnect). Approval lasts five minutes on the local monotonic clock. At expiry actions are denied while the fixed “Community garden schedule” projection remains visible; disconnect hides it. These are synthetic simulator behaviors only, not production authentication, network pairing, or physical-TV verification.
+
 ## Testing
+
+Run builds and test suites on Fleet against a pushed branch or SHA. Inspect the
+targeted plan locally with `bash .github/scripts/id-smoke-check.sh --print render`;
+this does not run Cargo. For a renderer parser or validation change, send the
+`render` selector to Fleet as described in the
+[Fleet build and test runbook](../../../fleet/doc/agents/remote-build-and-test.md).
+The renderer smoke does not exercise a live browser or desktop widget.
+For a terminal shell contract change, dispatch the `tui` selector on the
+pushed ref. It checks the recorded capability statement against the embedded
+statement and shared frame contract, not a running terminal or native GUI.
+Use `bash .github/scripts/id-smoke-check.sh --print tui` to inspect the plan.
+
+For changes to Roc package discovery, dispatch the `roc-catalog` selector.
+It exercises the developer catalogue CLI against real checked-in packages
+and its compatibility fixtures. It does not compile Roc or prove a host can
+run an app. Inspect the command with `bash .github/scripts/id-smoke-check.sh
+--print roc-catalog`.
+
+For a deterministic simulator smoke check, dispatch the `netsim` selector on
+the pushed ref. It runs one named test: adjacent diagnostic windows recover the
+same seeded replay as a single window. Print the plan locally with `--print
+netsim` without compiling. To include the crashable journal and other network
+simulator cases, dispatch the following command from the repository root:
+
+```sh
+nix develop --accept-flake-config ./pkgs/id --command bash pkgs/id/examples/id-netsim/verify.sh
+```
+
+Neither check sends packets or verifies a real storage or network recovery.
 
 Tests run under cargo-nextest where the justfile uses it. The recipes:
 
@@ -107,8 +140,8 @@ Tests run under cargo-nextest where the justfile uses it. The recipes:
 | `just test-android-remote`    | `cargo test -p id-android-remote`. A separate recipe because the Android bridge is a non-default workspace member.                                                                                                                                                                          |
 | `just test-hw-shell`          | `cargo nextest run -p id-hw-shell`. Same reason.                                                                                                                                                                                                                                            |
 | `just test-bevy-bridge`       | `cargo nextest run -p id-bevy-bridge`. Same reason. Its replay oracle is the acceptance gate for a bump of the bridge's pinned `bevy_ecs` (#13704).                                                                                                                                         |
-| `just test-bevy-presenter`    | `cargo nextest run -p id-bevy-presenter`. Same reason. It runs the 2D presenter-client app headless against a demo world hosted in a separate process (#13705), and the host posture, where the Bevy process hosts the world with its journal on disk and admits other presenters (#13706). |
-| `just test-rust-examples`     | `cargo test` against `examples/rust-world/Cargo.toml`, `examples/rust-counter/Cargo.toml`, `examples/rust-cells/Cargo.toml`, `examples/rust-orbit/Cargo.toml` and `examples/rust-colony/Cargo.toml` — standalone crates outside the workspace.                                              |
+| `just test-bevy-presenter`    | `cargo nextest run -p id-bevy-presenter`. Same reason. It runs the 2D presenter-client app headless against a demo world hosted in a separate process (#13705), and the host posture, where the Bevy process hosts the world with its journal on disk and admits other presenters (#13706). The synthetic `companion-script` oracle starts read-only, approves one fixed public projection for five minutes of local monotonic time, and denies actions at or after expiry while leaving that projection visible; it makes no production-auth or network-pairing claim. |
+| `just test-rust-examples`     | `cargo test` against the standalone Rust guests plus `examples/flock-rapier-replay/Cargo.toml`, the same-build Rapier contact replay slice for #22773.                                              |
 | `just test-integration`       | `cargo nextest run --all-features --test cli_integration`. Alias: `test-int`.                                                                                                                                                                                                               |
 | `just test-web-unit`          | `cd web && bun run test` (Vitest), then the build-manifest shell test.                                                                                                                                                                                                                      |
 | `just test-web-typecheck`     | `cd web && bun run typecheck` (`tsc --noEmit`).                                                                                                                                                                                                                                             |
@@ -136,7 +169,7 @@ The flake's `checks` set in `pkgs/id/flake.nix` exposes the CI set as individual
 
 Two counts once circulated for this check set and disagreed — disagreement DES-4 in the book's research: `ARCHITECTURE.md` stated 11 CI checks in its build-system section and 27 checks in its testing section, and the justfile's `test-nix` comments also stated 27. All three were wrong. Measured on 2026-11-23 at `06450991e33`, `checks.x86_64-linux` has 50 attributes, from `nix eval '.#checks.x86_64-linux' --apply 'x: builtins.length (builtins.attrNames x)'` in `pkgs/id`; `ARCHITECTURE.md` now records that measurement and its method, and the justfile no longer states a fixed total.
 
-At the repository level, `.github/workflows/id-check.yml` (workflow name `id`) runs the fast checks on pushes to `main` as a parallel matrix, one job per check listed in `.github/scripts/id-pr-checks.txt`, and runs the full `nix flake check` on its schedule and on manual dispatch. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml`.
+At the repository level, `.github/workflows/id-check.yml` (workflow name `id`) runs nightly and on manual dispatch only; the repository's CI policy has no push or pull-request triggers. Each run checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake and then runs the full `nix flake check`, which covers every check on that list. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml`.
 
 ### Test counts are dated measurements
 

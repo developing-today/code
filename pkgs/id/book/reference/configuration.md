@@ -261,7 +261,7 @@ Each `fanout.remotes[]` entry names a peer that fan-out may ask:
 
 `id serve --server-config <FILE>` loads an operator server-config file (`ServerConfig::load`, in `crates/id-cli/src/server_config/`). Every table is optional; an empty file is valid. A malformed file fails startup, naming the parse error. Loading the file needs `world-state` (legacy Cargo alias `world`); see [serve and publications](cli-serve.md).
 
-The file has **23 named keys**, including 5 `[budgets]` keys.
+The file accepts the keys below. `[budgets]` has nine scalar keys plus optional counterparty override rows.
 
 | Key                                            | Default / rule                                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -280,9 +280,13 @@ The file has **23 named keys**, including 5 `[budgets]` keys.
 | `[policy] freshness_window_seconds`            | `300` (5 minutes).                                                                                     |
 | `[policy] pull_policy`                         | `open`. The other value is `members`.                                                                  |
 | `[budgets] app_inbound_bytes_per_hour`         | 20 GiB/h: `21474836480`.                                                                               |
-| `[budgets] app_inbound_bytes_per_second`       | 32 MiB/s: `33554432` (the 1-second window of `BudgetPolicy::default` in `id-core`); see WEB-14 below.  |
+| `[budgets] app_inbound_bytes_per_second`       | 32 MiB/s: `33554432` (the 1-second window of `BudgetPolicy::default` in `id-core`).                   |
+| `[budgets] app_outbound_bytes_per_hour`        | 40 GiB/h: `42949672960`.                                                                              |
+| `[budgets] app_outbound_bytes_per_second`      | 64 MiB/s: `67108864`.                                                                                 |
 | `[budgets] per_peer_bytes_per_hour`            | 100 MiB/h: `104857600`.                                                                                |
-| `[budgets] per_peer_burst_bytes_per_minute`    | 8 MiB/min: `8388608` (the 60-second window of `BudgetPolicy::default` in `id-core`); see WEB-14 below. |
+| `[budgets] per_peer_burst_bytes_per_minute`    | 8 MiB/min: `8388608` (the 60-second window of `BudgetPolicy::default` in `id-core`).                 |
+| `[budgets] per_world_bytes_per_hour`           | 100 MiB/h shared by all peers served for each world: `104857600`.                                      |
+| `[budgets] per_world_burst_bytes_per_minute`   | 8 MiB/min shared by all peers served for each world: `8388608`.                                       |
 | `[budgets] per_ip_bytes_per_hour`              | 250 MiB/h: `262144000`.                                                                                |
 | `[[budgets.counterparty]] peer`                | A per-peer override entry.                                                                             |
 | `[[budgets.counterparty]] bytes_per_window`    | Replaces — does not stack with — the per-peer limits for that peer.                                    |
@@ -292,9 +296,9 @@ The file has **23 named keys**, including 5 `[budgets]` keys.
 
 The operator block list is explicitly **not** configuration: it lives in the event store's `blocks` table (see [Data stores and schemas](data-stores.md)), not in this file.
 
-### Two budget keys the module documentation omits (WEB-14)
+### Budget keys
 
-The `server_config/mod.rs` header documents three `[budgets]` keys. The parser implements five, adding `app_inbound_bytes_per_second` and `per_peer_burst_bytes_per_minute`. An operator reading only the module documentation cannot discover those two live knobs. That is disagreement WEB-14; both keys are listed in the table above because the parser accepts them.
+The parser accepts the nine scalar budget keys listed above. The two per-world range-serving windows are shared across peers in each world. Counterparty override rows replace the per-peer windows for one endpoint.
 
 ### Worked example
 

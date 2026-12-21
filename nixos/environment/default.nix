@@ -502,54 +502,8 @@ let
   };
 in
 {
-  nixpkgs.overlays = [
-    # antigravity-cli (agy) from the auto-tracking flake (flake.nix
-    # input antigravity-cli-nix): newest upstream (1.5.25 as of
-    # 2026-12-07) in place of the fleet nixpkgs pin's 1.4.8. Drew's
-    # order: agy tracks the newest Google release, not the pin.
-    inputs.antigravity-cli-nix.overlays.default
-    # zulip-term: 4 tests fail on nixpkgs master 2026-08-21 (upstream test breakage)
-    (final: prev: {
-      zulip-term = prev.zulip-term.overridePythonAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # neovim nightly: treesitter functional tests fail (nightly flakiness)
-    (final: prev: {
-      neovim-unwrapped = prev.neovim-unwrapped.overrideAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # mise: 29 unit tests fail in sandbox (network-dependent tests)
-    (final: prev: {
-      mise = prev.mise.overrideAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # cargo-llvm-cov 0.9.0: its integration tests spawn LLVM-instrumented
-    # test binaries that SIGSEGV under the pinned Rust 1.99 toolchain in
-    # the sandbox (14 tests fail, verified 2026-11-14 against the drv
-    # log); the tool itself builds and runs — the failing suite is
-    # upstreams, not the fleets.
-    (final: prev: {
-      cargo-llvm-cov = prev.cargo-llvm-cov.overrideAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # vtk 9.5.2 (FreeCAD's dependency): nixos-unstable 2026-10-10 added a
-    # postPatch that renames VTK's vendored pegtl module from VTK::pegtl to
-    # VTK::vtkpegtl, but left the 9.5.x CMake switch on the old module name.
-    # The switch is then ignored, VTK looks for an external PEGTL that is not
-    # there, and configure dies with "Could not find the PEGTL external
-    # dependency". Disable the external lookup for the renamed module too.
-    (final: prev: {
-      vtk = prev.vtk.overrideAttrs (old: {
-        cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-          "-DVTK_MODULE_USE_EXTERNAL_VTK_vtkpegtl=OFF"
-        ];
-      });
-    })
-  ];
+  # Package overrides belong in nixos/nixpkgs/default.nix: this module's
+  # nixpkgs.overlays option is ignored because that module assigns nixpkgs.pkgs.
   environment = {
     sessionVariables = {
       NIXOS_OZONE_WL = "1"; # This variable fixes electron apps in wayland
@@ -953,7 +907,7 @@ in
       gemini-cli
     ])
     # antigravity-cli (agy): pkgs, not the unstable channel, so the system
-    # profile gets the overlay's auto-tracked release (1.5.25 today) instead of
+    # profile gets the overlay's auto-tracked release (1.5.20 today) instead of
     # nixpkgs-unstable's unoverlaid 1.4.8.
     ++ (with pkgs; [ antigravity-cli ])
     ++ (with unstablePkgs; [
@@ -1115,7 +1069,6 @@ in
       asciinema
       awesome
       banner
-      bc
       binutils
       brillo
       bsdgames
@@ -1156,7 +1109,6 @@ in
       timg
       tiny
       tmux
-      wayland
       zig # For Web support, used to build roc wasm static library
       expect # unbuffer
       figlet
@@ -1197,7 +1149,6 @@ in
       hledger
       hledger-iadd
       hledger-interest
-      usbutils
       usbtop
       usbrip
       usbview
@@ -1234,10 +1185,8 @@ in
       kittysay
       lf
       libsixel
-      libusb1
       libusb-compat-0_1
       pkg-config
-      libusb1
       hidapi
       lightdm
       llvmPackages.bintools
@@ -1284,12 +1233,10 @@ in
       elmPackages.elm-format
       go_1_27 # highest released Go, matching the devshell and mcpx's go.mod
       haskellPackages.ormolu
-      nushell
       nvd
       oils-for-unix # todo: osh default shell?
       opentofu
       pixcat
-      playerctl
       python312Packages.pycritty
       rPackages.fortunes
       ranger
@@ -1334,7 +1281,6 @@ in
       # https://github.com/DeterminateSystems/nix-netboot-serve
       ubootTools
       # uboot<raspberryModel>
-      statix
       syslinux
       tailscale
       taoup
@@ -1348,7 +1294,6 @@ in
       # xdg-desktop-portal-hyprland
       # xorg.xcursorthemes
       xwayland
-      yazi
       yq
       zathura
       magic-wormhole-rs
@@ -1383,7 +1328,6 @@ in
       vlc
       wineWow64Packages.stable # renamed from wineWowPackages
       #fontconfig
-      font-manager
 
       # Printers and drivers
       brlaser # printer driver

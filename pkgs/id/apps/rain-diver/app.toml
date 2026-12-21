@@ -1,0 +1,21 @@
+[app]
+id = "rain-diver"
+name = "Rain Diver"
+version = "0.1.0"
+description = "Dive through a flooded clock tower and ride updrafts through the grates."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/rain-diver"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/rain-diver-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

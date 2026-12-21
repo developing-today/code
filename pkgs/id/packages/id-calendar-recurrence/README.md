@@ -1,0 +1,45 @@
+# id-calendar-recurrence
+
+Pure civil-date calculation and local event data. No timezone conversion, alarms, persistence, or network access are provided by the package.
+
+| Module | Contract |
+| --- | --- |
+| `Recurrence` | Validate civil dates and preview weekly or monthly occurrences. |
+| `Daily` | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics. |
+| `Weekly` | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md). |
+| `Monthly` | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md). |
+| `Yearly` | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md). |
+| `DateSet` | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied. |
+| `Journal` | Replay typed edits into event state. |
+| `Agenda` | Derive dated entries from journal state over a caller-specified window. |
+| `AgendaText` | Format agenda results as text. |
+| `EditText` | Parse text commands into typed journal edits. |
+| `Anniversary` | Calculate civil anniversaries. |
+| `Icalendar` | Export and parse the supported all-day iCalendar profile; export VTODO tasks. Exports use caller-supplied timestamps and IDs. |
+| `Merge` | Reconcile three snapshots of a single event. |
+| `BatchMerge` | Reconcile three bounded event snapshots by ID. |
+| `Portable` | Export and restore supported single-day, nonrecurring iCalendar events, not their edit history. |
+| `ImportPreview` | Inspect proposed imports without applying them. |
+| `ImportAccept` | Return updated state with explicitly selected portable additions; perform no write. |
+
+The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
+
+## Consumer example
+
+Use `cal` as the alias in your package manifest (see [test manifest](tests/package.roc)). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
+
+```roc
+import cal.Recurrence
+```
+
+```roc
+next : Try(Recurrence.Date, Recurrence.Failure)
+next = Recurrence.next_monthly({ year: 2026, month: 4, day: 30 }, 31, Recurrence.MonthEnd.LastDay)
+
+expect match next {
+    Ok(date) => date.year == 2026 and date.month == 5 and date.day == 31
+    Err(_) => Bool.False
+}
+```
+
+For a portable import backed by an existing trusted journal log, use `ImportAccept.accept_edits` to get the exact confirmed additions in wire order. The host can append those edits when committing the new state. The pure helper does not persist either value or promise at-most-once behavior across concurrent host processes.

@@ -104,7 +104,13 @@ pub(crate) fn discover_app_manifest(app_id: &str) -> Option<DiscoveredAppManifes
 
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("pkgs").join("id").join("apps").join(app_id).join("app.toml"));
+        candidates.push(
+            cwd.join("pkgs")
+                .join("id")
+                .join("apps")
+                .join(app_id)
+                .join("app.toml"),
+        );
         candidates.push(cwd.join("apps").join(app_id).join("app.toml"));
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -796,6 +802,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.inspect.page",
                     }),
@@ -804,6 +811,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.inspect.pages",
                     }),
@@ -812,6 +820,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.inspect.background",
                         "excluded_from_wildcard": true,
@@ -821,6 +830,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.self",
                     }),
@@ -1079,7 +1089,12 @@ async fn api_layout_workspace(
     let mut effective_parent = parent_prof;
     for child_app in &hosted_apps {
         let (child_prof, _) = lc.cached_app_profile(child_app);
-        let outcome = evaluate(comp_mode, &effective_parent, &child_prof, &PROVIDER_REGISTRY);
+        let outcome = evaluate(
+            comp_mode,
+            &effective_parent,
+            &child_prof,
+            &PROVIDER_REGISTRY,
+        );
         effective_parent = outcome.parent_effective;
     }
 
@@ -1244,6 +1259,7 @@ async fn api_caps_cross_boundary_call(Json(req): Json<CrossBoundaryCallReq>) -> 
             StatusCode::FORBIDDEN,
             json!({
                 "ok": false,
+                "error": "cap_denied",
                 "cap_denied": true,
                 "code": refusal.code,
             }),
@@ -1433,6 +1449,8 @@ async fn api_caps_classify(Json(req): Json<CapsClassifyReq>) -> Response {
     )
 }
 
+// Descriptive input for a diagnostic gate, not authenticated certification or
+// runtime authority. Production analyzer/provenance wiring remains deferred.
 #[derive(Debug, Deserialize)]
 struct LibraryGateReq {
     #[serde(default)]
@@ -1443,6 +1461,8 @@ struct LibraryGateReq {
     transitive_reqs: Vec<String>,
     #[serde(default)]
     discovered_used: Vec<String>,
+    #[serde(default)]
+    discovered_used_certified: bool,
 }
 
 const fn subreason_priority(sr: GateSubreason) -> u8 {
@@ -1452,7 +1472,8 @@ const fn subreason_priority(sr: GateSubreason) -> u8 {
         GateSubreason::NotOnPlatform => 2,
         GateSubreason::NotRequested => 3,
         GateSubreason::DeclarationMismatch => 4,
-        GateSubreason::UnverifiedProvenance => 5,
+        GateSubreason::UncertifiedUsedSet => 5,
+        GateSubreason::UnverifiedProvenance => 6,
     }
 }
 
@@ -1486,6 +1507,7 @@ async fn api_caps_library_gate(Json(req): Json<LibraryGateReq>) -> Response {
         platform_surface: req.platform_surface.into_iter().collect(),
         world_requested: req.world_requested.into_iter().collect(),
         discovered_used: req.discovered_used.into_iter().collect(),
+        discovered_used_certified: req.discovered_used_certified,
         require_checked: true,
     };
 

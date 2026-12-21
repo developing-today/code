@@ -28,12 +28,12 @@ read_exec_start() {
 cd "$flake_root"
 
 exec_start="$(read_exec_start)" || fail 'amd user service id-host-drill is missing'
-[[ "$exec_start" == *'/bin/id host drill-all /home/user/.local/share/id/host' ]] ||
+[[ $exec_start == *'/bin/id host drill-all /home/user/.local/share/id/host' ]] ||
   fail "service command does not invoke id host drill-all with the default data root: $exec_start"
 
 condition="$(read_attr '.services.id-host-drill.Unit.ConditionPathExists')" ||
   fail 'service host.json path condition is missing'
-[[ "$condition" == '/home/user/.local/share/id/host/host.json' ]] ||
+[[ $condition == '/home/user/.local/share/id/host/host.json' ]] ||
   fail "service path guard expected default host.json, got: $condition"
 
 # Persistent is a Boolean: `nix eval --raw` cannot coerce it to a string
@@ -41,16 +41,16 @@ condition="$(read_attr '.services.id-host-drill.Unit.ConditionPathExists')" ||
 # read as JSON below; the string settings keep using --raw.
 calendar="$(read_attr '.timers.id-host-drill.Timer.OnCalendar')" ||
   fail 'amd user timer id-host-drill is missing'
-[[ "$calendar" == 'Mon,Thu *-*-* 03:00:00' ]] ||
+[[ $calendar == 'Mon,Thu *-*-* 03:00:00' ]] ||
   fail "timer calendar mismatch: $calendar"
 
 persistent="$(nix eval --json "$flake.timers.id-host-drill.Timer.Persistent")" ||
   fail 'timer persistence setting is missing'
-[[ "$persistent" == 'true' ]] || fail "timer Persistent expected true, got: $persistent"
+[[ $persistent == 'true' ]] || fail "timer Persistent expected true, got: $persistent"
 
 jitter="$(read_attr '.timers.id-host-drill.Timer.RandomizedDelaySec')" ||
   fail 'timer randomized delay is missing'
-[[ "$jitter" == '15m' ]] || fail "timer jitter expected 15m, got: $jitter"
+[[ $jitter == '15m' ]] || fail "timer jitter expected 15m, got: $jitter"
 
 printf 'ok - amd user service invokes id host drill-all with the configured default root\n'
 printf 'ok - service skips uninitialized roots without host.json\n'

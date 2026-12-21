@@ -1,0 +1,179 @@
+import GridLine
+
+## In-memory exploration for one observer or team; callers provide vision.
+Fog := {}.{
+    Tile := [Unseen, Explored, Visible].{}
+    State := { bounds : GridLine.Bounds, tiles : List(Tile) }.{}
+    Failure := [InvalidBounds, InvalidState, TooManyObservations, Outside].{}
+
+    empty : GridLine.Bounds -> Try(State, Failure)
+    empty = |bounds| {
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else { Ok({ bounds, tiles: List.repeat(Tile.Unseen, bounds.columns * bounds.rows) }) }
+    }
+
+    ## Replace current sight, keeping exploration history. A combined
+    ## list from multiple same-team views is accepted in any order.
+    observe : State, List(GridLine.Cell) -> Try(State, Failure)
+    observe = |state, visible| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else if List.len(visible) > 8192 { Err(Failure.TooManyObservations) }
+        else if List.any(visible, |cell| !inside(bounds, cell)) { Err(Failure.Outside) }
+        else {
+            current = List.fold(visible, Dict.empty(), |result, cell|
+                Dict.insert(result, cell.y * bounds.columns + cell.x, Bool.True))
+            tiles = List.map_with_index(state.tiles, |old, index| {
+                if Dict.contains(current, index) { Tile.Visible }
+                else { match old {
+                    Tile.Unseen => Tile.Unseen
+                    _ => Tile.Explored
+                } }
+            })
+            Ok({ bounds, tiles })
+        }
+    }
+
+    Change := { cell : GridLine.Cell, tile : Tile }.{}
+    DeltaFailure := [InvalidBounds, InvalidState, DifferentBounds, ChangeLimit].{}
+
+    ## Row-major replacement statuses for dirty tiles only. A capped
+    ## response is refused as a whole, not truncated.
+    changes : State, State, U64 -> Try(List(Change), DeltaFailure)
+    changes = |before, after, maximum| {
+        bounds = before.bounds
+        if !valid(bounds) or !valid(after.bounds) { Err(DeltaFailure.InvalidBounds) }
+        else if bounds.columns != after.bounds.columns or bounds.rows != after.bounds.rows {
+            Err(DeltaFailure.DifferentBounds)
+        } else if List.len(before.tiles) != bounds.columns * bounds.rows
+            or List.len(after.tiles) != bounds.columns * bounds.rows { Err(DeltaFailure.InvalidState) }
+        else {
+            List.fold_with_index(after.tiles, Ok([]), |prior, tile, index| match prior {
+                Err(reason) => Err(reason)
+                Ok(found) => match List.get(before.tiles, index) {
+                    Err(_) => Err(DeltaFailure.InvalidState)
+                    Ok(old) => if same_tile(old, tile) { Ok(found) }
+                        else if List.len(found) >= maximum { Err(DeltaFailure.ChangeLimit) }
+                        else {
+                            cell : GridLine.Cell
+                            cell = { x: index % bounds.columns, y: index / bounds.columns }
+                            change : Change
+                            change = { cell, tile }
+                            Ok(List.append(found, change))
+                        }
+                }
+            })
+        }
+    }
+
+    ApplyFailure := [InvalidBounds, InvalidState, ChangeLimit, Outside, Unordered, Unchanged].{}
+
+    ## Apply a canonical list of status changes to the caller's known
+    ## base. Invalid changes do not produce a replacement state.
+    apply_changes : State, List(Change), U64 -> Try(State, ApplyFailure)
+    apply_changes = |base, update, maximum| {
+        bounds = base.bounds
+        if !valid(bounds) { Err(ApplyFailure.InvalidBounds) }
+        else if List.len(base.tiles) != bounds.columns * bounds.rows { Err(ApplyFailure.InvalidState) }
+        else if List.len(update) > maximum or List.len(update) > List.len(base.tiles) { Err(ApplyFailure.ChangeLimit) }
+        else {
+            indexed = List.fold(update, Ok((0.U64, Dict.empty())), |acc, change| match acc {
+                Err(reason) => Err(reason)
+                Ok((minimum, edits)) => if !inside(bounds, change.cell) { Err(ApplyFailure.Outside) }
+                    else {
+                        index = change.cell.y * bounds.columns + change.cell.x
+                        if index < minimum { Err(ApplyFailure.Unordered) }
+                        else { match List.get(base.tiles, index) {
+                            Err(_) => Err(ApplyFailure.InvalidState)
+                            Ok(old) => if same_tile(old, change.tile) { Err(ApplyFailure.Unchanged) }
+                                else { Ok((index + 1, Dict.insert(edits, index, change.tile))) }
+                        } }
+                    }
+            })
+            match indexed {
+                Err(reason) => Err(reason)
+                Ok((_, edits)) => Ok({
+                    bounds, tiles: List.map_with_index(base.tiles, |tile, index| Dict.get(edits, index) ?? tile),
+                })
+            }
+        }
+    }
+
+    History := { bounds : GridLine.Bounds, explored : List(Bool) }.{}
+
+    ## A durable projection stores exploration, not live sight.
+    history : State -> Try(History, Failure)
+    history = |state| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            explored = List.map(state.tiles, |tile| match tile {
+                Tile.Unseen => Bool.False
+                _ => Bool.True
+            })
+            Ok({ bounds, explored })
+        }
+    }
+
+    ## Game hosts must observe again after loading before marking any
+    ## cell as currently visible. The caller verifies map identity.
+    restore_history : History -> Try(State, Failure)
+    restore_history = |saved| {
+        bounds = saved.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(saved.explored) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            tiles = List.map(saved.explored, |bit| if bit { Tile.Explored } else { Tile.Unseen })
+            Ok({ bounds, tiles })
+        }
+    }
+
+    HistoryFailure := [InvalidBounds, InvalidState, DifferentBounds].{}
+
+    ## Combine already-authorized exploration knowledge. An incoming
+    ## history never promotes a tile to current sight.
+    merge_history : State, History -> Try(State, HistoryFailure)
+    merge_history = |local, incoming| {
+        bounds = local.bounds
+        if !valid(bounds) or !valid(incoming.bounds) { Err(HistoryFailure.InvalidBounds) }
+        else if bounds.columns != incoming.bounds.columns or bounds.rows != incoming.bounds.rows {
+            Err(HistoryFailure.DifferentBounds)
+        } else if List.len(local.tiles) != bounds.columns * bounds.rows
+            or List.len(incoming.explored) != bounds.columns * bounds.rows { Err(HistoryFailure.InvalidState) }
+        else {
+            tiles = List.map_with_index(local.tiles, |tile, index| match tile {
+                Tile.Unseen => if List.get(incoming.explored, index) ?? Bool.False { Tile.Explored } else { Tile.Unseen }
+                _ => tile
+            })
+            Ok({ bounds, tiles })
+        }
+    }
+
+    at : State, GridLine.Cell -> Try(Tile, Failure)
+    at = |state, cell| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else if !inside(bounds, cell) { Err(Failure.Outside) }
+        else { match List.get(state.tiles, cell.y * bounds.columns + cell.x) {
+            Ok(tile) => Ok(tile)
+            Err(_) => Err(Failure.InvalidState)
+        } }
+    }
+}
+
+valid : GridLine.Bounds -> Bool
+valid = |bounds| bounds.columns > 0 and bounds.rows > 0 and bounds.rows <= 4096 / bounds.columns
+
+inside : GridLine.Bounds, GridLine.Cell -> Bool
+inside = |bounds, cell| cell.x < bounds.columns and cell.y < bounds.rows
+
+
+same_tile : Fog.Tile, Fog.Tile -> Bool
+same_tile = |left, right| match (left, right) {
+    (Fog.Tile.Unseen, Fog.Tile.Unseen) | (Fog.Tile.Explored, Fog.Tile.Explored)
+        | (Fog.Tile.Visible, Fog.Tile.Visible) => Bool.True
+    _ => Bool.False
+}

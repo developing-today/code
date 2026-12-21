@@ -821,10 +821,7 @@ fn refill_candidates_never_include_a_standing_hard_stop_issue() {
         .on(CLAIM, vec![no_claim()])
         .on(
             "labels=now",
-            vec![ok(json!([
-                issue(1234, &["now"]),
-                issue(557, &["now"]),
-            ]))],
+            vec![ok(json!([issue(1234, &["now"]), issue(557, &["now"]),]))],
         )
         .on("gh api", vec![ok(json!([]))]);
     fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
@@ -893,7 +890,10 @@ fn a_listed_issue_that_became_an_epic_container_is_dropped_at_recheck() {
     let fake = Fake::new();
     fake.on(INBOX, vec![empty_inbox()])
         .on(CLAIM, vec![no_claim()])
-        .on("issues/900", vec![ok(open_issue(900, &["now", "meta/epic"]))])
+        .on(
+            "issues/900",
+            vec![ok(open_issue(900, &["now", "meta/epic"]))],
+        )
         .on("issues/901", vec![ok(open_issue(901, &["now"]))]);
     fake.seed(vec![
         entry(900, 2, 10),
@@ -3669,6 +3669,57 @@ fn follow_up_commands_carry_the_list_repo_and_profile_the_caller_chose() {
     assert_eq!(
         out["then"][2],
         format!("fleet agent next --agent muse-3 --lane {lane}")
+    );
+}
+
+#[test]
+fn follow_up_commands_carry_the_callers_restrictions_and_disabled_rungs() {
+    // Oracle (#22065): a continuation command must preserve the
+    // caller's persistent selection restrictions and disabled rungs,
+    // with the existing shell quoting, so following `then` behaves
+    // like the pickup that produced it. The time-varying
+    // --remaining-budget-minutes snapshot is NOT carried.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, _) = run(
+        &fake,
+        &[
+            "next",
+            "--agent",
+            "muse-3",
+            "--filter",
+            "repo = code",
+            "--queue",
+            "fleet",
+            "--pool",
+            "high",
+            "--platform",
+            "linux",
+            "--model-provider",
+            "meta",
+            "--model-id",
+            "muse",
+            "--no-priority",
+            "--remaining-budget-minutes",
+            "30",
+        ],
+    );
+    assert_eq!(out["rung"], "refill");
+    let lane = crate::next::default_lane("muse-3");
+    let again = out["then"][2].as_str().unwrap().to_string();
+    assert_eq!(
+        again,
+        format!(
+            "fleet agent next --agent muse-3 --lane {lane} --filter 'repo = code' \
+             --queue fleet --pool high --platform linux --model-provider meta \
+             --model-id muse --no-priority"
+        )
+    );
+    assert!(
+        !again.contains("--remaining-budget-minutes"),
+        "a stale budget snapshot must not ride into the continuation: {again}"
     );
 }
 

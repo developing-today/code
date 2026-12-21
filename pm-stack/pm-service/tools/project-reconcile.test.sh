@@ -252,8 +252,8 @@ fi
 # its incremental state at the old, explicitly configured location.
 STATE_OVERRIDE="$TMP/preserved-project-state.json"
 RECONCILE_TEST_STATE_PATH="$STATE_OVERRIDE" run_reconcile state-override
-if [[ "$(cat "$TMP/state-override.rc")" == 0 && -s "$STATE_OVERRIDE" &&
-  ! -e "$APP/project-reconcile-state.json" ]]; then
+if [[ "$(cat "$TMP/state-override.rc")" == 0 && -s $STATE_OVERRIDE &&
+! -e "$APP/project-reconcile-state.json" ]]; then
   pass 'configured state path preserves reconciliation state outside the script directory'
 else
   fail "configured state path (rc=$(cat "$TMP/state-override.rc"), override_exists=$(test -s "$STATE_OVERRIDE" && echo yes || echo no), default_exists=$(test -e "$APP/project-reconcile-state.json" && echo yes || echo no))"
@@ -263,7 +263,7 @@ fi
 # silently move the cache when its working directory changes.
 RECONCILE_TEST_STATE_PATH="relative-state.json" run_reconcile relative-state-path
 if [[ "$(cat "$TMP/relative-state-path.rc")" == 2 &&
-  ! -s "$TMP/relative-state-path.calls" ]] &&
+! -s "$TMP/relative-state-path.calls" ]] &&
   grep -q 'PROJECT_RECONCILE_STATE_FILE must be an absolute path' "$TMP/relative-state-path.err"; then
   pass 'relative state override is refused before Project reads'
 else

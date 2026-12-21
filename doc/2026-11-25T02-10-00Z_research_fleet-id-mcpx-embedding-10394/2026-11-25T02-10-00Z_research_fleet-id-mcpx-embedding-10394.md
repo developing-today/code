@@ -167,17 +167,17 @@ caller for ID or mcpx appears.
 GitHub-hosted runner (x86_64-linux, 4 CPUs), org-run `47676737238`,
 reported on #10394 in comment `7461816702`:
 
-| Boundary | p50 | p95 |
-| --- | --- | --- |
-| exec `id --version` | 6188 µs | 6629 µs |
-| exec `mcpx --version` | 10653 µs | 11320 µs |
-| mcpx daemon `GET /v1/health`, kept-alive unix socket | 197 µs | 683 µs |
-| mcpx daemon `GET /v1/status`, kept-alive unix socket | 190 µs | 666 µs |
+| Boundary                                             | p50      | p95      |
+| ---------------------------------------------------- | -------- | -------- |
+| exec `id --version`                                  | 6188 µs  | 6629 µs  |
+| exec `mcpx --version`                                | 10653 µs | 11320 µs |
+| mcpx daemon `GET /v1/health`, kept-alive unix socket | 197 µs   | 683 µs   |
+| mcpx daemon `GET /v1/status`, kept-alive unix socket | 190 µs   | 666 µs   |
 
 | Binary | As built | Stripped |
-| --- | --- | --- |
-| id | 97 MiB | 97 MiB |
-| mcpx | 16 KiB | 15 KiB |
+| ------ | -------- | -------- |
+| id     | 97 MiB   | 97 MiB   |
+| mcpx   | 16 KiB   | 15 KiB   |
 
 Two caveats, both recorded by the measuring lane: the 16 KiB `mcpx` figure
 is most likely the Nix wrapper at `bin/mcpx`, not the real Go executable it

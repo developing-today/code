@@ -11,7 +11,7 @@ cd "$script_dir"
 # Strictly validate the whole command line before credentials are loaded.
 CSR_CHECK_ARGS_ONLY=1 node deploy.mjs "$@"
 repo_root=$(git rev-parse --show-toplevel)
-if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+if [[ ${GITHUB_ACTIONS:-} == "true" ]]; then
   : "${COLD_STORE_REHYDRATOR_CF_API_TOKEN:?dedicated environment secret is required in Actions}"
   export CLOUDFLARE_ACCOUNT_ID="${COLD_STORE_REHYDRATOR_CF_ACCOUNT_ID:?environment variable is required in Actions}"
 else

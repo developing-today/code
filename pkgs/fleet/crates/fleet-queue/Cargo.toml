@@ -39,6 +39,7 @@ secrets-broker = [
   "dep:fleet-cert",
   "dep:fleet-config",
   "dep:libc",
+  "dep:ring",
   "dep:ureq",
   "dep:rustls",
   "dep:rustls-pki-types",
@@ -125,6 +126,11 @@ required-features = ["client"]
 [[test]]
 name = "person_wait_cli"
 path = "tests/person_wait_cli.rs"
+required-features = ["client"]
+
+[[test]]
+name = "link_cli"
+path = "tests/link_cli.rs"
 required-features = ["client"]
 
 
