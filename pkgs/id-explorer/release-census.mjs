@@ -18,7 +18,8 @@ import { DEFAULT_ALIASES } from "./src/default-aliases.mjs";
 export const USAGE = `Usage: node release-census.mjs --candidate-sha SHA --roster JSON --bundled-catalog JSON --version-url HTTPS_URL --catalog-url HTTPS_URL
 
 Compare the web-app roster and built catalog with the deployed Launchpad
-revision and catalog. Alias collisions appear in the JSON report when found.
+revision and catalog. Alias collisions and aliasMappingsClean are always
+reported in the JSON output.
 --fail-on-drift exits 3 when revisions, ID sets or aliases differ. Read/parse failures exit 1, invalid
 arguments exit 2.`;
 
@@ -172,7 +173,8 @@ export function compareReleaseCensus({ candidateSha, deployedSha, roster, bundle
     deployedMissingFromBundle: difference(bundle.set, release.set),
     deployedExtra: difference(release.set, bundle.set),
     idSetsClean: clean,
-    ...(hasAliasCollisions ? { aliasCollisions } : {}),
+    aliasCollisions,
+    aliasMappingsClean: !hasAliasCollisions,
   };
 }
 
@@ -255,7 +257,7 @@ async function main(argv) {
   const drift = report.staleRelease || !report.idSetsClean ||
     report.sourceMissingFromBundle.length || report.bundleExtra.length ||
     report.deployedMissingFromBundle.length || report.deployedExtra.length ||
-    report.aliasCollisions !== undefined;
+    !report.aliasMappingsClean;
   return parsed.failOnDrift && drift ? 3 : 0;
 }
 

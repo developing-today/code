@@ -63,6 +63,7 @@ pub mod find;
 pub mod gallery;
 pub mod get;
 pub mod graph_journal;
+pub mod graph_query;
 pub mod group;
 pub mod host;
 pub mod hosted;
