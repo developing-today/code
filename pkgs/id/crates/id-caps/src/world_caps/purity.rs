@@ -212,9 +212,8 @@ impl fmt::Display for PurityLevel {
     }
 }
 
-/// Exhaustive compile-time 6-level purity map for all 58 registered production
-/// and client providers (14 `L1Pure`, 10 `L3JournalPure`, 24 `L4GraphContained`,
-/// 1 `L5FetchImpure`, 9 `UnscopedImpure`).
+/// Minimum purity level for production and client providers. The platform
+/// conformance kit audits the catalog, including unscoped HTTP and WebSocket I/O.
 ///
 /// Any unknown name, wildcard (`"*"`), dynamic marker (`"<unknown>"`), or the
 /// test-only `RegistryProbe` fails closed as [`PurityLevel::UnscopedImpure`].
@@ -265,8 +264,8 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
 
-        // UnscopedImpure (9 known unscoped providers + fail-closed fallback for
-        // RegistryProbe, "*", "<unknown>", and any unregistered provider).
+        // Unscoped providers and the fail-closed fallback for RegistryProbe,
+        // "*", "<unknown>", and any unregistered provider.
         _ => PurityLevel::UnscopedImpure,
     }
 }
@@ -319,11 +318,12 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         }
 
         // External I/O: network, notifications, forms, speech synthesis,
-        // and sandboxed Python execution.
+        // and sandboxed Python execution. A plain audio presentation
+        // surface is also external I/O, with no guest call endpoint.
         b"http.fetch" | b"notify" | b"form.present" | b"form.result" | b"form.cancel"
-        | b"speech.synthesize" | b"client.notify" | b"net.connect" | b"exec.python" => {
-            PurityClass::Impure(ImpurityKind::ExternalIo)
-        }
+        | b"speech.synthesize" | b"client.notify" | b"net.connect" | b"net.send" | b"net.close"
+        | b"http.request" | b"ws.connect" | b"ws.send" | b"ws.close" | b"exec.python"
+        | b"AudioOut" => PurityClass::Impure(ImpurityKind::ExternalIo),
 
         // Direct cross-app or cross-world bridge capabilities.
         b"ipc.call" | b"ipc.subscribe" | b"layout.integrate" | b"portal.send" => {

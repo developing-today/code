@@ -1,0 +1,42 @@
+--3432b0c52d1e152ba05f2f978b705f5d22b319983d73c3a2fd56aad13471
+Content-Disposition: form-data; name="smoke.js"
+
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// smoke.mjs
+import { WorkerEntrypoint } from "cloudflare:workers";
+var reply = /* @__PURE__ */ __name((status) => new Response(status === 200 ? "private-bridge-smoke-v1\n" : "denied\n", {
+  status,
+  headers: { "cache-control": "no-store", "content-type": "text/plain", "x-content-type-options": "nosniff" }
+}), "reply");
+var GatewayMiddleware = class extends WorkerEntrypoint {
+  static {
+    __name(this, "GatewayMiddleware");
+  }
+  async handle(request, context, _next) {
+    const { ENABLED, GATEWAY_HOST: host, GATEWAY_ACCOUNT_ID: account, GATEWAY_POLICY_ID: policy, START_MS: start, END_MS: end } = this.env;
+    const now = Date.now(), begins = Number(start), ends = Number(end);
+    if (ENABLED !== "true" || !/^\d{13}$/.test(start || "") || !/^\d{13}$/.test(end || "") || ends <= begins || ends - begins > 6e5 || now < begins || now >= ends) return reply(503);
+    if (typeof host !== "string" || host.length > 253 || host.split(".").some((x) => x.length > 63) || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) || !/^[0-9a-f]{32}$/.test(account || "") || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(policy || "")) return reply(503);
+    const expected = `https://${host}/smoke/v1`;
+    if (request.method !== "GET" || request.url !== expected || request.body !== null || [...request.headers.keys()].some((h) => ["authorization", "proxy-authorization", "cookie", "upgrade"].includes(h) || h.startsWith("x-bridge-"))) return reply(403);
+    if (!context || context.accountId !== account || context.policyId !== policy || context.host !== host || context.uri !== expected || context.sni !== void 0 && context.sni !== host) return reply(403);
+    return reply(200);
+  }
+};
+var smoke_default = { fetch() {
+  return reply(403);
+} };
+export {
+  GatewayMiddleware,
+  smoke_default as default
+};
+//# sourceMappingURL=smoke.js.map
+
+--3432b0c52d1e152ba05f2f978b705f5d22b319983d73c3a2fd56aad13471
+Content-Disposition: form-data; name="smoke.js.map"; filename="smoke.js.map"
+Content-Type: application/source-map
+
+{"version":3,"file":"smoke.js","sources":["smoke.mjs"],"sourcesContent":["// Stateless Gateway routing rehearsal. No bridge credentials, storage or Fleet data.\nimport { WorkerEntrypoint } from 'cloudflare:workers';\nconst reply = (status) =\u003e new Response(status === 200 ? 'private-bridge-smoke-v1\\n' : 'denied\\n', {\n  status, headers: {'cache-control':'no-store','content-type':'text/plain','x-content-type-options':'nosniff'}\n});\nexport class GatewayMiddleware extends WorkerEntrypoint {\n  async handle(request, context, _next) {\n    const {ENABLED, GATEWAY_HOST:host, GATEWAY_ACCOUNT_ID:account, GATEWAY_POLICY_ID:policy, START_MS:start, END_MS:end} = this.env;\n    const now = Date.now(), begins = Number(start), ends = Number(end);\n    if (ENABLED !== 'true' || !/^\\d{13}$/.test(start || '') || !/^\\d{13}$/.test(end || '') || ends \u003c= begins || ends - begins \u003e 600000 || now \u003c begins || now \u003e= ends) return reply(503);\n    if (typeof host !== 'string' || host.length \u003e 253 || host.split('.').some(x =\u003e x.length \u003e 63) || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}$/.test(host) || !/^[0-9a-f]{32}$/.test(account || '') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(policy || '')) return reply(503);\n    const expected = `https://${host}/smoke/v1`;\n    if (request.method !== 'GET' || request.url !== expected || request.body !== null || [...request.headers.keys()].some(h =\u003e ['authorization','proxy-authorization','cookie','upgrade'].includes(h) || h.startsWith('x-bridge-'))) return reply(403);\n    if (!context || context.accountId !== account || context.policyId !== policy || context.host !== host || context.uri !== expected || (context.sni !== undefined \u0026\u0026 context.sni !== host)) return reply(403);\n    // Gateway policy supplies the approved transport restriction. Service bindings\n    // could fabricate context and must never be granted to other Workers.\n    return reply(200);\n  }\n}\nexport default {fetch() {return reply(403);}};\n"],"names":[],"mappings":";;;;AACA,SAAS,wBAAwB;AACjC,IAAM,QAAQ,wBAAC,WAAW,IAAI,SAAS,WAAW,MAAM,8BAA8B,YAAY;AAAA,EAChG;AAAA,EAAQ,SAAS,EAAC,iBAAgB,YAAW,gBAAe,cAAa,0BAAyB,UAAS;AAC7G,CAAC,GAFa;AAGP,IAAM,oBAAN,cAAgC,iBAAiB;AAAA,EALxD,OAKwD;AAAA;AAAA;AAAA,EACtD,MAAM,OAAO,SAAS,SAAS,OAAO;AACpC,UAAM,EAAC,SAAS,cAAa,MAAM,oBAAmB,SAAS,mBAAkB,QAAQ,UAAS,OAAO,QAAO,IAAG,IAAI,KAAK;AAC5H,UAAM,MAAM,KAAK,IAAI,GAAG,SAAS,OAAO,KAAK,GAAG,OAAO,OAAO,GAAG;AACjE,QAAI,YAAY,UAAU,CAAC,WAAW,KAAK,SAAS,EAAE,KAAK,CAAC,WAAW,KAAK,OAAO,EAAE,KAAK,QAAQ,UAAU,OAAO,SAAS,OAAU,MAAM,UAAU,OAAO,KAAM,QAAO,MAAM,GAAG;AACnL,QAAI,OAAO,SAAS,YAAY,KAAK,SAAS,OAAO,KAAK,MAAM,GAAG,EAAE,KAAK,OAAK,EAAE,SAAS,EAAE,KAAK,CAAC,sDAAsD,KAAK,IAAI,KAAK,CAAC,iBAAiB,KAAK,WAAW,EAAE,KAAK,CAAC,iEAAiE,KAAK,UAAU,EAAE,EAAG,QAAO,MAAM,GAAG;AACrT,UAAM,WAAW,WAAW,IAAI;AAChC,QAAI,QAAQ,WAAW,SAAS,QAAQ,QAAQ,YAAY,QAAQ,SAAS,QAAQ,CAAC,GAAG,QAAQ,QAAQ,KAAK,CAAC,EAAE,KAAK,OAAK,CAAC,iBAAgB,uBAAsB,UAAS,SAAS,EAAE,SAAS,CAAC,KAAK,EAAE,WAAW,WAAW,CAAC,EAAG,QAAO,MAAM,GAAG;AACjP,QAAI,CAAC,WAAW,QAAQ,cAAc,WAAW,QAAQ,aAAa,UAAU,QAAQ,SAAS,QAAQ,QAAQ,QAAQ,YAAa,QAAQ,QAAQ,UAAa,QAAQ,QAAQ,KAAO,QAAO,MAAM,GAAG;AAG1M,WAAO,MAAM,GAAG;AAAA,EAClB;AACF;AACA,IAAO,gBAAQ,EAAC,QAAQ;AAAC,SAAO,MAAM,GAAG;AAAE,EAAC;"}
+--3432b0c52d1e152ba05f2f978b705f5d22b319983d73c3a2fd56aad13471--
