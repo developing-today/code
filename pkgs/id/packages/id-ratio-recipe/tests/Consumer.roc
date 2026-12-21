@@ -111,3 +111,21 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    ingredients : List(Stock.Ingredient)
+    ingredients = [{ per_batch: 3, available: 7 }, { per_batch: 2, available: 5 }, { per_batch: 0, available: 99 }]
+    match (Stock.shortages(ingredients, 3), Stock.shortages(ingredients, 2), Stock.shortages(ingredients, 0)) {
+        (Ok(three), Ok(two), Ok(zero)) => three == [2, 1, 0] and two == [0, 0, 0] and zero == [0, 0, 0]
+        _ => Bool.False
+    }
+}
+
+expect match (Stock.shortages([{ per_batch: 1, available: 0 }], 18446744073709551615),
+    Stock.shortages([{ per_batch: 2, available: 18446744073709551615 }], 9223372036854775808),
+    Stock.shortages(List.repeat({ per_batch: 1, available: 0 }, 65), 0),
+    Stock.shortages([{ per_batch: 0, available: 1 }], 1)) {
+    (Ok(full), Err(Stock.ShortageFailure.Overflow), Err(Stock.ShortageFailure.TooManyParts),
+        Err(Stock.ShortageFailure.NoRequirement)) => full == [18446744073709551615]
+    _ => Bool.False
+}

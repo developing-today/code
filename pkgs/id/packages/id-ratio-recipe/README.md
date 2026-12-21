@@ -25,3 +25,11 @@ per batch produces two batches with one clay and one fiber left. Stock
 is returned in input order. Zero-requirement entries retain all available
 stock; a recipe needs at least one nonzero requirement and at most 64
 entries. This is integer inventory planning, not unit conversion.
+
+`Stock.shortages(ingredients, batches)` returns the additional stock
+needed to reach a chosen whole-batch count, in the original ingredient
+order. With 7 clay and 5 fiber and respective requirements of 3 and 2,
+a target of 3 batches returns shortages of 2 clay and 1 fiber. Optional
+and already-covered ingredients return zero. The same recipe validation
+applies, and an unrepresentable total requirement returns `Overflow`
+rather than a partial answer.
