@@ -3504,6 +3504,31 @@
     ],
     "title": "Emberhold"
   },
+  "env-config-audit": {
+    "cabinetIcon": "/try/store/cabinet-icons/env-config-audit.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "env-config-audit",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/env-config-audit.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Env & Config Audit Workbench"
+  },
   "epidemic-grid": {
     "cabinetIcon": "/try/store/cabinet-icons/epidemic-grid.svg",
     "category": "simulation",
@@ -5132,6 +5157,31 @@
     ],
     "title": "HTML Viewer"
   },
+  "http-request-craft": {
+    "cabinetIcon": "/try/store/cabinet-icons/http-request-craft.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "http-request-craft",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/http-request-craft.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "HTTP Request Craft"
+  },
   "http-status-ref": {
     "cabinetIcon": "/try/store/cabinet-icons/http-status-ref.svg",
     "category": "tool",
@@ -6060,6 +6110,31 @@
       "world"
     ],
     "title": "Loan & Debt Snowball-vs-Avalanche Amortizer"
+  },
+  "log-trace-slicer": {
+    "cabinetIcon": "/try/store/cabinet-icons/log-trace-slicer.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "log-trace-slicer",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/log-trace-slicer.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Log & Trace Latency Slicer"
   },
   "loom-loop": {
     "cabinetIcon": "/try/store/cabinet-icons/loom-loop.svg",

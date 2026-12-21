@@ -122,10 +122,11 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
-    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
-    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan password-entropy power-cost print-fit \
-    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
-    stitch-row-counter trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
+    cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+    http-request-craft jwt-inspect loan-debt-amortizer log-trace-slicer lumber-boardfoot markdown-table-pivot \
+    mortgage-refinance paint-plan password-entropy pastebin power-cost print-fit reading-pace recipe-scaler regex-glob-test \
+    sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours stitch-row-counter trip-cost unit-price \
+    ups-runtime url-codec wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done

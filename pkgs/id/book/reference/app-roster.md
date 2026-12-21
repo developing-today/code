@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `8916b586e16c159b4755802527d2bfcf6aaa607a972fe31fb27bfd714dcfa852` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `8081606f09b15f0b18ad2c3ff2ba07f12e1a80a24fb3f4d42a87ed326239fab8` (sorted paths and manifest contents).
 
-Tracked app manifests: **347**.
+Tracked app manifests: **350**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -110,6 +110,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `eights` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `elevator-dispatch` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `emberhold` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `env-config-audit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `epidemic-grid` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `epoch-time-convert` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `euchre-table` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -157,6 +158,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `horde-survival` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `horde-vanguard` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `html-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `http-request-craft` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `http-status-ref` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `ice-crown` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `image-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
@@ -185,6 +187,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `light-trails` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lights-out` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `loan-debt-amortizer` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `log-trace-slicer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `loom-loop` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `loomdeep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lora-link-budget` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
