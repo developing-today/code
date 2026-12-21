@@ -60,11 +60,14 @@ Reject a truncated file (one header and 288 samples expected).
   structural edits remains in `apply_ns`; none of these costs is attributed to
   relationship storage.
 - Measure construction separately. Per tick, time mutations including index
-  writes, movement, a tagged group query returning sorted identities, and
-  canonical export including sorting. Flecs includes Rust/C boundary costs,
-  per-command edits, query construction, callbacks and export pair checks.
-  Bevy creates query states during construction. This compares these adapters,
-  without claiming best possible tuning or an isolated FFI microbenchmark.
+  writes, movement, a tagged group query returning sorted identities, and two
+  canonical exports: collect-then-sort by slot, and collect-then-place into a
+  dense slot buffer. Both include host iteration and destination allocation;
+  the dense path rejects duplicate or missing slots. Flecs includes Rust/C
+  boundary costs, per-command edits, query construction, callbacks and export
+  pair checks. Bevy creates query states during construction. This compares
+  these adapters, without claiming best possible tuning or an isolated FFI
+  microbenchmark.
 - A sorted map independently holds the expected live set. Compare every query
   and every exported field exactly, outside the clock. After tick 20 retain
   the **host** export. Reopen it on the next adapter in the ring
@@ -74,16 +77,16 @@ Reject a truncated file (one header and 288 samples expected).
 ## Reading the data
 
 The summary gives size, replacement percentage, group count, store,
-construction, four phases in header order, tick median, tick p95, low and high
-median ticks (all in µs) and peak KiB. Values except the range use the median
-across processes.
+construction, five phases in header order (including sorted and dense exports),
+tick median, tick p95, low and high median ticks (all in µs) and peak KiB.
+Values except the range use the median across processes.
 
 The header identifies the source revision, CPU, affinity and compiler.
 Each process reports accepted entities, replacement percentage, replay target,
 worker count, build nanoseconds, and Linux peak resident KiB through the first
 run. Peak includes the precomputed oracle, action tape, allocator and adapter.
-It cannot be read as component bytes alone. `tick_ns` keeps the four raw times
-in header order. The median and nearest-rank p95 vectors add a fifth entry
+It cannot be read as component bytes alone. `tick_ns` keeps the five raw times
+in header order. The median and nearest-rank p95 vectors add a sixth entry
 for the per-tick sum. These sums exclude presentation, network and input.
 
 ## Fleet measurements
@@ -96,10 +99,12 @@ replayed ticks after switching stores. The [initial verification](https://github
 passed its model checks but failed to locate Cargo's shared target directory
 before sampling. The measurements here use the corrected path.
 
-Times in µs. The range spans the four independent median tick times. Tick p95
-is the median of four process p95s. The median of phase sums and the sum of
-phase medians can differ. The checked-in 96-sample baseline used eight groups;
-new runs include the three group counts above.
+The table below is the original four-phase sorted-export baseline from the
+checked-in `samples.ndjson` (96 samples, eight groups); it predates the
+dense-export comparison and the three group counts above. Times are in µs. The
+range spans the four independent median tick times. Tick p95 is the median of
+four process p95s. The median of phase sums and the sum of phase medians can
+differ.
 
 | Live | Replaced | Store | Build | Apply | Move | Query | Export | Tick | p95 | Range | Peak KiB |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
