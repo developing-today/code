@@ -102,3 +102,38 @@ expect match FieldOfView.trace_budget(bounds, at(0, 1), 2) {
         _ => Bool.False
     }
 }
+
+expect match (
+    FieldOfView.trace_budget_many(bounds, []),
+    FieldOfView.trace_budget_many(bounds, [left_eye, mid_eye]),
+    FieldOfView.trace_budget_many(bounds, [left_eye, left_eye]),
+) {
+    (Ok(0), Ok(14), Ok(10)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    FieldOfView.trace_budget_many(bounds, List.repeat(left_eye, 17)),
+    FieldOfView.trace_budget_many(bounds, [left_eye, { ..mid_eye, radius: 17 }]),
+    FieldOfView.trace_budget_many({ columns: 0, rows: 3 }, []),
+) {
+    (Err(FieldOfView.GroupFailure.TooManyObservers),
+     Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.RadiusTooLarge)),
+     Err(FieldOfView.GroupFailure.Scan(_))) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    pair = [left_eye, mid_eye]
+    match FieldOfView.trace_budget_many(bounds, pair) {
+        Err(_) => Bool.False
+        Ok(required) => match (
+            FieldOfView.scan_many(bounds, pair, required, wall),
+            FieldOfView.scan_many(bounds, pair, required - 1, |_| crash "preflight must be exact"),
+        ) {
+            (Ok(result), Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget))) =>
+                result.trace_cells == required
+            _ => Bool.False
+        }
+    }
+}
