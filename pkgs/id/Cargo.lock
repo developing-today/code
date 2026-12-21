@@ -5926,6 +5926,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "id-pcap"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek 3.0.0",
+ "id-core",
+ "id-sync",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "id-pg"
 version = "0.1.0"
 dependencies = [
@@ -5980,6 +5994,10 @@ dependencies = [
 [[package]]
 name = "id-render"
 version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "serde_json",
+]
 
 [[package]]
 name = "id-store"
@@ -6010,6 +6028,7 @@ dependencies = [
  "parquet",
  "postcard",
  "proptest",
+ "rand 0.10.4",
  "redb 5.0.1",
  "reqwest",
  "ring",
@@ -6065,6 +6084,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
+ "udp-addr-index",
+ "udp-addr-index-proto",
  "unicode-normalization",
 ]
 
@@ -6080,6 +6101,7 @@ name = "id-tui-shell"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "ed25519-dalek 3.0.0",
  "id",
  "id-caps",
@@ -6090,6 +6112,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tokio",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -6156,6 +6179,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "flate2",
  "futures-lite",
+ "futures-util",
  "hmac 0.13.0",
  "id-caps",
  "id-core",
@@ -6177,6 +6201,7 @@ dependencies = [
  "rand 0.10.4",
  "reqwest",
  "russh",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6184,11 +6209,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "vt100",
  "wasmtime",
  "wat",
+ "webpki-roots",
  "zeroize",
 ]
 

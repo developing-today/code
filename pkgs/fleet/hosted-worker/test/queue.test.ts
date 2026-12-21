@@ -1158,6 +1158,54 @@ test("triage completion enqueues the fix follow-on once and reuses it live", asy
   assert.equal(done2["follow_on_task_id"], followOnId);
 });
 
+test("triage completion with a recorded follow_up successor does not clone a fix packet", async () => {
+  const { store } = setup();
+  await enqueue(store, nativeEnv(), triagePacket(777));
+  const claimed = await claim(store, nativeEnv(), {});
+  const triageId = (claimed["row"] as JsonObject)["id"] as number;
+  // The successor the triage filed: a live fix task for the same issue
+  // under its own dispatch-suffixed key (the 28470 shape: the triage
+  // filed #23275 and enqueued task 28469 for #23270).
+  await enqueue(
+    store,
+    nativeEnv(),
+    fixPacket(
+      777,
+      {},
+      {
+        dedupe_key: "repo-health:v1:fix:developing-today/code:issue:777:dispatch:abc12345",
+      },
+    ),
+  );
+  const successorId = (await store.allTasks()).sort((a, b) => b.id - a.id)[0].id;
+  assert.ok(successorId > triageId, "successor task exists");
+  const done = await verb(store, nativeEnv(), "complete", {
+    task_id: triageId,
+    worker: "worker-a",
+    result: {
+      triage_outcome: "follow_on",
+      disposition: {
+        checked_at: iso(clock),
+        source: "test",
+        issue: { number: 777, state: "open" },
+        pulls: [{ number: 999, state: "open" }],
+        verdict: "open_draft_with_followup",
+        follow_up: { task_id: successorId, reason: "the dispatch task owns the remaining fix" },
+      },
+    },
+  });
+  assert.equal(done["ok"], true, JSON.stringify(done));
+  assert.equal(done["follow_on_task_id"], undefined, "no fix clone is made when a follow_up is recorded");
+  const baseKey = "repo-health:v1:fix:developing-today/code:issue:777";
+  const baseRows = await store.tasksByDedupe("repo-health", baseKey);
+  assert.equal(baseRows.length, 0, "the triage key's base fix key holds no clone");
+  const events = await store.eventsForTask(triageId);
+  assert.ok(
+    events.some((e) => e.kind === "triage_follow_on_skipped"),
+    "skip is on the timeline",
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Router-level: acceptance 3, tenancy, scope, configuration, agent ceiling
 // ---------------------------------------------------------------------------

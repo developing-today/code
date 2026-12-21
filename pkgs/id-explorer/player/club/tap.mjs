@@ -149,15 +149,46 @@ function buttons(id,figures,view,x,y) {
   }
 }
 
+// Touch gestures on the tap surface (#26280). motion.mjs is the animation
+// layer — it defines no input thresholds — so the gesture thresholds live
+// here, in logical board units (the 480x288 space taps already resolve in):
+// a press that stays within TAP_MAX_TRAVEL is a tap, or a long-press once
+// it has been held LONG_PRESS_MS; a press that travels at least
+// SWIPE_MIN_TRAVEL with a dominant axis is a four-direction swipe. A swipe
+// dispatches the direction key a keyboard player would press, and a tap or
+// long-press resolves through the same hit logic as a pointer click, so
+// touch and pointer dispatch identical actions for the same board point.
+export const TAP_MAX_TRAVEL = 12;
+export const SWIPE_MIN_TRAVEL = 24;
+export const LONG_PRESS_MS = 500;
+
+export function classifyGesture(start, end, durationMs) {
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const travel = Math.hypot(dx, dy);
+  if (travel < TAP_MAX_TRAVEL) {
+    return durationMs >= LONG_PRESS_MS ? { type: "long-press" } : { type: "tap" };
+  }
+  if (travel < SWIPE_MIN_TRAVEL) return null;
+  if (Math.abs(dx) === Math.abs(dy)) return null;
+  return Math.abs(dx) > Math.abs(dy)
+    ? { type: "swipe", direction: dx > 0 ? "right" : "left", key: dx > 0 ? "d" : "a" }
+    : { type: "swipe", direction: dy > 0 ? "down" : "up", key: dy > 0 ? "s" : "w" };
+}
+
 export function wireBoard(canvas,id,viewFn,send) {
-  function tap(event) {
+  function point(event) {
     const r=canvas.getBoundingClientRect();
     const scale=Math.min(r.width/480,r.height/288);
-    if(!scale || !canvas.midwayFigures?.length) return;
+    if(!scale) return null;
     const x=240+(event.clientX-r.left-r.width/2)/scale;
     const y=144+(event.clientY-r.top-r.height/2)/scale;
-    if(x<0 || x>=480 || y<0 || y>=288) return;
-    const keys=buttons(id,canvas.midwayFigures,viewFn(),x,y);
+    return x<0 || x>=480 || y<0 || y>=288 ? null : {x,y};
+  }
+  function tap(event) {
+    if(!canvas.midwayFigures?.length) return;
+    const at=point(event);
+    if(!at) return;
+    const keys=buttons(id,canvas.midwayFigures,viewFn(),at.x,at.y);
     // Paired guests accept movement paths, then validate the active seat
     // again before an operation that could hand control to a new player.
     if(keys.length>1 && !/^[wasd]+$/.test(keys)) {
@@ -165,7 +196,37 @@ export function wireBoard(canvas,id,viewFn,send) {
       send(keys.slice(-1));
     } else if(keys) send(keys);
   }
+  // Touch and pen presses go through the gesture path; the click that a
+  // touch press synthesises afterwards must not dispatch a second time.
+  let press=null, suppressClickUntil=0;
+  function pressStart(event) {
+    if(event.pointerType==="mouse") return;
+    const at=point(event);
+    press=at ? {at,time:performance.now()} : null;
+  }
+  function pressEnd(event) {
+    if(event.pointerType==="mouse" || !press) return;
+    const start=press;
+    press=null;
+    const at=point(event);
+    if(!at) return;
+    const gesture=classifyGesture(start.at,at,performance.now()-start.time);
+    suppressClickUntil=performance.now()+500;
+    if(!gesture) return;
+    if(gesture.type==="swipe") send(gesture.key);
+    else tap(event);
+  }
+  function click(event) {
+    if(performance.now()<suppressClickUntil) return;
+    tap(event);
+  }
   canvas.classList.add("selectable");
-  canvas.addEventListener("click",tap);
-  return ()=>canvas.removeEventListener("click",tap);
+  canvas.addEventListener("click",click);
+  canvas.addEventListener("pointerdown",pressStart);
+  canvas.addEventListener("pointerup",pressEnd);
+  return ()=>{
+    canvas.removeEventListener("click",click);
+    canvas.removeEventListener("pointerdown",pressStart);
+    canvas.removeEventListener("pointerup",pressEnd);
+  };
 }

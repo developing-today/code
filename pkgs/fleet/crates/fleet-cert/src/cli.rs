@@ -52,6 +52,18 @@ Groups and verbs (spec §6.1 tree; status as built):
   explain  [topic]
   doctor
 
+Sugar verbs (defaults-first; every field they set is also a flag):
+  new-set [--name X] [--domain D] [--base <dir>] [--algorithms <csv>]
+          [--custody vault,drive] [--escrow-recipient <age>] [--publish]
+          (a root set + Base and Internal Web issuer sets, in one run)
+  new-intermediate --set <name-or-dir> [--name Base] [--purpose general]
+          [--custody vault,drive] [--publish]
+  new-leaf --issuer <name-or-dir> --name <leaf> [--profile server]
+          [--dns <name>]... [--publish]
+  renew-any --bundle <dir> [--rotate] (renews whatever the bundle is)
+  publish-now --bundle <dir> (publish apply --to both + verify --live)
+  completions <bash|zsh|fish>
+
 Format conversion:
   Certificates retain the original PEM/DER behavior. Private keys use
   --algorithm <id>; conversion requires --out and creates an owner-only file.
@@ -288,6 +300,12 @@ fn run_inner(args: &[String]) -> Result<i32> {
         "algorithms" => crate::cli_display::algorithms_cmd(rest, json_out),
         "explain" => explain_cmd(rest, json_out),
         "doctor" => doctor_cmd(rest, json_out),
+        "new-set" => crate::cli_sugar::new_set_cmd(rest, json_out),
+        "new-intermediate" => crate::cli_sugar::new_intermediate_cmd(rest, json_out),
+        "new-leaf" => crate::cli_sugar::new_leaf_cmd(rest, json_out),
+        "renew-any" => crate::cli_sugar::renew_any_cmd(rest, json_out),
+        "publish-now" => crate::cli_sugar::publish_now_cmd(rest, json_out),
+        "completions" => crate::cli_sugar::completions_cmd(rest),
         other => Err(CertError::usage(format!(
             "unknown cert group '{other}' — run 'fleet cert --help' for the surface"
         ))),
@@ -723,7 +741,7 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
     }
 }
 
-fn encrypt_private_key(
+pub(crate) fn encrypt_private_key(
     algorithm: &AlgorithmId,
     input: &Path,
     out: &Path,
@@ -826,6 +844,8 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
         "create" => {
             let mut flags = vec![
                 "out",
+                "name",
+                "domain",
                 "organization",
                 "country",
                 "algorithms",
@@ -865,6 +885,8 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 CalendarDuration::years(crate::timeparse::ROOT_DEFAULT_LIFETIME_YEARS),
             )?;
             let req = RootCreateRequest {
+                set_name: p.get("name").map(|s| s.to_string()),
+                base_domain: p.get("domain").map(|s| s.to_string()),
                 organization: p
                     .get("organization")
                     .unwrap_or("developing.today LLC")
@@ -873,7 +895,10 @@ fn root_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 algorithms: algorithms_arg(&p)?,
                 generation,
                 partition: p.get("partition").unwrap_or("A").to_string(),
-                cross_signing: cross_arg(&p, CrossSigningMode::Both)?,
+                // Sugar-slice default (2026-12-14): roots-only, the
+                // same default issuer create already had; `both`
+                // stays one explicit flag away.
+                cross_signing: cross_arg(&p, CrossSigningMode::RootsOnly)?,
                 not_before: nb,
                 not_after: na,
                 allow_legacy_root_strength: p.has("allow-legacy-root-strength"),
@@ -1726,7 +1751,7 @@ fn read_crl(path: &std::path::Path) -> Result<Vec<u8>> {
 
 // ---------------------------------------------------------------- bundle/profile inspect+list
 
-fn manifest_text(verb: &str, m: &crate::model::BundleManifest, dir: &str) -> String {
+pub(crate) fn manifest_text(verb: &str, m: &crate::model::BundleManifest, dir: &str) -> String {
     let mut text = format!(
         "{verb}: {} ({}) at {dir}\n  bundle_id: {}\n  certificates: {}\n",
         m.name,
@@ -1763,7 +1788,7 @@ fn manifest_text(verb: &str, m: &crate::model::BundleManifest, dir: &str) -> Str
     text
 }
 
-fn manifest_json(m: &crate::model::BundleManifest, dir: &str) -> Value {
+pub(crate) fn manifest_json(m: &crate::model::BundleManifest, dir: &str) -> Value {
     let mut v = serde_json::to_value(m).unwrap_or_else(|_| json!({}));
     if let Some(obj) = v.as_object_mut() {
         obj.insert("dir".to_string(), json!(dir));
@@ -1904,8 +1929,7 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         .map(|s| s.to_string())
                         .collect(),
                 };
-                let report =
-                    crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
+                let report = crate::publish_live::verify_live(&PathBuf::from(&dir), &hosts)?;
                 let mut text = format!(
                     "Publish live verify: {} against {}\n",
                     report.bundle,
@@ -1921,10 +1945,14 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 }
                 text.push_str(&format!(
                     "  result: {}\n",
-                    if report.valid { "IN SYNC" } else { "OUT OF SYNC" }
+                    if report.valid {
+                        "IN SYNC"
+                    } else {
+                        "OUT OF SYNC"
+                    }
                 ));
-                let value = serde_json::to_value(&report)
-                    .map_err(|e| CertError::engine(e.to_string()))?;
+                let value =
+                    serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
                 let code = emit(json_out, text, value);
                 return Ok(if report.valid { code } else { 1 });
             }
@@ -2020,23 +2048,16 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 // artifacts git repo. Credentials come from the
                 // environment (see publish_live::LiveConfig).
                 let cfg = crate::publish_live::LiveConfig::from_env();
-                let targets: Vec<&str> = match to {
-                    "r2" => vec!["r2"],
-                    "git" => vec!["git"],
-                    "both" => vec!["r2", "git"],
+                let reports = match to {
+                    "r2" => vec![crate::publish_live::publish_r2(&bundle, &cfg)?],
+                    "git" => vec![crate::publish_live::publish_git(&bundle, &cfg)?],
+                    "both" => crate::publish_live::publish_both(&bundle, &cfg)?,
                     other => {
                         return Err(CertError::usage(format!(
                             "unknown --to '{other}' (r2 | git | both)"
                         )));
                     }
                 };
-                let mut reports = Vec::new();
-                for t in targets {
-                    reports.push(match t {
-                        "r2" => crate::publish_live::publish_r2(&bundle, &cfg)?,
-                        _ => crate::publish_live::publish_git(&bundle, &cfg)?,
-                    });
-                }
                 let mut text = String::new();
                 for r in &reports {
                     text.push_str(&format!(
@@ -2050,8 +2071,8 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         text.push_str(&format!("  uploaded: {u}\n"));
                     }
                 }
-                let value = serde_json::to_value(&reports)
-                    .map_err(|e| CertError::engine(e.to_string()))?;
+                let value =
+                    serde_json::to_value(&reports).map_err(|e| CertError::engine(e.to_string()))?;
                 return Ok(emit(json_out, text, value));
             }
             let staging = p.get("staging-dir").map(PathBuf::from).ok_or_else(|| {
@@ -2579,8 +2600,12 @@ mod key_ceremony_tests {
         for algo in [
             AlgorithmId::Ed25519,
             AlgorithmId::P256,
+            AlgorithmId::P384,
             AlgorithmId::Rsa2048,
+            AlgorithmId::Rsa4096,
             AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
         ] {
             let key = engine::generate_key(algo).expect("generate");
             let cert = rcgen::CertificateParams::new(Vec::<String>::new())
@@ -3086,6 +3111,8 @@ mod key_ceremony_tests {
         let bundle_dir = dir.join("roots");
         let manifest = engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::Ed25519],

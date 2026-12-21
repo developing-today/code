@@ -22,6 +22,7 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
+  "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",
   "crates/id-store",
@@ -385,10 +386,7 @@ unused_qualifications = "warn"
 
 [lints.clippy]
 # Correctness lints indicate likely bugs: they stay at deny even
-# though the broader groups warn (workspace audit, #25105). Group
-# priorities sit below the individual lint entries (default 0) and
-# correctness above the warn groups, so deny is not tied or overridden
-# (clippy::lint_groups_priority, #13843).
+# though the broader groups warn (workspace audit, #25105).
 correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
 all = { level = "warn", priority = -2 }

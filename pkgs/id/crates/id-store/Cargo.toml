@@ -43,6 +43,7 @@ p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 # Store traits only. The default features would pull in SQLite.
 p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
 postcard = { version = "1", features = ["alloc"] }
+rand = "0.10"
 redb = "=5.0.1"
 # The tenant DB store adapter (turso.rs, E6 of #9083): SQLite-over-HTTP
 # via the Turso pipeline endpoint. Same pin and TLS stack as id-sync and
@@ -98,10 +99,7 @@ unused_qualifications = "warn"
 
 [lints.clippy]
 # Correctness lints indicate likely bugs: they stay at deny even
-# though the broader groups warn (workspace audit, #25105). Group
-# priorities sit below the individual lint entries (default 0) and
-# correctness above the warn groups, so deny is not tied or overridden
-# (clippy::lint_groups_priority, #13843).
+# though the broader groups warn (workspace audit, #25105).
 correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
 all = { level = "warn", priority = -2 }

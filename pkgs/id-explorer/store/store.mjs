@@ -12,6 +12,7 @@ import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -173,6 +174,19 @@ function artwork(item, small = false) {
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
+    if (item.cabinetIcon && !item.hidden) {
+      const icon = el("img",null,"cabinet-icon");
+      icon.alt = "";
+      icon.referrerPolicy = "no-referrer";
+      icon.loading = "lazy";
+      icon.src = item.cabinetIcon;
+      icon.onerror = () => {
+        icon.remove();
+        art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
+      };
+      art.append(icon);
+      return art;
+    }
     art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
     return art;
   }
@@ -222,14 +236,19 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "driftline sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
-  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers"],
-  ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
+  ["Games", "abyss-ledger ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino core-arena crank-castle craps crest-tricks cribbage crown-crossing cube-drills deck-delver delta-works dockyard-dash domino-docks domino-topple drift-salvage driftline echo-spire eight-queens elevator-dispatch emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom guildhall-frontier hanabi harbor-auction hearts holdem honey-run horde-vanguard ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush river-crossing rummy-500 rune-caverns sand-factory set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire street-brawler summit-bluff summit-dice switchback tents-and-trees territory tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
+  ["Examples & Fixtures", "burrow colony cells orbit"],
+  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
+  ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
 function category(x) {
   if (x.namespace !== "id") return "Community";
   if (x.kind === "platform") return "Platforms";
-  return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
+  const mapped = sections.get(x.id);
+  if (mapped) return mapped;
+  if (x.category === "game" || x.category === "simulation") return "Games";
+  if (x.category === "social") return "Social";
+  return x.id.endsWith("-viewer") ? "Viewers" : "Tools";
 }
 const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
@@ -374,6 +393,11 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    x.category,x.playStyle,x.era,x.qualityTier,
+    ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
+    x.hasReplayOverlay ? "replay overlay ghost" : "",
+    x.graphIntegrated ? "id graph" : "",
+    x.hasProgression ? "progression roguelike" : "",
     offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
     ...x.required,...x.optional,...x.platforms,...aliases(x),
     ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
@@ -443,17 +467,42 @@ function scanCopies() {
     }
   } catch { /* Storage is optional. */ }
 }
+function pickRandomApp(list, currentId = "") {
+  if (!list.length) return null;
+  if (list.length === 1) return list[0];
+  const pool = currentId ? list.filter(item => item.id !== currentId) : list;
+  const src = pool.length ? pool : list;
+  return src[Math.floor(Math.random() * src.length)];
+}
+function directoryTagList(x) {
+  const out = new Set([...(x.genres ?? []), ...(x.tags ?? [])]);
+  if (x.hasReplayOverlay) out.add("replay-overlay");
+  if (x.graphIntegrated) out.add("id-graph");
+  if (x.hasProgression) out.add("progression");
+  return out;
+}
+function filteredDirectoryRows() {
+  const query = $("#directory-search").value.trim().toLowerCase();
+  const group = $("#directory-category").value;
+  const genre = $("#directory-genre")?.value || "";
+  const mode = $("#directory-mode").value;
+  const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
+  return entries().filter(x=>(!accepts || accepts(x)) &&
+    (group === "copies" ? hasCopy(x) : !group || category(x) === group) &&
+    (!genre || directoryTagList(x).has(genre)) &&
+    matches(x,query))
+    .sort((a,b)=>a.title.localeCompare(b.title));
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
+  const genre = $("#directory-genre")?.value || "";
   $("#game-gallery").hidden=group!=="Games";
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
   const mode = $("#directory-mode").value;
-  const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
-  $("#directory-reset").disabled = !group && !query && !mode;
-  const rows = entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
-    .sort((a,b)=>a.title.localeCompare(b.title));
+  $("#directory-reset").disabled = !group && !genre && !query && !mode;
+  const rows = filteredDirectoryRows();
+  if ($("#directory-random")) $("#directory-random").disabled = rows.length === 0;
   const list = $("#directory-list");
   $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
   list.replaceChildren(...rows.map(x=>{
@@ -476,7 +525,8 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
+    const genreHint = x.genres?.length ? " · "+x.genres.slice(0,2).join(", ") : "";
+    label.append(el("strong",x.title),el("small",category(x)+genreHint+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (direct && ((isGame(x) && group === "Games") || mode)) {
@@ -522,6 +572,17 @@ function openDirectory(slug = "", query = "", state, mode = "") {
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
   $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
+  const genreSelect = $("#directory-genre");
+  if (genreSelect) {
+    const prevGenre = state ? genreSelect.value : "";
+    const tagSet = new Set();
+    for (const entry of entries()) {
+      for (const tag of directoryTagList(entry)) tagSet.add(tag);
+    }
+    const sortedTags = [...tagSet].sort();
+    genreSelect.replaceChildren(new Option("All genres & tags",""),...sortedTags.map(t=>new Option(t,t)));
+    if (sortedTags.includes(prevGenre)) genreSelect.value = prevGenre;
+  }
   renderDirectory();
   directory.showModal();
   if (state) {
@@ -533,9 +594,31 @@ function openDirectory(slug = "", query = "", state, mode = "") {
 }
 $("#all-apps").onclick = ()=>openDirectory();
 $("#games").onclick = ()=>openDirectory("games");
+if ($("#random-app")) {
+  $("#random-app").onclick = () => {
+    const pick = pickRandomApp(visible.length ? visible : entries(), selected()?.id || "");
+    if (!pick) return;
+    choose("select\t"+pick.id);
+    const current = $("#cards").querySelector("[aria-current=true]");
+    current?.scrollIntoView({block:"nearest", inline:"nearest"});
+  };
+}
+if ($("#directory-random")) {
+  $("#directory-random").onclick = () => {
+    const pick = pickRandomApp(filteredDirectoryRows(), selected()?.id || "");
+    if (!pick) return;
+    directory.close();
+    publisher = "";
+    tab = "all";
+    $("#search").value = $("#platform").value = "";
+    browse(pick.id);
+    $("#detail").scrollIntoView({block:"start"});
+  };
+}
 $("#directory-reset").onclick = ()=>{
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
   renderDirectory();
   $("#directory-search").focus();
 };
@@ -544,6 +627,7 @@ directory.onclose = ()=>{
   directoryAddress();
 };
 $("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+if ($("#directory-genre")) $("#directory-genre").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
@@ -676,6 +760,7 @@ function browse(prefer = app.snapshot()) {
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
   $("#all-apps").textContent = "All apps · "+entries().length;
   $("#all-apps").disabled = $("#games").disabled = false;
+  if ($("#random-app")) $("#random-app").disabled = entries().length === 0;
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
@@ -873,6 +958,18 @@ function show() {
     body.append(el("small",x.namespace+" / "+x.name,"path"));
   }
   body.append(el("p",x.description,"desc"));
+  if (x.genres?.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
+    const chips = el("div",null,"meta-chips");
+    if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
+    if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
+    if (x.graphIntegrated) chips.append(el("span","ID Graph","meta-chip accent"));
+    if (x.hasProgression) chips.append(el("span","Progression","meta-chip"));
+    if (x.playStyle && x.playStyle !== "tool") chips.append(el("span",x.playStyle,"meta-chip"));
+    if (x.players && x.players !== "1") chips.append(el("span",x.players+"p","meta-chip"));
+    for (const g of (x.genres ?? []).slice(0,4)) chips.append(el("span",g,"meta-chip"));
+    for (const m of (x.mechanics ?? []).slice(0,3)) chips.append(el("span",m,"meta-chip"));
+    body.append(chips);
+  }
   const specs = el("details",null,"specs");
   const info = el("div",null,"spec-grid");
   const tools = el("div",null,"actions");
@@ -1122,7 +1219,11 @@ function publish(existing) {
     await refresh(id);
     $("#modal").close();
     $("#title")?.scrollIntoView({block:"center"});
-  },existing);
+  },existing,async (command)=>{
+    const result = await api(command);
+    if (command?.op === "rollback") await refresh(command.id);
+    return result;
+  });
   $("#modal").showModal();
 }
 
@@ -1249,6 +1350,21 @@ async function start() {
   };
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
+  const sharedAudio = getSharedAudio();
+  const audioButton = $("#audio-prefs");
+  if (audioButton) {
+    const syncAudioLabel = prefs => {
+      const anyOn = prefs.sfx || prefs.music;
+      audioButton.textContent = anyOn ? "Audio" : "Muted";
+      audioButton.setAttribute("aria-pressed", String(anyOn));
+    };
+    syncAudioLabel(sharedAudio.getPrefs());
+    sharedAudio.onPrefs(syncAudioLabel);
+    audioButton.onclick = () => {
+      sharedAudio.unlock();
+      sharedAudio.openSettings(audioButton);
+    };
+  }
   $("#publish").disabled = false;
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
@@ -1334,7 +1450,19 @@ async function start() {
   };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+  const browseFilters = [...document.querySelectorAll(".tools nav button[data-tab]")];
+  for (const [index, button] of browseFilters.entries()) {
+    button.addEventListener("keydown", event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const rtl = getComputedStyle(button).direction === "rtl";
+      const step = (event.key === "ArrowRight" ? 1 : -1) * (rtl ? -1 : 1);
+      const next = (index + step + browseFilters.length) % browseFilters.length;
+      browseFilters[next].focus();
+    });
+  }
+  for (const b of browseFilters) b.onclick = ()=>{
     publisher = "";
     tab = b.dataset.tab;
     if (tab === "saved") {
@@ -1417,5 +1545,12 @@ async function start() {
       if (!$("dialog[open]")) { readError = error.message; report(error); }
     },
   });
+  if (
+    "serviceWorker" in navigator &&
+    /^https?:$/.test(location.protocol) &&
+    !hasOverride(new URLSearchParams(location.search))
+  ) {
+    navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
+  }
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));
