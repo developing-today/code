@@ -122,3 +122,38 @@ expect match (FrameDelta.decode_and_apply([0, 1], [1, 2, 0, 1, 0, 1, 0, 1], 2),
     (Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    old = [10.U8, 20, 30, 40]
+    first = [{ index: 0, byte: 11 }, { index: 1, byte: 21 }]
+    second = [{ index: 0, byte: 10 }, { index: 1, byte: 22 }, { index: 3, byte: 41 }]
+    match FrameDelta.compose(old, first, second, 4) {
+        Ok(edits) => List.map(edits, |edit| (edit.index, edit.byte)) == [(1, 22), (3, 41)]
+            and applies(old, edits, 4, [10, 22, 30, 41])
+        Err(_) => Bool.False
+    }
+}
+expect match FrameDelta.compose([0], [{ index: 0, byte: 1 }], [{ index: 0, byte: 0 }], 1) {
+    Ok(edits) => List.is_empty(edits)
+    Err(_) => Bool.False
+}
+expect match FrameDelta.compose([], [], [], 0) {
+    Ok(edits) => List.is_empty(edits)
+    Err(_) => Bool.False
+}
+expect match FrameDelta.compose([0], [{ index: 0, byte: 1 }], [{ index: 0, byte: 1 }], 1) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.compose([0], [{ index: 0, byte: 0 }], [], 1) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.compose([0], [], [{ index: 1, byte: 1 }], 1) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.compose([0, 1], [], [], 1) {
+    Err(FrameDelta.Failure.OverBudget) => Bool.True
+    _ => Bool.False
+}
