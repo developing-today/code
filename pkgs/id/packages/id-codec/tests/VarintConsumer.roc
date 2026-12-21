@@ -56,3 +56,32 @@ expect match (Varint.decode_signed_prefix([]), Varint.decode_signed_prefix([128,
     (Err(Varint.Failure.Truncated), Err(Varint.Failure.NonCanonical), Err(Varint.Failure.Overflow)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    Varint.decode_exact(Varint.encode(18446744073709551615)),
+    Varint.decode_signed_exact(Varint.encode_signed(-9223372036854775808)),
+    Varint.decode_signed_exact(Varint.encode_signed(9223372036854775807)),
+) {
+    (Ok(top), Ok(low), Ok(high)) => top == 18446744073709551615
+        and low == -9223372036854775808 and high == 9223372036854775807
+    _ => Bool.False
+}
+expect match (
+    Varint.decode_exact([128, 1, 0]),
+    Varint.decode_signed_exact([1, 128]),
+    Varint.decode_prefix([128, 1, 0]),
+) {
+    (Err(Varint.ExactFailure.TrailingBytes), Err(Varint.ExactFailure.TrailingBytes), Ok(prefix)) =>
+        prefix.value == 128 and prefix.consumed == 2
+    _ => Bool.False
+}
+expect match (
+    Varint.decode_exact([]),
+    Varint.decode_signed_exact([128, 0, 1]),
+    Varint.decode_exact(List.append(List.repeat(255, 9), 2)),
+) {
+    (Err(Varint.ExactFailure.Prefix(Varint.Failure.Truncated)),
+     Err(Varint.ExactFailure.Prefix(Varint.Failure.NonCanonical)),
+     Err(Varint.ExactFailure.Prefix(Varint.Failure.Overflow))) => Bool.True
+    _ => Bool.False
+}

@@ -3,6 +3,7 @@ Varint := {}.{
     Decoded := { value : U64, consumed : U64 }.{}
     SignedDecoded := { value : I64, consumed : U64 }.{}
     Failure := [Truncated, Overflow, NonCanonical].{}
+    ExactFailure := [Prefix(Failure), TrailingBytes].{}
 
     ## Seven low bits per byte, least-significant group first.
     encode : U64 -> List(U8)
@@ -30,6 +31,22 @@ Varint := {}.{
             value = if item.value % 2 == 0 { half } else { -half - 1 }
             Ok({ value, consumed: item.consumed })
         }
+    }
+
+    ## Decode one standalone value, not a prefix of a longer buffer.
+    decode_exact : List(U8) -> Try(U64, ExactFailure)
+    decode_exact = |bytes| match decode_prefix(bytes) {
+        Err(reason) => Err(ExactFailure.Prefix(reason))
+        Ok(item) => if item.consumed == List.len(bytes) { Ok(item.value) }
+            else { Err(ExactFailure.TrailingBytes) }
+    }
+
+    ## Signed ZigZag counterpart with the same standalone contract.
+    decode_signed_exact : List(U8) -> Try(I64, ExactFailure)
+    decode_signed_exact = |bytes| match decode_signed_prefix(bytes) {
+        Err(reason) => Err(ExactFailure.Prefix(reason))
+        Ok(item) => if item.consumed == List.len(bytes) { Ok(item.value) }
+            else { Err(ExactFailure.TrailingBytes) }
     }
 
 }
