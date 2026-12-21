@@ -138,3 +138,26 @@ expect match Bastion.replay(Bastion.Mission.Canal, List.repeat(Bastion.Order.Wai
     Ok(late) => List.len(Bastion.legal(late)) == 0
     _ => Bool.False
 }
+
+expect List.all([Bastion.Mission.Canal, Bastion.Mission.Relay, Bastion.Mission.Tidegate], |mission|
+    match Bastion.route(Bastion.start(mission)) {
+        Ok(orders) => match Bastion.replay(mission, orders) {
+            Ok(done) => match Bastion.phase(done) {
+                Bastion.Phase.Evacuated => List.len(orders) == done.turn and done.turn <= Bastion.layout(mission).limit
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    })
+
+expect {
+    start = Bastion.start(Bastion.Mission.Relay)
+    near_exit = { ..start, cell: 14, turn: 12, first: Bool.True, second: Bool.True }
+    match (Bastion.route(near_exit), Bastion.route({ ..near_exit, cell: 15 }),
+        Bastion.route({ ..near_exit, second: Bool.False }), Bastion.route({ ..start, cell: 16 })) {
+        (Ok([Bastion.Order.Step(Bastion.Direction.East)]), Ok([]),
+            Err(Bastion.RouteFailure.NoRoute), Err(Bastion.RouteFailure.InvalidState)) => Bool.True
+        _ => Bool.False
+    }
+}

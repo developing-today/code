@@ -79,6 +79,32 @@ Bastion := {}.{
         })
     }
 
+    RouteFailure := [InvalidState, NoRoute].{}
+
+    ## Return one shortest rescue plan inside the remaining practice turns.
+    ## At a shared depth keep the first path for each cell and valve mask.
+    route : State -> Try(List(Order), RouteFailure)
+    route = |state| {
+        config = layout(state.mission)
+        if state.cell >= 16 or state.turn > config.limit or
+            List.any(config.walls, |wall| wall == state.cell) {
+            Err(RouteFailure.InvalidState)
+        } else { match phase(state) {
+            Phase.Evacuated => Ok([])
+            Phase.OutOfTime => Err(RouteFailure.NoRoute)
+            Phase.Active => {
+                initial : RouteLayer
+                initial = { frontier: [{ snapshot: state, orders: [] }], solution: Err(RouteFailure.NoRoute) }
+                final = List.fold(List.repeat(Bool.True, config.limit - state.turn), initial, |layer, _|
+                    match layer.solution {
+                        Ok(_) => layer
+                        Err(_) => expand_layer(layer.frontier)
+                    })
+                final.solution
+            }
+        } }
+    }
+
     ReplayFailure := [TooLong, Rejected({ ordinal : U64, reason : Failure })].{}
 
     ## Rebuild an accepted run without exposing partial state on failure.
@@ -105,4 +131,34 @@ move = |cell, direction| {
         Bastion.Direction.South => if cell < 12 { Ok(cell + 4) } else { Err(Bastion.Failure.Outside) }
         Bastion.Direction.West => if cell % 4 > 0 { Ok(cell - 1) } else { Err(Bastion.Failure.Outside) }
     } }
+}
+
+RouteNode := { snapshot : Bastion.State, orders : List(Bastion.Order) }.{}
+RouteLayer := { frontier : List(RouteNode), solution : Try(List(Bastion.Order), Bastion.RouteFailure) }.{}
+
+expand_layer : List(RouteNode) -> RouteLayer
+expand_layer = |frontier| {
+    empty : RouteLayer
+    empty = { frontier: [], solution: Err(Bastion.RouteFailure.NoRoute) }
+    List.fold(frontier, empty, |layer, entry|
+        List.fold(Bastion.legal(entry.snapshot), layer, |next, order| match next.solution {
+            Ok(_) => next
+            Err(_) => match Bastion.play(entry.snapshot, order) {
+                Err(_) => next
+                Ok(snapshot) => {
+                    orders = List.append(entry.orders, order)
+                    match Bastion.phase(snapshot) {
+                        Bastion.Phase.Evacuated => { ..next, solution: Ok(orders) }
+                        Bastion.Phase.OutOfTime => next
+                        Bastion.Phase.Active => {
+                            seen = List.any(next.frontier, |other| other.snapshot.cell == snapshot.cell and
+                                other.snapshot.first == snapshot.first and other.snapshot.second == snapshot.second)
+                            if seen { next }
+                            else { { ..next, frontier: List.append(next.frontier, { snapshot, orders }) } }
+                        }
+                    }
+                }
+            }
+        })
+    )
 }
