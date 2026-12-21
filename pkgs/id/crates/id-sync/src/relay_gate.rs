@@ -94,6 +94,31 @@ impl AllowlistFrontier {
             .or_default()
             .insert(origin.to_owned());
     }
+
+    /// Revoke `origin`'s authorization to write `group`, returning `true` if
+    /// `origin` was previously authorized. Removes empty group entries.
+    pub fn revoke(&mut self, group: &str, origin: &str) -> bool {
+        let Some(members) = self.members.get_mut(group) else {
+            return false;
+        };
+        let removed = members.remove(origin);
+        if members.is_empty() {
+            self.members.remove(group);
+        }
+        removed
+    }
+
+    /// Number of groups that currently have at least one authorized origin.
+    #[must_use]
+    pub fn group_count(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Number of origins currently authorized to write `group`.
+    #[must_use]
+    pub fn member_count(&self, group: &str) -> usize {
+        self.members.get(group).map_or(0, HashSet::len)
+    }
 }
 
 impl MembershipFrontier for AllowlistFrontier {
@@ -167,6 +192,23 @@ pub enum GateDecision {
     Forward(RelayedMessage),
     /// Do not forward, for the recorded reason.
     Refuse(GateRefusal),
+}
+
+impl GateDecision {
+    /// Whether the gate authorized forwarding this message.
+    #[must_use]
+    pub const fn is_forward(&self) -> bool {
+        matches!(self, Self::Forward(_))
+    }
+
+    /// The refusal reason if the gate refused to forward, or `None` on forward.
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&GateRefusal> {
+        match self {
+            Self::Forward(_) => None,
+            Self::Refuse(refusal) => Some(refusal),
+        }
+    }
 }
 
 /// The validate-before-forward gate. One gate per relay identity: it
@@ -248,6 +290,24 @@ impl<F: MembershipFrontier> RelayGate<F> {
     /// capacity cap.
     pub const fn evicted_count(&self) -> u64 {
         self.dedupe.evicted()
+    }
+
+    /// Configured maximum hop-chain length allowed by this gate.
+    #[must_use]
+    pub const fn max_hops(&self) -> usize {
+        self.max_hops
+    }
+
+    /// Remaining unused slots in this gate's dedupe set before eviction occurs.
+    #[must_use]
+    pub fn dedupe_remaining(&self) -> usize {
+        self.dedupe.capacity().saturating_sub(self.dedupe.len())
+    }
+
+    /// Whether the dedupe set has reached its configured capacity cap.
+    #[must_use]
+    pub fn is_dedupe_full(&self) -> bool {
+        self.dedupe.len() >= self.dedupe.capacity()
     }
 
     /// Decide whether `msg` may be forwarded, appending this relay's
@@ -581,5 +641,45 @@ mod tests {
         assert_eq!(gate.dedupe_capacity(), 4);
         assert_eq!(gate.dedupe_len(), 0);
         assert_eq!(gate.evicted_count(), 0);
+    }
+
+    #[test]
+    fn allowlist_revocation_decision_helpers_and_gate_diagnostics() {
+        let mut frontier = AllowlistFrontier::new();
+        assert_eq!(frontier.group_count(), 0);
+        assert_eq!(frontier.member_count("group-1"), 0);
+        assert!(!frontier.revoke("group-1", &key_id(1)));
+
+        frontier.allow("group-1", &key_id(1));
+        frontier.allow("group-1", &key_id(2));
+        assert_eq!(frontier.group_count(), 1);
+        assert_eq!(frontier.member_count("group-1"), 2);
+        assert!(frontier.revoke("group-1", &key_id(2)));
+        assert!(!frontier.revoke("group-1", &key_id(2)));
+        assert_eq!(frontier.member_count("group-1"), 1);
+
+        let mut gate = RelayGate::with_max_hops(&key(7), frontier.clone(), 4).with_dedupe_limit(2);
+        assert_eq!(gate.max_hops(), 4);
+        assert_eq!(gate.dedupe_remaining(), 2);
+        assert!(!gate.is_dedupe_full());
+
+        let d0 = gate.decide(&RelayedMessage::new(envelope(1, 0)), 2_000);
+        assert!(d0.is_forward());
+        assert_eq!(d0.refusal(), None);
+        assert_eq!(gate.dedupe_remaining(), 1);
+        assert!(!gate.is_dedupe_full());
+
+        let d1 = gate.decide(&RelayedMessage::new(envelope(1, 1)), 2_001);
+        assert!(d1.is_forward());
+        assert_eq!(gate.dedupe_remaining(), 0);
+        assert!(gate.is_dedupe_full());
+
+        let dup = gate.decide(&RelayedMessage::new(envelope(1, 0)), 2_002);
+        assert!(!dup.is_forward());
+        assert_eq!(dup.refusal(), Some(&GateRefusal::Duplicate));
+
+        assert!(frontier.revoke("group-1", &key_id(1)));
+        assert_eq!(frontier.group_count(), 0);
+        assert_eq!(frontier.member_count("group-1"), 0);
     }
 }
