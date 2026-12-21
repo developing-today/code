@@ -13,7 +13,21 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
   const url = new URL(request.url);
+  if (["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "cache-control": "public, max-age=86400",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
 
+  if (url.pathname === "/try/super/index.html" || url.pathname === "/try/player/index.html") {
+    url.pathname = url.pathname.slice(0, -"index.html".length);
+    return Response.redirect(url, 308);
+  }
   if (
     [
       "/try",
@@ -25,7 +39,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/signal",
       "/try/flight",
       "/try/peers",
+      "/try/super",
       "/try/store",
+      "/try/pages",
+      "/try/community",
       "/try/graph",
       "/try/player",
       "/try/tables",
@@ -40,9 +57,11 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
+  const superPage = url.pathname === "/try/super/";
   const embedded =
     [
       "/try/",
+      "/try/super/",
       "/try/live/",
       "/try/sprites/",
       "/try/reach/",
@@ -52,7 +71,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/peers/",
       "/try/flight/",
       "/try/graph/",
+      "/try/pages/",
+      "/try/community/",
       "/try/player/",
+      "/try/player/replays/",
       "/try/tables/",
       "/try/realms/",
     ].includes(url.pathname) ||
@@ -75,30 +97,43 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     [
       "default-src 'none'",
       "script-src 'self' 'wasm-unsafe-eval'",
-      "style-src 'self'",
+      superPage ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
       // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
-      ...(["/try/player/", "/try/realms/", "/try/reach/", "/try/live/", "/try/sprites/", "/try/flight/"].includes(
-        url.pathname,
-      )
+      ...([
+        "/try/super/",
+        "/try/player/",
+        "/try/player/replays/",
+        "/try/realms/",
+        "/try/reach/",
+        "/try/live/",
+        "/try/sprites/",
+        "/try/flight/",
+      ].includes(url.pathname)
         ? ["worker-src 'self'"]
         : []),
-      ["/try/player/club/iroh-worker.mjs", "/try/reach/iroh.mjs"].includes(url.pathname)
-        ? "connect-src 'self' " +
-          relayHosts.map((name: string) => "https://" + name + "/ping wss://" + name + "/relay").join(" ")
-        : url.pathname === "/try/live/"
-          ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/live/ws"
-          : // Only the user-initiated import worker can read external HTTPS
-            // bytes. The editor, game, API clients and graph remain same-origin.
-            url.pathname === "/try/sprites/url-reader.mjs"
-            ? "connect-src https:"
-            : url.pathname === "/try/reach/"
-              ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/reach/ws"
-              : "connect-src 'self'",
-      store ? "img-src 'self' https:" : "img-src 'self'",
+      superPage
+        ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/api/super/world"
+        : ["/try/player/club/iroh-worker.mjs", "/try/reach/iroh.mjs"].includes(url.pathname)
+          ? "connect-src 'self' " +
+            relayHosts.map((name: string) => "https://" + name + "/ping wss://" + name + "/relay").join(" ")
+          : url.pathname === "/try/live/"
+            ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/live/ws"
+            : // Only the user-initiated import worker can read external HTTPS
+              // bytes. The editor, game, API clients and graph remain same-origin.
+              url.pathname === "/try/sprites/url-reader.mjs"
+              ? "connect-src https:"
+              : url.pathname === "/try/reach/"
+                ? "connect-src 'self' " + (url.protocol === "https:" ? "wss://" : "ws://") + url.host + "/try/reach/ws"
+                : "connect-src 'self'",
+      store
+        ? "img-src 'self' https:"
+        : superPage || url.pathname.startsWith("/try/pages/")
+          ? "img-src 'self' data:"
+          : "img-src 'self'",
       "form-action 'none'",
       "base-uri 'none'",
-      store ? "frame-src 'self'" : "frame-src 'none'",
+      store || superPage ? "frame-src 'self'" : "frame-src 'none'",
       embedded ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
     ].join("; "),
   );

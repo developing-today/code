@@ -135,6 +135,10 @@ def build(root, args, hosts):
     if args.target == "all" and args.output and (args.output.is_symlink() or not args.output.is_dir()):
         raise ValueError("--target all requires an existing output directory, not a link or file")
     outputs = {target: output_path(app, target, args, hosts) for target in targets}
+    if getattr(args, "dry_run", False):
+        for target, dest in outputs.items():
+            print(f"[dry-run] would build {target} at {dest.absolute()}")
+        return
     roc = shutil.which(os.environ.get("ROC", "roc"))
     tag = (root / "nix/roc-version").read_text().strip()
     if not roc:

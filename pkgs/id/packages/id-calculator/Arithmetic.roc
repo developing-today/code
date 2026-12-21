@@ -5,6 +5,18 @@
 ## The core has no platform imports, state, effects, or memoization.
 
 Arithmetic := {}.{
+    ## Maximum inclusive operand and result magnitude (1,000,000,000).
+    max_magnitude : I64
+    max_magnitude = 1000000000
+
+    ## Minimum inclusive operand and result value (-1,000,000,000).
+    min_value : I64
+    min_value = 0 - 1000000000
+
+    ## True when value lies within [min_value, max_magnitude].
+    is_within_range : I64 -> Bool
+    is_within_range = |value| within_range(value)
+
     Operation := [Add, Subtract, Multiply, Divide].{}
 
     ArithmeticError := [DivisionByZero, OutOfRange].{}
@@ -30,10 +42,71 @@ Arithmetic := {}.{
             }
         }
     }
+
+    ## Exact quotient for callers that need to keep fractional precision.
+    ## The sign lives on the numerator; denominator is positive and reduced.
+    ## This is independent of eval(Divide), which still truncates to an integer.
+    divide_exact : I64, I64 -> Try({ numerator : I64, denominator : U64 }, ArithmeticError)
+    divide_exact = |left, right| {
+        if !within_range(left) or !within_range(right) {
+            Err(OutOfRange)
+        } else if right == 0 {
+            Err(DivisionByZero)
+        } else {
+            numerator = magnitude(left)
+            denominator = magnitude(right)
+            divisor = gcd(numerator, denominator)
+            reduced = (numerator / divisor).to_i64_wrap()
+            signed = if (left < 0) != (right < 0) { 0 - reduced } else { reduced }
+            Ok({ numerator: signed, denominator: denominator / divisor })
+        }
+    }
+
+    ## Checked negation within [min_value, max_magnitude].
+    negate : I64 -> Try(I64, ArithmeticError)
+    negate = |value| if !within_range(value) { Err(OutOfRange) } else { Ok(0 - value) }
+
+    ## Checked absolute value within [min_value, max_magnitude].
+    abs : I64 -> Try(I64, ArithmeticError)
+    abs = |value| {
+        if !within_range(value) {
+            Err(OutOfRange)
+        } else if value < 0 {
+            Ok(0 - value)
+        } else {
+            Ok(value)
+        }
+    }
+
+    ## Truncating integer division returning both quotient and remainder such that
+    ## `left == quotient * right + remainder` and `remainder` carries the sign of `left`.
+    div_rem : I64, I64 -> Try({ quotient : I64, remainder : I64 }, ArithmeticError)
+    div_rem = |left, right| {
+        if !within_range(left) or !within_range(right) {
+            Err(OutOfRange)
+        } else if right == 0 {
+            Err(DivisionByZero)
+        } else {
+            numerator = if left < 0 { 0 - left } else { left }
+            denominator = if right < 0 { 0 - right } else { right }
+            q_mag = numerator / denominator
+            r_mag = numerator % denominator
+            quotient = if (left < 0) != (right < 0) { 0 - q_mag } else { q_mag }
+            remainder = if left < 0 { 0 - r_mag } else { r_mag }
+            Ok({ quotient, remainder })
+        }
+    }
 }
 
+# The callers above have already applied the signed operand bound.
+magnitude : I64 -> U64
+magnitude = |value| if value < 0 { (0 - value).to_u64_wrap() } else { value.to_u64_wrap() }
+
+gcd : U64, U64 -> U64
+gcd = |a, b| if b == 0 { a } else { gcd(b, a % b) }
+
 within_range : I64 -> Bool
-within_range = |value| value >= (0 - 1000000000) and value <= 1000000000
+within_range = |value| value >= Arithmetic.min_value and value <= Arithmetic.max_magnitude
 
 bounded : I64 -> Try(I64, Arithmetic.ArithmeticError)
 bounded = |value| if within_range(value) { Ok(value) } else { Err(OutOfRange) }
@@ -90,5 +163,24 @@ expect match Arithmetic.eval(Multiply, 1000000000, 1000000000) {
 
 expect match Arithmetic.eval(Add, 999999999, 1) {
     Ok(1000000000) => Bool.True
+    _ => Bool.False
+}
+
+expect Arithmetic.is_within_range(Arithmetic.max_magnitude) and
+    Arithmetic.is_within_range(Arithmetic.min_value) and
+    !Arithmetic.is_within_range(1000000001)
+
+expect match Arithmetic.negate(0 - 42) {
+    Ok(42) => Bool.True
+    _ => Bool.False
+}
+
+expect match Arithmetic.abs(0 - 42) {
+    Ok(42) => Bool.True
+    _ => Bool.False
+}
+
+expect match Arithmetic.div_rem(0 - 7, 3) {
+    Ok({ quotient, remainder }) => quotient == (0 - 2) and remainder == (0 - 1)
     _ => Bool.False
 }

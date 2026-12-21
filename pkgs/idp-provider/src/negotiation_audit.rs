@@ -91,7 +91,10 @@ pub fn audit_handler(handler: &HandlerProfile) -> Vec<NegotiationFinding> {
         });
     } else {
         for dim in &handler.negotiates {
-            if !tokens.iter().any(|t| t == &dim.header_name().to_ascii_lowercase()) {
+            if !tokens
+                .iter()
+                .any(|t| t == &dim.header_name().to_ascii_lowercase())
+            {
                 findings.push(NegotiationFinding {
                     rule: NegotiationRule::MissingVaryDimension,
                     detail: format!(

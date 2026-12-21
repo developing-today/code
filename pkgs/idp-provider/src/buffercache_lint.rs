@@ -85,7 +85,10 @@ pub fn lint_query(query: &TelemetryQuery) -> Vec<BuffercacheFinding> {
     if query.needs_per_buffer_detail && query.source != BuffercacheSource::FullView {
         out.push(BuffercacheFinding {
             rule: BuffercacheRule::DetailQueryOnSummarySource,
-            detail: format!("{}: needs per-buffer detail but reads a summary source", query.name),
+            detail: format!(
+                "{}: needs per-buffer detail but reads a summary source",
+                query.name
+            ),
         });
     }
     out

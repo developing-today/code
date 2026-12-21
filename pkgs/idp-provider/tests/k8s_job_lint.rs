@@ -1,7 +1,19 @@
-use idp_provider::k8s_job_lint::{lint_job, lint_jobs, JobRule, JobSpec};
+use idp_provider::k8s_job_lint::{JobRule, JobSpec, lint_job, lint_jobs};
 
-fn job(name: &str, deadline: Option<i64>, ttl: Option<i64>, non_retry: Vec<i32>, covered: Vec<i32>) -> JobSpec {
-    JobSpec { name: name.into(), active_deadline_seconds: deadline, ttl_seconds_after_finished: ttl, non_retryable_exit_codes: non_retry, fail_job_exit_codes: covered }
+fn job(
+    name: &str,
+    deadline: Option<i64>,
+    ttl: Option<i64>,
+    non_retry: Vec<i32>,
+    covered: Vec<i32>,
+) -> JobSpec {
+    JobSpec {
+        name: name.into(),
+        active_deadline_seconds: deadline,
+        ttl_seconds_after_finished: ttl,
+        non_retryable_exit_codes: non_retry,
+        fail_job_exit_codes: covered,
+    }
 }
 
 #[test]
@@ -19,7 +31,10 @@ fn missing_deadline_is_flagged() {
 #[test]
 fn non_positive_deadline_is_flagged() {
     let f = lint_job(&job("etl", Some(0), Some(600), vec![], vec![]));
-    assert!(f.iter().any(|x| x.rule == JobRule::MissingOrInvalidDeadline));
+    assert!(
+        f.iter()
+            .any(|x| x.rule == JobRule::MissingOrInvalidDeadline)
+    );
 }
 
 #[test]
@@ -38,6 +53,9 @@ fn uncovered_non_retryable_exit_code_is_flagged() {
 
 #[test]
 fn set_audit_aggregates_findings() {
-    let jobs = vec![job("ok", Some(1), Some(0), vec![], vec![]), job("bad", None, None, vec![], vec![])];
+    let jobs = vec![
+        job("ok", Some(1), Some(0), vec![], vec![]),
+        job("bad", None, None, vec![], vec![]),
+    ];
     assert_eq!(lint_jobs(&jobs).len(), 2);
 }

@@ -5,11 +5,11 @@
 //! snapshot and never consults live store state. This module is the wiring
 //! that lets it run against what a store actually holds:
 //!
-//! - **Body retention.** Event headers commit to a body by hash but the store
-//!   otherwise keeps no bodies. When a writer-set, rescind, or view descriptor is ingested
-//!   with its body ([`EventStore::ingest_with_body`]) and the body is the one
-//!   the header commits to, the body is retained here, keyed by event ID, so
-//!   the object can be read back and checked against its header.
+//! - **Body retention.** Single-event ingest and range sync retain the verified
+//!   generic payload and index the writer object in the same transaction. For
+//!   stores written by an earlier range receiver, point reads fall back to the
+//!   generic body, while `reindex_writer_bodies_page` repairs discovery in
+//!   bounded passes without scanning the store on every open.
 //! - **Reads.** [`EventStore::stored_writer_set`] and
 //!   [`EventStore::stored_rescind`] decode a retained body and cross-check it
 //!   against the stored header: kind, author/owner, sequence/version, and the
@@ -117,7 +117,7 @@ impl EventStore {
                     && !seen.contains(group)
                 {
                     seen.push(*group);
-                    groups.push(self.group_members_snapshot(
+                    groups.push(self.group_members_at_frontier(
                         group,
                         frontier.clone(),
                         resolution,
@@ -144,7 +144,7 @@ impl EventStore {
         }
         let groups = match &rescind.target {
             crate::idset::Entry::Group { id: group, .. } => {
-                vec![self.group_members_snapshot(group, frontier.clone(), resolution)?]
+                vec![self.group_members_at_frontier(group, frontier.clone(), resolution)?]
             }
             _ => Vec::new(),
         };
@@ -154,7 +154,7 @@ impl EventStore {
     }
 
     /// The retained body of the event with this ID, when one was ingested
-    /// with the event. Only writer-set and rescind events retain bodies.
+    /// with a writer-set, rescind, or signed view and indexed for discovery.
     ///
     /// # Errors
     ///
@@ -240,10 +240,14 @@ impl EventStore {
         if event.header.extensions.kind != kind || !self.event_applied(id)? {
             return Ok(None);
         }
-        let Some(body) = self.writer_set_body(id)? else {
-            return Ok(None);
+        let body = match self.writer_set_body(id)? {
+            Some(body) => body,
+            None => match self.stored_body(id)? {
+                Some(body) => body,
+                None => return Ok(None),
+            },
         };
-        if event.header.payload_hash != Some(Hash::digest(&body)) {
+        if super::ingest::committed(&event, &body).is_err() {
             return Err(WriterSetStoreError::Mismatch(*id));
         }
         Ok(Some((event, body)))
@@ -271,6 +275,81 @@ impl EventStore {
         let (stored, forks, headers) = resolve::load(&mut txn)?;
         let residue = super::compaction::load_residue_read(&txn)?;
         let resolved = resolve::resolve(&stored, &forks, &headers, &residue)?;
+        let members: BTreeMap<AuthorKey, Role> = resolved
+            .projection
+            .as_ref()
+            .and_then(|projection| projection.group(group))
+            .map(|view| view.members.clone())
+            .unwrap_or_default();
+        Ok(GroupMembers::new(*group, frontier, *resolution, members))
+    }
+
+    fn group_members_at_frontier(
+        &self,
+        group: &Hash,
+        frontier: Vec<Hash>,
+        resolution: &Hash,
+    ) -> Result<GroupMembers, StoreError> {
+        use std::collections::{HashMap, HashSet, VecDeque};
+
+        let mut txn = self.db.begin_read()?;
+        let (stored, forks, headers) = resolve::load(&mut txn)?;
+        let residue = super::compaction::load_residue_read(&txn)?;
+        let mut parents: HashMap<Hash, Vec<Hash>> = HashMap::new();
+        for item in &stored {
+            let mut deps = item.event.header.extensions.after.clone();
+            if let Some(backlink) = item.event.header.backlink {
+                deps.push(backlink);
+            }
+            parents.insert(item.event.id, deps);
+        }
+        for header in &headers {
+            let mut deps = header.header.extensions.after.clone();
+            if let Some(backlink) = header.header.backlink {
+                deps.push(backlink);
+            }
+            parents.entry(header.id).or_insert(deps);
+        }
+        for item in &residue {
+            let mut deps = item.after.clone();
+            if let Some(backlink) = item.backlink {
+                deps.push(backlink);
+            }
+            parents.entry(item.id).or_insert(deps);
+        }
+        let mut ancestors: HashSet<Hash> = HashSet::new();
+        let mut queue: VecDeque<Hash> = VecDeque::new();
+        for tip in &frontier {
+            if parents.contains_key(tip) && ancestors.insert(*tip) {
+                queue.push_back(*tip);
+            }
+        }
+        while let Some(id) = queue.pop_front() {
+            if let Some(deps) = parents.get(&id) {
+                for dep in deps {
+                    if parents.contains_key(dep) && ancestors.insert(*dep) {
+                        queue.push_back(*dep);
+                    }
+                }
+            }
+        }
+        let resolved = if ancestors.is_empty() {
+            resolve::resolve(&stored, &forks, &headers, &residue)?
+        } else {
+            let f_stored: Vec<_> = stored
+                .into_iter()
+                .filter(|item| ancestors.contains(&item.event.id))
+                .collect();
+            let f_headers: Vec<_> = headers
+                .into_iter()
+                .filter(|header| ancestors.contains(&header.id))
+                .collect();
+            let f_residue: Vec<_> = residue
+                .into_iter()
+                .filter(|item| ancestors.contains(&item.id))
+                .collect();
+            resolve::resolve(&f_stored, &forks, &f_headers, &f_residue)?
+        };
         let members: BTreeMap<AuthorKey, Role> = resolved
             .projection
             .as_ref()
@@ -316,7 +395,7 @@ impl EventStore {
                 && !seen.contains(group)
             {
                 seen.push(*group);
-                groups.push(self.group_members_snapshot(group, frontier.clone(), resolution)?);
+                groups.push(self.group_members_at_frontier(group, frontier.clone(), resolution)?);
             }
         }
         Ok(expand_set(&set, &frontier, resolution, &groups, retro)?)
@@ -396,7 +475,9 @@ impl EventStore {
         let mut ids = Vec::new();
         let more = {
             let txn = self.db.begin_read().map_err(StoreError::from)?;
-            let bodies = txn.open_table(WRITER_SET_BODIES).map_err(StoreError::from)?;
+            let bodies = txn
+                .open_table(WRITER_SET_BODIES)
+                .map_err(StoreError::from)?;
             let mut rows = bodies.range((bound, Unbounded)).map_err(StoreError::from)?;
             for row in rows.by_ref().take(limit) {
                 let (key, _) = row.map_err(StoreError::from)?;
@@ -417,7 +498,11 @@ impl EventStore {
                 continue;
             }
             let expanded = self.expand_stored_writer_set(&id, resolution, false)?;
-            hits.push(DiscoveredWriterSet { event_id: id, set, expanded });
+            hits.push(DiscoveredWriterSet {
+                event_id: id,
+                set,
+                expanded,
+            });
         }
         Ok((hits, next))
     }
@@ -429,9 +514,11 @@ mod tests {
     use super::*;
     use crate::idset::project::{Scope, View, project};
     use crate::idset::{Entry, Excludes, encode_writer_body};
+    use id_core::membership::AuthId;
     use id_core::waiting::WaitingLimits;
     use id_store::chain::{ChainExt, sign};
     use id_store::event_types::Ingest;
+    use p2panda_auth::group::{GroupAction, GroupMember};
     use p2panda_core::SigningKey;
     use proptest::prelude::*;
     use std::collections::BTreeSet;
@@ -469,6 +556,47 @@ mod tests {
         .unwrap();
         assert!(matches!(
             store.ingest_with_body(&event.bytes, body, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        event.id
+    }
+
+    fn ingest_group(
+        store: &mut EventStore,
+        key: &SigningKey,
+        seq: u32,
+        backlink: Option<Hash>,
+        after: Vec<Hash>,
+        group: Option<Hash>,
+        action: &GroupAction<AuthId, ()>,
+    ) -> Hash {
+        let body = id_core::membership::body::encode_body(action).unwrap();
+        let event = sign(
+            key,
+            seq,
+            backlink,
+            Some(&body),
+            ChainExt {
+                kind: "group.op".to_owned(),
+                group,
+                after,
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            store
+                .ingest_with_body(&event.bytes, Some(&body), 0)
+                .unwrap(),
             Ingest::Accepted { .. }
         ));
         event.id
@@ -543,6 +671,75 @@ mod tests {
     }
 
     #[test]
+    fn writer_set_group_expansion_uses_its_pinned_membership_frontier() {
+        // Oracle: a writer set observes the membership at its signed causal
+        // frontier; a later removal changes the current roster, not that set.
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let owner = SigningKey::from_bytes(&[51; 32]);
+        let member = SigningKey::from_bytes(&[52; 32]);
+        let owner_author = *owner.verifying_key().as_bytes();
+        let member_author = *member.verifying_key().as_bytes();
+        let create = GroupAction::Create {
+            initial_members: vec![
+                (
+                    GroupMember::Individual(AuthId::Key(owner_author)),
+                    p2panda_auth::Access::manage(),
+                ),
+                (
+                    GroupMember::Individual(AuthId::Key(member_author)),
+                    p2panda_auth::Access::read(),
+                ),
+            ],
+        };
+        let group = ingest_group(&mut store, &owner, 0, None, Vec::new(), None, &create);
+        let set = WriterSet {
+            set_id: WriterSet::derive_set_id(&owner_author, "grouped"),
+            version: 1,
+            owner: owner_author,
+            scope: Some("grouped".to_owned()),
+            entries: vec![Entry::Group {
+                id: group,
+                role_min: crate::groups::Role::Read,
+                include_history: false,
+            }],
+            excludes: Excludes::default(),
+        };
+        let set_body = encode_writer_body(&set).unwrap();
+        let set_event = ingest(
+            &mut store,
+            &owner,
+            1,
+            Some(group),
+            vec![group],
+            crate::idset::WRITER_KIND,
+            Some(&set_body),
+        );
+        let remove = GroupAction::Remove {
+            member: GroupMember::Individual(AuthId::Key(member_author)),
+        };
+        let removed = ingest_group(
+            &mut store,
+            &owner,
+            2,
+            Some(set_event),
+            vec![set_event],
+            Some(group),
+            &remove,
+        );
+
+        let resolution = Hash::digest(b"membership-resolution");
+        let expanded = store
+            .expand_stored_writer_set(&set_event, &resolution, false)
+            .unwrap();
+        assert!(expanded.contains(&member_author));
+        let current = store
+            .group_members_snapshot(&group, vec![removed], &resolution)
+            .unwrap();
+        assert!(!current.members.contains_key(&member_author));
+    }
+
+    #[test]
     fn bounded_discovery_resumes_after_an_empty_filtered_page() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
@@ -557,20 +754,39 @@ mod tests {
                 scope: Some(scope.to_owned()),
                 entries: Vec::new(),
                 excludes: Excludes::default(),
-            }).unwrap();
-            let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::WRITER_KIND, Some(&body));
+            })
+            .unwrap();
+            let id = ingest(
+                &mut store,
+                &owner,
+                0,
+                None,
+                vec![],
+                crate::idset::WRITER_KIND,
+                Some(&body),
+            );
             ordered.push((id, scope));
         }
         ordered.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let resolution = Hash::digest(b"pager");
         let scope = Some(ordered[1].1);
         let one = NonZeroUsize::new(1).unwrap();
-        let (first, next) = store.discover_writer_sets_page(scope, &resolution, None, one).unwrap();
+        let (first, next) = store
+            .discover_writer_sets_page(scope, &resolution, None, one)
+            .unwrap();
         assert!(first.is_empty());
         assert_eq!(next, Some(ordered[0].0));
-        let (second, end) = store.discover_writer_sets_page(scope, &resolution, next.as_ref(), one).unwrap();
-        assert_eq!(second, store.discover_writer_sets(scope, &resolution).unwrap());
-        assert_eq!(second.iter().map(|row| row.event_id).collect::<Vec<_>>(), vec![ordered[1].0]);
+        let (second, end) = store
+            .discover_writer_sets_page(scope, &resolution, next.as_ref(), one)
+            .unwrap();
+        assert_eq!(
+            second,
+            store.discover_writer_sets(scope, &resolution).unwrap()
+        );
+        assert_eq!(
+            second.iter().map(|row| row.event_id).collect::<Vec<_>>(),
+            vec![ordered[1].0]
+        );
         assert_eq!(end, None);
     }
 
@@ -591,8 +807,24 @@ mod tests {
             frontier: vec![Hash::digest(b"frontier")],
         };
         let body = crate::idset::encode_view_body(&view).unwrap();
-        let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::VIEW_KIND, Some(&body));
-        let unrelated = ingest(&mut store, &owner, 1, Some(id), vec![], "didit.record", None);
+        let id = ingest(
+            &mut store,
+            &owner,
+            0,
+            None,
+            vec![],
+            crate::idset::VIEW_KIND,
+            Some(&body),
+        );
+        let unrelated = ingest(
+            &mut store,
+            &owner,
+            1,
+            Some(id),
+            vec![],
+            "didit.record",
+            None,
+        );
         drop(store);
 
         let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
@@ -625,12 +857,56 @@ mod tests {
 }
 
 impl<B: super::EventStoreStorage> EventStore<B> {
-    /// Retains a verified writer-object body on any event-store
-    /// backend. The row write shares the backend's transaction ownership.
-    pub(super) fn record_writer_body(&self, id: &Hash, body: &[u8]) -> Result<(), StoreError> {
+    /// Repair one page of the derived writer-object discovery index.
+    ///
+    /// Older range receivers could retain a committed body without indexing
+    /// it. Start with `after = None`, then pass the returned cursor until
+    /// it is `None`. A page considers at most 256 stored event IDs and may
+    /// repair none. This operation is idempotent, does not rewrite accepted
+    /// events, and does not admit a writer or a projection. To audit an
+    /// exact store snapshot, run while the caller controls its writers.
+    ///
+    /// # Errors
+    /// Returns a storage or stored-event corruption error.
+    pub fn reindex_writer_bodies_page(
+        &self,
+        after: Option<&Hash>,
+        limit: NonZeroUsize,
+    ) -> Result<(usize, Option<Hash>), StoreError> {
         self.db.with_write(|rows| {
-            rows.put("writer_set_bodies", id.as_bytes(), body)?;
-            Ok(((), true))
+            let limit = limit.get().min(256);
+            let page = rows.scan_page("hashes", after.map(|id| id.as_bytes().as_slice()), limit)?;
+            let mut repaired = 0;
+            let mut last = None;
+            for (key, position) in &page {
+                let hash: [u8; 32] = key.as_slice().try_into().map_err(|_| {
+                    StoreError::Corrupt("a stored event key is not a hash".to_owned())
+                })?;
+                last = Some(Hash::from(hash));
+                if rows.get("writer_set_bodies", key)?.is_some() {
+                    continue;
+                }
+                let Some(bytes) = rows.get("events", position)? else {
+                    continue;
+                };
+                let event = super::decode_stored(&bytes)?;
+                if event.id.as_bytes() != &hash
+                    || !super::ingest::is_writer_object(&event.header.extensions.kind)
+                {
+                    continue;
+                }
+                let Some(body) = rows.get("bodies", key)? else {
+                    continue;
+                };
+                if super::ingest::committed(&event, &body).is_ok()
+                    && super::ingest::validate_view_body(&event, &body).is_ok()
+                {
+                    rows.put("writer_set_bodies", key, &body)?;
+                    repaired += 1;
+                }
+            }
+            let next = if page.len() == limit { last } else { None };
+            Ok(((repaired, next), repaired > 0))
         })
     }
 }

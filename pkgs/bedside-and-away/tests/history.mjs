@@ -31,3 +31,43 @@ for(let i=0;i<1000;i++){
  assert.deepEqual(historyTransition({current:u,event:e,action:'redo',latest:{operation:'history.undo'}}),c);
 }
 console.log('PASS: 1,000 inverse/redo noninterference cases.');
+
+// Oracle: malformed or over-budget inputs produce a controlled 409 before cloning/equality/patching.
+const rejected=fn=>assert.throws(fn,e=>e.status===409&&/^Invalid historical snapshot/.test(e.message));
+const nested=depth=>{let value=null;for(let i=0;i<depth;i++)value={child:value};return value};
+const transition=(value,slot='before')=>historyTransition({current:{},event:{operation:'change',before:{},after:{},...(slot==='current'?{}:{[slot]:value})},...(slot==='current'?{current:value}:{}),action:'undo'});
+for(const slot of ['current','before','after']){
+ for(const value of [null,[],{value:undefined},{value:NaN},{value:Infinity},{value:1n},{value:()=>{}},{value:new Date()},nested(10000)])rejected(()=>transition(value,slot));
+ const cycle={};cycle.self=cycle;rejected(()=>transition(cycle,slot));
+ const sparse=Array(1),extra=[];extra.custom=true;
+ const symbol={[Symbol('not JSON')]:true},hidden={};Object.defineProperty(hidden,'value',{value:true});
+ for(const value of [{values:sparse},{values:extra},symbol,hidden])rejected(()=>transition(value,slot));
+ const accessor={};Object.defineProperty(accessor,'value',{enumerable:true,get(){throw Error('Getter must not run')}});rejected(()=>transition(accessor,slot));
+}
+// Independent size model: root depth 0; every value is a node; keys and string values consume text.
+// Constants are deliberate contract assertions, not implementation-derived expected results.
+for(const [valid,invalid] of [
+ [nested(64),nested(65)],
+ [{values:Array(99998).fill(null)},{values:Array(99999).fill(null)}],
+ [{s:'x'.repeat(4*1024*1024-1)},{s:'x'.repeat(4*1024*1024)}]
+]){
+ assert.deepEqual(historyTransition({current:valid,event:{operation:'change',before:valid,after:valid},action:'undo'}),valid);
+ for(const slot of ['current','before','after'])rejected(()=>transition(invalid,slot));
+}
+// Shared acyclic subtrees serialize as repeated JSON values; null-prototype records are valid too.
+const sharedLeaf={value:'shared'},sharedTree={a:sharedLeaf,b:sharedLeaf},nullProto=Object.assign(Object.create(null),{value:true});
+for(const value of [sharedTree,{value:nullProto}]){
+ assert.deepEqual(historyTransition({current:value,event:{operation:'change',before:value,after:value},action:'undo'}),structuredClone(value));
+}
+// Generated oracle: valid legacy JSON trees invert and redo without losing unrelated nested edits.
+let randomSeed=11767;
+const random=n=>{randomSeed=(Math.imul(randomSeed,1664525)+1013904223)>>>0;return randomSeed%n};
+const tree=depth=>depth===0?[null,true,false,random(1000),'emoji 👩‍💻'][random(5)]:random(2)?{left:tree(depth-1),right:tree(depth-1)}:[tree(depth-1),tree(depth-1)];
+for(let i=0;i<200;i++){
+ const b={value:tree(1+random(5)),unrelated:tree(2)},a={...b,value:{changed:i}},c={...a,unrelated:tree(3)};
+ const e={operation:'change',before:b,after:a};
+ const u=historyTransition({current:c,event:e,action:'undo'});
+ assert.deepEqual(u,{...b,unrelated:c.unrelated});
+ assert.deepEqual(historyTransition({current:u,event:e,action:'redo',latest:{operation:'history.undo'}}),c);
+}
+console.log('PASS: bounded JSON history, exact depth/node/text boundaries, controlled rejection and generated legacy noninterference.');

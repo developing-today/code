@@ -253,12 +253,31 @@ pub(super) fn gc_config(
                 );
                 return ProtectOutcome::Abort;
             };
-            match protect_for_gc(&store, world_snapshot.as_ref(), &lru, max_bytes, live).await {
-                Ok(plan) => {
+            let lru_for_task = lru.clone();
+            let scan = tokio::spawn(async move {
+                let mut protected = HashSet::new();
+                let plan = protect_for_gc(
+                    &store,
+                    world_snapshot.as_ref(),
+                    &lru_for_task,
+                    max_bytes,
+                    &mut protected,
+                )
+                .await?;
+                Ok::<_, anyhow::Error>((plan, protected))
+            })
+            .await;
+            let outcome = match scan {
+                Ok(result) => result,
+                Err(error) => Err(anyhow::anyhow!("protection scan task failed: {error}")),
+            };
+            match outcome {
+                Ok((plan, protected)) => {
                     if let Err(error) = lru.retain_existing(&plan.existing) {
                         tracing::warn!(%error, "blob LRU: collection skipped; cannot persist use state");
                         return ProtectOutcome::Abort;
                     }
+                    live.extend(protected);
                     if plan.plan.over_capacity_bytes > 0 || plan.plan.retained_unknown_count > 0 {
                         tracing::warn!(
                             cap_bytes = max_bytes,
@@ -309,7 +328,7 @@ async fn protect_for_gc(
     }
     let mut temporary_tags = store.tags().list_temp_tags().await?;
     while let Some(tag) = temporary_tags.next().await {
-        tagged.insert(tag?.hash);
+        tagged.insert(tag.hash);
     }
 
     let mut existing = HashSet::new();
@@ -438,11 +457,36 @@ mod tests {
     #[tokio::test]
     async fn test_gc_callback_protects_referenced_blobs_and_newer_cache_entries() {
         let store: Store = iroh_blobs::store::mem::MemStore::new().into();
-        let old = store.blobs().add_bytes(vec![1; 6]).await.unwrap().hash;
-        let recent = store.blobs().add_bytes(vec![2; 6]).await.unwrap().hash;
-        let world = store.blobs().add_bytes(vec![3; 8]).await.unwrap().hash;
-        let tagged = store.blobs().add_bytes(vec![4; 20]).await.unwrap().hash;
+        let old = store
+            .blobs()
+            .add_bytes(vec![1; 6])
+            .temp_tag()
+            .await
+            .unwrap()
+            .hash();
+        let recent = store
+            .blobs()
+            .add_bytes(vec![2; 6])
+            .temp_tag()
+            .await
+            .unwrap()
+            .hash();
+        let world = store
+            .blobs()
+            .add_bytes(vec![3; 8])
+            .temp_tag()
+            .await
+            .unwrap()
+            .hash();
+        let tagged = store
+            .blobs()
+            .add_bytes(vec![4; 20])
+            .temp_tag()
+            .await
+            .unwrap()
+            .hash();
         store.tags().set("named-file", tagged).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
         let dir = tempfile::tempdir().unwrap();
         let lru = BlobLru::open(dir.path().join("fetched-blob-lru.json")).unwrap();
@@ -483,6 +527,8 @@ mod tests {
         assert!(matches!(verdict, ProtectOutcome::Abort));
         assert!(protected.is_empty());
     }
+
+    use proptest::{prop_assert, prop_assert_eq};
 
     proptest::proptest! {
         #[test]

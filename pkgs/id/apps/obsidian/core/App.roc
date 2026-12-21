@@ -12,7 +12,7 @@ import layout.Layout
 ## - Composable 3-pane `id-layout` (`multi_side_panel`: vault tree, editor,
 ##   backlinks/graph) adapting across XL/LG/MD/SM viewports.
 ## - Lossless UTF-8 `last_payload` and full state `snapshot`/`restore` totality.
-## - Escape-free `roc-stdio` line protocol (`note`, `get`, `backlinks`, `graph`, `list`, `quit`).
+## - Escape-free `roc-stdio` line protocol (`note`, `get`, `backlinks`, `graph [export]`, `list`, `quit`).
 
 Note : {
     name : Str,
@@ -147,8 +147,16 @@ stdio_update = |model, raw_line| {
             { ..model, stdio_reply: "BACKLINKS ${target} count=${U64.to_str(List.len(bls))} sources=${joined}" }
         }
         "graph" => {
-            edges = count_edges(model.notes)
-            { ..model, stdio_reply: "GRAPH notes=${U64.to_str(List.len(model.notes))} edges=${U64.to_str(edges)}" }
+            sub = tail_after_first_space(cmd.raw)
+            if sub == "export" {
+                exported = graph_records_of(model.notes)
+                { ..model, stdio_reply: if exported == "" { "GRAPH_EXPORT empty" } else { exported } }
+            } else if sub == "" {
+                edges = count_edges(model.notes)
+                { ..model, stdio_reply: "GRAPH notes=${U64.to_str(List.len(model.notes))} edges=${U64.to_str(edges)}" }
+            } else {
+                { ..model, stdio_reply: "ERR: usage: graph [export]" }
+            }
         }
         "list" => {
             names = Str.join_with(List.map(model.notes, |n| n.name), ",")
@@ -156,14 +164,19 @@ stdio_update = |model, raw_line| {
         }
         "help" => {
             ..model,
-            stdio_reply: "COMMANDS: note <name> <body> | get <name> | backlinks <target> | graph | list | quit",
+            stdio_reply: "COMMANDS: note <name> <body> | get <name> | backlinks <target> | graph [export] | list | quit",
         }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Line.format_line(model.stdio_reply)
+stdio_view = |model|
+    if Str.starts_with(model.stdio_reply, "id.obsidian/v1:") {
+        model.stdio_reply
+    } else {
+        Line.format_line(model.stdio_reply)
+    }
 
 # --- Domain operations -----------------------------------------------------
 
@@ -431,8 +444,52 @@ records : Model -> Str
 records = |model| {
     notes_json = Str.join_with(List.map(model.notes, encode_note_record), ",")
     edges_json = Str.join_with(collect_edge_json(model.notes), ",")
-    "{\"app_id\":\"obsidian\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_note\":${Line.json_quote(model.active_note)},\"notes\":[${notes_json}],\"backlink_edges\":[${edges_json}]}"
+    graph_j = Line.json_quote(graph_records_of(model.notes))
+    "{\"app_id\":\"obsidian\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_note\":${Line.json_quote(model.active_note)},\"notes\":[${notes_json}],\"backlink_edges\":[${edges_json}],\"graph_records\":${graph_j}}"
 }
+
+## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
+## under id.obsidian/v1 for every note and outgoing wikilink edge.
+graph_records_of : List(Note) -> Str
+graph_records_of = |notes| {
+    lines = List.fold(notes, [], |acc, n| {
+        subject = "id.obsidian/v1:note:${encode_id_component(n.name)}"
+        has_fm = if n.frontmatter == "" { "false" } else { "true" }
+        base = [
+            triple_line(subject, "type", Line.json_quote("note")),
+            triple_line(subject, "name", Line.json_quote(n.name)),
+            triple_line(subject, "policy", Line.json_quote(n.policy)),
+            triple_line(subject, "has_frontmatter", has_fm),
+            triple_line(subject, "link_count", U64.to_str(List.len(n.links))),
+        ]
+        edge_lines = List.map(n.links, |tgt| triple_line(subject, "links_to", Line.json_quote(tgt)))
+        List.concat(acc, List.concat(base, edge_lines))
+    })
+    Str.join_with(lines, "\n")
+}
+
+triple_line : Str, Str, Str -> Str
+triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
+
+encode_id_component : Str -> Str
+encode_id_component = |text| {
+    encoded = List.fold(Str.to_utf8(text), [], |out, b| {
+        is_unreserved =
+            (b >= 65 and b <= 90) or
+            (b >= 97 and b <= 122) or
+            (b >= 48 and b <= 57) or
+            b == 45 or b == 95 or b == 46
+        if is_unreserved {
+            List.append(out, b)
+        } else {
+            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
+        }
+    })
+    bytes_to_str(encoded)
+}
+
+hex_upper : U8 -> U8
+hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
 
 encode_note_record : Note -> Str
 encode_note_record = |n| {
@@ -675,3 +732,36 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    # ID Graph emission: graph summary stays intact, graph export emits
+    # id.obsidian/v1 tab-delimited triples, and records() exposes graph_records.
+    empty = stdio_init(0)
+    empty_export = stdio_update(empty, "graph export")
+    m1 = stdio_update(empty, "note note-a See [[Target Note]]")
+    m2 = stdio_update(m1, "note quote \"hi\" See [[note-a]]")
+    m_sum = stdio_update(m2, "graph")
+    m_exp = stdio_update(m2, "graph export")
+    exported = stdio_view(m_exp)
+    rec = records(m2)
+    stdio_view(empty_export) == "GRAPH_EXPORT empty"
+    and stdio_view(m_sum) == "GRAPH notes=2 edges=2"
+    and Str.contains(exported, "id.obsidian/v1:note:note-a\ttype\t\"note\"")
+    and Str.contains(exported, "id.obsidian/v1:note:note-a\tlinks_to\t\"Target Note\"")
+    and Str.contains(exported, "id.obsidian/v1:note:quote\tname\t\"quote\"")
+    and Str.contains(exported, "id.obsidian/v1:note:quote\tlinks_to\t\"note-a\"")
+    and !Line.has_escape(exported)
+    and Str.contains(rec, "\"graph_records\":\"id.obsidian/v1:note:note-a\\ttype\\t\\\"note\\\"")
+    and Str.contains(rec, "\"backlink_edges\":[")
+}
+
+expect {
+    # Subject percent-encoding prevents whitespace/punctuation collisions in triples.
+    m1 = update(init(0), 1, "{\"kind\":\"SaveNote\",\"name\":\"a b\\t\\\"c\",\"content\":\"---\\ntitle: T\\n---\\n\\nLink [[dest\\\"1]]\"}")
+    g = graph_records_of(m1.notes)
+    Str.contains(g, "id.obsidian/v1:note:a%20b%09%22c\ttype\t\"note\"")
+    and Str.contains(g, "id.obsidian/v1:note:a%20b%09%22c\thas_frontmatter\ttrue")
+    and Str.contains(g, "id.obsidian/v1:note:a%20b%09%22c\tlinks_to\t\"dest\\\"1\"")
+    and !Line.has_escape(g)
+}
+
