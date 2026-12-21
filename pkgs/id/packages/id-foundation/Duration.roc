@@ -33,6 +33,20 @@ Duration := {}.{
         }
     }
 
+    ## Accept M:SS or MM:SS below one hour and the standard H:MM:SS form.
+    ## The strict parse entry point still requires all three fields.
+    parse_compact : Str -> Try(U64, [InvalidDuration, Overflow])
+    parse_compact = |text| {
+        if Str.count_utf8_bytes(text) > 26 { Err(InvalidDuration) }
+        else { match Str.split_on(text, ":") {
+            [minutes, seconds] => if Str.count_utf8_bytes(minutes) == 1 {
+                from_parts("0", Str.concat("0", minutes), seconds)
+            } else { from_parts("0", minutes, seconds) }
+            [hours, minutes, seconds] => from_parts(hours, minutes, seconds)
+            _ => Err(InvalidDuration)
+        } }
+    }
+
     parse : Str -> Try(U64, [InvalidDuration, Overflow])
     parse = |text| {
         if Str.count_utf8_bytes(text) > 26 {
