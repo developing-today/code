@@ -1,4 +1,4 @@
-//! turso_queue::core — backend core: wire types, schema, task/ledger reads, events, sweep and coverage.
+//! turso_queue::core — backend core: wire types, schema, task/ledger reads, events.
 //!
 //! Split from turso_queue.rs for #8589 (F11.10 production-line
 //! guard): a sequential, behavior-preserving module split. The
@@ -7,12 +7,13 @@
 
 use super::*;
 
-pub const DEFAULT_TURSO_URL: &str = "https://fleet-queue-dezren39.aws-us-east-1.turso.io";
+pub const DEFAULT_TURSO_URL: &str =
+    "https://d1-gateway.developing-today.workers.dev/db/fleet-queue";
 pub const TURSO_TOKEN_SECRET_NAME: &str = "turso.fleet-queue-rw-token";
 
 pub(crate) const TASK_COLS: &str = "id, queue, manual_only, title, body, payload, metadata, dedupe_key, priority, status, \
     not_before, worker_id, claimed_at, lease_until, lane_id, platform, attempts, max_attempts, \
-    claim_provider, claim_model, claim_variant, claim_session_id, \
+    claim_provider, claim_model, claim_variant, claim_session_id, resume_session_id, \
     progress, result, last_error, park_kind, wait_kind, ready_condition, \
     required_budget_minutes, \
     last_checked_at, check_outcome, created_at, updated_at, completed_at, \
@@ -550,6 +551,11 @@ pub struct TursoBackend {
     /// #10626: the claim-time staleness check's cache and failure
     /// stand-down (see staleness.rs).
     pub(crate) staleness: StalenessState,
+    /// #13579: when set, every statement runs on one Hrana stream,
+    /// identified by the baton the server returned last. The stream
+    /// stays open across requests until `end_stream` commits or
+    /// rolls it back; the baton never leaves this process.
+    pub(crate) stream: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
 }
 
 pub(crate) type TErr = String;
@@ -685,7 +691,38 @@ impl TursoBackend {
             agent,
             gh_probe: None,
             staleness: StalenessState::default(),
+            stream: None,
         }
+    }
+
+    /// #13579: a copy of this backend whose statements all run on
+    /// one Hrana stream. Open it with `BEGIN IMMEDIATE`, run the
+    /// work through the returned backend, then `end_stream`.
+    pub(crate) fn begin_stream(&self) -> Result<TursoBackend, TErr> {
+        let tx = TursoBackend {
+            url: self.url.clone(),
+            token: self.token.clone(),
+            agent: self.agent.clone(),
+            gh_probe: self.gh_probe.clone(),
+            staleness: StalenessState::default(),
+            stream: Some(std::sync::Arc::new(std::sync::Mutex::new(None))),
+        };
+        tx.exec("BEGIN IMMEDIATE", &[])?;
+        Ok(tx)
+    }
+
+    /// #13579: COMMIT or ROLLBACK the stream, then close it. A
+    /// failed COMMIT is returned as an error; the caller must
+    /// reconcile what the store actually committed.
+    pub(crate) fn end_stream(&self, commit: bool) -> Result<(), TErr> {
+        let sql = if commit { "COMMIT" } else { "ROLLBACK" };
+        let r = self.pipeline_with(&[(sql, Vec::new())], true);
+        if let Some(cell) = &self.stream {
+            *cell
+                .lock()
+                .map_err(|_| "stream lock poisoned".to_string())? = None;
+        }
+        r.map(|_| ())
     }
 
     /// #8276: install the GitHub dep probe used by the dep
@@ -703,6 +740,14 @@ impl TursoBackend {
     }
 
     fn pipeline(&self, stmts: &[(&str, Vec<Arg>)]) -> Result<Vec<StmtResult>, TErr> {
+        self.pipeline_with(stmts, self.stream.is_none())
+    }
+
+    fn pipeline_with(
+        &self,
+        stmts: &[(&str, Vec<Arg>)],
+        close: bool,
+    ) -> Result<Vec<StmtResult>, TErr> {
         let mut requests: Vec<Value> = stmts
             .iter()
             .map(|(sql, args)| {
@@ -715,8 +760,18 @@ impl TursoBackend {
                 })
             })
             .collect();
-        requests.push(json!({"type": "close"}));
-        let body = json!({"requests": requests});
+        if close {
+            requests.push(json!({"type": "close"}));
+        }
+        let mut body = json!({"requests": requests});
+        if let Some(cell) = &self.stream {
+            let guard = cell
+                .lock()
+                .map_err(|_| "stream lock poisoned".to_string())?;
+            if let Some(baton) = guard.as_ref() {
+                body["baton"] = json!(baton);
+            }
+        }
         let auth = format!("Bearer {}", self.token);
         let mut resp = self
             .agent
@@ -736,6 +791,14 @@ impl TursoBackend {
         }
         let parsed: Value = serde_json::from_str(&text)
             .map_err(|e| format!("turso answered a non-JSON body: {e}"))?;
+        if let Some(cell) = &self.stream {
+            *cell
+                .lock()
+                .map_err(|_| "stream lock poisoned".to_string())? = parsed
+                .get("baton")
+                .and_then(|b| b.as_str())
+                .map(str::to_string);
+        }
         if let Some(err) = parsed.get("error") {
             let msg = match err {
                 Value::String(s) => s.clone(),
@@ -895,6 +958,10 @@ impl TursoBackend {
             "claim_model",
             "claim_variant",
             "claim_session_id",
+            // #9178 §1 (FDR-0001): the durable resume hint — which
+            // OpenCode session a claim should continue. NULL means
+            // no hint: the existing claim path is unchanged.
+            "resume_session_id",
         ] {
             let has = cols
                 .iter()
@@ -1034,6 +1101,7 @@ impl TursoBackend {
                 )?;
             }
         }
+        super::links::ensure_q6_backfill(self)?;
         Ok(())
     }
 }
@@ -1051,7 +1119,7 @@ impl Clone for Arg {
     }
 }
 
-pub(crate) const SCHEMA: [&str; 36] = [
+pub(crate) const SCHEMA: [&str; 49] = [
     "CREATE TABLE IF NOT EXISTS tasks (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, \
         queue TEXT NOT NULL, manual_only INTEGER NOT NULL DEFAULT 0, title TEXT, body TEXT, \
@@ -1061,6 +1129,7 @@ pub(crate) const SCHEMA: [&str; 36] = [
         lane_id TEXT, platform TEXT, attempts INTEGER NOT NULL DEFAULT 0, \
         max_attempts INTEGER NOT NULL DEFAULT 1000, \
         claim_provider TEXT, claim_model TEXT, claim_variant TEXT, claim_session_id TEXT, \
+        resume_session_id TEXT, \
         progress TEXT NOT NULL DEFAULT '{}', result TEXT NOT NULL DEFAULT '{}', \
         last_error TEXT, park_kind TEXT, wait_kind TEXT, ready_condition TEXT, \
         required_budget_minutes INTEGER, \
@@ -1082,6 +1151,7 @@ pub(crate) const SCHEMA: [&str; 36] = [
     "CREATE TABLE IF NOT EXISTS leases (\
         task_id INTEGER PRIMARY KEY, worker_id TEXT NOT NULL, \
         lease_until TEXT NOT NULL, heartbeat_at TEXT NOT NULL)",
+    include_str!("claim_lease_mirror.sql"),
     include_str!("heartbeat_lease_mirror.sql"),
     "CREATE TABLE IF NOT EXISTS lanes (\
         lane_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL, \
@@ -1101,6 +1171,32 @@ pub(crate) const SCHEMA: [&str; 36] = [
         platform_limit_reason TEXT, assigned_by TEXT, session_id TEXT, \
         fallback_reason TEXT, assigned_at TEXT, executed_at TEXT, \
         updated_at TEXT NOT NULL)",
+    // #16909 (#2072 req 5, R1): the queue-pickup session assignment —
+    // one durable session identity per worker for claims that bind
+    // no native session (ChatGPT/Codex-class workers, the main
+    // agent claiming directly, GitHub-fallback claims). The claim
+    // path mints the row once and reuses it across all the worker's
+    // later claims; the ID lives in the reserved asg_ namespace so
+    // it can never collide with a native session ID.
+    "CREATE TABLE IF NOT EXISTS worker_session_assignments (\
+        worker_id TEXT PRIMARY KEY, \
+        session_id TEXT NOT NULL UNIQUE, \
+        created_at TEXT NOT NULL)",
+    // #16909 (#2072 req 5, R2a): the OpenClaw origination mapping —
+    // one durable row per (OpenClaw context, OpenCode session)
+    // pair, recorded at session-creation time through the broker
+    // seam in turso_queue::origination. The pair is the primary
+    // key, so recording the same pair twice is one row (the first
+    // write wins). The row projects into the work::activity
+    // OperationMapping shape for the attribution consumers.
+    "CREATE TABLE IF NOT EXISTS origination_mappings (\
+        openclaw_context_id TEXT NOT NULL, \
+        opencode_session_id TEXT NOT NULL, \
+        started_at TEXT NOT NULL, \
+        worker TEXT NOT NULL, \
+        PRIMARY KEY (openclaw_context_id, opencode_session_id))",
+    "CREATE INDEX IF NOT EXISTS origination_mappings_session \
+        ON origination_mappings(opencode_session_id)",
     "CREATE TABLE IF NOT EXISTS events (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, worker_id TEXT, task_id INTEGER, \
         kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', \
@@ -1125,6 +1221,31 @@ pub(crate) const SCHEMA: [&str; 36] = [
         body TEXT NOT NULL, created_at TEXT NOT NULL, \
         edited_at TEXT, deleted_at TEXT)",
     "CREATE INDEX IF NOT EXISTS task_notes_task ON task_notes(task_id, id)",
+    // #14170 Q6: normalized task relationships and blocking edges.
+    // link_key/dep_key make the nullable reference columns idempotent
+    // on SQLite, whose UNIQUE indexes treat NULL values as distinct.
+    "CREATE TABLE IF NOT EXISTS queue_links (\
+        id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, \
+        other_kind TEXT NOT NULL, other_repo TEXT, other_number INTEGER, \
+        other_task_id INTEGER, link_kind TEXT NOT NULL, link_key TEXT NOT NULL, \
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL, \
+        removed_at TEXT, removed_by TEXT)",
+    "CREATE INDEX IF NOT EXISTS queue_links_task ON queue_links(task_id, id)",
+    "CREATE INDEX IF NOT EXISTS queue_links_target ON queue_links(other_kind, other_repo, other_number, other_task_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS queue_links_active_key \
+        ON queue_links(task_id, link_kind, link_key) WHERE removed_at IS NULL",
+    "CREATE TABLE IF NOT EXISTS task_deps (\
+        id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, \
+        block_id TEXT NOT NULL, dep_kind TEXT NOT NULL, dep_key TEXT NOT NULL, ref_repo TEXT, \
+        ref_number INTEGER, ref_task_id INTEGER, \
+        state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','cleared','malformed')), \
+        created_at TEXT NOT NULL, cleared_at TEXT, cleared_by TEXT, \
+        detail TEXT NOT NULL DEFAULT '{}', UNIQUE(task_id, block_id, dep_key))",
+    "CREATE INDEX IF NOT EXISTS task_deps_task ON task_deps(task_id, state)",
+    "CREATE INDEX IF NOT EXISTS task_deps_block ON task_deps(task_id, block_id, state)",
+    "CREATE INDEX IF NOT EXISTS task_deps_ref ON task_deps(ref_repo, ref_number, state)",
+    "CREATE TABLE IF NOT EXISTS queue_schema_migrations (\
+        name TEXT PRIMARY KEY, applied_at TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}')",
     "CREATE TABLE IF NOT EXISTS creation_outbox (\
         id TEXT PRIMARY KEY, repo TEXT NOT NULL, kind TEXT NOT NULL, \
         payload TEXT NOT NULL DEFAULT '{}', dedup_key TEXT NOT NULL, \
@@ -1300,6 +1421,7 @@ pub(crate) fn history_transition(
         "failed" => (None, Some("failed")),
         "reprioritized" => (None, None),
         "meta_updated" => (None, None),
+        "linked" | "unlinked" => (None, None),
         _ => return None,
     })
 }
@@ -1323,7 +1445,7 @@ pub(crate) const HISTORY_INSERT_SQL: &str = "INSERT OR IGNORE INTO task_history 
     FROM events e WHERE e.id = (SELECT max(id) FROM events) AND changes() = 1";
 
 /// Every event kind that history_transition maps: the backfill census.
-pub(crate) const HISTORY_KINDS: [&str; 13] = [
+pub(crate) const HISTORY_KINDS: [&str; 16] = [
     "enqueued",
     "task_revived",
     "revived",
@@ -1338,6 +1460,8 @@ pub(crate) const HISTORY_KINDS: [&str; 13] = [
     "cancelled",
     "failed",
     "meta_updated",
+    "linked",
+    "unlinked",
 ];
 
 /// Backfill: one history row per mapped events row that has none
@@ -1441,6 +1565,105 @@ pub(crate) fn verb_history_since(t: &TursoBackend, req: &Value) -> Value {
     sql += &format!(" ORDER BY id ASC LIMIT {limit}");
     match t.query_objs(&sql, &args, &["detail"]) {
         Ok(rows) => ok(json!({"rows": rows, "task_id": task_id})),
+        Err(e) => fail(2, e),
+    }
+}
+
+/// /staleness: the stewardship cycle's canned read (design §9, #14170 Q8).
+/// The first query returns every actionable task whose last task_history
+/// transition is older than `older_than_seconds`, oldest first; a task
+/// with no history row falls back to its `updated_at` and reports a null
+/// `last_history_id`, so pre-history rows stay visible instead of
+/// silently dropping out of the staleness read. The second query returns
+/// claimed tasks whose lease expires within `lease_cap_seconds`
+/// (already-expired leases sort first). The cycle reads staleness and
+/// lease pressure from this one route instead of assembling either
+/// client-side from /list pages.
+pub(crate) fn verb_staleness(t: &TursoBackend, req: &Value) -> Value {
+    let older_than = req_i64(req, "older_than_seconds").unwrap_or(86_400).max(0);
+    let lease_cap = req_i64(req, "lease_cap_seconds").unwrap_or(900).max(0);
+    let limit = req_i64(req, "limit").unwrap_or(200).clamp(1, 50_000);
+    let queue = req_str(req, "queue");
+    let now = now_unix();
+    let cutoff = iso(now - older_than);
+    let lease_cutoff = iso(now + lease_cap);
+    let mut stale_sql = "SELECT t.id, t.queue, t.status, t.title, t.worker_id, t.priority, \
+                   h.id AS last_history_id, h.kind AS last_kind, h.to_status AS last_to_status, \
+                   h.actor AS last_actor, COALESCE(h.created_at, t.updated_at) AS last_transition_at \
+                   FROM tasks t \
+                   LEFT JOIN task_history h ON h.id = \
+                     (SELECT MAX(h2.id) FROM task_history h2 WHERE h2.task_id = t.id) \
+                   WHERE t.status IN ('queued', 'claimed', 'parked', 'blocked', 'handed_off') \
+                   AND COALESCE(h.created_at, t.updated_at) < ?"
+        .to_string();
+    let mut stale_args: Vec<Arg> = vec![Arg::Text(cutoff)];
+    if let Some(q) = queue {
+        stale_sql += " AND t.queue = ?";
+        stale_args.push(Arg::Text(q.to_string()));
+    }
+    stale_sql += &format!(" ORDER BY last_transition_at ASC LIMIT {limit}");
+    let rows = match t.query_objs(&stale_sql, &stale_args, &[]) {
+        Ok(rows) => rows,
+        Err(e) => return fail(2, e),
+    };
+    let mut lease_sql =
+        "SELECT id, queue, status, title, worker_id, priority, claimed_at, lease_until \
+                   FROM tasks \
+                   WHERE status = 'claimed' AND lease_until IS NOT NULL AND lease_until <= ?"
+            .to_string();
+    let mut lease_args: Vec<Arg> = vec![Arg::Text(lease_cutoff)];
+    if let Some(q) = queue {
+        lease_sql += " AND queue = ?";
+        lease_args.push(Arg::Text(q.to_string()));
+    }
+    lease_sql += &format!(" ORDER BY lease_until ASC LIMIT {limit}");
+    let claims = match t.query_objs(&lease_sql, &lease_args, &[]) {
+        Ok(rows) => rows,
+        Err(e) => return fail(2, e),
+    };
+    ok(json!({
+        "rows": rows,
+        "claims_near_lease_cap": claims,
+        "older_than_seconds": older_than,
+        "lease_cap_seconds": lease_cap,
+        "queue": queue,
+        "now": iso(now),
+    }))
+}
+
+/// /needs-user: the stewardship cycle's open-questions read (design §9,
+/// #14170 Q8): blocked/parked tasks carrying a `question` metadata entry
+/// (Q3 registry shape {ledger_id, state}), oldest last transition first,
+/// with the question object lifted out of the metadata. The
+/// `blocked_by_count_cache` column counts the task's `blocked_deps`
+/// cache entries; it is the honest pre-Q6 source and is superseded by
+/// task_deps counts when Q6 lands.
+pub(crate) fn verb_needs_user(t: &TursoBackend, req: &Value) -> Value {
+    let limit = req_i64(req, "limit").unwrap_or(200).clamp(1, 50_000);
+    let queue = req_str(req, "queue");
+    let state = req_str(req, "state");
+    let mut sql = "SELECT t.id, t.queue, t.status, t.title, t.worker_id, t.priority, \
+                   json_extract(t.metadata, '$.question') AS question, \
+                   (SELECT MAX(h.created_at) FROM task_history h WHERE h.task_id = t.id) \
+                     AS last_transition_at, \
+                   CASE WHEN t.blocked_deps LIKE '[%' THEN json_array_length(t.blocked_deps) \
+                        ELSE 0 END AS blocked_by_count_cache \
+                   FROM tasks t \
+                   WHERE t.status IN ('blocked', 'parked') \
+                   AND json_extract(t.metadata, '$.question') IS NOT NULL"
+        .to_string();
+    let mut args: Vec<Arg> = vec![];
+    if let Some(q) = queue {
+        sql += " AND t.queue = ?";
+        args.push(Arg::Text(q.to_string()));
+    }
+    if let Some(s) = state {
+        sql += " AND json_extract(t.metadata, '$.question.state') = ?";
+        args.push(Arg::Text(s.to_string()));
+    }
+    sql += &format!(" ORDER BY COALESCE(last_transition_at, t.updated_at) ASC LIMIT {limit}");
+    match t.query_objs(&sql, &args, &["question"]) {
+        Ok(rows) => ok(json!({"rows": rows, "queue": queue})),
         Err(e) => fail(2, e),
     }
 }
@@ -1798,474 +2021,6 @@ pub(crate) fn verb_events_prune(t: &TursoBackend, req: &Value) -> Value {
     }
 }
 
-/// The revalidate_parked_tasks outcome for one parked task, as a
-/// pure function of what the sweeper could observe (migration 0023
-/// §revalidate): the DB-verifiable kinds release, time parks are
-/// only ever confirmed (elapsed time is never evidence — they
-/// release through claim at not_before), and anything the database
-/// cannot verify goes stale so the park surfaces for an agent with
-/// external access instead of sitting silently.
-pub(crate) fn revalidate_outcome(
-    kind: Option<&str>,
-    target_status: Option<&str>,
-    want_status: Option<&str>,
-    event_seen: bool,
-) -> &'static str {
-    match kind {
-        Some("time") => "confirmed",
-        Some("task_terminal") => match target_status {
-            None => "stale",
-            Some("done") | Some("cancelled") => "released",
-            Some(_) => "confirmed",
-        },
-        Some("task_status") => match target_status {
-            None => "stale",
-            Some(s) if Some(s) == want_status => "released",
-            Some(_) => "confirmed",
-        },
-        Some("event_seen") => {
-            if event_seen {
-                "released"
-            } else {
-                "confirmed"
-            }
-        }
-        _ => "stale",
-    }
-}
-
-/// revalidate_parked_tasks port (migration 0023, as fixed by 0024),
-/// replacing the retired pg_cron job park-revalidation-daily
-/// (#6803). Checks parked tasks whose last check (or last update)
-/// is older than min_age_seconds, oldest first, up to limit, and
-/// stamps last_checked_at / check_outcome on each. Satisfied
-/// DB-verifiable conditions release the task to queued with the
-/// binding cleared and a park_released event; every check leaves a
-/// park_revalidated event, worker 'park-revalidation-sweeper'.
-///
-/// observe_only (the C3 landing mode, agent-events-turso.md):
-/// outcomes are computed and logged (releases as would_release)
-/// but no task row is mutated, so the first enabled run re-checks
-/// the same population.
-pub(crate) fn revalidate_parked(
-    t: &TursoBackend,
-    min_age_seconds: i64,
-    limit: i64,
-    observe_only: bool,
-) -> Result<Value, TErr> {
-    let cutoff = iso(now_unix() - min_age_seconds.max(0));
-    let rows = t.query_objs(
-        &format!(
-            "SELECT {TASK_COLS} FROM tasks WHERE status = 'parked' \
-             AND COALESCE(last_checked_at, updated_at) < ? \
-             ORDER BY COALESCE(last_checked_at, updated_at) ASC LIMIT ?"
-        ),
-        &[Arg::Text(cutoff), Arg::Int(limit.clamp(1, 5000))],
-        &TASK_JSON_COLS,
-    )?;
-    let mut results: Vec<Value> = Vec::new();
-    let (mut released, mut confirmed, mut stale, mut would_release) = (0i64, 0i64, 0i64, 0i64);
-    for row in &rows {
-        let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        let condition = row.get("ready_condition").cloned().unwrap_or(Value::Null);
-        let kind = condition.get("kind").and_then(|v| v.as_str());
-        let mut target_status: Option<String> = None;
-        let mut event_seen = false;
-        match kind {
-            Some("task_terminal") | Some("task_status") => {
-                if let Some(tid) = condition.get("task_id").and_then(|v| v.as_i64()) {
-                    let trow = t.query_objs(
-                        "SELECT status FROM tasks WHERE id = ?",
-                        &[Arg::Int(tid)],
-                        &[],
-                    )?;
-                    target_status = trow
-                        .into_iter()
-                        .next()
-                        .and_then(|r| r.get("status").and_then(|v| v.as_str()).map(str::to_string));
-                }
-            }
-            Some("event_seen") => {
-                let tid = condition
-                    .get("task_id")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(id);
-                if let Some(ek) = condition.get("event_kind").and_then(|v| v.as_str()) {
-                    let nrow = t.query_objs(
-                        "SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND kind = ?",
-                        &[Arg::Int(tid), Arg::Text(ek.to_string())],
-                        &[],
-                    )?;
-                    let n = nrow
-                        .into_iter()
-                        .next()
-                        .and_then(|r| r.get("n").and_then(|v| v.as_i64()))
-                        .unwrap_or(0);
-                    event_seen = n > 0;
-                }
-            }
-            _ => {}
-        }
-        let outcome = revalidate_outcome(
-            kind,
-            target_status.as_deref(),
-            condition.get("status").and_then(|v| v.as_str()),
-            event_seen,
-        );
-        if observe_only {
-            let logged = if outcome == "released" {
-                would_release += 1;
-                "would_release"
-            } else {
-                match outcome {
-                    "confirmed" => confirmed += 1,
-                    _ => stale += 1,
-                }
-                outcome
-            };
-            event(
-                t,
-                Some("park-revalidation-sweeper"),
-                Some(id),
-                "park_revalidated",
-                &json!({"outcome": logged, "condition_kind": kind, "observe_only": true, "via": "revalidate_parked_tasks"}),
-            )?;
-            results.push(json!({"task_id": id, "outcome": logged}));
-            continue;
-        }
-        match outcome {
-            "released" => {
-                released += 1;
-                let progress = row.get("progress").cloned().unwrap_or(json!({}));
-                let (progress, cleared) = clear_binding(&progress, "revalidate_parked_tasks");
-                let mut stamp = json!({
-                    "outcome": "released", "at": now_iso(), "condition": condition,
-                });
-                if let Some(note) = condition.get("note") {
-                    stamp["note"] = note.clone();
-                }
-                let progress = merge_obj(&progress, &json!({"park_revalidation": stamp}));
-                t.exec(
-                    "UPDATE tasks SET status = 'queued', not_before = NULL, \
-                       last_checked_at = ?, check_outcome = 'released', \
-                       progress = ?, updated_at = ? \
-                     WHERE id = ? AND status = 'parked'",
-                    &[
-                        Arg::Text(now_iso()),
-                        Arg::Text(progress.to_string()),
-                        Arg::Text(now_iso()),
-                        Arg::Int(id),
-                    ],
-                )?;
-                if let Some(old) = cleared {
-                    on_binding_cleared(
-                        t,
-                        "park-revalidation-sweeper",
-                        id,
-                        &old,
-                        "revalidate_parked_tasks",
-                    )?;
-                }
-                event(
-                    t,
-                    Some("park-revalidation-sweeper"),
-                    Some(id),
-                    "park_released",
-                    &json!({"condition": condition, "via": "revalidate_parked_tasks"}),
-                )?;
-            }
-            _ => {
-                if outcome == "confirmed" {
-                    confirmed += 1;
-                } else {
-                    stale += 1;
-                }
-                t.exec(
-                    "UPDATE tasks SET last_checked_at = ?, check_outcome = ?, \
-                       updated_at = ? WHERE id = ? AND status = 'parked'",
-                    &[
-                        Arg::Text(now_iso()),
-                        Arg::Text(outcome.to_string()),
-                        Arg::Text(now_iso()),
-                        Arg::Int(id),
-                    ],
-                )?;
-                event(
-                    t,
-                    Some("park-revalidation-sweeper"),
-                    Some(id),
-                    "park_revalidated",
-                    &json!({"outcome": outcome, "condition_kind": kind, "via": "revalidate_parked_tasks"}),
-                )?;
-            }
-        }
-        results.push(json!({"task_id": id, "outcome": outcome}));
-    }
-    Ok(json!({
-        "checked": rows.len(), "released": released, "confirmed": confirmed,
-        "stale": stale, "would_release": would_release,
-        "observe_only": observe_only, "results": results,
-    }))
-}
-
-/// One sweeper cycle (#6803): the Turso replacement for the retired
-/// pg_cron trio — expire_leases (was every minute), prune_events
-/// (daily 04:17) and revalidate_parked_tasks (daily 05:17) — driven
-/// by systemd timers POSTing here. Parts are opt-in per call except
-/// expire, which defaults on: the minutely timer sends
-/// {"expire": true} alone, the daily timer adds prune + revalidate.
-/// observe_only defaults true (C3): releases must be opted into by
-/// passing observe_only=false. A summary event is appended only
-/// when the cycle changed something or ran the daily parts, so the
-/// minutely expire stays silent while it has nothing to expire.
-pub(crate) fn verb_sweep(t: &TursoBackend, req: &Value) -> Value {
-    let do_expire = req_bool(req, "expire").unwrap_or(true);
-    let do_revalidate = req_bool(req, "revalidate").unwrap_or(false);
-    let do_prune = req_bool(req, "prune").unwrap_or(false);
-    let observe_only = req_bool(req, "observe_only").unwrap_or(true);
-    let work = (|| -> Result<Value, TErr> {
-        let mut out = json!({"observe_only": observe_only});
-        let mut expired = 0i64;
-        if do_expire {
-            expired = expire_leases(t)?;
-            out["expired_leases"] = json!(expired);
-        }
-        if do_revalidate {
-            out["revalidation"] = revalidate_parked(
-                t,
-                req_i64(req, "min_age_seconds").unwrap_or(86_400),
-                req_i64(req, "limit").unwrap_or(500),
-                observe_only,
-            )?;
-        }
-        if do_prune {
-            let (deleted, cutoff) = prune_events(t, req_i64(req, "keep_days").unwrap_or(30))?;
-            out["prune"] = json!({"deleted": deleted, "cutoff": cutoff});
-        }
-        // #8276: the dep rechecker rides the sweep — the
-        // fleet-queue-expire timer already POSTs /sweep every
-        // minute, so dep-blocked tasks are re-examined on their
-        // own dep_next_recheck_at schedule with no new service
-        // and no lane awake. Opt out per call: dep_recheck=false.
-        let dep_summary = if req_bool(req, "dep_recheck").unwrap_or(true) {
-            Some(run_dep_rechecks(
-                t,
-                req_i64(req, "dep_limit").unwrap_or(200),
-            )?)
-        } else {
-            None
-        };
-        let dep_checked = dep_summary
-            .as_ref()
-            .and_then(|s| s.get("checked"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        if let Some(s) = dep_summary {
-            out["dep_recheck"] = s;
-        }
-        // #10648: the quarantine rechecker rides the sweep beside
-        // the dep rechecker, on the same expire timer — a blocked
-        // row whose recorded claim-path quarantine no longer
-        // reproduces is requeued automatically, so a repaired
-        // packet can never fossilize in blocked again. Opt out
-        // per call: quarantine_recheck=false.
-        let quarantine_summary = if req_bool(req, "quarantine_recheck").unwrap_or(true) {
-            Some(run_quarantine_rechecks(
-                t,
-                req_i64(req, "quarantine_limit").unwrap_or(200),
-            )?)
-        } else {
-            None
-        };
-        let quarantine_checked = quarantine_summary
-            .as_ref()
-            .and_then(|s| s.get("checked"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        if let Some(s) = quarantine_summary {
-            out["quarantine_recheck"] = s;
-        }
-        // #9177: the closed-bound detective rides the sweep too —
-        // the same minutely timer already POSTs /sweep, so every
-        // bound (session-stamped claimed|parked) task gets its
-        // issue read on GitHub once per cycle and crossed with the
-        // closure log; a closed issue without the bound task's
-        // completion record raises one throat alert. Opt out per
-        // call: closed_bound=false. The detective never fails the
-        // sweep: its errors (store, unreadable log) are reported
-        // inside its own summary and the cycle continues.
-        let closed_bound_summary = if req_bool(req, "closed_bound").unwrap_or(true) {
-            match run_closed_bound_checks(t, req_i64(req, "closed_bound_limit").unwrap_or(200)) {
-                Ok(s) => Some(s),
-                Err(e) => Some(json!({"error": e})),
-            }
-        } else {
-            None
-        };
-        let closed_bound_missing = closed_bound_summary
-            .as_ref()
-            .and_then(|s| s.get("missing_record"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        if let Some(s) = closed_bound_summary {
-            out["closed_bound"] = s;
-        }
-        // #14170 Q5: the label cache sweep rides the sweep, at most
-        // hourly (a checkpoint records the last pass), over
-        // actionable statuses only. It never fails the sweep. Opt
-        // out per call: labels_sync=false; labels_sync_force=true
-        // runs it regardless of the interval.
-        if req_bool(req, "labels_sync").unwrap_or(true) {
-            if let Some(s) =
-                sweep_task_labels(t, req_bool(req, "labels_sync_force").unwrap_or(false))
-            {
-                out["labels_sync"] = s;
-            }
-        }
-        if expired > 0
-            || do_revalidate
-            || do_prune
-            || dep_checked > 0
-            || quarantine_checked > 0
-            || closed_bound_missing > 0
-        {
-            event(t, Some("fleet-sweeper"), None, "sweep", &out)?;
-        }
-        Ok(out)
-    })();
-    match work {
-        Ok(v) => ok(json!({"row": v})),
-        Err(e) => terr(e),
-    }
-}
-
-/// `/coverage` — read-only reconciliation of an issue set against queue
-/// coverage (#7016).
-///
-/// The caller supplies the open-issue set it just enumerated from GitHub
-/// (`issues`: `[{"number": 7016, "title": "…"}]`); this verb answers, for
-/// each one, whether its repo-health dedupe key is covered by a LIVE task
-/// in the named queue. A done/cancelled/failed task is NOT coverage
-/// (Drew's doctrine, 2026-11-07: a done task means triage or a slice, not
-/// a resolved issue), and neither is a task in another queue.
-///
-/// The caller may also supply `pulls` (`[{"number": 123}]`, #12280): the
-/// answer then carries `covered_pulls` / `uncovered_pulls` under the same
-/// live-task rule, matched on the PR dedupe-key classes (the warden's
-/// `pr` key and the reconciliation's `merge-watch` key). Callers that do
-/// not send `pulls` get the issue-only answer, unchanged.
-///
-/// Read-only by construction: it never writes tasks or events, so it is
-/// safe to run on a schedule and safe to run in observe mode. The caller
-/// decides what to enqueue; the dedupe key makes that idempotent.
-pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
-    let queue = req_str(req, "queue").unwrap_or("").to_string();
-    if queue.is_empty() {
-        return fail(2, "coverage: queue is required".to_string());
-    }
-    let repo = req_str(req, "repo").unwrap_or("").to_string();
-    if repo.is_empty() {
-        return fail(2, "coverage: repo is required".to_string());
-    }
-    let issues = match req.get("issues").and_then(|v| v.as_array()) {
-        Some(a) => a.clone(),
-        None => return fail(2, "coverage: issues must be an array".to_string()),
-    };
-    let pulls: Option<Vec<Value>> = match req.get("pulls") {
-        None => None,
-        Some(v) => match v.as_array() {
-            Some(a) => Some(a.clone()),
-            None => return fail(2, "coverage: pulls must be an array".to_string()),
-        },
-    };
-    let work = (|| -> Result<Value, TErr> {
-        // One query for every live task in the queue that carries an
-        // issue dedupe key; the match is done in Rust so both the
-        // `triage` and `fix` classes count as coverage for the issue.
-        let rows = t.query_objs(
-            "SELECT id, status, dedupe_key FROM tasks \
-             WHERE queue = ? AND dedupe_key IS NOT NULL \
-               AND status IN ('queued','claimed','parked','handed_off','blocked')",
-            &[Arg::Text(queue.clone())],
-            &[],
-        )?;
-        let mut live: std::collections::HashMap<i64, (i64, String)> =
-            std::collections::HashMap::new();
-        let mut live_prs: std::collections::HashMap<i64, (i64, String)> =
-            std::collections::HashMap::new();
-        for r in &rows {
-            let id = r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let status = r
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let Some(key) = r.get("dedupe_key").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            if let Some(n) = issue_number_for_repo(key, &repo) {
-                live.entry(n).or_insert((id, status.clone()));
-            }
-            if let Some(n) = pr_number_for_repo(key, &repo) {
-                live_prs.entry(n).or_insert((id, status));
-            }
-        }
-        let mut uncovered: Vec<Value> = Vec::new();
-        let mut covered: Vec<Value> = Vec::new();
-        for iss in &issues {
-            let Some(n) = iss.get("number").and_then(|v| v.as_i64()) else {
-                continue;
-            };
-            match live.get(&n) {
-                Some((id, status)) => covered.push(json!({
-                    "number": n,
-                    "task": id,
-                    "status": status,
-                    "title": iss.get("title").cloned().unwrap_or(Value::Null),
-                })),
-                None => uncovered.push(json!({
-                    "number": n,
-                    "title": iss.get("title").cloned().unwrap_or(Value::Null),
-                    "url": format!("https://github.com/{repo}/issues/{n}"),
-                })),
-            }
-        }
-        let mut out = json!({
-            "queue": queue,
-            "repo": repo,
-            "open_issues": issues.len(),
-            "covered": covered.len(),
-            "uncovered": uncovered.len(),
-            "uncovered_issues": uncovered,
-            "covered_issues": covered,
-        });
-        if let Some(pulls) = &pulls {
-            let mut covered_pulls: Vec<Value> = Vec::new();
-            let mut uncovered_pulls: Vec<Value> = Vec::new();
-            for pr in pulls {
-                let Some(n) = pr.get("number").and_then(|v| v.as_i64()) else {
-                    continue;
-                };
-                match live_prs.get(&n) {
-                    Some((id, status)) => covered_pulls.push(json!({
-                        "number": n,
-                        "task": id,
-                        "status": status,
-                    })),
-                    None => uncovered_pulls.push(json!({ "number": n })),
-                }
-            }
-            out["covered_pulls"] = json!(covered_pulls);
-            out["uncovered_pulls"] = json!(uncovered_pulls);
-        }
-        Ok(out)
-    })();
-    match work {
-        Ok(v) => ok(v),
-        Err(e) => terr(e),
-    }
-}
-
 /// The number after a `:<repo>:<class>:` marker in a dedupe key, with
 /// the shared tail rule: what follows the digits must be empty or a
 /// further `:`-separated suffix (e.g. `:dispatch:<x>`), so a malformed
@@ -2364,8 +2119,10 @@ pub(crate) fn touch_worker(
 }
 
 /// Remove a session binding from a progress object the way migration
-/// 0023 does: drop session_id/launched_by, stamp session_cleared.
-/// Returns (new progress, cleared session id).
+/// 0023 does: drop session_id/launched_by (and the #16909 provenance
+/// mark session_id_source, so a later binding never inherits a stale
+/// source), stamp session_cleared. Returns (new progress, cleared
+/// session id).
 pub(crate) fn clear_binding(progress: &Value, via: &str) -> (Value, Option<String>) {
     let old = progress
         .get("session_id")
@@ -2379,6 +2136,7 @@ pub(crate) fn clear_binding(progress: &Value, via: &str) -> (Value, Option<Strin
                 _ => Map::new(),
             };
             p.remove("session_id");
+            p.remove("session_id_source");
             p.remove("launched_by");
             p.insert(
                 "session_cleared".to_string(),

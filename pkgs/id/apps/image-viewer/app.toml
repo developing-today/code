@@ -1,0 +1,21 @@
+[app]
+id = "image-viewer"
+name = "Image Viewer"
+version = "0.1.0"
+description = "Pure image metadata, EXIF/BLAKE3 inspection, pan/zoom, terminal graphics ladder (kitty/sixel/halfblock/ascii), MIME magic-byte verification, and pixel ceiling guard."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/image-viewer"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/image-viewer-web.wasm"
+purity = "pure"
+permissions = []

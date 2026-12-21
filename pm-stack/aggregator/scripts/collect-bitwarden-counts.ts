@@ -28,9 +28,9 @@
 // Env: QUOTA_VIEW_PATH, BWS_BIN (bws executable override).
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { applyBitwardenRead, collectBitwardenCounts } from "../src/bitwarden-counts.ts";
-import { defaultQuotaViewPath } from "../src/default-paths.ts";
+import { resolveBitwardenViewPath } from "../src/bitwarden-view-path.ts";
+import { HomeUnresolvedError } from "../src/home.ts";
 import { parseIsoDate } from "../src/validate.ts";
 import { extractSaasServices } from "../src/saas-extract.ts";
 import { recordsFromSaasServices } from "../src/snapshot-records.ts";
@@ -65,19 +65,20 @@ function parseArgs(argv: string[]): { date: string; view: string; print: boolean
   if (!parseIsoDate(resolvedDate)) {
     usageError(`--date ${JSON.stringify(resolvedDate)} is not a real ISO calendar date`);
   }
-  return {
-    date: resolvedDate,
-    view: view ?? process.env.QUOTA_VIEW_PATH ?? defaultQuotaViewPath(homedir()),
-    print,
-  };
+  let resolvedView: string;
+  try {
+    resolvedView = resolveBitwardenViewPath(view, process.env);
+  } catch (error) {
+    if (error instanceof HomeUnresolvedError) usageError(error.message);
+    throw error;
+  }
+  return { date: resolvedDate, view: resolvedView, print };
 }
 
 const { date, view: viewPath, print } = parseArgs(process.argv.slice(2));
 
 const bwsBin = process.env.BWS_BIN ?? "bws";
-const counts = collectBitwardenCounts((args) =>
-  execFileSync(bwsBin, args, { encoding: "utf8", env: process.env }),
-);
+const counts = collectBitwardenCounts((args) => execFileSync(bwsBin, args, { encoding: "utf8", env: process.env }));
 
 const view = await readFile(viewPath, "utf8");
 const updated = applyBitwardenRead(view, counts, date);
@@ -85,9 +86,7 @@ const updated = applyBitwardenRead(view, counts, date);
 if (print) {
   const bw = extractSaasServices(updated).find((s) => s.id === "bitwarden");
   const records = recordsFromSaasServices(bw ? [bw] : [], "collect-bitwarden-counts");
-  console.log(
-    JSON.stringify({ date, counts, records }, null, 2),
-  );
+  console.log(JSON.stringify({ date, counts, records }, null, 2));
 } else {
   await writeFile(viewPath, updated);
   console.log(

@@ -9,7 +9,7 @@
 // each once is checked in a browser and in test/edge.test.ts.
 import { expect, test } from "bun:test";
 import "../public/outbox.js";
-import { HOLDABLE, subjectOf } from "../src/edge-proto.ts";
+import { HOLDABLE, STALE_ACT_ERROR, staleAct, subjectOf, TIMELY, TIMELY_MS } from "../src/edge-proto.ts";
 
 interface Entry {
   id: string;
@@ -54,7 +54,22 @@ const O = (globalThis as unknown as { PMOutbox: Record<string, unknown> }).PMOut
     now?: () => number,
   ): Promise<{ entry: Entry | null; others: Entry[]; signin: boolean; offline: boolean }>;
   settle(store: Store, acts: unknown, now?: () => number): Promise<Entry[]>;
-  httpSend(entry: Entry, fetchImpl: (url: string, init: RequestInit) => Promise<unknown>): Promise<Answer>;
+  httpSend(
+    entry: Entry,
+    fetchImpl: (url: string, init: RequestInit) => Promise<unknown>,
+    now?: () => number,
+  ): Promise<Answer>;
+  sendBody(entry: Entry, now: number): Record<string, unknown>;
+  seal(entry: Entry, key: CryptoKey): Promise<{ id: string; sealed: number }>;
+  unseal(record: unknown, key: CryptoKey | null): Promise<Entry | null>;
+  sealBytes(bytes: BufferSource, key: CryptoKey): Promise<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }>;
+  unsealBytes(
+    sealed: { iv: BufferSource; data: BufferSource } | null,
+    key: CryptoKey | null,
+  ): Promise<ArrayBuffer | null>;
+  sealedStore(records: Store, keyOf: () => Promise<CryptoKey | null>): Store;
+  TIMELY: string[];
+  STALE_NOTE: string;
   memoryStore(): Store;
 };
 
@@ -99,6 +114,9 @@ test("what may wait, what is sent only while it is fresh, and what needs a conne
     "device.remove",
     "edge.direct",
     "edge.retry",
+    // A setting is changed from what was on the screen just now, or not at all.
+    "settings.set",
+    "settings.clear",
     "something.new",
     "",
   ]) {
@@ -120,7 +138,18 @@ test("each action is said in a line the owner will know it by", () => {
   );
   expect(said("ask.send", { text: "Do it", intent: "task" })).toBe("Prompt: “Do it”");
   expect(said("ask.send", { text: "Do it", intent: "something else" })).toBe("Prompt: “Do it”");
+  // His choices, where they are not the top of the queue.
+  expect(said("ask.send", { text: "Do it", urgency: "week", importance: "low", due: "2026-12-01" })).toBe(
+    "Prompt (this week, low importance, by 2026-12-01): “Do it”",
+  );
+  expect(said("ask.send", { text: "Why?", intent: "question", importance: "high" })).toBe(
+    "Question (high importance): “Why?”",
+  );
   expect(said("ask.reply", { issue: 201, text: "Yes" })).toBe("Reply on #201: “Yes”");
+  expect(said("settings.set", { name: "promptLabel", value: "owner/x" })).toBe("Change the prompt label");
+  expect(said("settings.set", { name: "needsRepos", value: ["a/b"] })).toBe("Change the repositories looked in");
+  expect(said("settings.clear", { name: "promptLabel" })).toBe("Put the prompt label back to main's");
+  expect(said("settings.clear", {})).toBe("Put the changed settings back to main's");
   expect(said("ask.close", { issue: 202 })).toBe("Mark prompt #202 done");
   expect(said("issue.comment", { issue: 301, text: "" })).toBe("Comment on #301");
   expect(said("issue.rank", { issue: 301, rank: "next" })).toBe("Rank #301 next");
@@ -444,6 +473,71 @@ test("a merge asked for a while ago is kept back, not sent, until the owner says
   await store.put({ ...stale, state: "waiting", sure: true, note: "" });
   await O.flush(store, send, () => T0 + 5 * 60 * MIN);
   expect(sent).toEqual(["task.cancel", "pr.merge"]);
+});
+
+test("the platform holds every sender to the same ten minutes, and a device keeps back what it refuses (#13501)", async () => {
+  // One list and one span, on the device and on the platform.
+  expect(O.TIMELY.toSorted()).toEqual([...TIMELY].toSorted());
+  expect(O.TIMELY_MS).toBe(TIMELY_MS);
+  // What goes with an entry: when the owner did it, what this device's
+  // clock reads as it goes, and whether the owner looked again.
+  const merge = O.make("pr.merge", { pr: 55 }, T0, undefined, "0a000000-0000-4000-8000-000000000101");
+  expect(O.sendBody(merge, T0 + MIN)).toEqual({
+    kind: "pr.merge",
+    args: { pr: 55 },
+    id: merge.id,
+    at: T0,
+    sent: T0 + MIN,
+  });
+  expect(O.sendBody({ ...merge, sure: true }, T0 + MIN)).toEqual({
+    kind: "pr.merge",
+    args: { pr: 55 },
+    id: merge.id,
+    at: T0,
+    sent: T0 + MIN,
+    sure: true,
+  });
+  // An entry with no time of its own (written before there was one) says none.
+  expect(O.sendBody({ ...merge, at: Number.NaN }, T0)).toEqual({ kind: "pr.merge", args: { pr: 55 }, id: merge.id });
+  // The platform's rule, by its clock and by the device's.
+  const body = (at: number, sent?: number, sure?: boolean) => ({
+    at,
+    ...(sent === undefined ? {} : { sent }),
+    ...(sure ? { sure } : {}),
+  });
+  expect(staleAct("pr.merge", body(T0, T0), T0 + 10 * MIN)).toBe(false);
+  expect(staleAct("pr.merge", body(T0, T0), T0 + 10 * MIN + 1)).toBe(true);
+  expect(staleAct("pr.merge", body(T0), T0 + 11 * MIN)).toBe(true);
+  // A clock that runs fast: recent by the platform's clock, old by its own.
+  expect(staleAct("pr.merge", body(T0 + 60 * MIN, T0 + 72 * MIN), T0)).toBe(true);
+  expect(staleAct("pr.merge", body(T0 + 60 * MIN, T0 + 61 * MIN), T0)).toBe(false);
+  // Looked at again, late kinds, and one that says nothing of when.
+  expect(staleAct("pr.merge", body(T0, T0, true), T0 + 60 * MIN)).toBe(false);
+  expect(staleAct("issue.comment", body(T0, T0), T0 + 60 * MIN)).toBe(false);
+  expect(staleAct("pr.merge", {}, T0 + 60 * MIN)).toBe(false);
+  expect(staleAct("pr.merge", { at: "yesterday" }, T0 + 60 * MIN)).toBe(false);
+  for (const kind of TIMELY) expect(O.rule(kind)).toBe("timely");
+  // The platform's refusal is read as one kept back here, not as a failure.
+  expect(O.classify({ status: 409, body: { error: STALE_ACT_ERROR, stale: true } })).toEqual({
+    state: "stale",
+    note: O.STALE_NOTE,
+  });
+  expect(O.classify({ status: 409, body: { error: "This is still being done.", running: true } })).toEqual({
+    state: "waiting",
+    note: "Being done now.",
+  });
+  // A device whose clock said it was fresh: the platform kept it back,
+  // and the owner is asked, as for one this device kept back itself.
+  const store = O.memoryStore();
+  await store.put(merge);
+  const out = await O.flush(
+    store,
+    async () => ({ status: 409, body: { error: STALE_ACT_ERROR, stale: true } }),
+    () => T0 + MIN,
+  );
+  expect(out.changed.map((e) => [e.kind, e.state, e.note])).toEqual([["pr.merge", "stale", O.STALE_NOTE]]);
+  expect(out.waiting).toBe(0);
+  expect(O.summary(await store.all()).stale).toBe(1);
 });
 
 test("one taken back while another is being sent is not sent, and one dealt with meanwhile is not dealt with again", async () => {
@@ -857,7 +951,7 @@ test("one try at sending: what goes out, and how each kind of answer is read", a
       return body;
     },
   });
-  expect(await O.httpSend(entry, answering(res(200, { ok: true, result: { issue: 5 } })))).toEqual({
+  expect(await O.httpSend(entry, answering(res(200, { ok: true, result: { issue: 5 } })), () => T0 + 2 * MIN)).toEqual({
     status: 200,
     body: { ok: true, result: { issue: 5 } },
   });
@@ -868,7 +962,9 @@ test("one try at sending: what goes out, and how each kind of answer is read", a
   expect(sent).toEqual({
     method: "POST",
     headers: { "Content-Type": "application/json", "X-PM-Console": "1" },
-    body: JSON.stringify({ kind: "ask.send", args: { text: "hello" }, id: entry.id }),
+    // With when the owner did it and what this device's clock read as
+    // it went (#13501).
+    body: JSON.stringify({ kind: "ask.send", args: { text: "hello" }, id: entry.id, at: T0, sent: T0 + 2 * MIN }),
     redirect: "manual",
   });
   // One try is given a minute and no longer: a request that hung would
@@ -944,4 +1040,82 @@ test("the store that lives with the page keeps copies, not the caller's own obje
   await store.remove(entry.id);
   await store.remove("not there");
   expect(await store.all()).toEqual([]);
+});
+
+// Sealing (#13501). Oracle: WebCrypto itself — an entry sealed under
+// one key opens under that key alone; what is stored carries none of
+// the entry's words; a record kept before sealing reads as it stands.
+const deviceKey = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+
+test("a sealed entry opens under its own key and no other", async () => {
+  const key = await deviceKey();
+  const other = await deviceKey();
+  const entry = O.make("ask.send", { text: "a thing not to be read off the disk" }, T0);
+  const record = await O.seal(entry, key);
+  expect(record.id).toBe(entry.id);
+  expect(record.sealed).toBe(1);
+  // Nothing of the entry is in the record but its name.
+  expect(JSON.stringify(record)).not.toContain("a thing not to be read");
+  expect((record as unknown as Entry).kind).toBeUndefined();
+  expect(await O.unseal(record, key)).toEqual(entry);
+  expect(await O.unseal(record, other)).toBeNull();
+  expect(await O.unseal(record, null)).toBeNull();
+  // A record tampered with, or not a record at all, opens as nothing.
+  const tampered = { ...(record as object), data: new Uint8Array([1, 2, 3]).buffer };
+  expect(await O.unseal(tampered, key)).toBeNull();
+  expect(await O.unseal(null, key)).toBeNull();
+  expect(await O.unseal("kept", key)).toBeNull();
+});
+
+test("a record kept before sealing reads as the entry it is", async () => {
+  const key = await deviceKey();
+  const entry = O.make("task.move", { task: "T-1", to: "first" }, T0);
+  expect(await O.unseal(entry, key)).toEqual(entry);
+  // And a thing that is not an entry does not pass for one.
+  expect(await O.unseal({ id: "x" }, key)).toBeNull();
+});
+
+test("the sealed store keeps entries sealed and reads them back whole", async () => {
+  const key = await deviceKey();
+  const records = O.memoryStore() as unknown as Store;
+  const store = O.sealedStore(records, async () => key);
+  const entry = O.make("ask.send", { text: "sealed words" }, T0);
+  await store.put(entry);
+  // At rest: a sealed record under the entry's name, nothing plainer.
+  const raw = (await records.all()) as unknown as { sealed?: number; kind?: string }[];
+  expect(raw).toHaveLength(1);
+  expect(raw[0].sealed).toBe(1);
+  expect(raw[0].kind).toBeUndefined();
+  // Read back: the entry, whole.
+  expect(await store.all()).toEqual([entry]);
+  // An entry kept before sealing, in the same store, still reads.
+  const legacy = O.make("task.move", { task: "T-2", to: "first" }, T0);
+  await records.put(legacy as unknown as Entry);
+  expect((await store.all()).map((e) => e.id).sort()).toEqual([entry.id, legacy.id].sort());
+  await store.remove(entry.id);
+  expect((await store.all()).map((e) => e.id)).toEqual([legacy.id]);
+});
+
+test("bytes sealed under a key open under that key alone (what the worker's cache is sealed with)", async () => {
+  const key = await deviceKey();
+  const other = await deviceKey();
+  const bytes = new TextEncoder().encode("the screen's words, kept");
+  const sealed = await O.sealBytes(bytes, key);
+  // At rest: none of the words.
+  expect(new TextDecoder().decode(sealed.data)).not.toContain("screen's words");
+  const opened = await O.unsealBytes(sealed, key);
+  expect(new TextDecoder().decode(opened ?? new ArrayBuffer(0))).toBe("the screen's words, kept");
+  expect(await O.unsealBytes(sealed, other)).toBeNull();
+  expect(await O.unsealBytes(sealed, null)).toBeNull();
+  expect(await O.unsealBytes(null, key)).toBeNull();
+  // Tampered with: opens as nothing.
+  expect(await O.unsealBytes({ iv: sealed.iv, data: new Uint8Array([9, 9, 9]).buffer }, key)).toBeNull();
+});
+
+test("the sealed store with no key keeps entries as they are", async () => {
+  const records = O.memoryStore() as unknown as Store;
+  const store = O.sealedStore(records, async () => null);
+  const entry = O.make("ask.send", { text: "no key on this browser" }, T0);
+  await store.put(entry);
+  expect(await store.all()).toEqual([entry]);
 });

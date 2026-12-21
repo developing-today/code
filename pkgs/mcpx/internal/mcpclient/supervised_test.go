@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
@@ -44,6 +45,9 @@ func TestMain(m *testing.M) {
 		case "burstchild":
 			runBurstChild()
 			os.Exit(0)
+		case "requestidchild":
+			runRequestIDChild()
+			os.Exit(0)
 		}
 	}
 	mcpclient.EnableSupervisorOwnerWatch()
@@ -64,6 +68,30 @@ func runBurstChild() {
 		fmt.Printf("{\"burst\":%06d}%s\n", i, strings.Repeat(" ", 84))
 	}
 	_, _ = io.Copy(os.Stdout, os.Stdin)
+}
+
+func runRequestIDChild() {
+	in := bufio.NewReader(os.Stdin)
+	first, err := in.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	fmt.Println(`{"jsonrpc":"2.0","method":"notifications/message","params":{}}`)
+	current, err := in.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var prior, request struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if json.Unmarshal(first, &prior) != nil || len(prior.ID) == 0 ||
+		json.Unmarshal(current, &request) != nil || len(request.ID) == 0 {
+		return
+	}
+	// The old request's late response crosses the attachment boundary and
+	// arrives before the successor's own reply.
+	fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"stale\":true}}\n", prior.ID)
+	fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{},\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"probe-modern\",\"version\":\"2\"}}}}\n", request.ID)
 }
 
 func runSuperviseMode(args []string) int {
@@ -202,6 +230,47 @@ func TestSupervisedPumpDetachReattach(t *testing.T) {
 // A second attach while a daemon is attached is refused in the
 // handshake, and the refusal neither disturbs the first attach nor is
 // mistaken for a dead socket worth respawning over.
+func TestSupervisedReattachIgnoresLatePriorResponse(t *testing.T) {
+	// Oracle: the child's old response arrives after a fresh Client has sent
+	// its first request, but cannot complete that unrelated request.
+	opts := supervisedOpts(t, "request-id-replay", selfExe(t), "requestidchild")
+	first, err := mcpclient.NewSupervised(opts)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	defer killChild(t, first)
+	if err := first.Send(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Recv(); err != nil { // child has consumed the old request.
+		t.Fatalf("first attach acknowledgement: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Close only closes the local socket; wait for the supervisor's old
+	// stdin copier to release the attachment before testing reply isolation.
+	var second *mcpclient.SupervisedTransport
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		second, err = mcpclient.NewSupervised(opts)
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "already attached") || time.Now().After(deadline) {
+			t.Fatalf("second attach: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	defer func() { _ = second.Close() }()
+	client, err := mcpclient.NewWithPreference(context.Background(), second, "test", "1", mcpclient.ForceModern)
+	if err != nil {
+		t.Fatalf("successor client must ignore the late prior response: %v", err)
+	}
+	_ = client.Close()
+}
+
 func TestSupervisedSingleAttachRefused(t *testing.T) {
 	opts := supervisedOpts(t, "echo", "cat")
 	tr1, err := mcpclient.NewSupervised(opts)
@@ -334,6 +403,103 @@ func TestSupervisedChildExitSurfaced(t *testing.T) {
 	t.Fatal("child pid still alive after exit")
 }
 
+// Regression for #17226: a spawn-intent dial that lands while the
+// supervisor is still serving its child's exit report must not come
+// back born dead. The pool's era-probe recovery re-dials exactly
+// then — the probe's discover has just killed a legacy server that
+// exits on any first message but initialize — and a born-exited
+// transport refuses the recovery's initialize itself ("child already
+// exited"), failing the start and earning a restart cooldown the
+// call then trips over.
+//
+// The supervisor is started by hand with a child that exits
+// immediately, and left alone for a settle beat: nobody having ever
+// attached, the supervisor parks holding the dead child instead of
+// exiting (the never-attached wait in finishWhenDone), so the first
+// probe is answered with the exit report and the dial that follows
+// lands inside the reporting grace (#16797) deterministically.
+func TestSupervisedRedialAfterChildExitRevivesChild(t *testing.T) {
+	for attempt := 0; attempt < 3; attempt++ {
+		opts := supervisedOpts(t, fmt.Sprintf("redial-%d", attempt), selfExe(t), "exitchild")
+		sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
+		sup := exec.Command(selfExe(t), "supervise", "--socket", sock, "--", selfExe(t), "exitchild")
+		if err := sup.Start(); err != nil {
+			t.Fatalf("start supervisor: %v", err)
+		}
+		// Let the child die and the supervisor settle into its
+		// never-attached wait before anyone attaches.
+		time.Sleep(1 * time.Second)
+		if !waitBornExited(t, opts) {
+			_ = sup.Process.Kill()
+			continue
+		}
+		tr, err := mcpclient.NewSupervised(opts)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer func() { _ = tr.Close() }()
+		if err := tr.Send(context.Background(), []byte(`{"ping":1}`)); err != nil {
+			t.Fatalf("send to revived child: %v", err)
+		}
+		// The revived child is a fresh exitchild: its one frame
+		// proves a live child was spawned by the dial. A born-exited
+		// transport would surface the exit error here instead.
+		if line, err := tr.Recv(); err != nil || string(line) != `{"ready":true}` {
+			t.Fatalf("frame from revived child: %q, %v", line, err)
+		}
+		_ = sup.Process.Kill()
+		return
+	}
+	t.Fatal("never landed in the supervisor's exit-reporting window")
+}
+
+// waitBornExited raw-probes opts' supervisor until a handshake
+// reply reports childState "exited" — the exit is recorded and the
+// report is being served — and returns true. It returns false when
+// the supervisor disappears first.
+func waitBornExited(t *testing.T, opts mcpclient.SupervisedOptions) bool {
+	t.Helper()
+	sock := mcpclient.SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
+	deadline := time.Now().Add(10 * time.Second)
+	dialMisses := 0
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+		if err != nil {
+			dialMisses++
+			if dialMisses > 40 {
+				return false // supervisor gone (or never came up)
+			}
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		dialMisses = 0
+		state := func() string {
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, err := fmt.Fprintf(conn, "{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion); err != nil {
+				return ""
+			}
+			line, err := bufio.NewReader(conn).ReadBytes('\n')
+			if err != nil {
+				return ""
+			}
+			var reply struct {
+				ChildState string `json:"childState"`
+				Error      string `json:"error"`
+			}
+			if err := json.Unmarshal(line, &reply); err != nil || reply.Error != "" {
+				return ""
+			}
+			return reply.ChildState
+		}()
+		if state == "exited" {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
+}
+
 // rawAttach dials the supervisor socket and sends the attach
 // handshake, retrying briefly while the listener comes up. It does
 // not read the reply.
@@ -343,7 +509,7 @@ func rawAttach(t *testing.T, sock string) net.Conn {
 	for {
 		conn, err := net.DialTimeout("unix", sock, 2*time.Second)
 		if err == nil {
-			if _, err := conn.Write([]byte("{\"version\":1}\n")); err != nil {
+			if _, err := fmt.Fprintf(conn, "{\"version\":%d}\n", mcpclient.SupervisorProtocolVersion); err != nil {
 				_ = conn.Close()
 				t.Fatalf("write handshake: %v", err)
 			}

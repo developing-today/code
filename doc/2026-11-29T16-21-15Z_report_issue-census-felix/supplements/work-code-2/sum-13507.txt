@@ -1,0 +1,82 @@
+=== ISSUE 13507 ===
+TITLE: Code rename: replace identifier-bound person-name identifiers with role terms
+STATE: open  ID: 6564721290
+LABELS: kind/refactor, status/in-progress, priority/normal
+ASSIGNEES: 
+BODY:
+# Code rename: replace identifier-bound person-name identifiers with role terms
+
+## Why
+
+The prose sweep in #13392 replaced person-name references in the books and living references with role terms ("the user's X", "needs user", "needs decision", "needs orchestrator", "needs operator"). A set of names could not be rewritten in prose because they are literal code identifiers and quoted runtime strings — the books must keep matching the shipped surface until the code itself is renamed. This issue covers that code side.
+
+## Identifier-bound names (from the #13392 census)
+
+- `drew-cli` — CLI identity name, and the bridge address `drew`
+- "Needs-drew payload" label
+- `needs_drew` — field / module / payload name
+- `drew_decision` — reason class
+- The quoted phrase `"awaiting drew"`
+- Atlas requester kind `drew` — a stored enum value, distinct from `user` (weights in the census record: drew 1.0, user 1.0, agent 0.25, anonymous 0.1)
+- Atlas `reference/mcp.md` verbatim MCP instruction strings that name these identifiers
+
+## Warning: persisted values — alias / migration, never a blind swap
+
+Several of these are stored / persisted values, not just source identifiers:
+
+- The atlas requester kind `drew` is a stored enum in persisted data.
+- `needs_drew`, `drew_decision`, and the payload label appear in serialized payloads and stored records.
+- The bridge address `drew` and the `drew-cli` identity may appear in configuration, stored sessions, and external references.
+
+Renaming therefore needs an alias / migration plan for each name: accept the old value on read, write the new value, and migrate or dual-read stored data until the old values are gone. A blind find-and-replace in source will break stored data, in-flight payloads, and any external caller still using the old names.
+
+## Scope
+
+- Inventory every occurrence of the names above in code, config, and serialized formats (the #13392 census counted ~2,400 non-markdown lines repo-wide dominated by these identifiers).
+- Propose the replacement role terms per identifier, consistent with the prose sweep (user / operator / orchestrator as context fits).
+- Land the rename with aliases / migrations for persisted values, with tests covering old-value reads.
+- Only after this lands, update the books and living references that quote these identifiers to match the new surface (those quoted occurrences were deliberately left untouched by #13392).
+
+## Out of scope
+
+- Prose references — already handled by #13392.
+- Dated historical records — history is not rewritten.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T17:14:27Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T21:51:20Z dezren39: <!-- agent-note:v1 agent=agent-next-21-local task=24375 state=merged -->  Slice landed: PR #15732 merged at `11afa7b657d6bcdb089a027b75127fcbdf62aa73`. The aggregator selects `PM_AGG_NEEDS_USER_FILE` first, falls back to
+2026-11-26T23:17:33Z developing-today-fleet[bot]: 🤖 **Agent note · triage (queue task 24581, lane oc-code-02)** - Verdict: open and in progress. This is a multi-slice rename, not a small fix, so it stays open. - Merged slices: #15714 (notify relay reads both forms), #15
+2026-11-27T01:44:34Z dezren39: <!-- agent-note:v1 agent=archer lane=1937-G task=25796 state=merged -->  Lane 1937-G (queue task 25796, DRIVE alpha): slice 7 landed.  PR #15748 https://github.com/developing-today/code/pull/15748 — "feat: expose needs-u
+2026-11-29T15:04:52Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

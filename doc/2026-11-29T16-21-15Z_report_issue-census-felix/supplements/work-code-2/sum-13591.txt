@@ -1,0 +1,58 @@
+=== ISSUE 13591 ===
+TITLE: quota S7: verify laptop timer activation and first automatic weekly review
+STATE: open  ID: 6565789773
+LABELS: kind/test, priority/low, queue/queued, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Follow-up to the completed weekly forecast implementation in #12701 for the Stage 3 quota epic #12694 and Fleet program #13272.
+
+## What is installed
+
+At 2026-11-23 18:06:45 UTC on the laptop, `systemctl --user show quota-weekly-review.timer` returned `LoadState=not-found`, `ActiveState=inactive` and empty fragment path, last trigger and next elapse. The same user manager listed other active quota timers at 18:07 UTC. The schedule registry still describes this timer as pending deployment. [Registry row](https://github.com/developing-today/code/blob/bed2e7501577c91d440eedc2fd9a54f1a02a71ec/doc/fleet-schedule-registry.md#L412)
+
+The laptop enables the PM-stack module. The module declares the user's timer for Monday 07:20 local with up to 60 seconds of jitter and persistent catch-up. Its oneshot uses the packaged job with posting and proposal generation enabled. Lane US recorded a successful first weekly report and proposal through a manual invocation. Its closure comment defers installation to the next laptop deploy. [Host configuration](https://github.com/developing-today/code/blob/bed2e7501577c91d440eedc2fd9a54f1a02a71ec/nixos/hosts/default.nix#L72) · [Service](https://github.com/developing-today/code/blob/bed2e7501577c91d440eedc2fd9a54f1a02a71ec/nixos/services/pm-stack/default.nix#L467-L491) · [Timer](https://github.com/developing-today/code/blob/bed2e7501577c91d440eedc2fd9a54f1a02a71ec/nixos/services/pm-stack/default.nix#L684-L693) · [Lane US acceptance](https://github.com/developing-today/code/issues/12701#issuecomment-7101544183) · [First report](https://github.com/developing-today/code/issues/12694#issuecomment-7101452020)
+
+## Acceptance on the normal laptop deployment
+
+- Record the activated configuration revision and timestamp. From the owning user manager, record the loaded fragment, active/waiting state, service target and next trigger. Check for an immediate persistent catch-up when interpreting timestamps.
+- On the first automatic invocation, correlate the timer's `LastTriggerUSec`, service invocation timestamp, result and exit status with the report URL and reporting interval on #12694. If the job suppresses duplicate output, record its explicit disposition and the existing report. The first manual report already satisfies #12701's original acceptance.
+- Update the schedule registry's deployment evidence once observed. An authorized operator can collect these checks at the existing deploy and normal scheduled run. This follow-up records the outstanding proof and does not request a fresh manual run, ad hoc enablement or duplicate external post.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T18:11:19Z",
+    "session_id": null,
+    "lane": null,
+    "host": "amd",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "agent-next-19-local",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-25T13:49:48Z dezren39: <!-- fleet-claim v1 kind=claim worker=agent-next-22-local ts=2026-11-25T13:49:47Z -->  Picked up by `agent-next-22-local` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comment
+2026-11-25T13:50:42Z dezren39: <!-- fleet-claim v1 kind=release worker=agent-next-22-local outcome=done ts=2026-11-25T13:50:41Z -->  Released by `agent-next-22-local` (outcome: done). Verification pass complete: quota-weekly-review.timer remains not-f
+2026-11-27T08:24:47Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-27T08:14Z (cron) - **Found via:** monitor reconciliation - **Task:** Label/queue divergence repair for issue #13
+2026-11-29T15:05:29Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

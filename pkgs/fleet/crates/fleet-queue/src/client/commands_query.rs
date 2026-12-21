@@ -50,6 +50,13 @@ fn parse_meta_pairs(values: &[String]) -> Result<Value, String> {
 }
 
 pub(super) fn cmd_meta(rest: &[String]) -> i32 {
+    // #18250: no subcommand (or an explicit help flag) prints usage
+    // instead of panicking on the &rest[1..] slice below — the same
+    // guard cmd_note and cmd_link already carry in this file.
+    if rest.is_empty() || is_help_arg(&rest[0]) {
+        println!("{}", usage("meta"));
+        return if rest.is_empty() { 2 } else { 0 };
+    }
     let verb = rest.first().map(String::as_str).unwrap_or("");
     let rest = &rest[1..];
     let args = parse_verb_args("meta", rest, &["json"], &[]);
@@ -128,6 +135,170 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
             &format!("meta: expected get, set, unset, or keys\n{}", usage("meta")),
         ),
     }
+    0
+}
+
+/// Daily lane-share measurement (#1657): read the broker's
+/// `/lane-share-rows` terminal-task rows for an inclusive date
+/// range, tally them with the pure lane-share core, and print the
+/// `lane-share.json` document (per-day tallies, rolling 7-day
+/// executed share, below-floor alert dates with their miss breakdowns).
+/// `--from` and
+/// `--through` name the range; without them, `--days <n>` (default
+/// 8 — a full 7-day window plus the day it closes on) ending today
+/// (UTC) is used. `--out <path>` also writes the document to a
+/// file, which is how the daily producer publishes it. `--summary`
+/// prints a single current-window line for the morning readout/log.
+pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "lane-share",
+        rest,
+        &["from", "through", "days", "out"],
+        &["summary"],
+    );
+    reject_extra_pos("lane-share", &args, 0);
+    let (from, through) = match (args.get("from"), args.get("through")) {
+        (Some(from), Some(through)) => (from, through),
+        (None, None) => {
+            let days: i64 = match args.get("days") {
+                Some(raw) => raw
+                    .parse()
+                    .unwrap_or_else(|_| die(2, "lane-share: --days must be a positive integer")),
+                None => 8,
+            };
+            if days < 1 {
+                die(2, "lane-share: --days must be at least 1");
+            }
+            let today = utcnow_iso();
+            let mut parts = today[..10].split('-');
+            let (Ok(y), Ok(m), Ok(d)) = (
+                parts.next().unwrap_or("").parse::<i64>(),
+                parts.next().unwrap_or("").parse::<i64>(),
+                parts.next().unwrap_or("").parse::<i64>(),
+            ) else {
+                die(3, "lane-share: could not determine today's date");
+            };
+            let end = days_from_civil(y, m, d);
+            let (fy, fm, fd) = civil_from_days(end - (days - 1));
+            (
+                format!("{fy:04}-{fm:02}-{fd:02}"),
+                format!("{y:04}-{m:02}-{d:02}"),
+            )
+        }
+        _ => die(
+            2,
+            "lane-share: pass --from and --through together, or --days",
+        ),
+    };
+    let resp = unwrap_ok(call(
+        "/lane-share-rows",
+        &json!({"from": from, "through": through}),
+    ));
+    let raw_rows = resp
+        .get("rows")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let rows: Vec<crate::lane_share::LedgerRow> = raw_rows
+        .iter()
+        .map(crate::lane_share::ledger_row_from_broker)
+        .collect();
+    let report = crate::lane_share::report_json(&rows, &from, &through);
+    if let Some(out) = args.get("out") {
+        let text = serde_json::to_string_pretty(&report)
+            .unwrap_or_else(|e| die(1, &format!("lane-share: serialize report: {e}")));
+        if let Err(e) = std::fs::write(&out, format!("{text}\n")) {
+            die(1, &format!("lane-share: write {out}: {e}"));
+        }
+    }
+    if args.has("summary") {
+        println!("{}", crate::lane_share::summary_line(&rows, &through));
+    } else {
+        print_json(&report);
+    }
+    0
+}
+
+/// Stewardship staleness read (#14170 Q8): one broker call returns the
+/// actionable tasks whose last history transition is older than the
+/// threshold plus the claims near their lease cap.
+pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "staleness",
+        rest,
+        &["queue", "older-than-seconds", "lease-cap-seconds", "limit"],
+        &[],
+    );
+    reject_extra_pos("staleness", &args, 0);
+    let mut req = json!({});
+    if let Some(q) = args.get("queue") {
+        req["queue"] = json!(q);
+    }
+    if let Some(v) = args.get_i64("older-than-seconds") {
+        req["older_than_seconds"] = json!(v);
+    }
+    if let Some(v) = args.get_i64("lease-cap-seconds") {
+        req["lease_cap_seconds"] = json!(v);
+    }
+    if let Some(v) = args.get_i64("limit") {
+        req["limit"] = json!(v);
+    }
+    // Report the route this read actually used, including when the transport
+    // cannot return an envelope. Staleness has no replica or marker fallback;
+    // legs_store_down() would incorrectly name the latter as a served route.
+    let failure = match call_result("/staleness", &req) {
+        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
+            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
+            print_json(&resp);
+            return 0;
+        }
+        Ok(resp) => {
+            let code = resp
+                .get("exit")
+                .and_then(Value::as_i64)
+                .filter(|code| (1..=255).contains(code))
+                .unwrap_or(4) as i32;
+            let msg = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("queue-broker /staleness returned no successful envelope")
+                .to_string();
+            (code, msg)
+        }
+        Err(failure) => failure,
+    };
+    let (code, msg) = failure;
+    let line = crate::work::degraded::ModeLine {
+        verb: "staleness",
+        mode: crate::work::degraded::Mode::DbDegraded,
+        route: "unavailable",
+    };
+    print_json(&json!({
+        "ok": false,
+        "exit": code,
+        "error": msg,
+        "mode_line": line.json_value(),
+    }));
+    code
+}
+
+/// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an
+/// open `question` metadata entry, oldest first.
+pub(super) fn cmd_needs_user(rest: &[String]) -> i32 {
+    let args = parse_verb_args("needs-user", rest, &["queue", "state", "limit"], &[]);
+    reject_extra_pos("needs-user", &args, 0);
+    let mut req = json!({});
+    if let Some(q) = args.get("queue") {
+        req["queue"] = json!(q);
+    }
+    if let Some(s) = args.get("state") {
+        req["state"] = json!(s);
+    }
+    if let Some(v) = args.get_i64("limit") {
+        req["limit"] = json!(v);
+    }
+    let resp = unwrap_ok(call("/needs-user", &req));
+    print_json(&resp);
     0
 }
 
@@ -280,6 +451,30 @@ pub(super) fn cmd_enqueue(rest: &[String]) -> i32 {
                 "the holding task is in a different queue ({q} != requested {queue})"
             ));
         }
+    } else if let Some(m) = resp.get("dedupe_match") {
+        // #10627: the broker absorbed the filing into the task that
+        // already holds this dedupe key and filed nothing. A
+        // terminal match is the dangerous one — the key's work is
+        // complete, so the caller must suffix the key to file the
+        // work again; say that instead of the generic dedupe line
+        // the timestamp heuristics below would produce.
+        if m.get("rule").and_then(|v| v.as_str()) == Some("dedupe_key_terminal") {
+            line = format!(
+                "not filed: dedupe key already belongs to completed task {} (queue {q}, status {s}); \
+                 suffix the dedupe key to file this work again, or set payload.dedupe_override for a deliberate parallel",
+                fmt_cell(Some(&tid)),
+            );
+        } else {
+            line = format!(
+                "dedupe hit: existing task {} (queue {q}, status {s}) already holds this dedupe key; nothing filed",
+                fmt_cell(Some(&tid)),
+            );
+        }
+        if q != queue {
+            warnings.push(format!(
+                "the holding task is in a different queue ({q} != requested {queue})"
+            ));
+        }
     } else if let Some(pred) = resp.get("revived_from") {
         // Broker-side revive (#6838): the key's prior task was
         // terminal, so this enqueue created a fresh task linked to
@@ -322,7 +517,18 @@ pub(super) fn cmd_enqueue(rest: &[String]) -> i32 {
     for w in &warnings {
         println!("warning: {w}");
     }
-    print_json(&row);
+    // #10627: carry the broker's absorption report into the printed
+    // JSON — the bare row alone reads as a fresh filing to a machine
+    // consumer, which is how terminal dedupe returns stranded work.
+    let mut printed = row;
+    if let Some(o) = printed.as_object_mut() {
+        for key in ["dedupe_match", "work_identity_collision"] {
+            if let Some(v) = resp.get(key) {
+                o.insert(key.to_string(), v.clone());
+            }
+        }
+    }
+    print_json(&printed);
     0
 }
 
@@ -469,6 +675,26 @@ pub(super) fn cmd_list(rest: &[String]) -> i32 {
             break;
         }
     }
+    // #16874 (Decision 2 on the issue): an unscoped, unfiltered
+    // full listing IS the queue's coordination view — refresh
+    // the client replica's snapshot from the rows just fetched,
+    // so the snapshot stays as warm as the seat's own list
+    // traffic without any verb gaining a broker round trip. A
+    // scoped or filtered listing never replaces the snapshot:
+    // its rows are a partial view, and replacing with them would
+    // evict discovery the snapshot already holds. Best-effort —
+    // a failed refresh never fails the listing.
+    if queue.is_none()
+        && args.get("status").is_none()
+        && args.get("worker").is_none()
+        && args.get("lane").is_none()
+        && args.get("task").is_none()
+        && args.get("label").is_none()
+        && not_before.is_none()
+        && metadata_filter.as_object().is_some_and(|m| m.is_empty())
+    {
+        super::replica::refresh_client_snapshot(&rows, now_micros() / 1_000_000);
+    }
     if rows.is_empty() {
         println!("(no tasks)");
         return 0;
@@ -493,6 +719,73 @@ pub(super) fn cmd_list(rest: &[String]) -> i32 {
         }
     }
     0
+}
+
+/// #16383: fold one unfiltered /events-list page for a task down
+/// to the caller's history kinds — the client-side half of the
+/// batched show/timeline read. Rows whose raw kind is outside
+/// `kinds` (note writes, heartbeats, every other record the
+/// broker keeps on the task) stay out of the history; surviving
+/// rows normalize through timeline_event exactly as the old
+/// per-kind loop's rows did, and come back in event-id order.
+pub(super) fn fold_task_events(rows: &[Value], kinds: &[&str]) -> Vec<TimelineEvent> {
+    let mut events: Vec<TimelineEvent> = rows
+        .iter()
+        .filter(|row| {
+            row.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kinds.contains(&kind))
+        })
+        .filter_map(timeline_event)
+        .collect();
+    events.sort_by_key(|event| event.id);
+    events
+}
+
+/// #16383: the per-task event read behind `show` and `timeline`.
+/// The broker's /events-list treats `kind` as an optional filter,
+/// so one unfiltered call replaces the old loop of one call per
+/// kind (19 serialized round trips on main) and the history kinds
+/// fold client-side via fold_task_events — output shape identical.
+/// The broker clamps a per-task read to 1000 rows, so only when
+/// the unfiltered page saturates that cap (a task with at least
+/// 1000 recorded events, where one page cannot prove it saw every
+/// kind's rows) does the read fall back to the legacy per-kind
+/// loop, keeping those rare histories byte-identical too. Returns
+/// None when the broker does not serve /events-list.
+pub(super) fn fetch_task_events(task_id: i64, kinds: &[&str]) -> Option<Vec<TimelineEvent>> {
+    let response = call("/events-list", &json!({"task_id": task_id, "limit": 1000}));
+    if response.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let rows = response
+        .get("row")
+        .and_then(|r| r.get("rows"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if rows.len() < 1000 {
+        return Some(fold_task_events(&rows, kinds));
+    }
+    let mut events = Vec::new();
+    for kind in kinds {
+        let response = call(
+            "/events-list",
+            &json!({"task_id": task_id, "kind": kind, "limit": 1000}),
+        );
+        if response.get("ok").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        if let Some(rows) = response
+            .get("row")
+            .and_then(|r| r.get("rows"))
+            .and_then(Value::as_array)
+        {
+            events.extend(rows.iter().filter_map(timeline_event));
+        }
+    }
+    events.sort_by_key(|event| event.id);
+    Some(events)
 }
 
 /// Show one task's rich current broker row and the tail of its audit
@@ -522,8 +815,7 @@ pub(super) fn cmd_show(rest: &[String]) -> i32 {
         eprint(&format!("repo-queue show: task {task_id} not found\n"));
         return 1;
     };
-    let mut events = Vec::new();
-    for kind in [
+    let history_kinds = [
         "claimed",
         "staleness_autocomplete",
         "session_bound",
@@ -535,30 +827,19 @@ pub(super) fn cmd_show(rest: &[String]) -> i32 {
         "lease_expired",
         "lease_expired_at_cap",
         "claim_refused",
+        "park_refused",
         "released",
         "parked",
         "reprioritized",
         "reprioritize_sync_pending",
         "failed",
         "cancelled",
-    ] {
-        let response = call(
-            "/events-list",
-            &json!({"task_id": task_id, "kind": kind, "limit": 1000}),
-        );
-        if response.get("ok").and_then(Value::as_bool) != Some(true) {
-            eprint("repo-queue show: broker does not serve /events-list yet\n");
-            return 3;
-        }
-        if let Some(rows) = response
-            .get("row")
-            .and_then(|r| r.get("rows"))
-            .and_then(Value::as_array)
-        {
-            events.extend(rows.iter().filter_map(timeline_event));
-        }
-    }
-    events.sort_by_key(|event| event.id);
+        "suspect_completion",
+    ];
+    let Some(events) = fetch_task_events(task_id, &history_kinds) else {
+        eprint("repo-queue show: broker does not serve /events-list yet\n");
+        return 3;
+    };
     let events = collapse_timeline(events);
     let start = events.len().saturating_sub(limit);
     let history = &events[start..];
@@ -606,6 +887,7 @@ pub(super) fn cmd_show(rest: &[String]) -> i32 {
         "claim_model",
         "claim_variant",
         "claim_session_id",
+        "resume_session_id",
         "issue",
         "pr",
         "labels",
@@ -1106,8 +1388,7 @@ pub(super) fn cmd_timeline(verb: &str, rest: &[String]) -> i32 {
     let args = parse_verb_args(verb, rest, &["worker"], &["json"]);
     reject_extra_pos(verb, &args, 1);
     let task_id = args.pos_i64(0, "task_id");
-    let mut events: Vec<TimelineEvent> = Vec::new();
-    for kind in [
+    let timeline_kinds = [
         "claimed",
         "staleness_autocomplete",
         "session_bound",
@@ -1119,41 +1400,26 @@ pub(super) fn cmd_timeline(verb: &str, rest: &[String]) -> i32 {
         "lease_expired",
         "lease_expired_at_cap",
         "claim_refused",
+        "park_refused",
         "released",
         "parked",
         "reprioritized",
         "reprioritize_sync_pending",
         "failed",
         "cancelled",
-    ] {
-        let resp = call(
-            "/events-list",
-            &json!({"task_id": task_id, "kind": kind, "limit": 1000}),
+        "suspect_completion",
+    ];
+    let Some(events) = fetch_task_events(task_id, &timeline_kinds) else {
+        eprint(
+            "repo-queue timeline: this broker does not serve /events-list yet \
+             — the full timeline activates with the #9046 broker at the \
+             coordinated switch. Interim read (fleet-queue DB): SELECT id, \
+             kind, detail, created_at FROM events WHERE task_id = <id> AND \
+             kind IN ('model_stamp','session_bound','session_unbound',\
+             'lane_session_bound','session_binding_cleared') ORDER BY id;",
         );
-        if resp.get("ok").and_then(|o| o.as_bool()) != Some(true) {
-            eprint(
-                "repo-queue timeline: this broker does not serve /events-list yet \
-                 — the full timeline activates with the #9046 broker at the \
-                 coordinated switch. Interim read (fleet-queue DB): SELECT id, \
-                 kind, detail, created_at FROM events WHERE task_id = <id> AND \
-                 kind IN ('model_stamp','session_bound','session_unbound',\
-                 'lane_session_bound','session_binding_cleared') ORDER BY id;",
-            );
-            return 3;
-        }
-        if let Some(rows) = resp
-            .get("row")
-            .and_then(|r| r.get("rows"))
-            .and_then(|r| r.as_array())
-        {
-            for row in rows {
-                if let Some(ev) = timeline_event(row) {
-                    events.push(ev);
-                }
-            }
-        }
-    }
-    events.sort_by_key(|e| e.id);
+        return 3;
+    };
     let events = collapse_timeline(events);
     // #14170 Q4: the task's notes interleave with its events into
     // one chronological story. Fail-soft: a broker without
@@ -1162,7 +1428,9 @@ pub(super) fn cmd_timeline(verb: &str, rest: &[String]) -> i32 {
     let json_out = args.has("json");
     if events.is_empty() && notes.is_empty() {
         if json_out {
-            print_json(&json!({"task_id": task_id, "events": [], "notes": [], "story": [], "served": []}));
+            print_json(
+                &json!({"task_id": task_id, "events": [], "notes": [], "story": [], "served": []}),
+            );
             return 0;
         }
         println!("task {task_id}: no timeline records");
@@ -1400,8 +1668,48 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// serving leaf (the route actually used inside each binding
 /// window) the tasks, windows and provider calls. Needs the
 /// broker build whose /events-list makes task_id optional;
-/// against an older broker it says so and exits 3. The window
-/// clamps to the store's 30-day event retention.
+/// against an older broker (whose verb errors the task-less
+/// call, so the envelope check fails) it says so and exits 3.
+/// The window clamps to the store's 30-day event retention.
+/// `placement-load` (#15900): the read-only front door for the
+/// broker coordinator's `/placement-load` view (#13765) — observed
+/// GitHub load, active claims, and sweep freshness per owner,
+/// without dispatching or mutating placement. The read goes through
+/// the coordinator client, so `FLEET_PLACE_COORD=off` and a down
+/// broker both report as coordinator-unavailable (exit 3) instead
+/// of an empty view. `--worker` is accepted for attribution only,
+/// like `health` (#7349).
+pub(super) fn cmd_placement_load(rest: &[String]) -> i32 {
+    let args = parse_verb_args("placement-load", rest, &["worker"], &["json"]);
+    reject_extra_pos("placement-load", &args, 0);
+    let (code, out, err) = crate::placement::placement_load_report(
+        crate::placement::coordinator().load(),
+        args.has("json"),
+    );
+    print!("{out}");
+    eprint(&err);
+    code
+}
+
+/// The rows of one /events-list response, or None when the
+/// broker did not answer with the verb's envelope. Oracle: the
+/// broker contract — `verb_events_list` answers
+/// `{"ok": true, "row": {"rows": [...], "task_id": ...}}`, the
+/// shape `cmd_timeline` and `cmd_show` read (pinned broker-side
+/// by the `events_list_cross_task_window` source test). An older
+/// broker that hard-requires task_id errors the task-less call,
+/// so a non-ok envelope or a missing row.rows means the widened
+/// read is not live on the served broker yet.
+pub(super) fn events_list_rows(resp: &Value) -> Option<Vec<Value>> {
+    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    resp.get("row")
+        .and_then(|r| r.get("rows"))
+        .and_then(Value::as_array)
+        .cloned()
+}
+
 pub(super) fn cmd_models(rest: &[String]) -> i32 {
     let args = parse_verb_args("models", rest, &["days"], &["json"]);
     reject_extra_pos("models", &args, 0);
@@ -1428,12 +1736,13 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
             "/events-list",
             &json!({"kind": kind, "since": since, "limit": 50_000}),
         );
-        // The broker answers /events-list with a flat
-        // {"events": [...]} (the shape cmd_timeline reads). Any
-        // other envelope — an old broker's error for the
-        // task-less call, say — means the widened read is not
-        // live yet; say so instead of printing an empty rollup.
-        let Some(rows) = resp.get("events").and_then(|r| r.as_array()).cloned() else {
+        // The broker answers /events-list with the standard
+        // verb envelope {"row": {"rows": [...]}} (the shape
+        // cmd_timeline reads). Any other envelope — an old
+        // broker's error for the task-less call, say — means the
+        // widened read is not live yet; say so instead of
+        // printing an empty rollup.
+        let Some(rows) = events_list_rows(&resp) else {
             eprint(
                 "repo-queue models: this broker does not serve cross-task \
                  /events-list yet — the rollup activates with the broker \
@@ -2041,4 +2350,146 @@ fn cmd_note_remove(rest: &[String]) -> i32 {
     let resp = unwrap_ok(call("/note-remove", &body));
     print_json(&require_row(&resp, "note_remove"));
     0
+}
+
+/// Queue relationship management backed by normalized queue_links.
+pub(super) fn cmd_link(rest: &[String]) -> i32 {
+    if rest.is_empty() || is_help_arg(&rest[0]) {
+        println!("{}", usage("link"));
+        return if rest.is_empty() { 2 } else { 0 };
+    }
+    let (subcommand, rest) = rest.split_first().expect("link subcommand is present");
+    if is_help_arg(subcommand) {
+        println!("{}", usage("link"));
+        return 0;
+    }
+    match subcommand.as_str() {
+        "add" => cmd_link_add(rest),
+        "remove" => cmd_link_remove(rest),
+        "list" => {
+            let parsed = parse_verb_args("link list", rest, &[], &["include-removed", "json"]);
+            reject_extra_pos("link list", &parsed, 1);
+            let task_id = parsed.pos_i64(0, "task_id");
+            let resp = unwrap_ok(call(
+                "/link-list",
+                &json!({
+                    "task_id": task_id,
+                    "include_removed": parsed.has("include-removed"),
+                }),
+            ));
+            if parsed.has("json") {
+                print_json(&resp);
+            } else {
+                println!(
+                    "{}",
+                    resp.get("links").cloned().unwrap_or_else(|| json!([]))
+                );
+            }
+            0
+        }
+        sub => {
+            eprint(&format!(
+                "repo-queue: unknown link command {sub:?}\n{}",
+                usage("link")
+            ));
+            2
+        }
+    }
+}
+
+fn cmd_link_add(rest: &[String]) -> i32 {
+    let verb = "link add";
+    let args = parse_verb_args(
+        "link add",
+        rest,
+        &["worker", "kind", "issue", "pr", "task"],
+        &[],
+    );
+    reject_extra_pos(verb, &args, 1);
+    finish_link_change(
+        verb,
+        true,
+        args.pos_i64(0, "task_id"),
+        opt_worker(&args),
+        args.get("kind"),
+        args.get("issue"),
+        args.get("pr"),
+        args.get("task"),
+    )
+}
+
+fn cmd_link_remove(rest: &[String]) -> i32 {
+    let verb = "link remove";
+    let args = parse_verb_args(
+        "link remove",
+        rest,
+        &["worker", "kind", "issue", "pr", "task"],
+        &[],
+    );
+    reject_extra_pos(verb, &args, 1);
+    finish_link_change(
+        verb,
+        false,
+        args.pos_i64(0, "task_id"),
+        opt_worker(&args),
+        args.get("kind"),
+        args.get("issue"),
+        args.get("pr"),
+        args.get("task"),
+    )
+}
+
+fn finish_link_change(
+    verb: &str,
+    add: bool,
+    task_id: i64,
+    worker: String,
+    link_kind: Option<String>,
+    issue: Option<String>,
+    pr: Option<String>,
+    other_task: Option<String>,
+) -> i32 {
+    let target_count = [issue.is_some(), pr.is_some(), other_task.is_some()]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+    if target_count != 1 {
+        die(
+            2,
+            &format!("{verb}: exactly one of --issue, --pr, or --task is required"),
+        );
+    }
+    let mut body = json!({
+        "task_id": task_id,
+        "worker": worker,
+        "link_kind": link_kind.unwrap_or_else(|| "related".to_owned()),
+    });
+    if let Some(issue) = issue {
+        let (repo, number) = parse_link_target(&issue, "issue");
+        body["other_issue"] = json!({"repo": repo, "number": number});
+    } else if let Some(pr) = pr {
+        let (repo, number) = parse_link_target(&pr, "pr");
+        body["other_pr"] = json!({"repo": repo, "number": number});
+    } else if let Some(task) = other_task {
+        body["other_task_id"] = json!(
+            task.parse::<i64>()
+                .unwrap_or_else(|_| die(2, "link: --task must be a positive integer"))
+        );
+    }
+    let path = if add { "/link-add" } else { "/link-remove" };
+    print_json(&unwrap_ok(call(path, &body)));
+    0
+}
+
+fn parse_link_target(value: &str, label: &str) -> (String, i64) {
+    let Some((repo, number)) = value.rsplit_once('#') else {
+        die(2, &format!("link: --{label} must be owner/repo#number"));
+    };
+    let number = number
+        .parse::<i64>()
+        .unwrap_or_else(|_| die(2, &format!("link: --{label} number must be positive")));
+    if repo.split('/').count() != 2 || repo.split('/').any(str::is_empty) || number <= 0 {
+        die(2, &format!("link: --{label} must be owner/repo#number"));
+    }
+    (repo.to_owned(), number)
 }

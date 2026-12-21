@@ -1,0 +1,46 @@
+[
+  {
+    "id": 12834301023,
+    "node_id": "LA_kwDOVB4e4M8AAAAC_PvkXw",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/kind/bug",
+    "name": "kind/bug",
+    "color": "ededed",
+    "default": false,
+    "description": "Something isn't working (prefixed form of the classic bug label)",
+    "archived_at": null,
+    "archived_by": null
+  },
+  {
+    "id": 12834316533,
+    "node_id": "LA_kwDOVB4e4M8AAAAC_Pwg9Q",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/source/creator",
+    "name": "source/creator",
+    "color": "0e8a16",
+    "default": false,
+    "description": "Filed by the new-issue-creator job",
+    "archived_at": null,
+    "archived_by": null
+  },
+  {
+    "id": 12834325075,
+    "node_id": "LA_kwDOVB4e4M8AAAAC_PxCUw",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/app/ai",
+    "name": "app/ai",
+    "color": "1d76db",
+    "default": false,
+    "description": "Package: ai (pkgs/ or apps/ in this repo)",
+    "archived_at": null,
+    "archived_by": null
+  },
+  {
+    "id": 13199050018,
+    "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+    "name": "audit:complete",
+    "color": "0e8a16",
+    "default": false,
+    "description": "PR fully implemented spawning issue",
+    "archived_at": null,
+    "archived_by": null
+  }
+]

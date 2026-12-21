@@ -76,6 +76,17 @@ type Provider interface {
 // reached and failed.
 var ErrUnavailable = errors.New("model: no provider available")
 
+// ErrWrongProvider means a request named a provider/model id whose
+// provider prefix is not the backend the request reached. The model
+// layer resolves a qualified id against its own provider's endpoint
+// before invoking a backend; it never strips a mismatching prefix and
+// sends the model to another provider's endpoint (the routing
+// guarantee of the script-generate contract, #1925,
+// docs/script-generate.md section 3). A backend that receives a
+// qualified id naming a different provider refuses with this error
+// before any request is sent, so a misrouted call spends nothing.
+var ErrWrongProvider = errors.New("model: request names a different provider")
+
 // PaymentRequiredError marks a provider's HTTP 402 response. A profile
 // stops at this provider so it cannot spend through a different account.
 type PaymentRequiredError struct {

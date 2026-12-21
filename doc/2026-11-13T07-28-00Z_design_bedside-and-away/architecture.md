@@ -143,6 +143,8 @@ Use protected secrets through approved tooling. Track expiry/rotation and monito
 
 The following are **proposed issue families**, not claims that repository issues already exist.
 
+> **Superseded (2026-11-13; reconciled 2026-11-29, [#16849](https://github.com/developing-today/code/issues/16849)):** the families below were filed as the BA-W workstream issues after the owner's 2026-11-13 authorisation of full implementation (intake PR #9361 merged; implementation landed, e.g. PRs #9379 and #14289), so read the table as the decomposition that was adopted, not as a proposal awaiting issues. Live status lives in the workstream issues and `pkgs/bedside-and-away/WORK-GRAPH.md`.
+
 | Workstream                          | Child design required                                          | Acceptance gate                                                                                                                    |
 | ----------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | DM-00 Evidence and coverage         | Requirements ledger; prototype audit; source traceability      | Every owner statement mapped to requirement, conflict, clarification, or explicit deferral; all completion claims tied to evidence |
@@ -162,6 +164,8 @@ Review order: DM-00 first; DM-01/02/03 and DM-09 establish shared invariants; DM
 Each child design must state alternatives, rejected approaches, compatibility, security/privacy risks, failure modes, tests, rollout, rollback, open decisions, and implementation issue graph. A review finding can generate another child design. The completion artifact is an evidence-backed coverage matrix plus integrated working behavior, not just a count of closed issues.
 
 ## 14. Decisions still requiring review
+
+> **Intake-time list (reconciled 2026-11-29, [#16849](https://github.com/developing-today/code/issues/16849)):** this list was written before the owner's 2026-11-13 authorisation of full implementation. The items were taken up in the workstream designs and issues that followed; do not read this section as evidence that implementation has not begun. Per-item current state lives in the linked workstream records, not here.
 
 - Exact per-item policy precedence and narrowly privileged override semantics.
 - Whether independent database placement is a near-term feature or an interface-only extension point.

@@ -13,7 +13,9 @@ import { gunzipSync } from "node:zlib";
 import { actions, perform } from "../src/actions.ts";
 import { readConfig } from "../src/config.ts";
 import { Docs, Stamped } from "../src/docs.ts";
+import { STALE_ACT_ERROR } from "../src/edge-proto.ts";
 import { Named } from "../src/named.ts";
+import { filingOptions } from "../src/filing.ts";
 import { type Fetch, OpError, Ops, type Run } from "../src/ops.ts";
 import { type Deps, handle, loaders } from "../src/server.ts";
 import { memoryStore } from "../src/store.ts";
@@ -724,7 +726,7 @@ describe("what is in progress and what is next", () => {
     ]);
   });
 
-  test("moving a queued task changes one column on one queued row, along the scale", async () => {
+  test("moving a queued task changes one column by one integer", async () => {
     const run = async (to: string, current: number | null, affected = 1) => {
       const w = world({
         rows: (st) => (st.sql.startsWith("UPDATE") ? { affected } : current === null ? [] : [{ priority: current }]),
@@ -738,21 +740,24 @@ describe("what is in progress and what is next", () => {
         args: [priority, 21016, "repo-health-code-pilot"],
       },
     ];
-    expect(await run("first", 30)).toEqual({ out: { task: 21016, priority: 10 }, writes: update(10) });
-    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
-    expect(await run("later", 30)).toEqual({ out: { task: 21016, priority: 40 }, writes: update(40) });
-    expect(await run("later", 50)).toEqual({ out: { task: 21016, priority: 70 }, writes: update(70) });
-    // Off-scale values in the store still move to the nearest step in the direction asked.
-    expect(await run("sooner", 25)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
-    // Nothing further to move to, a task that is no longer queued, and a bad request: no write.
-    expect(await run("sooner", 10)).toEqual({ out: 409, writes: [] });
-    expect(await run("later", 90)).toEqual({ out: 409, writes: [] });
+    expect(await run("first", 30)).toEqual({ out: { task: 21016, priority: 1 }, writes: update(1) });
+    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 29 }, writes: update(29) });
+    expect(await run("later", 30)).toEqual({ out: { task: 21016, priority: 31 }, writes: update(31) });
+    expect(await run("later", 50)).toEqual({ out: { task: 21016, priority: 51 }, writes: update(51) });
+    // Anchors and intermediate values remain exact integers when moved.
+    expect(await run("sooner", 25)).toEqual({ out: { task: 21016, priority: 24 }, writes: update(24) });
+    expect(await run("sooner", 16)).toEqual({ out: { task: 21016, priority: 15 }, writes: update(15) });
+    expect(await run("later", 998)).toEqual({ out: { task: 21016, priority: 999 }, writes: update(999) });
+    // Range limits, a task that is no longer queued, and a bad request: no write.
+    expect(await run("sooner", 1)).toEqual({ out: 409, writes: [] });
+    expect(await run("later", 999)).toEqual({ out: 409, writes: [] });
     expect(await run("sooner", null)).toEqual({ out: 409, writes: [] });
     expect((await run("first", 30, 0)).out).toBe(409);
     expect(await run("sideways", 30)).toEqual({ out: 400, writes: [] });
     const w = world({});
     for (const [task, priority] of [
-      [1, 25],
+      [1, 1000],
+      [1, 1.5],
       [1, 0],
       ["1; DROP", 10],
       [-1, 10],
@@ -948,9 +953,11 @@ describe("what needs the owner's hands", () => {
       updatedAt: "2026-11-20T01:02:03Z",
       hands,
     });
+    const dashPaths: string[] = [];
     const w = world({
-      dash: (path) =>
-        path === "/api/needs-drew.json"
+      dash: (path) => {
+        dashPaths.push(path);
+        return path === "/api/needs-user.json"
           ? {
               fetchedAt: "x",
               complete: true,
@@ -973,12 +980,15 @@ describe("what needs the owner's hands", () => {
                 activeToolCalls: 2,
                 messageCount: 9,
               },
-              { tier: "needs-drew", id: "p", title: "log in", ref: "gh:x/y#1", drewReason: null },
+              { tier: "needs-user", id: "p", title: "log in", ref: "gh:x/y#1", userReason: null },
+              { tier: "needs-drew", id: "legacy", title: "legacy item", ref: "gh:x/y#2", drewReason: null },
               { tier: "needs-orchestrator", title: "not his" },
-            ],
+            ];
+      },
     });
     const work = new Work(w.ops);
     const c = await work.census();
+    expect(dashPaths).toContain("/api/needs-user.json");
     expect(c.hands.map((i) => [i.ref, i.kind, i.action])).toEqual([
       [`${REPO}#1`, "physical", "Power on the host."],
       [`${REPO}#4`, "payment", ""],
@@ -1011,7 +1021,24 @@ describe("what needs the owner's hands", () => {
         messages: 9,
       },
     ]);
-    expect(s.waiting).toEqual([{ id: "p", title: "log in", ref: "gh:x/y#1", why: "" }]);
+    expect(s.waiting).toEqual([
+      { id: "p", title: "log in", ref: "gh:x/y#1", why: "" },
+      { id: "legacy", title: "legacy item", ref: "gh:x/y#2", why: "" },
+    ]);
+  });
+
+  test("census falls back to the legacy route on older dashboards", async () => {
+    const paths: string[] = [];
+    const w = world({
+      dash: (path) => {
+        paths.push(path);
+        if (path === "/api/needs-user.json") throw new Error("HTTP 404");
+        return { fetchedAt: "legacy", complete: true, items: [] };
+      },
+    });
+    const census = await new Work(w.ops).census();
+    expect(paths).toEqual(["/api/needs-user.json", "/api/needs-drew.json"]);
+    expect(census.at).toBe("legacy");
   });
 
   test("done means the label gone and a comment, only for a repository on the list", async () => {
@@ -1114,6 +1141,7 @@ describe("what the owner asks for in his own words", () => {
     expect(await work.ask({ text: "Make the join slice the top priority\nand tell me what is in its way." })).toEqual({
       issue: 12501,
       url: "https://x/12501",
+      priority: 10,
       queued: true,
     });
     expect(w.gh()).toEqual([
@@ -1168,10 +1196,113 @@ describe("what the owner asks for in his own words", () => {
     expect(await new Work(stuck.ops).ask({ text: "x" })).toEqual({
       issue: 2,
       url: "u",
+      priority: 10,
       queued: false,
       note: "filed, not queued: repo-queue: broker unreachable",
     });
     for (const text of ["", "  ", 5, "x".repeat(8001)]) await expect(work.ask({ text })).rejects.toThrow(OpError);
+  });
+
+  // His choices (src/filing.ts). The oracles: the issue as GitHub was
+  // handed it, the packet as the fleet binary was handed it, and, for
+  // what it waits for, a queue store with the broker's own tables that
+  // the guarded change is run against.
+  test("what he chooses goes on the issue and the task: where it stands, the day, what it waits for, a note and names", async () => {
+    const w = world({
+      commands: (argv) =>
+        argv.includes(`repos/${REPO}/issues`) ? JSON.stringify({ number: 12501, html_url: "https://x/12501" }) : "{}",
+      rows: (st) => (st.sql.startsWith("UPDATE tasks SET status = 'blocked'") ? { affected: 1 } : []),
+    });
+    const work = new Work(w.ops, undefined, () => new Date("2026-11-22T06:00:00Z"));
+    const chosen = {
+      text: "Check the join slice",
+      urgency: "today",
+      importance: "high",
+      due: "2026-12-01",
+      blockers: ["#12", "PR #45"],
+      note: "after the docs",
+      metadata: { area: "join" },
+    };
+    expect(await work.ask(chosen)).toEqual({
+      issue: 12501,
+      url: "https://x/12501",
+      priority: 30,
+      queued: true,
+      waiting: true,
+    });
+    const issue = JSON.parse(w.calls[1].stdin ?? "");
+    // Not expedite: that label would move its task to the expedite band.
+    expect(issue.labels).toEqual(["owner/prompt", "priority/high"]);
+    expect(issue.body).toBe(
+      [
+        "Check the join slice",
+        "",
+        "---",
+        "**Urgency:** Today · **Importance:** High · queue priority 30",
+        "**Wanted by:** 2026-12-01",
+        "**Waits for:** #12, pull request #45",
+        "**Note:** after the docs",
+        "**Metadata:** area=join",
+        "",
+        issue.body.split("\n\n").at(-1),
+      ].join("\n"),
+    );
+    expect(issue.body).toContain("<!-- owner-prompt:v1 -->");
+    const options = filingOptions(chosen, REPO);
+    const enqueue = w.calls.find((c) => c.argv[1] === "queue");
+    expect(enqueue?.packet).toEqual(
+      promptPacket(
+        REPO,
+        "repo-health-code-pilot",
+        12501,
+        "Check the join slice",
+        "2026-11-22T06:00:00.000Z",
+        "task",
+        options,
+      ),
+    );
+    expect(enqueue?.packet).toMatchObject({
+      priority: 30,
+      payload: {
+        priority_reason: "Owner prompt from the console: urgency today, importance high (30).",
+        owner: { urgency: "today", importance: "high", priority: 30, due: "2026-12-01", note: "after the docs" },
+      },
+    });
+    // The fleet binary filed it queued; one guarded change leaves it waiting.
+    const wrote = w.sqls.flat().filter((st) => !/^\s*select/i.test(st.sql));
+    expect(wrote.map((st) => st.sql.split(" ").slice(0, 3).join(" "))).toEqual([
+      "UPDATE tasks SET",
+      "INSERT INTO events",
+    ]);
+    expect(wrote[0].sql).toContain("AND status = 'queued' AND worker_id IS NULL");
+    expect(wrote[0].args.slice(-2)).toEqual(["repo-health-code-pilot", `repo-health:v1:triage:${REPO}:issue:12501`]);
+
+    // The task was picked up before it could be made to wait: said, not hidden.
+    const raced = world({
+      commands: (argv) => (argv.includes(`repos/${REPO}/issues`) ? JSON.stringify({ number: 7, html_url: "u" }) : "{}"),
+      rows: (st) => (st.sql.startsWith("UPDATE tasks SET status = 'blocked'") ? { affected: 0 } : []),
+    });
+    expect(await new Work(raced.ops).ask({ text: "x", blockers: ["#12"] })).toMatchObject({
+      queued: true,
+      waiting: false,
+    });
+    // A plain send asks nothing more of the store, and says nothing of waiting.
+    const plain = world({
+      commands: (argv) => (argv.includes(`repos/${REPO}/issues`) ? JSON.stringify({ number: 8, html_url: "u" }) : "{}"),
+    });
+    expect(await new Work(plain.ops).ask({ text: "x" })).toEqual({ issue: 8, url: "u", priority: 10, queued: true });
+    expect(plain.sqls).toEqual([]);
+    // What is not a choice is refused before anything is filed.
+    for (const odd of [
+      { urgency: "yesterday" },
+      { due: "soon" },
+      { blockers: ["the thing"] },
+      { metadata: { "a b": "c" } },
+    ]) {
+      const none = world({});
+      await expect(new Work(none.ops).ask({ text: "x", ...odd })).rejects.toThrow(OpError);
+      expect(none.calls).toEqual([]);
+    }
   });
 
   test("a reply wakes the fleet again, and only on one of his prompts", async () => {
@@ -1221,6 +1352,7 @@ describe("what the owner asks for in his own words", () => {
     expect(await work.ask({ text: "Do the docs" }, hook)).toEqual({
       issue: 12501,
       url: "https://x/12501",
+      priority: 10,
       queued: true,
     });
     expect(held).toHaveLength(1);
@@ -1277,7 +1409,7 @@ describe("what the owner asks for in his own words", () => {
       return { result, issue, packet };
     };
     const question = await filed({ text: "Why did the join slice stall?", intent: "question" });
-    expect(question.result).toEqual({ issue: 12501, url: "https://x/12501", queued: true });
+    expect(question.result).toEqual({ issue: 12501, url: "https://x/12501", priority: 10, queued: true });
     expect(question.issue.title).toBe("Owner asks: Why did the join slice stall?");
     expect(question.issue.labels).toEqual(["owner/prompt", "expedite"]);
     expect(
@@ -1547,6 +1679,7 @@ describe("the state kept ready", () => {
       asks: still,
       questionCount: still,
       questions: still,
+      questionSets: still,
       prs: still,
       priorities: still,
       done: still,
@@ -1879,12 +2012,12 @@ describe("the interface's endpoints", () => {
       post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" }, id }),
       d,
     );
-    expect(await first.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await first.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
     const second = await handle(
       post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" }, id }),
       d,
     );
-    expect(await second.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 }, again: true });
+    expect(await second.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 }, again: true });
     expect(moves()).toBe(1);
     // Its record of what was done carries the name, once.
     const core = (await (await handle(get("/console/api/doc/core"), d)).json()) as {
@@ -1896,6 +2029,42 @@ describe("the interface's endpoints", () => {
     await handle(post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" }, id }), bare.d);
     await handle(post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" }, id }), bare.d);
     expect(bare.w.sqls.flat().filter((s) => s.sql.startsWith("UPDATE tasks SET priority")).length).toBe(2);
+  });
+
+  test("a host refuses a timely action more than ten minutes old unless the owner said to send it anyway (#13501)", async () => {
+    const { d, audited } = deps();
+    d.named = new Named(memoryStore());
+    const at = Date.now() - 11 * 60_000;
+    const body = (id: string, extra: Record<string, unknown> = {}) => ({
+      kind: "task.cancel",
+      args: { task: 21016, reason: "dup" },
+      id,
+      at,
+      sent: at,
+      ...extra,
+    });
+    const late = await handle(post("/console/api/act", body("0e000000-0000-4000-8000-000000000101")), d);
+    expect([late.status, await late.json()]).toEqual([409, { error: STALE_ACT_ERROR, stale: true }]);
+    // Refused before it began: nothing was recorded as started.
+    expect(audited.filter((e) => e.phase === "start")).toHaveLength(0);
+    // Looked at again and sent anyway: it is taken.
+    const sure = await handle(
+      post("/console/api/act", body("0e000000-0000-4000-8000-000000000102", { sure: true })),
+      d,
+    );
+    expect(sure.status).not.toBe(409);
+    expect(audited.filter((e) => e.phase === "start")).toHaveLength(1);
+    // One that says nothing of when it was done is done now.
+    const now = await handle(
+      post("/console/api/act", {
+        kind: "task.cancel",
+        args: { task: 21016, reason: "dup" },
+        id: "0e000000-0000-4000-8000-000000000103",
+      }),
+      d,
+    );
+    expect(now.status).not.toBe(409);
+    expect(audited.filter((e) => e.phase === "start")).toHaveLength(2);
   });
 
   test("two arrivals under one name at the same moment: one does it, the other is told it is being done", async () => {
@@ -1940,7 +2109,7 @@ describe("the interface's endpoints", () => {
     ]);
     d.audit = audit;
     const retried = await handle(post("/console/api/act", body(other)), d);
-    expect(await retried.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await retried.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
     expect(moves()).toBe(2);
   });
 
@@ -2050,18 +2219,25 @@ describe("the interface's endpoints", () => {
 
   test("asked which machines there are, a machine serving the app by itself answers with itself: nothing is in front of it, and nothing waits", async () => {
     const { d } = deps();
-    d.self = { name: "nixos", version: "0123abcd4567" };
+    d.self = { name: "nixos", version: "0123abcd4567", tree: "a".repeat(40) };
     await handle(get("/console/api/doc/core"), d);
     const answer = (await (await handle(get("/console/api/machines"), d)).json()) as {
       served: string;
       platform: unknown;
-      machines: { name: string; quiet: boolean; version: string | null; actions: string[]; sections: string[] }[];
+      machines: {
+        name: string;
+        quiet: boolean;
+        version: string | null;
+        tree: string | null;
+        actions: string[];
+        sections: string[];
+      }[];
       held: unknown[];
     };
     expect([answer.served, answer.platform, answer.held]).toEqual(["machine", null, []]);
     expect(answer.machines).toHaveLength(1);
     const [self] = answer.machines;
-    expect([self.name, self.quiet, self.version]).toEqual(["nixos", false, "0123abcd4567"]);
+    expect([self.name, self.quiet, self.version, self.tree]).toEqual(["nixos", false, "0123abcd4567", "a".repeat(40)]);
     // What it can do is what it has: its actions by kind, and every section it reads.
     expect(self.actions).toEqual(Object.keys(d.actions ?? {}).sort());
     expect(self.actions).toContain("task.cancel");
@@ -2081,7 +2257,7 @@ describe("the interface's endpoints", () => {
     await handle(get("/console/api/doc/core"), d);
     const readsBefore = boardReads();
     const res = await handle(post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" } }), d);
-    expect(await res.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await res.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
     expect(boardReads()).toBe(readsBefore + 1);
     expect(w.sqls.flat().some((s) => s.sql.startsWith("UPDATE tasks SET priority"))).toBe(true);
     await handle(

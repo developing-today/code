@@ -9,7 +9,14 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-GB_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must use the real tree, never the symlink's decoy tree.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'run-rehost.sh: cannot resolve script path\n' >&2
+  exit 1
+fi
+GB_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 # Match run-r2.sh: fetch secrets at runtime by key name and expose them
 # only to this process tree via rclone's environment-based remote config.
 if [[ -z ${BWS_ACCESS_TOKEN-} && -f ~/.config/bitwarden/access-token ]]; then
@@ -42,11 +49,11 @@ for item in json.load(sys.stdin):
     if item.get("key") == key:
         print(item.get("value", "")); break' "$1"
 }
-access_key="$(secret cloudflare.r2-backups-access-key-id)"
-secret_key="$(secret cloudflare.r2-backups-secret-access-key)"
+access_key="$(secret cloudflare.r2-rehost-access-key-id)"
+secret_key="$(secret cloudflare.r2-rehost-secret-access-key)"
 endpoint="$(secret cloudflare.r2-endpoint)"
 [[ -n $access_key && -n $secret_key && -n $endpoint ]] || {
-  echo "github-backup-rehost: R2 credentials incomplete in Bitwarden" >&2
+  echo "github-backup-rehost: rehost R2 credentials incomplete in Bitwarden" >&2
   exit 1
 }
 case "$endpoint" in http://* | https://*) ;; *) endpoint="https://$endpoint" ;; esac

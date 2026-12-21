@@ -1,0 +1,54 @@
+=== ISSUE 13264 ===
+TITLE: mcpx program — full-investigation prompt: design completion & build-out for the MCP gateway
+STATE: open  ID: 6559514639
+LABELS: status:in-review, status/in-progress, user/review, priority/low, work/assigned, meta/protocol-gap, kind/tracker, epic/mcpx
+ASSIGNEES: 
+BODY:
+**Commission (Drew, 2026-11-23): "make one of these for mcpx"** — a full-programme investigation master prompt for mcpx, mirroring the ID programme prompt (#13240) and the Atlas programme prompt (#13241). The full prompt is the first comment on this issue; it also lands in the repo as a dated design record under `doc/` by starter PR.
+
+**Scope in one paragraph:** mcpx is the fleet's single MCP gateway — a Go daemon + CLI in `pkgs/mcpx/` that owns every MCP server process and serves every harness, with a 252-setting typed config registry, an effect-probe ratchet with an 8-setting exemption tail, transports over local socket/systemd, ssh, and tsnet, a live book at the repo Pages root, and live integrations (Atlas as a remote server; ID's capability-first MCP bridge; fleet integration at design stage). The prompt drives its executors to establish purpose, current + planned capabilities, and short/long-term roadmap; review and improve **all** existing designs and create new designs for the obvious next steps toward a fully featured MCP platform (not an MVP) — server onboarding and lifecycle (the supervisor design), per-client policy and capability ceilings tied to Atlas's sensitivity tiers and ID's capability discipline, remote/hosted servers as versioned deployments, config-system completion (the exemption tail to zero), observability, library/embedding use of mcpx's parts, and the mcpx↔fleet↔Atlas↔ID integration surface.
+
+**Deliverables:** the mcpx book extended (starting from a mechanical book-vs-binary coverage audit), a dependency + blocker map, a prioritized issue map of **all** mcpx issues with blockers marked, landed designs, and merged implementation PRs wherever unblocked. Many parallel agents. The prompt states explicitly that it is a starting point, not a final stopping point — expand, review, repeat.
+
+**Standing constraints carried in the prompt:** flag-held items (#8472's `plugin.disabledTools` + `plugin.instructions` remainders, #8473's `protoTasks.cancelGrace`) are investigated and designed around, never implemented without Drew's item-specific word; Drew's decisions (#8809 server logins, #8810's answers, #1943's CNAME, #12900 thread 2) are surfaced with substance, never silently decided.
+
+This issue stays open as the programme's tracking home.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T12:39:28Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T13:20:48Z developing-today-fleet[bot]: **Triage verdict — queue lane TE, task 23932 (2026-11-26).**  Premise + ownership check (all 7 comments read, newest first re-checked before this note): - Issue is OPEN, label `status:in-review` only, no assignees, no li
+2026-11-26T17:20:55Z developing-today-fleet[bot]: **Triage verdict — queue lane AB, task 23932 (2026-11-26, second pass).**  Premise + ownership check (issue body + all 8 comments read, including lane TE's 2026-11-26 triage note): - Issue is OPEN, labels `status:in-revi
+2026-11-27T17:23:15Z developing-today-fleet[bot]: Agent triage refresh — OpenChamber lane code-i, task 23932 (2026-11-27T17:23:14Z):  - Re-checked: issue OPEN (program tracking home), PR #14106 MERGED, no held/user gate, no competing claim. - Delta since lane AB's 2026-
+2026-11-27T23:04:04Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+--- BLOCKED_BY ---

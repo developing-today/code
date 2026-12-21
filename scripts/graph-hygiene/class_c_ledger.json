@@ -1,0 +1,241 @@
+{
+  "schema_version": "1.0.0",
+  "repo": "developing-today/code",
+  "policy": "NON-MUTATING CLASS [C] LEDGER: Automation MUST NEVER close, unhold, merge, or override any entry listed here.",
+  "d5_a_gates": [
+    {
+      "issue": 194,
+      "category": "External/Human",
+      "reason": "Seitan V2 needs genuine signed accept sample from authenticated Keybase client (user/escalated)"
+    },
+    {
+      "issue": 1054,
+      "category": "Drew hands-only",
+      "reason": "Sign in once at open-design.ai/cloud/login in laptop browser"
+    },
+    {
+      "issue": 1055,
+      "category": "Drew hands-only",
+      "reason": "Manual account/plan verification (Claude reset, Wispr, Bitwarden, Muse plan)"
+    },
+    {
+      "issue": 1080,
+      "category": "Physical/Drew",
+      "reason": "Basement cluster hardware inventory & power-on (root of 10-node cluster component)"
+    },
+    { "issue": 1083, "category": "Physical/Drew", "reason": "Basement power & electrician panel work (#1104)" },
+    { "issue": 1093, "category": "Deliberately parked", "reason": "ESP32 wing unresourced ahead of core cluster" },
+    {
+      "issue": 1095,
+      "category": "Physical/Drew",
+      "reason": "Power on core Threadripper machines in Osseo server room"
+    },
+    { "issue": 1096, "category": "Physical/Drew", "reason": "Inventory non-core machines and boxed HDDs" },
+    { "issue": 1097, "category": "Physical/Drew", "reason": "Remaining half: NIC verification on machines on-site" },
+    { "issue": 1099, "category": "Physical/Drew", "reason": "KVM session to capture BIOS/BMC versions and settings" },
+    {
+      "issue": 1280,
+      "category": "Drew hands-only",
+      "reason": "Post Deco IPv6 WAN/MTU readings during planned router session"
+    },
+    {
+      "issue": 1342,
+      "category": "Operational gate",
+      "reason": "Live A/B real task batch execution window (procedure PR #13419 merged)"
+    },
+    {
+      "issue": 1362,
+      "category": "Host rollout",
+      "reason": "Sandbox CLI build-rev alignment on live hosts (health PR #14175 merged)"
+    },
+    { "issue": 1377, "category": "Accepted-risk hold", "reason": "Drew deferral (2026-11-16) to ~2027-02-16" },
+    {
+      "issue": 1480,
+      "category": "Operational rollout",
+      "reason": "Live multi-repo intake rollout gating (harness PR #14319 merged)"
+    },
+    {
+      "issue": 1658,
+      "category": "Flag-held / hard stop",
+      "reason": "Drew decision-posture ruling (2026-11-23); lanes stood down"
+    },
+    {
+      "issue": 1943,
+      "category": "External/DNS",
+      "reason": "Live Cloudflare/Pages DNS conflict on mcpx-docs custom domain (user/escalated)"
+    },
+    { "issue": 2170, "category": "Host verification", "reason": "Post-switch receive proof on live host" },
+    { "issue": 4904, "category": "External/Drew", "reason": "Oracle Cloud (OCI) tenancy signup stuck in support case" },
+    {
+      "issue": 5060,
+      "category": "External credential",
+      "reason": "Session-cookie auth cannot terminate at OpenCode server (PR #16931)"
+    },
+    {
+      "issue": 5447,
+      "category": "Upstream nixpkgs",
+      "reason": "Waits on upstream nixpkgs-25 stock haskellPackages.regex-pcre build fix"
+    },
+    {
+      "issue": 5690,
+      "category": "Drew sign-off",
+      "reason": "Decommission of Supabase append streams requires Drew sign-off"
+    },
+    { "issue": 5893, "category": "Venue gate", "reason": "First real server-baseline benchmark run" },
+    { "issue": 6070, "category": "Physical/Drew", "reason": "Four unidentified rack items to identify & rack on-site" },
+    {
+      "issue": 7572,
+      "category": "Venue gate",
+      "reason": "Deployed-environment game-day evidence run (all 5 impl PRs merged)"
+    },
+    {
+      "issue": 8777,
+      "category": "Host verification",
+      "reason": "Host rebuild/restart verification (Slice 1 PR #17035 merged)"
+    },
+    { "issue": 8787, "category": "Drew hands-only", "reason": "Host-side auditd drill (repo half PR #11285 merged)" },
+    {
+      "issue": 8807,
+      "category": "Drew hands-only",
+      "reason": "Cloudflare AI Gateway billing/credit decision & token refresh"
+    },
+    {
+      "issue": 8809,
+      "category": "Drew hands-only",
+      "reason": "OAuth/PAT logins for GitHub / Atlassian / Datadog MCP servers (user/escalated)"
+    },
+    { "issue": 8810, "category": "Drew hands-only", "reason": "Laptop SSH preflight step (user/escalated)" },
+    {
+      "issue": 9060,
+      "category": "GitHub API cap",
+      "reason": "Blocked by hard 100-sub-issue API cap on #1184 (HTTP 422; unblocked by P3.1)"
+    },
+    {
+      "issue": 9098,
+      "category": "Drew provisioning",
+      "reason": "Read-only Turso credential + disposable R2 bucket for benchmark"
+    },
+    {
+      "issue": 9159,
+      "category": "Owner queue pass",
+      "reason": "Internal queue-packet defect (CEN-C07: owner queue pass, not another issue)"
+    },
+    { "issue": 9551, "category": "Drew hands-only", "reason": "Check OpenClaw Android app model picker on phone" },
+    { "issue": 9568, "category": "Owner-reserved", "reason": "Owner-reserved programme epic (CEN-C09)" },
+    { "issue": 9990, "category": "External/infra", "reason": "Production host is the missing piece (CEN-C09)" },
+    {
+      "issue": 10417,
+      "category": "External repo",
+      "reason": "Target dezren39/muse-esp32-screen has issues disabled & outside fleet queue"
+    },
+    {
+      "issue": 11020,
+      "category": "Sandbox NixOS",
+      "reason": "Fix belongs in sandbox-owned NixOS config outside repo access"
+    },
+    { "issue": 11213, "category": "Venue rollout", "reason": "Turso pull replica operational rollout" },
+    {
+      "issue": 12200,
+      "category": "Drew hands-only",
+      "reason": "Confirm Meta 'My Team' Muse subscription in Meta billing"
+    },
+    {
+      "issue": 12518,
+      "category": "Drew acceptance",
+      "reason": "Hands-only operator verification while laptop is away"
+    },
+    {
+      "issue": 12520,
+      "category": "Host-side defect",
+      "reason": "Laptop git-sync operational defect (no safe small fix)"
+    },
+    {
+      "issue": 13632,
+      "category": "Hardware-held",
+      "reason": "Physical round-panel board (GC9A01 + CST816S) required on desk"
+    },
+    { "issue": 13643, "category": "Hardware-held", "reason": "Physical Tanmatsu ESP32-P4 board required on desk" },
+    {
+      "issue": 13646,
+      "category": "Hardware-held",
+      "reason": "Physical M5Stack Paper v1.1 e-paper board required on desk"
+    },
+    { "issue": 13647, "category": "Hardware-held", "reason": "Physical rotary-knob ESP32 board required on desk" },
+    { "issue": 13920, "category": "Physical/Drew", "reason": "Physical switches on-site for integrate & rack slices" },
+    { "issue": 14199, "category": "Infra deploy gates", "reason": "5 bridge deployment gates on draft PR #12510" },
+    { "issue": 14200, "category": "Registry digest pin", "reason": "Real registry digests gate on draft PR #12547" },
+    { "issue": 14201, "category": "Repo-admin secrets", "reason": "CF_UPLOAD_* secrets gate on draft PR #12553" },
+    {
+      "issue": 14202,
+      "category": "Cloudflare attestation",
+      "reason": "migration_tag v2 + token + env gate on draft PR #12576"
+    },
+    {
+      "issue": 14565,
+      "category": "Infra env gate",
+      "reason": "Private staging workflow + prod env gate on draft PR #12569"
+    },
+    {
+      "issue": 14718,
+      "category": "Infra stand-down",
+      "reason": "iroh pilot stood down (2026-11-28); requires non-Muse seat + host network baseline"
+    },
+    {
+      "issue": 15008,
+      "category": "Drew provisioning",
+      "reason": "Replacement canonical-store target + ops cutover window"
+    },
+    {
+      "issue": 15098,
+      "category": "Host daemon",
+      "reason": "Activate managed mcpx.service on laptop (PR #15531 merged)"
+    },
+    {
+      "issue": 15112,
+      "category": "Venue gate",
+      "reason": "Live 3-machine demonstration (Actions + Blacksmith + laptop) under #14862"
+    },
+    { "issue": 15114, "category": "Drew hands-only", "reason": "Re-login to dev.meta.ai in laptop browser" },
+    {
+      "issue": 15533,
+      "category": "Drew ops window",
+      "reason": "Drew confirming amd reboot window (code landed, Archer approved drill)"
+    }
+  ],
+  "shipped_tracking_homes": [
+    8605, 8820, 8821, 8822, 8823, 8824, 8825, 8826, 8827, 8829, 8830, 8831, 8832, 8833, 8835, 8836, 8837, 8886, 8926,
+    8992
+  ],
+  "external_boundaries": [
+    {
+      "id": "r2-secret-sync-16050",
+      "issue": 16050,
+      "title": "External R2 secret sync (#16050)",
+      "reason": "Requires operator/repo-admin secrets update; unblocks #15539, #16207, #15501-#15503"
+    },
+    {
+      "id": "private-hatch-personal",
+      "repo": "dezren39/hatch-personal",
+      "title": "Private dezren39/hatch-personal tracker",
+      "reason": "Unattached to integration token (HTTP 404 / FORBIDDEN: Resource not accessible by integration); ~25-33 issues unreachable without app/project attachment"
+    },
+    {
+      "id": "github-projects-v2",
+      "org": "developing-today",
+      "title": "GitHub ProjectsV2 (3 org projects incl. Developing Today #4)",
+      "reason": "GraphQL returns null nodes without read:project / project scopes; strictly forbidden from automated mutation"
+    }
+  ],
+  "held_do_not_merge_prs": [
+    { "pr": 16878, "state": "ready", "reason": "DO NOT MERGE until gateway token lands" },
+    { "pr": 12496, "state": "draft", "reason": "negative result, do not merge" },
+    { "pr": 12348, "state": "draft", "reason": "held #2723" },
+    { "pr": 12510, "state": "draft", "reason": "5 bridge deployment gates #14199" },
+    { "pr": 12547, "state": "draft", "reason": "fail-closed registry digest gate #14200" },
+    { "pr": 12553, "state": "draft", "reason": "CF_UPLOAD_* secrets gate #14201" },
+    { "pr": 12569, "state": "draft", "reason": "fail-closed staging/prod env gate #14565" },
+    { "pr": 12576, "state": "draft", "reason": "Cloudflare attestation gate #14202" },
+    { "pr": 15765, "state": "draft", "reason": "hold #5753" },
+    { "pr": 16409, "state": "draft", "reason": "PoC hold #2261" }
+  ]
+}

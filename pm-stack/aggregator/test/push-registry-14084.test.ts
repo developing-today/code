@@ -7,6 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { decodeStoreRow, storeStatement } from "../src/turso-stores.ts";
 import { AlertsStore, classEnabled, validateNewSubscription, type NewSubscription } from "../src/alerts.ts";
+import { VAPID_PUBLIC_KEY } from "../src/push.ts";
+import { handleAlertIntakeRoutes } from "../src/server-alert-routes.ts";
 import {
   DEFAULT_DELIVERY,
   ensurePushRegistry,
@@ -54,7 +56,8 @@ describe("registry schema", () => {
     // Writer-stamped times (the #14061 lesson): no timestamp column has a default.
     for (const table of Object.keys(PUSH_REGISTRY_TABLES)) {
       const cols = db.query(`pragma table_info(${table})`).all() as { name: string; dflt_value: unknown }[];
-      for (const col of cols.filter((c) => /_at$|^at$/.test(c.name))) expect([table, col.dflt_value]).toEqual([table, null]);
+      for (const col of cols.filter((c) => /_at$|^at$/.test(c.name)))
+        expect([table, col.dflt_value]).toEqual([table, null]);
     }
     // No legacy table here: the seed marker still lands, recording zero.
     const meta = db.query("select key, value from push_registry_meta").all();
@@ -98,6 +101,60 @@ describe("registry schema", () => {
 });
 
 describe("AlertsStore over the registry", () => {
+  test("shared push status exposes pair A and endpoint marks, not endpoint secrets", async () => {
+    const db = new Database(":memory:");
+    const store = new AlertsStore(localClient(db));
+    const endpoint = "https://push.example/android-twa-status";
+    await store.upsertSubscription(subscription({ endpoint, client: "android-app", deviceId: "device-1" }));
+
+    const response = await handleAlertIntakeRoutes(
+      new Request("https://pm.security.cab/api/push/status"),
+      "/api/push/status",
+      async () => store,
+    );
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+    const status = await response!.json();
+    expect(status).toMatchObject({ key: VAPID_PUBLIC_KEY, devices: 1 });
+    expect(status.known).toHaveLength(1);
+    expect(status.known[0]).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    expect(JSON.stringify(status)).not.toContain(endpoint);
+    expect(JSON.stringify(status)).not.toContain("p256dh");
+    expect(JSON.stringify(status)).not.toContain("auth");
+    db.close();
+  });
+
+  test("Android endpoint refresh keeps its linked identity and existing class preferences", async () => {
+    const db = new Database(":memory:");
+    const store = new AlertsStore(localClient(db));
+    const endpoint = "https://push.example/android-twa";
+    await store.upsertSubscription(
+      subscription({
+        endpoint,
+        client: "android-app",
+        deviceId: "device-1",
+        classes: { incident: false, "needs-user": false },
+      }),
+    );
+
+    const refreshed = await store.upsertSubscription(
+      subscription({
+        endpoint,
+        client: "android-app",
+        deviceId: "device-1",
+        label: "Android TWA",
+        userAgent: "Android TWA",
+      }),
+    );
+
+    expect(refreshed.client).toBe("android-app");
+    expect(refreshed.device_id).toBe("device-1");
+    expect(refreshed.classes.incident).toBe(false);
+    expect(refreshed.classes["needs-user"]).toBe(false);
+    expect(refreshed.classes["quota-wall"]).toBe(NOTIFICATION_CLASS_DEFAULTS["quota-wall"]);
+    db.close();
+  });
+
   test("subscribe, re-subscribe, preferences merge, delivery kept unless sent", async () => {
     const db = new Database(":memory:");
     const store = new AlertsStore(localClient(db));
@@ -181,7 +238,12 @@ describe("taxonomy", () => {
 
 describe("delivery settings", () => {
   test("send-immediately is the default; invalid fields fall back per field", () => {
-    expect(mergeDelivery(undefined)).toEqual({ immediate: true, rateCap: null, grouping: false, groupReminderMinutes: null });
+    expect(mergeDelivery(undefined)).toEqual({
+      immediate: true,
+      rateCap: null,
+      grouping: false,
+      groupReminderMinutes: null,
+    });
     expect(mergeDelivery({ rateCap: { max: 0, perMinutes: 60 } }).rateCap).toBeNull();
     expect(mergeDelivery({ rateCap: { max: 5, perMinutes: 99999 } }).rateCap).toBeNull();
     expect(mergeDelivery({ rateCap: { max: 5, perMinutes: 30 } }).rateCap).toEqual({ max: 5, perMinutes: 30 });

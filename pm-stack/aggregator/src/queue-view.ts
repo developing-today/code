@@ -4,7 +4,8 @@
 import { DONE_BOARD_WINDOW_MS, isRetiredDoneTableTitle } from "./board-policy.ts";
 import type { BoardItem, GhItem, OrchestrationSection, ProjectPoolItem, RefKey } from "./model.ts";
 import { isValidRef, refUrl, refsInText } from "./model.ts";
-import { projectDisagreement } from "./projects.ts";
+import { effectiveProjectDisagreement } from "./conflicts.ts";
+import type { ConflictRuling } from "./conflict-rulings.ts";
 import { FEED_STALE_MS } from "./feed.ts";
 import type { HealthView } from "./health.ts";
 
@@ -44,6 +45,9 @@ export interface QueueViewInput {
   items: Map<RefKey, GhItem>;
   orchestration: OrchestrationSection | null;
   now?: Date;
+  /** Slice-2 trust ruling (#1282): suppresses the project-vs-derived
+   *  disagreement on reconciled rows while it stands. */
+  ruling?: ConflictRuling | null;
 }
 
 /** Whether any source used by the queue projection is stale or unavailable.
@@ -101,6 +105,24 @@ function statusMatches(status: string | null | undefined, choices: string[]): bo
   return choices.includes(norm(status));
 }
 
+function terminal(item: { state?: string } | undefined): boolean {
+  return item?.state === "closed" || item?.state === "merged";
+}
+
+function refsFromTitle(title: string): RefKey[] {
+  const refs = new Set<RefKey>(refsInText(title));
+  for (const match of title.matchAll(/([\w.-]+\/[\w.-]+)#(\d+)/g)) {
+    const ref = `${match[1]}#${match[2]}`;
+    if (isValidRef(ref)) refs.add(ref);
+  }
+  return [...refs];
+}
+
+function refFromTitle(title: string): RefKey | undefined {
+  const refs = refsFromTitle(title);
+  return refs.length === 1 ? refs[0] : undefined;
+}
+
 export type InProgressSignal = "project-status" | "active-session" | "open-pr";
 
 export interface ReconciledInProgressItem {
@@ -117,10 +139,14 @@ export interface ReconciledInProgressInput {
   board: BoardItem[];
   items?: Map<RefKey, GhItem>;
   orchestration?: OrchestrationSection | null;
+  /** Slice-2 trust ruling (#1282): suppresses the project-vs-derived
+   *  disagreement while it stands (detection still reports to the inbox). */
+  ruling?: ConflictRuling | null;
 }
 
 export function reconciledInProgress(data: ReconciledInProgressInput): ReconciledInProgressItem[] {
   const poolByRef = new Map(data.pool.map((item) => [item.ref, item]));
+  const isTerminalRef = (ref: RefKey) => terminal(poolByRef.get(ref)) || terminal(data.items?.get(ref));
   const rows = new Map<
     RefKey,
     {
@@ -148,10 +174,12 @@ export function reconciledInProgress(data: ReconciledInProgressInput): Reconcile
     return row;
   };
   const signal = (ref: RefKey, kind: InProgressSignal, title?: string, repo?: string, url?: string) => {
+    if (isTerminalRef(ref)) return;
     ensure(ref, title, repo, url).signals.add(kind);
   };
 
   for (const item of data.pool) {
+    if (terminal(item)) continue;
     if (item.status === "In Progress") signal(item.ref, "project-status", item.title, item.repo, item.issueUrl);
     if (item.contentKind === "pr" && item.state === "open")
       signal(item.ref, "open-pr", item.title, item.repo, item.issueUrl);
@@ -181,16 +209,19 @@ export function reconciledInProgress(data: ReconciledInProgressInput): Reconcile
       const item = data.items?.get(link.ref);
       return item?.kind === "pr" && item.state === "open";
     });
-    for (const link of boardItem.links) {
-      const item = data.items?.get(link.ref);
-      const title = item?.title ?? boardItem.title;
-      const repo = item?.ref.slice(0, link.ref.lastIndexOf("#")) ?? boardItem.repo;
-      if (boardItem.source === "orchestrator" && boardItem.orchStatus === "in-progress") {
-        signal(link.ref, "active-session", title, repo, item?.url);
-      }
-      // A board card ties its linked issue and PR to the same work item.
-      if (openPr) signal(link.ref, "open-pr", title, repo, item?.url);
+    // A board card's linked issue and PR are one work item: every signal
+    // the card contributes lands on a single canonical row instead of one
+    // row per linked ref. Prefer the linked issue as the row identity so
+    // the row reads as the tracked issue carrying its open PR.
+    const canonical = boardItem.links.find((link) => data.items?.get(link.ref)?.kind !== "pr") ?? boardItem.links[0];
+    if (!canonical) continue;
+    const canonicalItem = data.items?.get(canonical.ref);
+    const title = canonicalItem?.title ?? boardItem.title;
+    const repo = canonicalItem?.ref.slice(0, canonical.ref.lastIndexOf("#")) ?? boardItem.repo;
+    if (boardItem.source === "orchestrator" && boardItem.orchStatus === "in-progress") {
+      signal(canonical.ref, "active-session", title, repo, canonicalItem?.url);
     }
+    if (openPr) signal(canonical.ref, "open-pr", title, repo, canonicalItem?.url);
   }
 
   const additionalInProgressRefs = new Set<RefKey>();
@@ -201,7 +232,9 @@ export function reconciledInProgress(data: ReconciledInProgressInput): Reconcile
   return [...rows.values()]
     .map((row) => {
       const project = poolByRef.get(row.ref);
-      const disagreement = project ? projectDisagreement(project, data.orchestration, additionalInProgressRefs) : null;
+      const disagreement = project
+        ? effectiveProjectDisagreement(project, data.orchestration, additionalInProgressRefs, data.ruling ?? null)
+        : null;
       return {
         ref: row.ref,
         title: row.title,
@@ -219,9 +252,19 @@ export function buildQueueView(input: QueueViewInput): QueueView {
   const nowMs = now.getTime();
   const poolByRef = new Map(input.pool.map((item) => [item.ref, item]));
   const itemByRef = input.items;
+  const isTerminalRef = (ref: string | undefined) =>
+    !!ref && (terminal(poolByRef.get(ref as RefKey)) || terminal(itemByRef.get(ref as RefKey)));
+  const unresolvedRefs = (refs: string[] | undefined): string[] => (refs ?? []).filter((ref) => !isTerminalRef(ref));
+  const unresolvedDependencies = (
+    dependencies: OrchestrationSection["goals"][number]["linedUp"][number]["blockedBy"],
+  ) => dependencies?.filter((dependency) => !isTerminalRef(dependency.ref));
+  const dependencyLabels = (dependencies: OrchestrationSection["goals"][number]["linedUp"][number]["blockedBy"]) =>
+    unresolvedDependencies(dependencies)?.map((dependency) => `${dependency.task} (${dependency.status})`);
 
   const blockersForRefs = (refs: string[] | undefined): string[] =>
-    (refs ?? []).map((ref) => poolByRef.get(ref)?.title ?? itemByRef.get(ref)?.title ?? ref);
+    unresolvedRefs(refs).map(
+      (ref) => poolByRef.get(ref as RefKey)?.title ?? itemByRef.get(ref as RefKey)?.title ?? ref,
+    );
   const epicFor = (poolItem: ProjectPoolItem | undefined) => {
     const ref = poolItem?.epicRef;
     if (!ref) return undefined;
@@ -278,25 +321,44 @@ export function buildQueueView(input: QueueViewInput): QueueView {
 
   const unique = (rows: QueueRow[]): QueueRow[] => {
     const byKey = new Map<string, QueueRow>();
+    const directRefs = new Set(rows.flatMap((candidate) => (candidate.ref ? [candidate.ref] : [])));
     for (const candidate of rows) {
-      const key = candidate.ref ? `ref:${candidate.ref}` : `title:${norm(candidate.title)}:${candidate.repo}`;
+      const titleRefs = refsFromTitle(candidate.title);
+      const matchingRefs = titleRefs.filter((ref) => directRefs.has(ref));
+      const inferredRef =
+        candidate.ref ?? (matchingRefs.length === 1 ? matchingRefs[0] : refFromTitle(candidate.title));
+      const normalized =
+        inferredRef && !candidate.ref
+          ? { ...candidate, id: `gh:${inferredRef}`, ref: inferredRef, repo: repoForRef(inferredRef, candidate.repo) }
+          : candidate;
+      const key = inferredRef ? `ref:${inferredRef}` : `title:${norm(candidate.title)}:${candidate.repo}`;
       const existing = byKey.get(key);
       if (!existing) {
-        byKey.set(key, candidate);
+        byKey.set(key, normalized);
         continue;
       }
+      const preferred =
+        normalized.source === "orchestration"
+          ? normalized
+          : existing.source === "orchestration"
+            ? existing
+            : normalized;
+      const fallback = preferred === normalized ? existing : normalized;
       byKey.set(key, {
-        ...candidate,
-        area: candidate.area ?? existing.area,
-        epic: candidate.epic ?? existing.epic,
-        updatedAt: candidate.updatedAt ?? existing.updatedAt,
-        ageDays: candidate.ageDays ?? existing.ageDays,
-        url: candidate.url ?? existing.url,
+        ...fallback,
+        ...preferred,
+        ref: preferred.ref ?? fallback.ref,
+        area: preferred.area ?? fallback.area,
+        epic: preferred.epic ?? fallback.epic,
+        updatedAt: preferred.updatedAt ?? fallback.updatedAt,
+        ageDays: preferred.ageDays ?? fallback.ageDays,
+        url: preferred.url ?? fallback.url,
         blockedBy: [...new Set([...(existing.blockedBy ?? []), ...(candidate.blockedBy ?? [])])],
-        worker: candidate.worker ?? existing.worker,
-        why: candidate.why ?? existing.why,
-        signals: candidate.signals ?? existing.signals,
-        disagreement: candidate.disagreement !== undefined ? candidate.disagreement : existing.disagreement,
+        worker: preferred.worker ?? fallback.worker,
+        horizon: preferred.horizon ?? fallback.horizon,
+        why: preferred.why ?? fallback.why,
+        signals: preferred.signals ?? fallback.signals,
+        disagreement: preferred.disagreement !== undefined ? preferred.disagreement : fallback.disagreement,
       });
     }
     return [...byKey.values()];
@@ -306,9 +368,10 @@ export function buildQueueView(input: QueueViewInput): QueueView {
     ...input.board
       .filter(
         (item) =>
-          item.status === "in-progress" ||
-          item.status === "in-review" ||
-          (item.status === "in-flight" && item.orchStatus === "in-progress"),
+          !isTerminalRef(item.links[0]?.ref) &&
+          (item.status === "in-progress" ||
+            item.status === "in-review" ||
+            (item.status === "in-flight" && item.orchStatus === "in-progress")),
       )
       .map((item) =>
         row({
@@ -327,9 +390,12 @@ export function buildQueueView(input: QueueViewInput): QueueView {
       .filter((item) => {
         const labels = [...(item.labels ?? []), ...(itemByRef.get(item.ref)?.labels ?? [])].map(norm);
         return (
-          statusMatches(item.status, ["in-progress", "in-review", "in-flight"]) ||
-          labels.includes("status/in-progress") ||
-          labels.includes("status/in-review")
+          !isTerminalRef(item.ref) &&
+          (statusMatches(item.status, ["in-progress", "in-review", "in-flight"]) ||
+            labels.includes("status/in-progress") ||
+            labels.includes("status:in-progress") ||
+            labels.includes("status/in-review") ||
+            labels.includes("status:in-review"))
         );
       })
       .map((item) =>
@@ -354,6 +420,7 @@ export function buildQueueView(input: QueueViewInput): QueueView {
     board: input.board,
     items: input.items,
     orchestration: input.orchestration,
+    ruling: input.ruling ?? null,
   });
   const reconciledByRef = new Map(reconciled.map((item) => [item.ref, item]));
   const inProgressWithSignals = inProgress.map((existing) => {
@@ -378,7 +445,15 @@ export function buildQueueView(input: QueueViewInput): QueueView {
 
   const blocked = unique([
     ...input.board
-      .filter((item) => item.orchStatus === "blocked" || item.blockedBy?.length || item.status === "blocked")
+      .filter((item) => {
+        if (isTerminalRef(item.links[0]?.ref)) return false;
+        const openBlockers = unresolvedRefs(item.blockedBy);
+        const allKnownBlockersResolved = !!item.blockedBy?.length && openBlockers.length === 0;
+        return (
+          openBlockers.length > 0 ||
+          ((item.orchStatus === "blocked" || item.status === "blocked") && !allKnownBlockersResolved)
+        );
+      })
       .map((item) =>
         row({
           ref: item.links[0]?.ref,
@@ -386,14 +461,19 @@ export function buildQueueView(input: QueueViewInput): QueueView {
           repo: item.repo,
           status: item.orchStatus ?? item.status,
           updatedAt: item.updatedAt ?? input.orchestration?.generatedAt,
-          blockedBy: item.blockedBy,
+          blockedBy: unresolvedRefs(item.blockedBy),
           source: item.source,
           id: item.id,
           url: item.kaneoUrl,
         }),
       ),
     ...input.pool
-      .filter((item) => item.blockedBy?.length || statusMatches(item.status, ["blocked"]))
+      .filter((item) => {
+        if (isTerminalRef(item.ref)) return false;
+        const openBlockers = unresolvedRefs(item.blockedBy);
+        const allKnownBlockersResolved = !!item.blockedBy?.length && openBlockers.length === 0;
+        return openBlockers.length > 0 || (statusMatches(item.status, ["blocked"]) && !allKnownBlockersResolved);
+      })
       .map((item) =>
         row({
           ref: item.ref,
@@ -409,20 +489,26 @@ export function buildQueueView(input: QueueViewInput): QueueView {
     ...(input.orchestration
       ? input.orchestration.goals.flatMap((goal) =>
           goal.linedUp
-            .filter((task) => task.status === "blocked")
+            .filter((task) => task.status === "blocked" && !isTerminalRef(task.ref ?? refFromTitle(task.title)))
+            .filter((task) => {
+              const dependencies = unresolvedDependencies(task.blockedBy);
+              return !task.blockedBy?.length || (dependencies?.length ?? 0) > 0;
+            })
             .map((task) =>
               row({
-                ref: task.ref,
+                ref: task.ref ?? refFromTitle(task.title),
                 title: task.title,
                 repo: repoForRef(task.ref),
                 status: "blocked",
                 updatedAt: input.orchestration?.generatedAt,
-                blockedBy: task.blockedBy?.map((dependency) => `${dependency.task} (${dependency.status})`),
+                blockedBy: dependencyLabels(task.blockedBy),
                 worker:
-                  task.blockedBy
+                  unresolvedDependencies(task.blockedBy)
                     ?.map((dependency) => dependency.workerLabel)
                     .filter(Boolean)
                     .join(", ") || undefined,
+                horizon: task.horizon,
+                why: task.horizonWhy,
                 source: "orchestration",
               }),
             ),
@@ -489,17 +575,17 @@ export function buildQueueView(input: QueueViewInput): QueueView {
   };
   for (const goal of input.orchestration?.goals ?? []) {
     for (const task of goal.linedUp) {
-      if (task.status !== "queued") continue;
+      if (task.status !== "queued" || isTerminalRef(task.ref ?? refFromTitle(task.title))) continue;
       addNext(
         {
-          ref: task.ref,
+          ref: task.ref ?? refFromTitle(task.title),
           title: task.title,
           repo: repoForRef(task.ref),
           status: "queued",
           updatedAt: input.orchestration?.generatedAt,
-          blockedBy: task.blockedBy?.map((dependency) => `${dependency.task} (${dependency.status})`),
+          blockedBy: dependencyLabels(task.blockedBy),
           worker:
-            task.blockedBy
+            unresolvedDependencies(task.blockedBy)
               ?.map((dependency) => dependency.workerLabel)
               .filter(Boolean)
               .join(", ") || undefined,
@@ -511,6 +597,7 @@ export function buildQueueView(input: QueueViewInput): QueueView {
     }
   }
   for (const item of input.pool) {
+    if (isTerminalRef(item.ref)) continue;
     if (!statusMatches(item.status, ["queued", "next", "to-do", "todo"])) continue;
     addNext(
       {
@@ -529,6 +616,7 @@ export function buildQueueView(input: QueueViewInput): QueueView {
   }
   for (const item of input.board) {
     if (item.status !== "in-flight" || item.orchStatus !== "queued") continue;
+    if (isTerminalRef(item.links[0]?.ref)) continue;
     addNext({
       ref: item.links[0]?.ref,
       title: item.title,

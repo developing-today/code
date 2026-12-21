@@ -11,8 +11,19 @@
 // namespace. There is no unrestricted fallback: any failure to obtain
 // the restricted namespace fails closed before any object is touched.
 
+import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
+
 export const SUPPORTED_JURISDICTIONS = ["us", "eu", "fedramp"] as const;
 export type Jurisdiction = (typeof SUPPORTED_JURISDICTIONS)[number];
+
+const SUPPORTED_JURISDICTION_SET: ReadonlySet<string> = new Set(SUPPORTED_JURISDICTIONS);
+
+/** Required production R2 binding for each jurisdiction (#3401). */
+export const BLOBS_BINDING_FOR_JURISDICTION = {
+  us: "BLOBS_US",
+  eu: "BLOBS_EU",
+  fedramp: "BLOBS_FEDRAMP",
+} as const satisfies Record<Jurisdiction, string>;
 
 const BINDING_ID_RE = /^[0-9a-f]{32}$/;
 
@@ -21,6 +32,7 @@ export class FailClosed extends Error {
   readonly code: string;
   constructor(status: number, code: string, message: string) {
     super(message);
+    this.name = "FailClosed";
     this.status = status;
     this.code = code;
   }
@@ -40,7 +52,7 @@ export function parseJurisdiction(raw: string | null): Jurisdiction {
   if (raw === null || raw === "") {
     throw new FailClosed(403, "missing_jurisdiction", "account jurisdiction is missing; failing closed");
   }
-  if (!(SUPPORTED_JURISDICTIONS as readonly string[]).includes(raw)) {
+  if (!SUPPORTED_JURISDICTION_SET.has(raw)) {
     throw new FailClosed(403, "unsupported_jurisdiction", "account jurisdiction is not supported; failing closed");
   }
   return raw as Jurisdiction;
@@ -55,18 +67,32 @@ export interface R2BucketLike {
   delete(key: string): Promise<void>;
 }
 
-/** The #2283 jurisdiction seam for blob storage: the bucket binding
- * is chosen per jurisdiction HERE, in the routing module, never
- * inline at a call site. Today every supported jurisdiction resolves
- * to the package's single local binding (BLOBS); per-jurisdiction
- * production buckets plug in at this one point when the #3403
- * provisioning gate lands. A missing binding fails closed. */
-export function blobsBindingFor(env: { BLOBS?: R2BucketLike }, jurisdiction: Jurisdiction): R2BucketLike {
-  void jurisdiction;
-  if (!env.BLOBS) {
-    throw new FailClosed(503, "blobs_unavailable", "no blob bucket binding is configured; failing closed");
+/** One immutable R2 bucket per supported jurisdiction (#3401;
+ * design doc/2026-11-01_jurisdiction_aware_user_store_design.md §5–6).
+ * The binding is chosen strictly from the authoritative jurisdiction
+ * HERE, in the routing module, never inline at a call site. Unknown or
+ * missing binding is a fail-closed error; there is no fallback and no
+ * cross-jurisdiction sharing: dedup and GC stay within each bucket. */
+export interface BlobsEnv {
+  BLOBS_US?: R2BucketLike;
+  BLOBS_EU?: R2BucketLike;
+  BLOBS_FEDRAMP?: R2BucketLike;
+}
+
+export function blobsBindingFor(env: BlobsEnv, jurisdiction: Jurisdiction): R2BucketLike {
+  if (!Object.prototype.hasOwnProperty.call(BLOBS_BINDING_FOR_JURISDICTION, jurisdiction)) {
+    throw new FailClosed(403, "unsupported_jurisdiction", "account jurisdiction is not supported; failing closed");
   }
-  return env.BLOBS;
+  const binding = BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
+  const bucket = env?.[binding];
+  if (!bucket) {
+    throw new FailClosed(
+      503,
+      "blobs_unavailable",
+      `no blob bucket binding ${binding} is configured for jurisdiction ${jurisdiction}; failing closed`,
+    );
+  }
+  return bucket;
 }
 
 export interface ObjectNamespaceLike {
@@ -75,32 +101,113 @@ export interface ObjectNamespaceLike {
   get(id: unknown): { fetch(req: Request): Promise<Response> };
 }
 
+/** A Workers for Platforms dispatch namespace. Each script carries
+ * only its tenant's D1 binding. */
+export interface TenantWorkerNamespaceLike {
+  get(scriptName: string): { fetch(req: Request): Promise<Response> };
+}
+
+/** Select the tenant User Worker only from the D1 id read from the
+ * central tenancy registry. There is no shared-UserDO fallback when
+ * a D1 Worker is missing. */
+export function tenantWorkerStub(
+  ns: TenantWorkerNamespaceLike | undefined,
+  databaseId: string,
+): { fetch(req: Request): Promise<Response> } {
+  let scriptName: string;
+  try {
+    scriptName = tenantWorkerScriptName(databaseId);
+  } catch {
+    throw new FailClosed(503, "invalid_tenant_database_id", "tenant D1 database id is invalid; failing closed");
+  }
+  if (!ns || typeof ns.get !== "function") {
+    throw new FailClosed(503, "tenant_worker_unavailable", "tenant D1 Worker namespace is not configured; failing closed");
+  }
+  try {
+    const stub = ns.get(scriptName);
+    if (!stub || typeof stub.fetch !== "function") throw new Error("missing fetch stub");
+    return stub;
+  } catch {
+    throw new FailClosed(503, "tenant_worker_unavailable", "tenant D1 Worker binding is unavailable; failing closed");
+  }
+}
+
 // Obtain the stub for (bindingId, jurisdiction) from the restricted
 // namespace only. jurisdiction() throwing (e.g. local workerd, which
 // does not implement jurisdiction restrictions) is a fail-closed
 // error, never a reason to use the unrestricted namespace.
-export function userStub(
+function restrictedStub(
   ns: ObjectNamespaceLike,
-  bindingId: string,
+  objectName: string,
   jurisdiction: Jurisdiction,
+  unavailableMessage: string,
 ): { fetch(req: Request): Promise<Response> } {
   let restricted: ObjectNamespaceLike;
   try {
     restricted = ns.jurisdiction(jurisdiction);
   } catch {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted namespace unavailable; failing closed",
-    );
+    throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
   }
   if (!restricted || typeof restricted.idFromName !== "function" || typeof restricted.get !== "function") {
-    throw new FailClosed(
-      503,
-      "jurisdiction_unavailable",
-      "jurisdiction-restricted namespace unavailable; failing closed",
-    );
+    throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
   }
-  const id = restricted.idFromName(bindingId);
-  return restricted.get(id);
+  try {
+    const id = restricted.idFromName(objectName);
+    const stub = restricted.get(id);
+    if (!stub || typeof stub.fetch !== "function") {
+      throw new Error("missing fetch stub");
+    }
+    return stub;
+  } catch {
+    throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
+  }
+}
+
+export function userStub(
+  ns: ObjectNamespaceLike,
+  bindingId: string,
+  jurisdiction: Jurisdiction,
+): { fetch(req: Request): Promise<Response> } {
+  return restrictedStub(
+    ns,
+    bindingId,
+    jurisdiction,
+    "jurisdiction-restricted namespace unavailable; failing closed",
+  );
+}
+
+// Obtain the public plane stub for one jurisdiction from the
+// restricted namespace only (#12807). The public plane is a single
+// object per jurisdiction — the public partition is shared, not
+// per-tenant — so the object is named by the jurisdiction itself.
+// Same boundary as userStub(): only this routing module may derive
+// IDs or stubs from a raw namespace binding.
+export function publicPlaneStub(
+  ns: ObjectNamespaceLike,
+  jurisdiction: Jurisdiction,
+): { fetch(req: Request): Promise<Response> } {
+  return restrictedStub(
+    ns,
+    jurisdiction,
+    jurisdiction,
+    "jurisdiction-restricted public plane namespace unavailable; failing closed",
+  );
+}
+
+// Obtain the per-tenant operations stub for (bindingId, jurisdiction)
+// from the restricted namespace only (#15481). Same boundary as
+// userStub(): the TENANT_OPS namespace is jurisdiction-restricted,
+// and only this routing module may derive IDs or stubs from a raw
+// namespace binding — the front door calls this helper.
+export function tenantOpsStub(
+  ns: ObjectNamespaceLike,
+  bindingId: string,
+  jurisdiction: Jurisdiction,
+): { fetch(req: Request): Promise<Response> } {
+  return restrictedStub(
+    ns,
+    bindingId,
+    jurisdiction,
+    "jurisdiction-restricted tenancy namespace unavailable; failing closed",
+  );
 }

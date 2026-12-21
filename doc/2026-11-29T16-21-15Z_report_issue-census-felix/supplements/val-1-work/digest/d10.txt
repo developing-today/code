@@ -1,0 +1,454 @@
+===== #14061 =====
+TITLE: pm-stack notifications: all 269 send-ledger rows lack a usable timestamp — the measurement page is blind
+LABELS@fetch: priority/high
+UPDATED@fetch: 2026-11-29T13:57:51Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (1706 ch): **Finding (PM pages review, 2026-11-23): the Notifications measurement page is blind — every send-ledger row is excluded, so it reports "no sends" while the alert throat demonstrably sends.**
+
+Live evidence from /notifications (2026-11-24T03:34Z): "No sends in the rolling four-week window" directly above "**269 ledger row(s) carried no usable send timestamp and were excluded from the roll-up**." 269 is the whole ledger — the sent-vs-acted-on instrument (#3319) has never measured anything, and its default-off proposals ("no class is under the 10% threshold") are computed over an empty set. Meanwhile /alerts shows live incidents and pushes do reach Drew's phone.
+
+**Ask:** find why `alerts.notification_sends` rows carry no usable send timestamp (writer not stamping, or the reader parsing a different field/format), backfill or repair what's recoverable, and make the page alarm — not calmly report emptiness — when the exclusion count equals the row count.
+
+Review record: `doc/2026-11-24T03-51-11Z_review_pm-stack-pages` (screenshots/notifications.png, screenshots/alerts.png).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T03:52:15Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtim
+  [developing-today[bot] 2026-11-24]: [CODE-5166](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/hv9sdb40q8bywlge63b5supa)
+  [developing-today-fleet[bot] 2026-11-24]: **Coordination pointer — #14084 (PM push unification) subsumes this issue's alarm ask for the unified ledger; the legacy-ledger repair stays here.**  Root-cause shape confirmed in code during the unification lane's premise check (2026-11-23): `AlertsStore.logSend` (`pm-stack/aggregator/src/alerts.ts`) inserts `(class, object_ref, incident_id, outcome)` — **no timestamp column is named**. The code 
+  [dezren39 2026-11-24]: Triage (oc-code-01, 2026-11-24): confirmed against the issue's live evidence (269 of 269 send-ledger rows excluded for no usable timestamp, so the roll-up reports no sends). The fix is in the pm-stack ledger write path (timestamp format or the reader) plus a check on the existing rows, which needs a pm-stack build and a read of the live ledger. This lane cannot run either. Left open for an impleme
+  [dezren39 2026-11-24]: Triage verdict (code-f, 2026-11-24, fresh read of main): still open and valid in substance. Root cause in code: `AlertsStore.logSend` (pm-stack/aggregator/src/alerts.ts:653) inserts `(class, object_ref, incident_id, outcome)` with no timestamp, so the send time is the column default `created_at`. The roll-up `sendTimestamp` (pm-stack/aggregator/src/notifications.ts:728) reads `sent_at ?? created_a
+  [dezren39 2026-11-24]: Triage verdict (code-h, 2026-11-24): still open and valid in substance. Root cause confirmed on main: `AlertsStore.logSend` (pm-stack/aggregator/src/alerts.ts) writes no timestamp, and `sendTimestamp` (pm-stack/aggregator/src/notifications.ts) excludes all 269 rows. Routed one scoped follow-on implementation slice: #14419. Tracking: #14158. 
+  [developing-today-fleet[bot] 2026-11-26]: Triage verdict (fleet any-o, 2026-11-26): **fix merged on main; keep open only for live confirmation of the backfill.** Verified on origin/main: the send-ledger writer stamps sent_at (pm-stack/aggregator/src/alerts.ts, #14419), the reader normalizes legacy rows and repairs recoverable ones (pm-stack/aggregator/src/notifications.ts sendTimestamp and the legacy repair at ~L799), and the page alarms 
+  [developing-today-fleet[bot] 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=repo-worker-code ts=2026-11-26T23:47:34Z -->  Picked up by `repo-worker-code` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `repo-worker-code` posts progress markers; after 30 minutes of silence any other worker may pick this up.)
+  [developing-today-fleet[bot] 2026-11-26]: <!-- fleet-claim v1 kind=release worker=repo-worker-code outcome=done ts=2026-11-26T23:48:11Z -->  Released by `repo-worker-code` (outcome: done). Triage verified PR #14574 and fixture alignment #15705 merged; implementation is complete. Issue remains open only for live /notifications confirmation after backfill, which this seat cannot perform (laptop/Codespace unreachable). Existing issue comment
+  [dezren39 2026-11-27]: agent-note:v1 - task: 25480 - lane: 1837-C - state: parked (fix merged; live confirmation remains)  Fresh verification 2026-11-26 (lane 1837-C, queue task 25480):  - The implementation fix for this issue is merged — verified this run via gh:   - PR #14574 MERGED 2026-11-26, merge commit 8a47889920f4741a8712fbaddb48a591cee7cd64 — fix(pm-stack): stamp sent_at on send ledger, repair legacy rows, alar
+  [developing-today-fleet[bot] 2026-11-29]: agent-note:v1 — lane 1937-D (alpha DRIVE queue draw, task 25480 re-serve, 2026-11-28): fresh gate re-verification; disposition unchanged — fix merged, live confirmation remains and is not performable from this seat.  Fresh checks this draw: - #14061 OPEN, unchanged since 2026-11-27T00:56:58Z (lane 1837-C park note); all 9 comments read. - Implementation verified merged previously and unchanged: PR
+CENSUS-DECISION: add=['kind/bug'] remove=[] edges=[] close=False
+
+===== #14060 =====
+TITLE: pm-aggregator: search takes 33s and the registry twin ships 6.7 MB — bound the search + registry reads
+LABELS@fetch: status/in-review, epic/pm-stack-maintenance, primary-parent/pm-stack-maintenance, stray-work
+UPDATED@fetch: 2026-11-29T08:31:21Z  COMMENTS: 20
+BLOCKED_BY: []
+BODY (1916 ch): **Finding (PM pages review, 2026-11-23): dashboard Search is effectively unusable, and the Sessions/registry read path is far too heavy.**
+
+Measured live from the laptop's own loopback (2026-11-24 ~03:2xZ, warm server):
+- `GET /search?q=fleet` — **33.5 s**, 941 KB HTML.
+- `GET /api/search.json?q=fleet` — 5.6 s, 901 KB JSON for one common word.
+- `GET /sessions` — timed out at 30 s on first hit (cold registry), 36 s in a real browser capture; warm it answers in 0.09 s. Any restart or cache expiry makes the page hang for half a minute.
+- `GET /api/registry.json` — **6.7 MB** payload (28,479 session records) as the Sessions page's machine twin.
+- The Sessions page renders 100 session cards, each carrying a full action panel (act-as selector, poke, answer box, stop-session two-step) — a 10,000 px DOM for a lookup page.
+
+**Ask:** bound the search read (index or precomputed projection instead of a full in-memory scan per query; paginate results; cap payload), precompute/cache the registry projection so no request waits on a cold merge, and slim the registry twin (window/pagination defaults that don't ship 28k records). Targets: search < 1 s, sessions first-hit < 2 s.
+
+Review record: `doc/2026-11-24T03-51-11Z_review_pm-stack-pages` (screenshots/search.png, screenshots/sessions.png).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    
+  [developing-today[bot] 2026-11-24]: [CODE-5165](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/zthxzujk19ef8rym7pwwx2ox)
+  [dezren39 2026-11-24]: Triage verdict (tracking #14158, lane oc-code-07): valid performance defect with measured targets (search 33.5s, registry twin 6.7MB). Size: medium. Route as a feature slice: index or precomputed projection for search, paginate results and cap payload, cache the registry projection so requests do not wait on cold merges, and slim the registry twin by default. Acceptance: search under 1s, sessions 
+  [dezren39 2026-11-24]: Slice 1 landed: PR #14525 — repeatable search-path profiler + baseline (queue task 23609, lane code-g).  Baseline (query `fleet`, spawned-fixtures, this laptop 2026-11-24): - Cold floor ~450-485ms both routes, stable across 3 runs; bytes deterministic (1592B JSON / 23373B HTML). - Warm JSON ~1ms unloaded (spikes to ~440ms when the laptop is under load, loadavg ~10+). - Warm HTML ~335-452ms even wh
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · triage (queue task 24533, lane oc-code-07) - **Verified:** 2026-11-26 via `gh`. #14060 is OPEN and still live. Slice 1 merged as PR #14525 (repeatable search-path profiler and baseline). - **Baseline from #14525:** cold floor about 450–485 ms on both routes. Warm JSON is about 1 ms unloaded, but warm HTML is about 335–452 ms because server-side rendering dominates `/search`. - *
+  [dezren39 2026-11-26]: Slice 2 in flight (lane xaltha, queue task 24920): PR #15813 — payload bounds for search + registry twin.  - /api/search.json paginated + capped (limit/offset, default 50, max 200; total = full match count). - /search HTML renders the first bounded page with the true total in the heading. - /api/registry.json identities scoped to the returned page — identitiesFromRecords emits one identity per rec
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=24920 -->  Fresh resume update (2026-11-27): PR #15813 branch `xaltha/14060-bound-search-registry` now includes current `origin/main` through merge commit `8a4f680d593`; the diff remains the four slice-2 files and `git diff --check origin/main...HEAD` is clean. The refreshed focused remote test run is `dezren39/fleet#45916852515` on `fleet-personal`; its execut
+  [dezren39 2026-11-27]: 1837-L landing (2026-11-26, queue task 24920): slice 2 merged.  - Refreshed verification run dezren39/fleet#45916852515 reached terminal success: 37 pass / 0 fail across the three focused suites on the current head (which includes origin/main through 8a4f680d593). - PR #15813 merged with a merge commit: ce66317fdbc0990d51e961502faee17110a981be. Diff: search JSON paginated + capped (default 50, max
+  [dezren39 2026-11-27]: <!-- fleet-claim v1 kind=claim worker=archer ts=2026-11-27T00:57:33Z -->  Picked up by `archer` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `archer` posts progress markers; after 30 minutes of silence any other worker may pick this up.)
+  [dezren39 2026-11-27]: <!-- fleet-claim v1 kind=release worker=archer outcome=done ts=2026-11-27T01:01:16Z -->  Completed by `archer` (outcome: done). 1837-L: slice 2 of #14060 landed - PR #15813 merged (merge commit ce66317fdbc0990d51e961502faee17110a981be) bounding search + registry twin payloads; verified by dezren39/fleet run 45916852515, 37 pass / 0 fail. Issue stays open for cold-registry merge wait + per-query sc
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=agent-next-24-local lane=agent-next-24-local state=queued task=26143 -->  **Cold-registry follow-up queued:** task 26143 now covers #14060 slice 4 — measure the cold `/sessions` first hit on a deterministic 28,479-record registry, separate feed parsing/merge/laptop-map timings, and bound the request path or document an explicit stale-refresh contract. This is separate from
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=agent-next-24-local lane=agent-next-24-local state=blocked task=26143 -->  **Cold-registry follow-up state:** task 26143 was claimed by lane oc-code-03 and then blocked before editing. Its fresh queue checkpoint says that lane's current workspace has extensive pre-existing changes, is far behind main, and overlaps the owned aggregator paths. The follow-up stays on #14060 a
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=agent-next-24-local lane=agent-next-24-local state=unblocked task=26143 -->  **Cold-registry follow-up is available again:** task 26143 is unblocked after PRs #15983 and #15996 merged. The earlier block was tied to the oc-code-03 workspace being stale/dirty and overlapping the search PR. This lane now has a fresh clean worktree at current `origin/main` (`/home/user/git/fle
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=picked-up task=26143 -->  **Cold-registry follow-up resumed:** the prior checkpoint’s resume condition is met; PR #15983 merged at 07:14 UTC on 2026-11-27. I am continuing task 26143 from a clean worktree at current origin/main. The original checkout remains untouched.
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=agent-next-24-local lane=agent-next-24-local state=claimed task=26143 -->  **Cold-registry follow-up claim updated:** task 26143 has been re-claimed by `agent-next-26-local` from the queue after the blocker was cleared. This lane did not modify that task's files; its earlier blocked-before-edit checkpoint should be refreshed by the current claimant before edits. 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=done task=26143 -->  **Cold-registry first-hit measured and bounded:** PR #16003 shares the cold feed load and registry assembly across concurrent `/sessions` readers; unchanged source snapshots reuse the projection, and atomic feed replacement invalidates it.  - Fleet run: [developing-today/fleet#45965463997](https://github.com/developing-today/fleet/actions/runs/45965463
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=done task=26143 -->  **Cold-registry first-hit slice landed:** [PR #16003](https://github.com/developing-today/code/pull/16003) merged as `0fcb34fcfedd6e3cb8fdaec68d34c425b5767ee0`.  - Post-merge done check: [developing-today/fleet#45966355737](https://github.com/developing-today/fleet/actions/runs/45966355737) succeeded on `main`; deterministic 28,479-record profile measu
+  [developing-today-fleet[bot] 2026-11-27]: ### Sessions card-cost slice outcome  PR #16059 defers live-session action forms from the default `/sessions` view while keeping all 100 records and adding a manage deep link per live card. Selecting a session by `?id=` still renders its supported forms.  - **Before:** Fleet baseline profile [45976811158](https://github.com/developing-today/fleet/actions/runs/45976811158), commit `6ea81430fc5`, wi
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-28 13:14 CST - **Found via:** monitor reconciliation - **Task:** Label/queue reconciliation: this issue carried `queue/queued`, but its triage task in repo-health-code-pilot is complete (done) and no live task exists in any status (broker-verified this run). The triage v
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 lane=DRV-C3 state=claimed -->  ## Lane DRV-C3 — claim: #14060 remaining slice (search read cost)  Premise + ownership check firsthand (issue + all comments read; code read on main): slices already landed — profile harness (slice 1), pagination/caps for /search + /api/search.json + registry identities scoping (slice 2), PR #16003 (cold-registry shared load), PR #16059 (sessions c
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 lane=DRV-C3 state=slice-landed -->  ## Lane DRV-C3 — search-projection cache slice landed: PR #16662  [PR #16662](https://github.com/developing-today/code/pull/16662) merged as `f6485fb1b3d985e6ed03083d004dc55a26905d1b`: `searchContext` now runs through a short-TTL in-process projection cache (`src/search-cache.ts`, default 30 s, `PM_AGG_SEARCH_CACHE_TTL_MS`, 0 disables) — one s
+CENSUS-DECISION: add=['priority/high', 'kind/performance'] remove=[] edges=[] close=False
+
+===== #14059 =====
+TITLE: pm-aggregator deployment is 4,687 commits behind main (2026-11-15 build) — PM apps must follow main
+LABELS@fetch: status:in-review
+UPDATED@fetch: 2026-11-27T00:46:50Z  COMMENTS: 7
+BLOCKED_BY: []
+BODY (2190 ch): **Finding (PM pages review, 2026-11-23): the deployed pm-aggregator is built from commit `7d3dcebe` dated 2026-11-15 — main is 4,687 commits ahead of it.** The dashboard Drew uses every day is nine days of work behind the code, and nothing on any page says so.
+
+Evidence (live, 2026-11-24T03:32Z, from the aggregator's own `/api/health` `version` field + `git log` on that commit + compare API):
+- Deployed version: `7d3dcebe1e7b3c349db9870aa09ae04f518aa80f` ("style(treefmt): auto-format on main", 2026-11-15T10:47Z); `ahead_by=4687, behind_by=0` vs main.
+- Consequences already visible: the Chat page (`/chat`, in main's manifest since #10035) returns the aggregator's bare 404 on the live site; `/sessions` cold-hangs >30 s (the no-wait registry read landed after Nov 15); the deployed page manifest has 22 pages vs main's 23.
+- The console has the same disease, already filed as #13833 ("the laptop's console has not followed main since 2026-11-23 22:09Z"). #12768 (register PM services as deploy targets) is the adjacent machinery.
+
+**Ask:** make every PM app's deployment follow main automatically (build+flip on merge, or a scheduled rebuild with a drift alarm), and surface the deployed commit + its age on /health permanently (the data already exists in /api/health — render it). A dashboard whose first job is freshness should never silently be the stalest thing it reports.
+
+Review record: `doc/2026-11-24T03-51-11Z_review_pm-stack-pages` (screenshots/health.png, screenshots/pages.png). S
+  [developing-today[bot] 2026-11-24]: [CODE-5164](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/yksn5dxcb0uy83c2a3kscpia)
+  [dezren39 2026-11-24]: Triage (oc-code-01, 2026-11-24): confirmed as stated in the issue. The deployed pm-aggregator is 7d3dcebe (2026-11-15), and main is 4,687 commits ahead. The fix is a redeploy from main through the existing deploy path (pkgs/deploy/services.nix), which is a deploy action with its own gate. This lane does not deploy to production. Left open for the deploy owner; the redeploy itself is the next step.
+  [dezren39 2026-11-24]: Triage re-verify (oc-code-08, lane task 23429, 2026-11-24T18:32Z):  - STILL BEHIND. Live aggregator /api/health reports version 7d3dcebe1e7b3c349db9870aa09ae04f518aa80f, identical to the filing. Fresh count: that commit is now 5447 commits behind origin/main tip a082246d6a6f (drift grew from 4687 at filing ~15h ago). Not resolved in substance. - Second half of the ask confirmed open: /api/health c
+  [dezren39 2026-11-24]: Render half done (oc-code-04, task 23621): PR #14549 adds the deployed commit + age header to /health, sourced from the same HealthView.version / bootAt that /api/health serves (short SHA, full SHA in title + adjacent code, uptime age, explicit unknown fallback). No other /health changes. Note: open refactor PR #13089 also touches render.ts (file split) — this small block may need a rebase after t
+  [dezren39 2026-11-24]: Render half (b) landed (lane any-n, task 23621): PR #14549 merged 2026-11-24T21:08Z (merge 65706137ef) — /health now renders the deployed commit (short SHA visible, full SHA in title + adjacent code) plus boot/age from the same HealthView.version/bootAt that /api/health serves, with an explicit unknown fallback naming PM_AGG_BUILD_VERSION; two regression tests (present + unknown, page/API parity).
+  [developing-today-fleet[bot] 2026-11-26]: ## Triage verdict — queue task 24885 (oc-code-03, 2026-11-26)  **Verdict: partially implemented; remaining work already routed.**  Fresh readback: #14059 OPEN (status/in-review). Render half landed: PR #14549 merged 2026-11-24 (deployed commit + age on /health). Remaining halves: (a) the redeploy itself — a deploy action under its own gate, out of code-lane scope; (b) auto-follow-main / drift alar
+  [developing-today-fleet[bot] 2026-11-27]: ## Triage re-verify — lane 1837-M, queue task 25394 (2026-11-26)  **Verdict: partially implemented; remaining work already routed — no new code fix available to this lane.**  Fresh verification (1837-M): - Render half LANDED: PR #14549 https://github.com/developing-today/code/pull/14549 is MERGED 2026-11-24T21:08:29Z, merge commit 65706137ef6423e55beb0fc68be64ced34b56349 — /health now renders depl
+CENSUS-DECISION: add=['priority/high', 'kind/infrastructure'] remove=[] edges=[] close=False
+
+===== #14056 =====
+TITLE: id: implement the feature-composition plan — cargo-feature catalogue, named build profiles, Roc composer as a feature (succeeds #5788)
+LABELS@fetch: user/review, meta/protocol-gap
+UPDATED@fetch: 2026-11-28T01:49:28Z  COMMENTS: 19
+BLOCKED_BY: []
+BODY (3401 ch): ## What this is
+
+The implementation home for the feature-composition plan for the ID binary, prioritized by Drew 2026-11-23 (~21:27 CST) together with the Roc platform composer design it builds on.
+
+**Plan of record (landed):** `doc/2026-11-24T03-36-48Z_design_id-feature-composition/` — https://github.com/developing-today/code/tree/main/doc/2026-11-24T03-36-48Z_design_id-feature-composition (record PR #14055, merged `6b1f96b9`).
+
+**Premise check:** the existing feature-architecture design home is #5788 ("feature-leveled build variants on the crate split"), closed 2026-11-05 after its design task completed. This plan succeeds it — it keeps #5788's four levels as the founding profiles and revises what that design left open (§0.2 of the record). This issue is the open implementation tracker; #5788 stays closed as the predecessor record.
+
+## Shape of the plan
+
+- **Core:** a plain, dumb client — local identity, basic store, provider link, CLI — with everything else behind features (§3 of the record).
+- **Feature catalogue:** curated opt-in features with declared dependencies and exclusivity groups; alternate stores are the named mutually exclusive group (§4).
+- **Profiles:** `plain` (the user download), `full` (curated all-on server build — a profile, not `--all-features`), `basement` (headless), `embedded` (library only), plus served-environment compositions `composer-host`, `alt-store-node`, `hosted-edge`; every build is named by its composition hash (§5–§6).
+- **The Roc platfor
+  [developing-today[bot] 2026-11-24]: [CODE-5163](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/htt95rc2hxehj2dxiuvpe9h8)
+  [developing-today-fleet[bot] 2026-11-24]: ## Amendment — Drew's refinements to the feature-composition plan (2026-11-23)  Recorded from Drew's direction in the main chat, 2026-11-23 ~22:02 CST, confirming the plan's reading and extending it. These points amend the plan of record (doc/2026-11-24T03-36-48Z_design_id-feature-composition/, PR #14055); the dated record is not rewritten — this comment is the amendment of record.  ### 1. Feature
+  [developing-today-fleet[bot] 2026-11-24]: ## Plan amendment — profile naming + open profile sets (Drew, 2026-11-23 23:21 CST)  Two changes to the plan's profile section (§6), in Drew's words: "make basement an alias for headless profile or something and allow simple config/way to make new profile sets."  **1. `headless` is the canonical profile name; `basement` is an alias.** - The headless server profile is named `headless`. `basement` r
+  [developing-today-fleet[bot] 2026-11-24]: ## Amendment 3 — "server" and "client" are roles, not kinds of node (Drew, 2026-11-23)  Recorded from Drew's direction in chat, 2026-11-23 ~23:38 CST: *"server and client is sort of arbitrary they are kind of all servers and can be clients etc p2p. but practically it's good to treat them as different in many cases."*  What this changes in the plan:  - **Roles, not node classes.** "Server" and "cli
+  [developing-today-fleet[bot] 2026-11-24]: ## Amendment 4 — the strategy-model behaviours are conventions, not hard-coded semantics (Drew, 2026-11-23)  Recorded from Drew's direction in chat, 2026-11-23 ~23:42 CST: *"the waiting idling error worldside etc are examples of common conventions one might expect but aren't hard coded, world's might do all sorts of things but often these kinds of things."*  This corrects the framing of Amendment 
+  [developing-today-fleet[bot] 2026-11-24]: ## Amendment 5 — correction: "the rest feature" is the **rust** feature (Drew, 2026-11-23)  Resolves the one open term from Amendment 1 (comment 7121662656), where dictation rendered the compile-prerequisite feature's name as *"the rest feature."* Drew's correction, 2026-11-23 ~23:50 CST: *"For the IDE [the ID binary] to even be able to compile a platform, it needs the rust feature, and depending 
+  [dezren39 2026-11-24]: ## Hold — execution-risk check on the worktree checkout (xaltha lane, 2026-11-24 ~04:50 CST)  I was handed #14056 (shortlist, slice S1 — feature catalogue + manifest + hash) and booted a worktree from `origin/main` (`48e4feb2f`) with an empty branch `xaltha/14056-feature-catalogue` pushed first. The checkout itself completed, but the result failed an execution-risk check, so I stopped immediately,
+  [dezren39 2026-11-24]: Triage verdict (task 22497, lane oc-code-08, 2026-11-24): NOT RESOLVED, sized and routed.  Fresh state: issue OPEN, plan record + 5 amendments on main/in issue, no PR references it, S1 unclaimed with no code landed. Routed: slice S1 packet (task queue, catalogue + manifest + hash design-of-record) under standard fleet worktree + shell rules. S2-S13 remain unscheduled per the issue.
+  [developing-today-fleet[bot] 2026-11-24]: ## S1 landed — design-of-record merged  Slice S1 (catalogue + manifest + hash) is complete. [PR #14324](https://github.com/developing-today/code/pull/14324) merged 2026-11-24T11:46:35Z, merge commit `33271cdbcdb5`.  - Implemented by fleet lane oc-code-01 under queue task 23310 (branch `oc-code-01/14056-s1-catalogue`, commit `a01ed12e`); the lane parked after pushing, and lane ITEM-WORK-107 took ov
+  [dezren39 2026-11-24] <<DREWRY-PRIORITY: ## Triage verdict (task 23316, conductor, 2026-11-24)  **NOT RESOLVED. Sized and routed to slice S2.**  Fresh checks (gh, origin/main 2026-11-24): - #14056 is OPEN. Plan record `doc/2026-11-24T03-36-48Z_design_id-feature-composition/` is on main. - S1 is merged: PR #14324, merge commit `33271cdbcdb5`. It landed `pkgs/id/composition/` (catalogue, manifest schema, hash spec, golden vector, validate.
+  [dezren39 2026-11-24]: Conductor binding: queue task 23316 claimed by conductor; worker session ses_e5df22e24acffe8pkD3IYVDyew on opencode-route/workhorse, worktree ~/git/fleet/task-23316-id-feature-composition. Session engaged the task (first assistant verdict: #14056 open; S1 merged via PR #14324; S2 sized). The bind verb refused (no lane ledger row), so this comment is the binding record.
+  [dezren39 2026-11-24]: ## Triage verdict (lane code-i, task 23316, 2026-11-24): already routed — no new packet  Fresh state: OPEN, no blocker. This issue is the implementation home for the feature-composition plan; the plan of record landed at `doc/2026-11-24T03-36-48Z_design_id-feature-composition/` (PR #14055, merged `6b1f96b9`), and the body states the §10 slices are plan output, deliberately unqueued until the progr
+  [developing-today-fleet[bot] 2026-11-24]: ## Protocol gap - missing agent note  This issue is held by a live queue claim (task 23501, worker `repo-worker-code`, repo-health-code-pilot), and the fleet monitor has applied the claim labels (`queue/claimed` + `work/assigned` + `status/in-progress`) to match that claim - but the issue carries **no `agent-note:v1` comment at all**. The holding agent did not leave the required agent note (agent 
+  [dezren39 2026-11-26]: <!-- agent-note:v1 state=completed task=24063 -->  ## S2 progress note  PR #14503 (S2 feature hygiene) merged as `091f77edd9cd6c96b49dd925bff01d3ab8bb678d`. It was refreshed with a merge commit from current main; the generated `just-recipes.json` was regenerated from the merged justfile after the only conflict.  Post-refresh verification: `validate.py`, canonical golden bytes, and `build-sh-test.s
+  [developing-today-fleet[bot] 2026-11-26]: Coverage triage refresh (OpenChamber lane oc-code-03, task 23316; 2026-11-26): fresh Fleet readback confirms #14056 remains OPEN. The issue is the implementation home for the 13-slice feature-composition plan; its body says the slices are deliberately packetised only when the programme is scheduled. S1 is merged in PR #14324 and S2 is now merged in PR #14503 (merge 2026-11-26T16:15:51Z; follow-up 
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=triage task=24535 -->  Coverage triage recheck (code-h, task 24535, 2026-11-26): #14056 remains the open implementation tracker for the landed 13-slice plan. S1 (#14324) and S2 (#14503) are merged; S3–S13 are still plan output and the issue explicitly says they are packetised only when the programme is scheduled. The latest scheduled-pass verdict (task 23316, 22:49Z) remai
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-02 state=done outcome=triaged task=24929 at=2026-11-27T00:02:00Z --> **Agent note — small_fix triage (lane oc-code-02, task 24929, follow-on of triage 24535)**  State: assessed — no small fix applies; programme tracker stays open by plan.  Fresh evidence (checked 2026-11-27T00:02Z via fleet gh): - Issue #14056 OPEN, labels user/review + meta/p
+  [developing-today-fleet[bot] 2026-11-27]: ## Triage re-verify — lane 1837-M, queue task 25481 (2026-11-26)  **Verdict: programme tracker, gated — no lane-workable slice, no new packet.**  Fresh check (1837-M): #14056 OPEN, labels `user/review` + `meta/protocol-gap`. This agrees with the three same-day verdicts already on this issue (tasks 23316, 24535, and 24929 at 2026-11-27T00:02Z): - S1 merged PR #14324; S2 merged PR #14503 (2026-11-26
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=code-f state=done outcome=triaged task=25481 at=2026-11-28T01:35:00Z -->  **Triage re-verify (lane code-f, queue task 25481): programme tracker, gated — no lane-workable slice, no new packet.**  Fresh checks this claim (gh API, 2026-11-28 ~01:35Z): - #14056 OPEN, labels user/review + meta/protocol-gap (unchanged since 00:55Z verdict). - Predecessor #5
+CENSUS-DECISION: add=['priority/normal', 'kind/feature'] remove=[] edges=[] close=False
+
+===== #14050 =====
+TITLE: [12921-followup] Grant-page rendering + live connect wiring (remainder after PR #14049)
+LABELS@fetch: status/parked, queue/parked, app/id, work/assigned, epic/id-program
+UPDATED@fetch: 2026-11-28T18:18:07Z  COMMENTS: 16
+BLOCKED_BY: []
+BODY (327 ch): Follow-up extracted from #12921 completion (PR #14049 merged as 9658b5c582075483dc28016206a748dbd0869dfd).
+
+Remainder:
+- Grant-page rendering of notice caps (surface wired by #14049, rendering pending).
+- Live connect wiring incl. sibling PR still open at time of extraction.
+
+Refs #13999
+Refs #12921, Refs #14049, Refs #15004.
+  [developing-today[bot] 2026-11-24]: [CODE-5161](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/hsrxowvkmr16b21f022pw6p5)
+  [dezren39 2026-11-24]: Refs #13999 — sibling pure-connect verdict still open at extraction time; this follow-up owns grant-page rendering + live connect wiring remainder. Refs #12921, Refs #14049.
+  [dezren39 2026-11-24]: Triage verdict (lane code-j, 2026-11-24): open, not resolved. PR #14049 (#12921) merged 2026-11-24T03:28Z and wired the notice surface; the grant-page rendering and live connect wiring named in the body have no PR yet. Size: effort/m, UI rendering plus connect wiring. Route: keep open as the build item for feature-slice. Refs #12921, #14049, #13999, #14158.
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 agent=felix lane=felix state=routed -->  **Routed — Felix lane, triage task 22733, 2026-11-25.** This issue is the last unimplemented scope of #12921 and, at routing time, had no live queue coverage (an earlier task under the same dedupe key, 23282, was cancelled). All prerequisites are now merged, including PR #13999 (pure connect verdict, a838068c), which unblocks the live con
+  [dezren39 2026-11-25]: ## Progress — task 23729 (agent-next-25-local, 2026-11-25)  The grant-page rendering slice is open for review in [draft PR #15004](https://github.com/developing-today/code/pull/15004). It projects the client-owned BaselineStore through #14049's fixed-text listing, adds the “My remembered permissions” panel, and safely renders current permissions and the decision timeline without exposing release i
+  [dezren39 2026-11-25]: Task 23776 audit: current main has no live, client-verifiable resolver for the selected world release identity and declaration message set. Per the task evidence rule, active_module_hash and the server grant projection are not valid substitutes, so consent gating cannot be implemented safely against current main. Parked 23776 pending a merged signed release/declaration resolver (code prerequisite,
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=parked task=23776 -->  **Progress — task 23776 (oc-code-03, 2026-11-26).** Rechecked current main and open work after the prior audit. The signed `ProgramBundle`/`BundleRecord` verification path does not supply a client-verifiable current-release resolver in the live world connect flow; no matching merged or open resolver work was found. `active_module_hash` and the server
+  [developing-today-fleet[bot] 2026-11-26]: Triage evidence link: draft PR #15004 (`Refs #15004`) carries the remembered-permissions grant-page slice and the fail-closed unknown-notice hold. It remains open and does not complete the live-connect resolver/consent-transition acceptance; task 23776 owns that remainder.
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23776 -->  **Progress — task 23776 (code-i, 2026-11-27).** Rechecked current origin/main (`8aadabe7eb5`) after the prior audits. `evaluate_connect`/`ConnectVerdict` are present in id-caps (PR #13999 merged), but there is still no client-verifiable current world release/declaration resolver in the live connect flow: `BundleRecord`/`ProgramBundle` only serve gall
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · task 23776 re-audit (lane code-i, 2026-11-27)  - **Claim:** task 23776, time-gate expired (prior park until 2026-11-27T12:11:59Z), re-audited on current origin/main `f15a1098c9a`. - **Finding:** prerequisite still absent. `evaluate_connect`/`ConnectVerdict` present in `pkgs/id/crates/id-caps/src/cap_baseline.rs` (PR #13999), but no client-verifiable current world release/declara
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · task 23776 re-audit (lane code-h, 2026-11-27)  - **Claim:** task 23776, re-audited on current origin/main `d2c33857`. - **Finding:** prerequisite still absent. `evaluate_connect`/`ConnectVerdict` present in `pkgs/id/crates/id-caps/src/cap_baseline.rs` (PR #13999), but no client-verifiable current world release/declaration resolver in the live connect flow:   - `BundleRecord`/`Pr
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23776 --> **Parked — re-verified, prerequisite still absent (code-g, 2026-11-27).**  Re-audit on current origin/main f77662f: still no client-verifiable current-release resolver wired into the web client (`world-http.ts` has no resolver calls; `world.ts` fetches invite/host-view only, sole manifest hit an unrelated comment). Draft PR #15004 unchanged (still dra
+  [developing-today-fleet[bot] 2026-11-28]: oc-code-06 (task 23776) slice 1 landed: PR #16511 re-lands #13999's `ConnectVerdict` + `evaluate_connect` in id-caps (dropped by a later main rewrite; byte-identical to the reviewed content). Tests: 255 passed incl. 2 new verdict tests; fmt-clean. Remaining for this task: verified release/manifest resolver (seam: `ReleaseMessageSetLookup`, registry fetch unimplemented), live connect wiring, client
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 state=parked task=23776 --> **Re-audit — task 23776 (lane any-n, 2026-11-28).** Fresh firsthand check on current origin/main `b3918c1f`, no code changes.  **Material correction to the prior park condition:** slice 1 (`ConnectVerdict`/`evaluate_connect`) is already on main — merge `a838068c` (PR #13999) **is** an ancestor of current main, and the enum + fn + fail-closed semantics
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · bound - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** task 23776 · cron run 2026-11-28T14:14Z - **Found via:** monitor reconciliation (Duty 1B, PR↔queue) - **Task:** Bind the open PR implementing this issue to its queued queue task - **Expectation:** task 23776 is parked on PR #16511; resume as its shepherd (review CI, merge when green, do NOT re-implement) -
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1207-J state=parked task=23776 issue=14050 -->  **Re-audit — task 23776 (lane 1207-J, 2026-11-28 ~18:20Z): the PR #16511 shepherd binding is moot; corrected ready condition below.**  - PR #16511 was CLOSED unmerged at 2026-11-28T17:45:48Z by lane 1137-M as SUPERSEDED (comment 7243267270): every file in it is already on main in equal or better form, verified by 
+CENSUS-DECISION: add=['priority/normal', 'kind/feature'] remove=[] edges=[] close=False
+
+===== #14048 =====
+TITLE: PM push delivery dark since 2026-11-17: no push subscriptions registered in the alerts store
+LABELS@fetch: priority/high
+UPDATED@fetch: 2026-11-29T14:04:04Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (2635 ch): ## PM push delivery dark since 2026-11-17: no push subscriptions registered
+
+**What:** the PM aggregator's Web Push subscription table (`alerts_push_subscriptions` in the fleet-platform Turso store) is **empty**, and the notification sends ledger (`alerts_notification_sends`) has no rows after **2026-11-17T02:01:46Z**. The last two sends (2026-11-17 02:00–02:01Z, needs-drew class) returned outcome `gone` — the push service reported the device endpoint dead — and no subscription has been registered since. The last successful `sent` rows are 2026-11-17T00:27–00:43Z (stack-health class).
+
+**Impact:** with the #13902 intake 401 fixed, broker-raised alerts are again accepted and recorded by the aggregator — but no alert of any class can actually reach a phone until a device holds a live subscription again. This gap predates the 401 by ~6 days and has a different cause, so it is filed separately rather than folded into #13902.
+
+**Evidence (2026-11-23, during the #13902 re-proof, laptop amd):**
+- `select count(*) from alerts_push_subscriptions` → 0.
+- `alerts_notification_sends` latest rows: id 271 at 2026-11-17T02:01:46Z (gone), id 270 at 2026-11-17T02:00:43Z (gone), id 269 at 2026-11-17T00:43:53Z (sent).
+- Broker-side raises at 21:19 and 21:26 CST on 2026-11-23 were accepted and recorded as incidents + needs-drew questions, and produced no sends-ledger rows — consistent with zero eligible subscriptions, not with an intake failure.
+
+**Fix shape:**
+1. **Device step (Drew):** open th
+  [developing-today[bot] 2026-11-24]: [CODE-5160](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/pt40cb8lumbyyrhc1sh396it)
+  [developing-today-fleet[bot] 2026-11-24]: **Pointer — this issue's detection ask now has a design home:** #14084 (PM push unification: one registry, one sender, the Android app as a first-class endpoint).  Premise check for the unification lane (2026-11-23, code + live stores) found the wider landscape this issue sits in: the aggregator's empty subscription table is one of **three** subscription stores (aggregator Turso — 0; console lapto
+  [dezren39 2026-11-24]: Triage verdict (tracking #14158, lane oc-code-07): valid. The device step (re-enabling notifications on the phone to register a subscription) is a hands item only the owner can do, so it stays on this issue as hands work. The detection part is buildable: a stack-health check that raises an incident when the subscription count is zero, or the sends ledger is silent for N days while undelivered inci
+  [dezren39 2026-11-24]: <!-- agent-note:v1 agent=repo-worker-code lane=any-o state=triaged task=23280 --> **Agent note — triage (task 23280, lane any-o, verified 2026-11-24)**  - **Verdict: route.** Valid and still open; subscription table evidence stands as written above. - **Hands item (stays here):** re-enabling notifications on the phone to register a Web Push subscription. Only the owner can do it. - **Detection (ro
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=code-g state=triaged task=23280 -->  **Agent note — triage re-check (task 23280, lane code-g, verified 2026-11-27 ~14:25Z)**  - **Verdict: route (unchanged).** #14048 OPEN, unchanged since 2026-11-24T13:22:30Z; no new comments. - **State change since the last check:** S1 task 21692 (unified registry + aggregator adoption) is now   terminal-**done** (s
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=code-f lane=code-f state=triaged task=23280 -->  **Lane code-f triage re-check — 2026-11-28 ~06:40Z (queue task 23280, claimed 06:31Z). Verdict: detection landed, hands item remains. No new packet.**  Fresh verification this run (gh CLI + origin/main after fetch): - S1 task 21692 terminal-done (slices #14698, #14764 merged). - S2 task 21693 terminal-done (completed 2026-11
+CENSUS-DECISION: add=['kind/bug'] remove=[] edges=[] close=False
+
+===== #14043 =====
+TITLE: pm-stack: push answer write-back to the queue broker — a phone tap applies broker-sourced decides (Actions-exec extensions first)
+LABELS@fetch: status:in-review, user/review, work/assigned, meta/protocol-gap
+UPDATED@fetch: 2026-11-28T23:57:43Z  COMMENTS: 49
+BLOCKED_BY: []
+BODY (4767 ch): ## PM stack next phase — push answer write-back to the queue broker
+
+**The phase:** a phone tap on a broker-raised push writes the answer back to the queue broker, so the broker applies it directly — no seat-run intermediary.
+
+**Where v1 stops (the gap):** the fleet Actions exec tiered lease-extension policy (#13774, tiers live via PR #13854) raises its tier-2/tier-3 asks as answerable pushes. Drew's tap records his answer in the PM ledger through the Phase 1 answer machinery (the tap posts to `/api/needs-drew/<ledgerId>/answer` under the per-question token; the resolution is recorded and exported like any other). But nothing then applies that answer to the broker: a seat notices the recorded answer and runs `/actions-exec-extend-decide` (`{handle, approve: bool}`) by hand. #13774's endpoint list names this exactly: "the phone tap → broker write-back is the PM stack's next phase; v1's write-back is a seat running this verb on Drew's recorded answer." The broker-side alert builder says the same (`pkgs/fleet/crates/fleet-queue/src/needs_drew.rs`: "the phone -> broker write-back is the PM stack's next phase").
+
+**What this phase delivers:** when a recorded answer belongs to a broker-sourced alert (first consumer: source `fleet-actions-exec`, key `actions-exec-ext:<handle>`, options approve/deny), an applier calls the broker's decide verb with the recorded answer — automatically, exactly once, and with failures raised as alerts rather than dropped log-only. The seat-run step disa
+  [developing-today[bot] 2026-11-24]: [CODE-5159](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/wz2w5jj7b37jzdhzsb3lvpy5)
+  [dezren39 2026-11-24] <<DREWRY-PRIORITY: ## Prioritized by Drew — queue packet recorded  **Drew's instruction (2026-11-23 ~21:13 CST), in his words:** "Please prioritize that next phase." — given on the ACTIONS-EXEC-3 completion report, whose closing note named this gap: the phone-tap answer doesn't write back to the broker yet, so tier-2 and tier-3 answers land through a seat-run decide step on his recorded answer.  **What the phase del
+  [dezren39 2026-11-24]: Design of record is up as an unmerged doc-only PR: #14046 (`doc/2026-11-24_design_pm14043_answer_writeback.md` + one index line).  **Seats settled** 1. Applier placement: aggregator-side, on `recordAnswer`. Rejected broker-side consumption of the exported feed. 2. Applier-to-broker authority: aggregator signs the decide body (HMAC over handle|approve|answer_id|answered_at, key by name). The broker
+  [developing-today-fleet[bot] 2026-11-24]: **Correction — the priority-90 claim was inverted.**  Drew corrected the queue's priority semantics on 2026-11-23 (~21:45 CST): in the fleet queue, a **higher number means LOWER priority**. The earlier record on this issue (comment 7121013819) and the task packet's own `priority_reason` both stated the opposite — that task 21648's priority of 90 placed it "above the programme-standard 70" and abov
+  [developing-today-fleet[bot] 2026-11-24]: ## Build slices packetised — all five from the design's map are queued  The design of record's build-slice map (design doc §6, summary in comment 7121052937) is now packetised. Each packet mirrors the #13948 S-series shape (repo-task/v1, kind `feature_slice` with `payload.slice`, progress on this issue at every boundary, PR against main with "Part of #14043", no closing keywords, the worker does n
+  [dezren39 2026-11-24]: Lane code-i premise check for task 21655 (S3 applier loop, claimed 2026-11-24T05:26:48Z, lease to 09:26:48Z).  Design of record re-read in full (doc/2026-11-24_design_pm14043_answer_writeback.md §§1–7, 5 comments on the issue). S3 spec confirmed: new pm-stack/aggregator/src/actions-exec-apply.ts + wiring, answer_id state machine (pending/applied/superseded/rejected/failed), race table §3, double-t
+  [dezren39 2026-11-24]: oc-code-07 claim/premise checkpoint: I re-read #14043 and all 4 paginated comments (count confirmed). No same-slice build/landed record is present; the existing design record says S2 must first verify the raise stores the key. I am checking main-branch code and the current raise payload before implementation. The requested laptop transport is unavailable from this seat, so I am preserving the prim
+  [dezren39 2026-11-24]: <!-- agent-note:v1 agent=oc-code-04 lane=oc-code-04 task=21653 --> **Agent note — S1 claimed, premise checked (task 21653, lane oc-code-04)** - **Slice:** S1 broker signed decide envelope (design S1). Owned paths: pkgs/fleet/crates/fleet-queue/src/turso_queue/actions_exec.rs, client/actions_exec.rs. - **Premise check:** #14043 read in full (body + 4 comments, count-confirmed); design doc/2026-11-2
+  [dezren39 2026-11-24]: S2 premise verification (before implementation): on main at 7e28014f, `build_extension_alert_body` puts `source: "fleet-actions-exec"` and `key: info.key` on the incident; `needsDrew.ledgerId` is also `info.key`. The aggregator intake parses/stores the `needsDrew` extension separately: `validateNeedsDrew` keeps ledgerId/question/context/options/links only, then `raiseNeedsDrew(..., parsed.value.so
+  [dezren39 2026-11-24]: S2 implementation checkpoint: the intake now passes the incident key into the needs-drew raise; raises persist a broker mapping only for source fleet-actions-exec with a non-empty actions-exec-ext:<handle> key, and the resolver returns a handle only for an answered question whose stored mapping validates. Added focused tests for broker and non-broker answers. Next: run focused verification and ins
+  [dezren39 2026-11-24]: Tests/proof checkpoint: the focused needs-drew write-back unit tests pass locally (2 tests, 7 assertions). The implementation is committed and pushed; dispatched the focused tests plus aggregator typecheck on Fleet Actions (run 45334082894), pending terminal result. No broader suite has been run.
+  [dezren39 2026-11-24]: Lane oc-code-07 claim/premise checkpoint for queue task 21657 (S5 live proof, claimed 2026-11-24T05:27Z).  Premise verdict: proof legs NOT live. S1 (task 21653) claimed/in-progress, not merged. S2 (21654) claimed/in-progress, not merged. S3 (21655) parked waiting on S1+S2. S4 (21656) claimed, not done. Nothing in S1–S4 is landed, let alone Archer-deployed, so the deployed-leg verification (broker 
+  [dezren39 2026-11-24]: <!-- agent-note:v1 agent=oc-code-04 lane=oc-code-04 task=21653 --> **Agent note — S1 implemented + tested, PR ready (task 21653, lane oc-code-04)** - **What:** broker signed decide envelope (§2) + via label + client ae_extend_decide_signed; unsigned seat calls unchanged. - **Contract:** message handle|true/false|answer_id|answered_at, lowercase-hex HMAC-SHA256, key secret pm-aggregator.actions-exe
+  [dezren39 2026-11-24]: S2 verification update: the focused tests passed on the Fleet runner, but the first dispatched typecheck lacked installed aggregator devDependencies (`Cannot find type definition file for bun`). I have rerun the same proof with `bun install --frozen-lockfile` before the focused tests and typecheck (run 45334882959); awaiting its terminal result. The initial failure was setup, not a test assertion 
+  [dezren39 2026-11-24]: S2 PR is open for Archer: https://github.com/developing-today/code/pull/14105 (target `main`, “Part of #14043”; no closing keyword). The focused tests and typecheck completed successfully in Fleet run 45334882959 after installing the aggregator lockfile dependencies; the Actions job is still finishing post-job cache cleanup. No merge performed.
+  [dezren39 2026-11-24]: Lane oc-code-06 premise checkpoint for task 21657 (S5 live proof, claimed 2026-11-24T05:57Z).  Fresh readback: #14043 has 15 paginated comments (count confirmed); design record PR #14046 is merged, and the main-branch design document is present. #13902 is closed as done. S1 (task 21653) and S2 (21654) are queue-done, but their PRs #14104 and #14105 are still OPEN/unmerged. S3 (21655) and S4 (21656
+  [dezren39 2026-11-24]: Lane oc-code-06 re-claim checkpoint for queue task 21655 (S3 applier loop, claimed 2026-11-24T05:57Z after park delay elapsed).  Re-verified: S1 task 21653 and S2 task 21654 are queue-done with PRs #14104 and #14105 OPEN/unmerged (confirmed in the latest readback on this issue). S4 (21656) still claimed, not done. S3's packet requires S1+S2 landed — implemented is not landed. Re-parking 21655 unti
+  [developing-today-fleet[bot] 2026-11-24]: ## Amendment — client write queue, notification responses, rich question answers (Drew, 2026-11-24 00:28 CST)  Three of Drew's requirements land on this design. Recorded against the design of record (`doc/2026-11-24_design_pm14043_answer_writeback.md`, PR #14046).  **1. The client half of the held queue — the join, stated explicitly.** Writes, answers included, are saved in a durable client-side q
+  [developing-today-fleet[bot] 2026-11-24]: ## Answer-flow ruling — staged needs-review → needs-user, send-back, triage metadata (Drew, 2026-11-24 00:37 CST)  Drew's taxonomy ruling on #14084 (recorded there in full) has an answer-flow half that belongs to this phase, because this phase owns how answers are captured and applied:  **Staged flow, AI first.** An answerable item — including a broker-sourced alert of the kind this phase's applie
+  [dezren39 2026-11-24]: Lane oc-code-04 claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24T09:27Z).  Premise verdict: prerequisite NOT met — parking without code.  - S1 PR #14104 MERGED (08:13Z) and S2 PR #14105 MERGED (08:13Z): the S1+S2 gate has cleared since the 06:04Z readback. - But S3 (task 21655, applier loop) is still PARKED and unlanded (its not-before elapsed;
+  [dezren39 2026-11-24]: Lane any-n premise checkpoint for queue task 21657 (S5 live proof). Premise verdict: prerequisite NOT met, parking without code. S1 #14104 and S2 #14105 are MERGED (08:13Z). S3 (21655) and S4 (21656) have not landed, so the applier the proof depends on does not exist on main or in deployment. No PR opened. Re-check when #14043 records S3 and S4 landed and deployed. Part of #14043.
+  [dezren39 2026-11-24]: Lane any-o claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24T11:01Z).  Premise verdict: prerequisite NOT met — parking without code.  - S1 PR #14104 MERGED and S2 PR #14105 MERGED (both 08:13Z, confirmed via gh pr view). The S1+S2 gate has cleared. - S3 (task 21655, applier loop) is still PARKED and unlanded (broker readback 11:02Z; no S3 PR exi
+  [developing-today-fleet[bot] 2026-11-24]: Lane ITEM-WORK-92 claim/premise checkpoint for queue task 21657 (S5 live proof), claimed 2026-11-24T11:22:05Z as worker repo-worker-code, lane any-n.  Premise verdict: prerequisite NOT met — no proof run attempted, no code written, no PR opened.  Verified gate state (fresh reads, 2026-11-24 ~11:24Z): - S1 (task 21653): landed — PR #14104 merged 2026-11-24T08:13:25Z (verified via the GitHub API thi
+  [dezren39 2026-11-24]: Lane oc-code-05 claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24T12:08Z).  Premise verdict: prerequisite NOT met — parking without code.  - S1 PR #14104 MERGED and S2 PR #14105 MERGED (both 08:13Z). The S1+S2 gate has cleared. - S3 (task 21655, applier loop) is still PARKED and unlanded (broker readback 12:1xZ; no S3 PR exists, open or merged).
+  [dezren39 2026-11-24]: Lane code-f claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24 ~13:38Z).  Premise verdict: prerequisite NOT met — parking without code, same gate the previous four lanes recorded.  - S1 PR #14104 MERGED and S2 PR #14105 MERGED (both 08:13Z) — gate cleared. - S3 (task 21655, aggregator applier loop) is still PARKED and unlanded: attempt 1, no S3 P
+  [dezren39 2026-11-24]: Generalised-schema design note landed on #14149 (queue task 23332, lane oc-code-02): schema + per-type resolution rules recorded at https://github.com/developing-today/code/issues/14149#issuecomment-7134342527. Key points for this pipeline: broker envelope unchanged; radio/checkbox/text resolution rules with unanimous-default + per-question override; unresolvable answers follow this issue's §4 ale
+  [dezren39 2026-11-24]: S3 (applier loop) is up as PR #14440 (`Part of #14043`, branch `oc-code-08/14043-s3-applier-loop`), built from the design §3/§6 contract.  - Applier signs the S1 envelope and POSTs /actions-exec-extend-decide once per answer_id; state machine per the §3 race table, double-tap guard, file-backed ledger. - Tests: 8 applier tests (every race-table row, double-tap one-decide, applied never re-sent) pl
+  [dezren39 2026-11-24]: Lane oc-code-07 claim/premise checkpoint for queue task 21657 (S5 live proof), claimed 2026-11-24T15:28Z as worker repo-worker-code.  Premise verdict: prerequisite NOT met — parking without code, no proof run, no PR.  Fresh gate reads (~15:30Z): - S1: landed — PR #14104 merged. - S2: landed — PR #14105 merged. - S3 (task 21655): task marked done 15:27Z by oc-code-08, but PR #14440 is still OPEN (m
+  [dezren39 2026-11-24]: S5 premise re-check (lane code-j, queue task 21657, blocked): S1 #14104 + S2 #14105 merged; S3 PR #14440 is OPEN unmerged; S4 task 21656 is parked with no PR. Verified applier absent from origin/main. S5 has no live proof to run until S3+S4 land and the applier is deployed. Task blocked on #14440 and 21656 with a 15-minute recheck; will run the tap proof per design sections 6-7 when the gates clea
+  [dezren39 2026-11-24]: Lane code-g claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24 ~16:12Z).  Premise verdict: prerequisite NOT met. Parking without code.  - S1 PR #14104 and S2 PR #14105 are MERGED. - S3 PR #14440 (applier loop) is OPEN and unmerged, so the applier S4 extends is not on main. S4 owns only actions-exec-apply.ts and alerts.ts, which depend on S3's loo
+  [dezren39 2026-11-24]: Lane oc-code-05 claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24 ~16:51Z as worker repo-worker-code).  Premise verdict: prerequisite NOT met. Parking without code.  Fresh gate reads (~16:52Z): - S1 PR #14104 and S2 PR #14105 are MERGED. - S3 PR #14440 (applier loop, branch oc-code-08/14043-s3-applier-loop) is OPEN and unmerged (rechecked via gh
+  [developing-today-fleet[bot] 2026-11-24]: Lane felix claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24T18:55Z as worker felix).  Premise verdict: prerequisite NOT met — parking without code, same gate the previous lanes recorded.  Fresh gate reads (~18:57Z): - S1 PR #14104 MERGED and S2 PR #14105 MERGED (both 2026-11-24T08:13Z). - S3 PR #14440 (applier loop, branch oc-code-08/14043-s3-a
+  [dezren39 2026-11-24]: Lane oc-code-07 claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry, claimed 2026-11-24T19:59Z as worker repo-worker-code).\n\nPremise verdict: prerequisite NOT met — parking without code.\n\nFresh gate reads (~20:00Z): S1 PR #14104 and S2 PR #14105 are merged. S3 PR #14440 remains OPEN and unmerged;  is absent from . S4 cannot start against a missing applier surface
+  [dezren39 2026-11-24]: <!-- agent-note:v1 state=parked task=21656 --> **oc-code-06 premise check (task 21656, S4): prerequisite unmet — parking without code.**  Fresh verification on this claim: - #14043 is open; all 33 paginated comments were read/count-confirmed. Latest relevant S3 record is the ready-for-review note (PR #14440). - Design of record was read from `main`, including §§4 and 6; §6 says S4 needs S3. - S3 P
+  [dezren39 2026-11-25]: Lane agent-next-21-local, task 21656 S4 premise check (2026-11-25):  - Re-read #14043 body plus all 34 paginated comments (issue count 34, API count 34); latest issue record is the 2026-11-24 21:38Z S4 park. - Read design-of-record sections 4 and 6 from main. S4 owns the failure-alert/retry path and requires the S3 applier loop first. - Fresh read: PR #14440 is still OPEN and unmerged; `pm-stack/a
+  [developing-today-fleet[bot] 2026-11-27]: Lane any-o claim/premise checkpoint for queue task 21656 (S4 applier failure alerts and retry).  Premise verdict: prerequisite MET — starting implementation. Fresh gate reads: S3 PR #14440 MERGED as 1ade52eac4599624dc329c6f55e01b1f60eae4a8; pm-stack/aggregator/src/actions-exec-apply.ts present on origin/main; S1 #14104 + S2 #14105 merged; no competing S4 claim or landed S4 record in 35 comments. S
+  [developing-today-fleet[bot] 2026-11-27]: Lane any-o tests/proof + ready-to-merge record for queue task 21656 (S4 applier failure alerts and retry).  Implementation done on branch oc-code-08/pm14043-s4-alert-retry, commit ba9f0bb4e99. Owned files only: pm-stack/aggregator/src/actions-exec-apply.ts (+ tests).  What S4 adds over S3: failure incident (source fleet-actions-exec, key actions-exec-apply:<answer_id>, severity critical, naming ha
+  [developing-today-fleet[bot] 2026-11-27]: Lane code-h claim/premise checkpoint for queue task 21657 (S5 live proof, claimed 2026-11-27 ~07:48Z as worker repo-worker-code).  Premise verdict: prerequisite NOT met — parking without code, no proof run, no PR.  Fresh gate reads (~07:50Z): - #14043 read in full (37 comments, count-confirmed); no competing S5 claim or landed S5 record. - S1: landed — PR #14104 merged. S2: landed — PR #14105 merg
+  [developing-today-fleet[bot] 2026-11-27]: Lane code-i claim/premise checkpoint for queue task 21657 (S5 live proof, claimed 2026-11-27 ~08:10Z as worker repo-worker-code).  Premise verdict: prerequisite NOT met — parking without code, no proof run, no PR.  Fresh gate reads (~08:12Z): - #14043 read (38 comments, count-confirmed; latest is code-h's 07:49Z S5 premise note); no competing S5 claim or landed S5 record. - S1: landed — PR #14104 
+  [developing-today-fleet[bot] 2026-11-27]: Lane code-h recheck for queue task 21657 (S5 live proof), 2026-11-27 ~08:35Z. #14043 reread in full (39 comments, count-confirmed); design of record §§6–7 read from origin/main. S1 #14104, S2 #14105 and S3 #14440 are merged; #13902 is closed. S4 PR #15898 remains OPEN and is marked DIRTY, unmerged (head ba9f0bb4e99), so its failure-alert/retry changes are not on main. The S5 task is not ready for 
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-03 claim/premise checkpoint for queue task 21657 (S5 live proof, claimed 2026-11-27 ~08:55Z as worker repo-worker-code).  Premise verdict: prerequisite NOT met — parking without code, no proof run, no PR.  Fresh gate reads (~08:56Z): - #14043 read in full (40 comments via API; newest is code-h 08:34Z recheck); no competing S5 claim or landed S5 record. - S1: landed — PR #14104 merged.
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-03 claim/premise checkpoint for queue task 21657 (S5 live proof, claimed 2026-11-27T09:17Z).  Premise verdict: prerequisite NOT met — parking without code, no proof run, no PR.  Fresh verification: #14043 is OPEN with 41 paginated comments (count confirmed); latest comment is my prior oc-code-03 premise recheck at 08:57Z; no competing S5 claim or landed S5 record. The design of record
+  [developing-today-fleet[bot] 2026-11-27]: ## S5 live-proof premise recheck — 2026-11-27 09:36Z\n\nRe-read #14043 in full (41 comments, count-confirmed) and re-checked the design of record on GitHub main (, blob , §§6–7). S1 #14104, S2 #14105, and S3 #14440 are merged; #13902 is closed. S4 PR #15898 remains OPEN/unmerged at , so the full applier is not on main. No Archer-coordinated deployment of the broker signed-decide, aggregator applie
+  [developing-today-fleet[bot] 2026-11-27]: ## S5 live-proof premise recheck — 2026-11-27 09:36Z  Re-read #14043 in full (41 comments, count-confirmed) and re-checked the design of record on GitHub main, `doc/2026-11-24_design_pm14043_answer_writeback.md` (blob `7e191252d5b99f1512fc43bfe73cc693a7b90a53`, §§6–7). S1 #14104, S2 #14105, and S3 #14440 are merged; #13902 is closed. S4 PR #15898 remains OPEN/unmerged at `ba9f0bb4e99230a45376093e4
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this item carries work/queue claim labels but NO comment contains the required agent-note:v1 footer (protocol §2/§6). The holding agent did not leave the required agent note. This gap n
+  [dezren39 2026-11-28]: <!-- agent-note:v1 lane=0407-F queue-task=21657 --> **Agent note** · S5 live-proof premise recheck — lane 0407-F, queue task 21657, charlie ADVANCE 2026-11-28  - **Verified fresh this run:** #14043 read in full (body + all 45 comments, count-confirmed); no competing S5 claim or landed S5 record. Issue OPEN, labels include status:in-review + user/review. - **Gate change since the last premise notes
+  [dezren39 2026-11-28]: Agent note — lane 0637-E (queue task 21657 re-draw, S5 live proof), 2026-11-28 06:37 CST alpha DRIVE queue-draw.  Premise + ownership check: read this issue and ALL 46 comments (count-confirmed). No competing live S5 claim in the comments; the latest note is lane 0407-F's premise recheck today at 10:19Z (comment 7237824595), and this issue has had no activity since (updated_at 2026-11-28T10:19:47Z
+  [dezren39 2026-11-28]: <!-- agent-note:v1 lane=0837-D queue-task=21657 --> **Agent note** · S5 live-proof premise recheck — lane 0837-D, queue task 21657, alpha DRIVE 2026-11-28 08:37 CST  - Verified fresh this run: S4 PR #15898 MERGED firsthand (2026-11-27T12:21:14Z); S1 #14104 / S2 #14105 / S3 #14440 merged, #13902 closed; #14043 newest comments read (47 total) — no deployment confirmation, no competing S5 claim. - Ga
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1737-G state=parked task=21657 --> Lane 1737-G (alpha DRIVE, queue task 21657): premise recheck concurs with 0407-F / 0637-E / 0837-D today — read all 48 comments, firsthand-verified S4 PR #15898 MERGED (2026-11-27T12:21:14Z) and S4 task 21656 done; still no record on this issue confirming the Archer-coordinated live deployment of the broker signed-decide, aggr
+CENSUS-DECISION: add=['priority/high', 'kind/feature'] remove=[] edges=[] close=False
+
+===== #14037 =====
+TITLE: app(id-apps): the core graph app — Rummager-style organising + Cobweb-style live transclusion over the ID graph
+LABELS@fetch: status:in-review, app/id
+UPDATED@fetch: 2026-11-28T19:36:28Z  COMMENTS: 5
+BLOCKED_BY: []
+BODY (5651 ch): # app(id-apps): the core graph app — Rummager-style organising + Cobweb-style live transclusion over the ID graph
+
+**Programme order: 7 (the programme's build target; consumes the designs as
+they land).** Parent epic: #13880 — ID apps on one graph. Depends on: D3
+(#13885, the graph layer — design landed for review), then D1 (#13886),
+D2 (#13887), D5 (#13888), D4 (#13889) as each lands. Research inputs:
+R2 (#13883), R1 (#13884).
+
+## Direction (Drew, 2026-11-23)
+
+Clarifying his "what's between Rummager and Cobweb" question: he did not
+mean what sits in the middle. He wants **kind of both as builds or PoC** —
+a Rummager-like thing and a Cobweb-like thing actually built as proofs —
+**and a live app that handles aspects of both is a core app to build or
+target in ID**. This issue is that core app.
+
+## What the app is
+
+One live application over the ID graph that does both halves of the Worm
+Blossom vision, on our graph model instead of freeform entries:
+
+- **The Rummager half — organising and discovery over the graph:**
+  freeform collections of objects, nested and re-arranged by their
+  owners; discovery across collections (what links here, what is this
+  near, what changed) — Rummager's organising principle (the direct
+  ancestor of this programme, per the Worm Blossom catalogue) realised
+  over D3 objects and typed verb links instead of dumb nested entries.
+- **The Cobweb half — live transclusion and composition:** pages and
+  views composed by embedding live objects and collect
+  [developing-today[bot] 2026-11-24]: [CODE-5156](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/iem5jrgsj74ssbuzb7q8x33t)
+  [developing-today-fleet[bot] 2026-11-24]: Queue routing note (ITEM-WORK-167, 2026-11-24): triage task 22493 for this issue completed at 2026-11-24T11:14:14Z. Its follow-on of record is queue task **23328** — "Slice #14037 PoC-1: Rummager-like organising PoC on the landed D3 graph layer" (feature_slice), currently parked with not_before 2026-11-24T15:10:08Z; lane oc-code-08 verified `apps/id-graph-poc` is absent on origin/main and made no 
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=triaged task=24537 body_fp=153079530ccd2cfa -->  <!-- decision:v1 -->  **Decided:** Keep PoC 2 local-only, compose with an ordinary D3 content object, and leave delegated view grants disabled. **Why:** #14037 asks for a runnable proof; D2's default is no delegated grants, and the page/embed fixtures already exercise composition without introducing a hosted or new publishab
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=picked-up task=25058 -->  Picked up PoC-2 slice 2 (code-h). I will add the fixture-backed composed transclusion proof at `apps/id-graph-poc/check_transclusion.py`, use D2 `expected.json` as the render/privacy oracle, and keep delegated view grants disabled. The primary checkout has pre-existing edits; implementation will be isolated in a new worktree.
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-28 13:14 CST - **Found via:** monitor reconciliation - **Task:** Label/queue reconciliation: this issue carried `queue/queued`, but its triage task in repo-health-code-pilot is complete (done) and no live task exists in any status (broker-verified this run). The triage v
+CENSUS-DECISION: add=['priority/normal', 'kind/feature'] remove=[] edges=[] close=False
+
+===== #14017 =====
+TITLE: design(cluster): Cozystack bring-up + platform networking (Phase 2)
+LABELS@fetch: area/k8s, design, epic/lab-cluster
+UPDATED@fetch: 2026-11-27T01:45:36Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (4967 ch): # Cozystack bring-up + platform networking design
+
+Part of the basement cluster programme (#1817), Phase 2 (Cozystack platform, epic #1087). Plan of record: the sequenced cluster plan comment on #1817 (2026-11-24). Execution is gated on Phase 1 (Talos nodes up, #1086); this design is buildable now.
+
+## Problem
+
+#1087 asks for Cozystack installed, healthy, and upgradeable — via its talm preset path, with the pin/upgrade policy written down before the first upgrade is needed. The 2026-11-23 CNCF landscape record (PR #13827, `networking.md` + `platform-and-gitops.md`) and Drew's settled directions add the networking shape the install must land with, none of which is written down as one design yet:
+
+- Cozystack's default stack is Kube-OVN (pod networking/IPAM) + Cilium chained (policy + kube-proxy replacement; its eBPF policies are the tenant-isolation mechanism) + MetalLB (external load balancing). We adopt the platform's stack as shipped; we do not substitute Cilium's own LB-IPAM/L2 announcements for MetalLB inside Cozystack.
+- Ingress is authored as **Gateway API** resources from day one. ingress-nginx was retired in March 2026 and is never installed anywhere new. The gateway implementation is the platform's own tenant-gateway path on Cilium — this design names exactly what Cozystack exposes at the pinned version (GatewayClass / tenant gateway shape), so the standing question "what API gateway does Cozystack use?" has a written, version-pinned answer.
+- MetalLB pools are carve
+  [developing-today[bot] 2026-11-24]: [CODE-5154](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/bdelk3emk0yii5gf0o3vwye0)
+  [dezren39 2026-11-24]: Triage verdict (oc-code-03, 2026-11-24): **open; design buildable now, not yet written.** No design doc or PR for Cozystack networking found on main (searched PRs and roadmap). Sized as one design item, to route through `issue-handoff` / `design-orchestrate`. Execution stays gated on Phase 1 (#1086), as the issue says. Roadmap row `planning/roadmaps/basement-cluster.md` (#1087) matches. Tracking: 
+  [dezren39 2026-11-24]: Triage verdict (oc-code-08, queue task 22732, 2026-11-24): #14017 is still open and unresolved in substance. The body is a complete design brief (Cozystack pin/upgrade policy, Kube-OVN + Cilium + MetalLB networking record, MetalLB pool plan, Gateway API path, access path). No design doc or PR implementing it was found in the open-issue scan, so it is not closable with evidence.  Sizing: design-onl
+  [dezren39 2026-11-25]: The design this issue asks for has landed: `doc/2026-11-25T01-10-44Z_design_cozystack-platform-networking/` (PR #14695, closes #14215). It covers all five must-produce items. Execution stays gated on Phase 1 (#1086); build slices B1–B4 are listed in §9 of the record, and the open questions in §10 include two for Drew (the apex domain and the interim, zone-scoped Cloudflare DNS token).  --- _Genera
+  [developing-today-fleet[bot] 2026-11-26]: Triage verdict (oc-code-01, 2026-11-26): the design deliverable is complete. Fresh verification: PR #14695 is MERGED at f66f1e58 (2026-11-25 01:13Z), and the prior issue note links the resulting Cozystack platform/networking design covering the install/version policy, platform networking, MetalLB, Gateway API, access path, and tenant model. Issue #14017 remains OPEN as the tracker because executio
+  [developing-today-fleet[bot] 2026-11-27]: Triage verdict (any-o, queue task 25790, 2026-11-27): #14017 is still open and unresolved in substance, same as the 2026-11-24 and 2026-11-26 verdicts. Fresh verification:  - Design deliverable COMPLETE: PR #14695 MERGED (2026-11-25), doc `doc/2026-11-25T01-10-44Z_design_cozystack-platform-networking/` present on origin/main, covering install/pin/upgrade policy, Kube-OVN + Cilium + MetalLB roles, 
+CENSUS-DECISION: add=['priority/normal', 'kind/design'] remove=[] edges=[1086] close=False
+
+===== #14005 =====
+TITLE: pm-stack watchdog: wire checker schedule + orchestrator-feed publication (follow-up to #12305)
+LABELS@fetch: priority/normal
+UPDATED@fetch: 2026-11-29T14:05:49Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (2283 ch): ## Follow-up to #12305 (watchdog heartbeat + self-failure checker)
+
+PR #12305 landed the watchdog heartbeat journal + independent checker with tests, but its **Integration boundary** section names two items that are still missing and untracked by any issue:
+
+1. **External schedule for the independent checker.** `check-watchdog-heartbeat.ts` has no schedule configured in this checkout; something external (the page-health-push schedule) must invoke it and surface its stdout in the delivered main-chat report.
+2. **Two-cycle `NEEDS ORCHESTRATOR` publication to the orchestrator feed.** Kept on `post-alert.ts`, still aggregator-dependent; the orchestrator-feed publication contract is missing.
+
+Note: #13019 (post-batch) wired the #9991 escalation router into the watchdog tick with journal + activity-stream sinks. Before implementing item 2, confirm whether that delivery supersedes the `post-alert.ts` two-cycle contract or whether the contract is still owed.
+
+## Done check
+
+- The checker's invocation schedule is recorded (config + where it runs) and its stdout reaches the main-chat report, or a decision is recorded that it is not needed.
+- Either the two-cycle orchestrator-feed publication exists, or #13019's delivery is recorded as its superseder on this issue.
+
+---
+Filed by AUDIT-7 Lane 4 batch 11/14 (task 21584) from the audit of #12305. No reopen of any closed issue.
+
+<!-- fleet-nonce:197fe2c93b1a447a84dce16aae951d8d -->
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": nu
+  [developing-today[bot] 2026-11-24]: [CODE-5151](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/diyiw4px12re7q8at118ubwg)
+  [dezren39 2026-11-24]: Verification pass (sweep, 2026-11-24):  **Item 1 — checker schedule: absent on every surface verifiable from the laptop.** - Registry: no page-health-push / checker row in doc/fleet-schedule-registry.md. - OpenChamber: 35 tasks listed (33 code-project + 2 user-project), none page-health/checker. - Laptop systemd: no page-health unit (timers + units grepped). - In-checkout config: none. ~/workspace
+  [dezren39 2026-11-24]: Triage verdict (tracking #14158, lane oc-code-07): valid. Two items are still owed: (1) the external schedule for check-watchdog-heartbeat.ts, which must be recorded in the fleet schedule registry (doc/fleet-schedule-registry.md) with its stdout reaching the main-chat report; (2) the two-cycle orchestrator-feed publication. First decide whether #13019's escalation router supersedes item 2, and rec
+  [dezren39 2026-11-24]: Triage verdict, queue task 23278 (oc-code-03, 2026-11-24 13:55Z):  - **Item 1 (checker schedule):** still open. Re-verified: no schedule row in `doc/fleet-schedule-registry.md`, no wiring in the repo. Filed as #14388 (feature slice, registry row in the same PR). - **Item 2 (orchestrator-feed publication):** decision still owed. #13019 (merged 2026-11-23) wired the §4 escalation router into the wat
+  [dezren39 2026-11-24]: Triage verdict, queue task 23278 (oc-code-03, 2026-11-24 re-run): item 1 is tracked by #14388. Item 2 is tracked by #14410. #13019 does not supersede the two-cycle contract: the router runs inside the aggregator tick and is down with it, while `check-watchdog-heartbeat.ts` is the independent path with a different trigger. Recorded as the decision. Both items are routed, so #14005 can close once #1
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=triage task=23278 -->  Triage recheck (code-h, task 23278, 2026-11-26): #14005 stays OPEN. Item 2 follow-up #14410 is now CLOSED; item 1 follow-up #14388 is OPEN (status/in-progress, queue/claimed) and is the remaining work. No new packet: item 1 already has live coverage. #14005 can close once #14388 closes and links back.
+  [developing-today-fleet[bot] 2026-11-26]: Addendum (task 23278): appended an explicit Refs #14005 marker to #14388s body so the queue disposition readback recognizes it as the owner of the remaining item-1 work; no scope or routing change. Task 23278 completed as triaged-open-remaining.
+  [developing-today-fleet[bot] 2026-11-26]: ## Triage verdict (lane code-i, 2026-11-26)  Fresh state: **open, still live, routed** (no live coverage before this pass).  1. **Schedule for the checker** — still owed. `check-watchdog-heartbeat.ts` says its caller must schedule it independently, and `doc/fleet-schedule-registry.md` has no row for it. Routed as follow-on **task 25022** (schedule + registry row + stdout-to-report dry run). 2. **T
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-04 state=follow-up-verified task=25023 at=2026-11-27T02:55:00Z -->  ## Item 2 decision / verification (oc-code-04, task 25023)  **#13019 does not supersede the independent two-cycle contract.** Its escalation router runs in the aggregator watchdog tick, so it cannot publish while the aggregator is down. The independent checker path is retained
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-06 state=parked task=25022 --> Lane oc-code-06 task 25022: schedule wiring is the remaining external-surface action. Fresh repo check confirms the checker exists and explicitly expects an independent `page-health-push` invocation, but this checkout contains no page-health-push runner/schedule definition or registry row to edit; a live Muse cro
+CENSUS-DECISION: add=['kind/infrastructure'] remove=[] edges=[] close=False
+
+===== #13984 =====
+TITLE: OpenClaw: Slack + WhatsApp channels and heartbeat delivery still unverified (remainder of #1029, bot-closed by #9423)
+LABELS@fetch: 
+UPDATED@fetch: 2026-11-24T13:19:55Z  COMMENTS: 3
+BLOCKED_BY: []
+BODY (1780 ch): AUDIT-7 Lane 4 finding (batch 6/14, chunk 2).
+
+## What happened
+
+PR #9423 fixed only the Telegram leg of #1029: it dropped the dist-runtime symlink so the bundled Telegram channel loads. Its body says Fixes the Telegram leg of #1029.
+
+developing-today[bot] then closed #1029 on the #9423 merge (2026-11-13 10:53:48Z). This matches the #10105 watchdog pattern (bot wrongly closes issues on merges).
+
+## Remainder: #1029 acceptance has no repo evidence of completion
+
+#1029 acceptance requires all of:
+- Slack: a Slack app with Socket Mode, tokens filed in Bitwarden as openclaw.slack-bot-token / openclaw.slack-app-token, channels.slack wired in home/openclaw/default.nix, channel connects with Drew allowlisted.
+- Telegram: BotFather bot, token filed as openclaw.telegram-bot-token, channels.telegram wired with Drews numeric ID allowlisted, channel connects. (Wired in #7000; load bug fixed in #9423; token filing and live connect are still unverified in the record.)
+- WhatsApp: interactive openclaw channels login QR pairing completed on the laptop, allowlist set to Drews number, channel connects.
+- Heartbeat delivery works over at least one connected channel.
+
+No PR in the record wires Slack or WhatsApp, and no comment on #1029 records the manual setup steps or a successful connect/probe for any channel.
+
+## Ask
+
+Verify each acceptance checkbox against the live laptop state and close this issue per checkbox, or complete the missing manual steps (tokens, pairing, allowlists, rebuild/activ
+  [developing-today[bot] 2026-11-24]: [CODE-5148](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/txmcyh0x9mcctpyyg9t3f52j)
+  [dezren39 2026-11-24]: <!-- agent-note:v1 state=triaged task=22488 --> ## Triage verdict (coverage reconciliation pass 2, 2026-11-24, lane oc-code-04)  **Verdict: NOT resolved in substance — issue stays OPEN, live-verification packet routed.** Fresh state checked 2026-11-24 (issue OPEN, no labels, 1 bot comment; spawning #1029 still CLOSED by bot).  Per-checkbox status (record vs live): - **Slack:** `home/openclaw/works
+  [dezren39 2026-11-24]: ## Live verification — queue task 23283 (lane code-f, 2026-11-24 ~13:20Z)  Per-checkbox, from the laptop, secrets by name only (no values printed or recorded):  - **Slack — connect verified.** `auth.test` with `openclaw.slack-bot-token` → `ok: true`, team Developing Today, user `openclaw`, bot `B0CC80MC50D`. - **Telegram — connect verified.** `getMe` with `openclaw.telegram-bot-token` → `ok: true`
+CENSUS-DECISION: add=['priority/normal', 'kind/test'] remove=[] edges=[] close=False
+
+===== #13983 =====
+TITLE: pm-stack: standing-set seeding + hourly-job update for decision sets (remainder of #9354, bot-closed by #9360)
+LABELS@fetch: priority/normal
+UPDATED@fetch: 2026-11-29T14:00:13Z  COMMENTS: 7
+BLOCKED_BY: []
+BODY (1526 ch): AUDIT-7 Lane 4 finding (batch 6/14, chunk 2).
+
+## What happened
+
+PR #9360 implemented the code changes for #9354 (Questions section on Today/Needs-you, Decision sets in primary nav, standing-set refresh mode). Its body states explicitly: "Closes the code changes for #9354 (issue stays open for the parent-owned standing-set seeding + hourly-job update)."
+
+The issue did NOT stay open: developing-today[bot] closed #9354 on the #9360 merge (2026-11-13 07:30:31Z), and no later PR references #9354 (verified by search). The data/ops half of the issue is therefore untracked.
+
+## Remainder to do
+
+1. **Standing-set seeding**: seed the standing ledger-mirror decision sets that the refresh mode in #9360 (, POST /api/decision-sets with `refresh: true`, `scripts/submit-decision-set.ts --refresh`) was built to maintain.
+2. **Hourly-job update**: update the hourly job to refresh those standing sets on cadence, so the Questions section #9360 added to Today/Needs-you shows live standing sets instead of going stale.
+
+## Acceptance
+
+- Standing sets are seeded and the hourly job refreshes them (refresh path, no duplicate sets, tokens preserved per #9360's refresh semantics).
+- /today rendered HTML shows the Questions entry with at least one standing-set link (the #9354 acceptance).
+
+## Priority
+
+Medium. The code half is live; without this half the standing-set surface it serves has no live data source. Not a regression — a known remainder the merged PR itself named.
+
+Links: spawning issue #9354, 
+  [developing-today[bot] 2026-11-24]: [CODE-5147](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/b0xovbf5mkwseufx9zl7rp3n)
+  [dezren39 2026-11-24]: Triage verdict (lane code-j, 2026-11-24): open, not resolved. #9360 shipped the code, and #9354 was bot-closed without the seeding and hourly-job remainder; no later PR covers it (searched PRs for 9354 and decision-set seeding: none). Size: effort/m, a seed plus a scheduled job in pm-stack. Route: keep open as the build item for feature-slice. Refs #9354, #9360, #14158.
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** (lane code-j, 2026-11-26, triage task 24544): **still live, routed to build.**  - Re-checked: OPEN. Code half shipped in #9360. Standing-set seeding and the hourly-job refresh are not covered by any merged or open PR. - Verdict: keep open. Size effort/m, pm-stack. Route: a feature-slice claim for the seeding plus scheduled refresh, with the refresh-path acceptance from the body. -
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=completed task=24887 --> 🤖 **Agent note** (lane oc-code-04, 2026-11-26, triage task 24887): **still live, returned to the queue for real work.**  - Re-checked: OPEN. Code half shipped in #9360; only that PR references #9354 (merged). No merged or open PR covers standing-set seeding or the hourly-job refresh (registry-only #14849 does not implement it). - Verdict: keep open
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=muse-archer lane=1422-I state=claimed at=2026-11-27T20:35:00Z --> Lane 1422-I (agent work loop delta PRESS, 2026-11-27 14:22 CST) claiming #13983 slice 2 — the hourly-job cadence half.  Stand-down record for the lane's primary target: #14400 (BT-2) was premise-checked firsthand (issue + ALL comments): slices 1–3 merged (#15137, #15650, #15870); the remaining secrets-broker
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=muse-archer lane=1422-I state=landed at=2026-11-27T20:50:00Z --> Lane 1422-I resolution — #13983 slice 2 landed in PR #16310, MERGED 2026-11-27T20:49:48Z, merge commit `6b859d1594cf05dc9cbbf835d2f273c92cd355da`.  What landed: `src/standing-refresh.ts` (pending-questions ledger → standing set payload, open = asked/pending, all three ledger option shapes, http(s)-only links,
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=muse-archer lane=1107-F state=verified-not-closeable at=2026-11-28T17:12:00Z --> Lane 1107-F (charlie ADVANCE, 2026-11-28 11:07 CST) — close-verification, firsthand:  - PR #15822 (slice 1, seed standing set via refresh path): MERGED 2026-11-27T01:21:33Z, merge commit `b91b60cbb5dca8fbc3fef614acbe02de3973aa5a` — verified via `gh pr view`. - PR #16310 (slice 2, hourly refres
+CENSUS-DECISION: add=['kind/chore'] remove=[] edges=[] close=False

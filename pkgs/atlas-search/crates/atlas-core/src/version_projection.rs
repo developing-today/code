@@ -4,8 +4,8 @@
 //! separate complete-head-history replay that adds `note.create`/`note.revise`
 //! descriptors and explicit selection that leaves non-head backfills document-only.
 //! Explicit row-key lineage claims remain symbolic until signing.
-//! Runtime publication, tombstones, and correction clears
-//! remain later slices of the #6062 follow-on.
+//! Tombstones and exact correction clears are unsigned descriptors; runtime
+//! publication remains a later slice of the #6062 follow-on.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -113,6 +113,218 @@ pub struct AtlasVersionKey {
     pub version_seq: u64,
 }
 
+/// A C8 link bound to an existing immutable Atlas version. The source link is
+/// retained verbatim so kind, URL, locator, evidence and confidence are not lost.
+/// This is a projection descriptor, not a stored edge or a signed ID event.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProjectedC8Link {
+    pub link: crate::c8_profile::C8Link,
+    pub target: AtlasVersionKey,
+}
+
+/// Read-only URL index over one caller-provided Atlas version view. URL bindings
+/// are supplied by the caller's source index; this type never infers a URL from
+/// a row path or locator. Ambiguous URLs are deliberately unresolvable.
+#[derive(Clone, Debug, Default)]
+pub struct C8VersionUrlIndex {
+    targets: BTreeMap<String, Option<AtlasVersionKey>>,
+}
+
+impl C8VersionUrlIndex {
+    /// Bind canonical URLs to versions in `rows`, the complete scoped view.
+    /// A URL that identifies more than one version abstains instead of picking
+    /// an arbitrary row. Authorization is still checked at resolution time.
+    pub fn from_scoped_rows(
+        rows: &[AtlasVersionRow],
+        bindings: &[(String, AtlasVersionKey)],
+    ) -> Result<Self> {
+        project_versions(rows)?;
+        let keys: BTreeSet<_> = rows
+            .iter()
+            .map(|row| AtlasVersionKey {
+                file_id: row.file_id.clone(),
+                version_seq: row.version_seq,
+            })
+            .collect();
+        let mut targets = BTreeMap::new();
+        for (url, key) in bindings {
+            if !(url.starts_with("https://") || url.starts_with("http://"))
+                || crate::c8_profile::sanitize_url(url).as_deref() != Some(url.as_str())
+                || !keys.contains(key)
+            {
+                return Err(refuse(
+                    "invalid C8 URL binding or target outside scoped rows",
+                ));
+            }
+            match targets.entry(url.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Some(key.clone()));
+                }
+                Entry::Occupied(mut entry) if entry.get().as_ref() == Some(key) => {}
+                Entry::Occupied(mut entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+        Ok(Self { targets })
+    }
+
+    /// Resolve only an unambiguous binding from this scope and authorize the
+    /// exact immutable version before preserving the original C8 evidence.
+    pub fn resolve(
+        &self,
+        link: &crate::c8_profile::C8Link,
+        authorized: impl FnMut(&AtlasVersionKey) -> bool,
+    ) -> Option<ProjectedC8Link> {
+        project_c8_link(
+            link,
+            |url| self.targets.get(url).cloned().flatten(),
+            authorized,
+        )
+    }
+}
+
+/// Resolve a canonical C8 web target in the caller's Atlas view. The lookup must
+/// use the caller's scope and return an existing version, never synthesize an ID
+/// from the URL. Authorization is checked on that exact immutable version.
+/// Missing, denied, and noncanonical targets all abstain without a descriptor.
+/// No traversal, signing, or query ranking is performed here.
+pub fn project_c8_link(
+    link: &crate::c8_profile::C8Link,
+    mut lookup: impl FnMut(&str) -> Option<AtlasVersionKey>,
+    mut authorized: impl FnMut(&AtlasVersionKey) -> bool,
+) -> Option<ProjectedC8Link> {
+    if !(link.target_id.starts_with("https://") || link.target_id.starts_with("http://"))
+        || crate::c8_profile::sanitize_url(&link.target_id).as_deref()
+            != Some(link.target_id.as_str())
+    {
+        return None;
+    }
+    let target = lookup(&link.target_id)?;
+    if !authorized(&target) {
+        return None;
+    }
+    Some(ProjectedC8Link {
+        link: link.clone(),
+        target,
+    })
+}
+
+#[cfg(test)]
+mod c8_target_tests {
+    use super::*;
+    use crate::c8_profile::{C8Link, LinkKind};
+    use proptest::prelude::*;
+
+    #[test]
+    fn c8_target_preserves_evidence_and_exact_version() {
+        // Oracle: lossless source metadata + explicit immutable-version binding.
+        let mut link = C8Link::explicit(LinkKind::MentionsIssue, "https://github.com/a/b/issues/1");
+        link.source_locator = Some("report.md:12".into());
+        let key = AtlasVersionKey {
+            file_id: "issue-record".into(),
+            version_seq: 3,
+        };
+        let projected = project_c8_link(
+            &link,
+            |url| {
+                assert_eq!(url, link.target_id);
+                Some(key.clone())
+            },
+            |candidate| candidate == &key,
+        )
+        .expect("authorized target must resolve");
+        assert_eq!(projected.link, link);
+        assert_eq!(projected.target, key);
+    }
+
+    proptest! {
+        #[test]
+        fn c8_target_abstains_unless_present_and_authorized(present in any::<bool>(), allowed in any::<bool>(), seq in any::<u64>()) {
+            // Oracle invariant: a descriptor exists iff lookup AND authorization succeed.
+            let link = C8Link::inferred(LinkKind::RelatedError, "https://example.com/error", 0.75);
+            let key = AtlasVersionKey { file_id: "record".into(), version_seq: seq };
+            let result = project_c8_link(&link, |_| present.then(|| key.clone()), |_| allowed);
+            prop_assert_eq!(result.is_some(), present && allowed);
+            if let Some(result) = result {
+                prop_assert_eq!(result.link, link);
+                prop_assert_eq!(result.target, key);
+            }
+        }
+    }
+
+    fn scoped_row(key: &AtlasVersionKey) -> AtlasVersionRow {
+        AtlasVersionRow {
+            file_id: key.file_id.clone(),
+            version_seq: key.version_seq,
+            media_type: "text/plain".into(),
+            content: "fixture".into(),
+            path: format!("{}.txt", key.file_id),
+            source_locator: "fixture".into(),
+            ingested_at: "2026-01-01T00:00:00Z".into(),
+            batch_id: "fixture".into(),
+        }
+    }
+
+    #[test]
+    fn scoped_c8_url_index_resolves_only_in_scope_and_abstains_on_ambiguity() {
+        // Oracle: only explicit bindings to scoped immutable keys resolve; an
+        // ambiguous URL, an out-of-scope key, and an unauthorized key abstain.
+        let first = AtlasVersionKey {
+            file_id: "issue".into(),
+            version_seq: 1,
+        };
+        let second = AtlasVersionKey {
+            file_id: "pr".into(),
+            version_seq: 2,
+        };
+        let page = C8Link::explicit(LinkKind::LinksPage, "https://example.com/page");
+        let url = page.target_id.clone();
+        let index = C8VersionUrlIndex::from_scoped_rows(
+            &[scoped_row(&first), scoped_row(&second)],
+            &[(url.clone(), first.clone())],
+        )
+        .unwrap();
+        assert_eq!(
+            index.resolve(&page, |key| key == &first).unwrap().target,
+            first
+        );
+        assert!(index.resolve(&page, |_| false).is_none());
+
+        let ambiguous = C8VersionUrlIndex::from_scoped_rows(
+            &[scoped_row(&first), scoped_row(&second)],
+            &[(url.clone(), first.clone()), (url.clone(), second.clone())],
+        )
+        .unwrap();
+        assert!(ambiguous.resolve(&page, |_| true).is_none());
+        assert!(
+            C8VersionUrlIndex::from_scoped_rows(&[scoped_row(&first)], &[(url, second)]).is_err()
+        );
+    }
+
+    #[test]
+    fn c8_target_rejects_noncanonical_urls_before_lookup() {
+        // Oracle: canonical URL contract; invalid input never reaches the index.
+        for url in [
+            "not-a-url",
+            "HTTPS://EXAMPLE.COM/page",
+            "https://example.com/page#fragment",
+            "https://user:pass@example.com/page",
+            "https://example.com/?token=secret",
+        ] {
+            let link = C8Link::explicit(LinkKind::LinksPage, url);
+            assert!(
+                project_c8_link(
+                    &link,
+                    |_| panic!("must not look up {url}"),
+                    |_| panic!("must not authorize")
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
 /// One immutable version, with a note operation only if explicitly selected
 /// as a historical head transition.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -120,6 +332,59 @@ pub struct ProjectedSelectedVersion {
     pub key: AtlasVersionKey,
     pub document: ProjectedVersion,
     pub note: Option<ProjectedNote>,
+}
+
+/// Explicit source deletion of one logical file after its last published head.
+/// Neither note identity nor the prior head is inferred from the supplied rows.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AtlasTombstone {
+    pub file_id: String,
+    pub note_create: AtlasVersionKey,
+    /// Caller-attested last live head: this key identifies both its version
+    /// document and its note revision in the existing head-transition API.
+    /// This descriptor does not support a prior non-version note revision.
+    pub prior_head: AtlasVersionKey,
+    pub trigger: String,
+    pub rule: String,
+    pub run_id: String,
+}
+
+/// Unsigned final note revision and marker document for an explicit deletion.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ProjectedTombstone {
+    pub note: ProjectedNote,
+    pub marker: ProjectedVersion,
+    pub claim: ProjectedTombstoneClaim,
+}
+
+/// Tombstone metadata is about the last live version document, not the marker.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ProjectedTombstoneClaim {
+    pub kind: String,
+    pub subject: ProjectedLineageRef,
+    pub name: String,
+    pub value: String,
+}
+
+/// A corrected explicit lineage fact and the exact already-signed claims to clear.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AtlasCorrection {
+    pub replacement: AtlasRevisionEdge,
+    pub superseded_claim_ids: Vec<String>,
+}
+
+/// Unsigned `tag.clear` descriptor. IDs are explicit claim event identities.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ProjectedTagClear {
+    pub kind: String,
+    pub claims: Vec<String>,
+}
+
+/// One replacement claim paired with a clear of only its named predecessors.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProjectedCorrection {
+    pub replacement: ProjectedLineageClaim,
+    pub clear: ProjectedTagClear,
 }
 
 /// Replay immutable rows with an explicit complete set of historical head
@@ -520,6 +785,148 @@ pub fn project_lineage_claims(
     Ok(claims)
 }
 
+/// Project an explicit source deletion into a final note revision and marker.
+/// The caller supplies both stable note identity and last head; no sequence,
+/// path, content or row ordering is interpreted as a deletion or head signal.
+pub fn project_tombstone(tombstone: &AtlasTombstone) -> Result<ProjectedTombstone> {
+    if tombstone.file_id.trim().is_empty()
+        || tombstone.note_create.file_id != tombstone.file_id
+        || tombstone.note_create.version_seq == 0
+        || tombstone.prior_head.file_id != tombstone.file_id
+        || tombstone.prior_head.version_seq == 0
+        || tombstone.trigger.trim().is_empty()
+        || tombstone.rule.trim().is_empty()
+        || tombstone.run_id.trim().is_empty()
+    {
+        return Err(refuse(
+            "tombstone requires explicit file, note, prior head, trigger, rule and run",
+        ));
+    }
+
+    let marker_content = serde_json::to_string(&serde_json::json!({
+        "file_id": tombstone.file_id,
+        "version_seq": tombstone.prior_head.version_seq,
+    }))
+    .map_err(refuse)?;
+    let content = marker_content.into_bytes();
+    let content_hash = blake3::hash(&content).to_hex().to_string();
+    let tombstone_value = serde_json::to_string(&serde_json::json!({
+        "file_id": tombstone.file_id,
+        "version_seq": tombstone.prior_head.version_seq,
+        "trigger": tombstone.trigger,
+        "rule": tombstone.rule,
+        "run_id": tombstone.run_id,
+        "projection_version": PROJECTION_VERSION,
+    }))
+    .map_err(refuse)?;
+    if tombstone_value.len() > 512 || !is_nfc(&tombstone_value) {
+        return Err(refuse(
+            "tombstone JSON must be at most 512 bytes of NFC text",
+        ));
+    }
+    let marker = ProjectedVersion {
+        kind: DOCUMENT_PUT_KIND.to_owned(),
+        content_hash: content_hash.clone(),
+        media_type: "text/atlas-tombstone".to_owned(),
+        size: content.len() as u64,
+        content,
+        projection_version: PROJECTION_VERSION.to_owned(),
+        claims: vec![],
+    };
+    Ok(ProjectedTombstone {
+        note: ProjectedNote::Revise {
+            note: ProjectedNoteEventRef {
+                file_id: tombstone.note_create.file_id.clone(),
+                version_seq: tombstone.note_create.version_seq,
+            },
+            content: ProjectedDocumentRef {
+                content: content_hash,
+                media_type: marker.media_type.clone(),
+                size: marker.size,
+            },
+            parents: vec![ProjectedNoteEventRef {
+                file_id: tombstone.prior_head.file_id.clone(),
+                version_seq: tombstone.prior_head.version_seq,
+            }],
+        },
+        marker,
+        claim: ProjectedTombstoneClaim {
+            kind: "tag.set".into(),
+            subject: ProjectedLineageRef::DocumentPut(tombstone.prior_head.clone()),
+            name: "atlas.tombstone".into(),
+            value: tombstone_value,
+        },
+    })
+}
+
+/// Project corrected lineage facts and exact `tag.clear` identities.
+/// Clear targets are never selected by matching a claim name or value.
+pub fn project_corrections(
+    rows: &[AtlasVersionRow],
+    corrections: &[AtlasCorrection],
+) -> Result<Vec<ProjectedCorrection>> {
+    project_versions(rows)?;
+    let keys: BTreeSet<_> = rows
+        .iter()
+        .map(|row| AtlasVersionKey {
+            file_id: row.file_id.clone(),
+            version_seq: row.version_seq,
+        })
+        .collect();
+    let mut seen_edges = BTreeSet::new();
+    let mut output = BTreeMap::new();
+    for correction in corrections {
+        let edge = &correction.replacement;
+        if !keys.contains(&edge.newer)
+            || !keys.contains(&edge.prior)
+            || edge.newer == edge.prior
+            || !edge.confidence.is_finite()
+            || !(0.0..=1.0).contains(&edge.confidence)
+            || !seen_edges.insert((&edge.newer, &edge.prior, &edge.edge_kind))
+            || correction.superseded_claim_ids.is_empty()
+            || correction.superseded_claim_ids.len() > 256
+        {
+            return Err(refuse(
+                "unknown, duplicate or invalid correction fact/clear",
+            ));
+        }
+        let mut claim_ids = BTreeSet::new();
+        for id in &correction.superseded_claim_ids {
+            if id.len() != 64
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                || !claim_ids.insert(id)
+            {
+                return Err(refuse(
+                    "correction clear IDs must be unique lowercase 64-byte hex",
+                ));
+            }
+        }
+        let replacement = ProjectedLineageClaim {
+            subject: ProjectedLineageRef::DocumentPut(edge.newer.clone()),
+            name: "atlas.wasRevisionOf".into(),
+            value: ProjectedLineageValue::Revision {
+                document: ProjectedLineageRef::DocumentPut(edge.prior.clone()),
+                edge_kind: edge.edge_kind.clone(),
+                confidence: edge.confidence,
+            },
+        };
+        replacement.value_json(|_| Some("0".repeat(64)))?;
+        output.insert(
+            (&edge.newer, &edge.prior, &edge.edge_kind),
+            ProjectedCorrection {
+                replacement,
+                clear: ProjectedTagClear {
+                    kind: "tag.clear".into(),
+                    claims: claim_ids.into_iter().cloned().collect(),
+                },
+            },
+        );
+    }
+    Ok(output.into_values().collect())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -549,6 +956,241 @@ mod tests {
             .map(|v| serde_json::from_value(v.clone()).unwrap())
             .collect();
         (bindings, edges)
+    }
+
+    fn tombstone_fixture() -> AtlasTombstone {
+        let values: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../fixtures/id_projection_rows.json"))
+                .unwrap();
+        serde_json::from_value(
+            values
+                .iter()
+                .find_map(|value| value.get("tombstone"))
+                .unwrap()
+                .clone(),
+        )
+        .unwrap()
+    }
+
+    fn correction_fixtures() -> Vec<AtlasCorrection> {
+        let values: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../fixtures/id_projection_rows.json"))
+                .unwrap();
+        values
+            .iter()
+            .filter_map(|value| value.get("corrections"))
+            .flat_map(|value| value.as_array().unwrap())
+            .map(|value| serde_json::from_value(value.clone()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn fixture_tombstone_recomputes_final_revision_and_marker_from_explicit_keys() {
+        let tombstone = tombstone_fixture();
+        let rows = fixture_rows();
+        assert!(rows.iter().any(|row| {
+            row.file_id == tombstone.prior_head.file_id
+                && row.version_seq == tombstone.prior_head.version_seq
+        }));
+        let (bindings, _) = lineage_fixture();
+        assert_eq!(
+            bindings
+                .iter()
+                .find(|binding| binding.file_id == tombstone.file_id)
+                .unwrap()
+                .note_create,
+            tombstone.note_create
+        );
+        let projected = project_tombstone(&tombstone).unwrap();
+        let marker_content = serde_json::to_vec(&serde_json::json!({
+            "file_id": tombstone.file_id,
+            "version_seq": tombstone.prior_head.version_seq,
+        }))
+        .unwrap();
+        assert_eq!(projected.marker.content, marker_content);
+        assert_eq!(projected.marker.kind, DOCUMENT_PUT_KIND);
+        assert_eq!(projected.marker.media_type, "text/atlas-tombstone");
+        assert_eq!(projected.marker.size, marker_content.len() as u64);
+        assert_eq!(
+            projected.marker.content_hash,
+            blake3::hash(&marker_content).to_hex().to_string()
+        );
+        assert!(projected.marker.claims.is_empty());
+        assert_eq!(projected.claim.kind, "tag.set");
+        assert_eq!(projected.claim.name, "atlas.tombstone");
+        assert_eq!(
+            projected.claim.subject,
+            ProjectedLineageRef::DocumentPut(tombstone.prior_head.clone())
+        );
+        let claim: serde_json::Value = serde_json::from_str(&projected.claim.value).unwrap();
+        assert_eq!(claim["file_id"], tombstone.file_id);
+        assert_eq!(claim["version_seq"], tombstone.prior_head.version_seq);
+        assert_eq!(claim["trigger"], tombstone.trigger);
+        assert_eq!(claim["rule"], tombstone.rule);
+        assert_eq!(claim["run_id"], tombstone.run_id);
+        assert_eq!(claim["projection_version"], PROJECTION_VERSION);
+        assert_eq!(
+            projected.note,
+            ProjectedNote::Revise {
+                note: ProjectedNoteEventRef {
+                    file_id: tombstone.note_create.file_id.clone(),
+                    version_seq: tombstone.note_create.version_seq,
+                },
+                content: ProjectedDocumentRef {
+                    content: projected.marker.content_hash.clone(),
+                    media_type: "text/atlas-tombstone".into(),
+                    size: marker_content.len() as u64,
+                },
+                parents: vec![ProjectedNoteEventRef {
+                    file_id: tombstone.prior_head.file_id.clone(),
+                    version_seq: tombstone.prior_head.version_seq,
+                }],
+            }
+        );
+        assert_eq!(project_tombstone(&tombstone).unwrap(), projected);
+        let mut invalid = tombstone;
+        invalid.prior_head.file_id = "other-file".into();
+        assert!(project_tombstone(&invalid).is_err());
+    }
+
+    #[test]
+    fn fixture_corrections_clear_only_explicit_claim_event_ids() {
+        let rows = fixture_rows();
+        let corrections = correction_fixtures();
+        let projected = project_corrections(&rows, &corrections).unwrap();
+        assert_eq!(projected.len(), corrections.len());
+        for (actual, source) in projected.iter().zip(&corrections) {
+            assert_eq!(
+                actual.replacement.subject,
+                ProjectedLineageRef::DocumentPut(source.replacement.newer.clone())
+            );
+            assert_eq!(actual.replacement.name, "atlas.wasRevisionOf");
+            assert_eq!(
+                actual.replacement.value,
+                ProjectedLineageValue::Revision {
+                    document: ProjectedLineageRef::DocumentPut(source.replacement.prior.clone()),
+                    edge_kind: source.replacement.edge_kind.clone(),
+                    confidence: source.replacement.confidence,
+                }
+            );
+            assert_eq!(actual.clear.kind, "tag.clear");
+            assert_eq!(actual.clear.claims, source.superseded_claim_ids);
+            assert_eq!(actual.clear.claims.len(), 2);
+        }
+        let mut invalid = corrections.clone();
+        invalid[0].superseded_claim_ids[1] = invalid[0].superseded_claim_ids[0].clone();
+        assert!(project_corrections(&rows, &invalid).is_err());
+        let mut invalid = corrections;
+        invalid[0].superseded_claim_ids[0] = "not-a-claim-id".into();
+        assert!(project_corrections(&rows, &invalid).is_err());
+    }
+
+    #[test]
+    fn tombstone_claim_obeys_id_nfc_and_512_byte_value_oracle() {
+        // Oracle: ID tag values are NFC text with a maximum encoded byte size.
+        let mut source = tombstone_fixture();
+        source.rule = "x".repeat(513);
+        assert!(project_tombstone(&source).is_err());
+        source.rule = "e\u{301}".into();
+        assert!(project_tombstone(&source).is_err());
+        source.rule = String::new();
+        let overhead = {
+            source.rule = "x".into();
+            project_tombstone(&source).unwrap().claim.value.len() - 1
+        };
+        source.rule = "x".repeat(512 - overhead);
+        assert_eq!(project_tombstone(&source).unwrap().claim.value.len(), 512);
+        source.rule.push('x');
+        assert!(project_tombstone(&source).is_err());
+    }
+
+    #[test]
+    fn correction_invalid_facts_match_id_clear_contract_oracle() {
+        // Oracle: local version-key references, finite confidence and ID's
+        // nonempty unique clear set, bounded to MAX_CLEAR_CLAIMS = 256.
+        let rows = fixture_rows();
+        let source = correction_fixtures();
+        for count in [0, 257] {
+            let mut invalid = source.clone();
+            invalid[0].superseded_claim_ids = (0..count).map(|id| format!("{id:064x}")).collect();
+            assert!(project_corrections(&rows, &invalid).is_err());
+        }
+        let mut full = source.clone();
+        full[0].superseded_claim_ids = (0..256).map(|id| format!("{id:064x}")).collect();
+        assert_eq!(
+            project_corrections(&rows, &full).unwrap()[0]
+                .clear
+                .claims
+                .len(),
+            256
+        );
+        for confidence in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
+            let mut invalid = source.clone();
+            invalid[0].replacement.confidence = confidence;
+            assert!(project_corrections(&rows, &invalid).is_err());
+        }
+        let mut invalid = source.clone();
+        invalid[0].replacement.prior.version_seq = u64::MAX;
+        assert!(project_corrections(&rows, &invalid).is_err());
+        let mut invalid = source.clone();
+        invalid[0].replacement.prior = invalid[0].replacement.newer.clone();
+        assert!(project_corrections(&rows, &invalid).is_err());
+        let mut invalid = source.clone();
+        invalid.push(source[0].clone());
+        assert!(project_corrections(&rows, &invalid).is_err());
+        assert!(project_corrections(&rows, &[]).unwrap().is_empty());
+    }
+
+    proptest! {
+        #[test]
+        fn tombstones_match_explicit_head_model(
+            file in "[a-z]{1,32}", create in 1u64..100, head in 100u64..1000,
+        ) {
+            // Oracle: explicit stable identity and prior-head facts, never
+            // document bytes/path or max sequence from another input stream.
+            let mut source = tombstone_fixture();
+            source.file_id = file.clone();
+            source.note_create = AtlasVersionKey { file_id: file.clone(), version_seq: create };
+            source.prior_head = AtlasVersionKey { file_id: file.clone(), version_seq: head };
+            let actual = project_tombstone(&source).unwrap();
+            let bytes = serde_json::to_vec(&serde_json::json!({"file_id": file, "version_seq": head})).unwrap();
+            prop_assert_eq!(&actual.marker.content, &bytes);
+            prop_assert_eq!(&actual.marker.content_hash, &blake3::hash(&bytes).to_hex().to_string());
+            prop_assert_eq!(&actual.claim.subject, &ProjectedLineageRef::DocumentPut(source.prior_head.clone()));
+            prop_assert!(actual.claim.value.len() <= 512 && is_nfc(&actual.claim.value));
+            prop_assert_eq!(actual.note, ProjectedNote::Revise {
+                note: ProjectedNoteEventRef { file_id: file.clone(), version_seq: create },
+                parents: vec![ProjectedNoteEventRef { file_id: file, version_seq: head }],
+                content: ProjectedDocumentRef { content: actual.marker.content_hash, media_type: "text/atlas-tombstone".into(), size: bytes.len() as u64 },
+            });
+        }
+
+        #[test]
+        fn correction_set_model_preserves_unnamed_claims_and_canonical_replay(
+            targets in prop::collection::btree_set(0u16..256, 1..32),
+        ) {
+            // Oracle: fold liveness by exact claim identity, even when every
+            // claim has the same subject/name/value. History remains unchanged.
+            let mut source = correction_fixtures();
+            source[0].superseded_claim_ids = targets.iter().map(|id| format!("{id:064x}")).collect();
+            let mut second = source[0].clone();
+            second.replacement.prior = AtlasVersionKey { file_id: "file-alpha".into(), version_seq: 2 };
+            source.push(second);
+            let rows = fixture_rows();
+            let expected = project_corrections(&rows, &source).unwrap();
+            source.reverse();
+            for correction in &mut source { correction.superseded_claim_ids.reverse(); }
+            prop_assert_eq!(project_corrections(&rows, &source).unwrap(), expected.clone());
+            let history: BTreeMap<_, _> = (0u16..257).map(|id| (format!("{id:064x}"), "same claim value")).collect();
+            let original = history.clone();
+            let mut live = history.clone();
+            for id in &expected[0].clear.claims { live.remove(id); }
+            for id in 0u16..257 {
+                prop_assert_eq!(live.contains_key(&format!("{id:064x}")), !targets.contains(&id));
+            }
+            prop_assert_eq!(history, original);
+            prop_assert_eq!(expected[0].clear.claims.len(), targets.len());
+        }
     }
 
     #[test]

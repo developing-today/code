@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::directory_auth::Signed;
+use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
 use crate::world::{
     CapabilityBounds, FileScope, Isolation, MetricsSnapshot, SessionId, WorldEvent, WorldHandle,
     WorldMetrics, WorldPolicy, WorldSnapshot,
@@ -36,6 +37,12 @@ pub const MAX_ADMIN_TOKEN_BYTES: usize = 256;
 /// Sent with a capability ceiling change: unlike a profile, it takes effect now.
 pub(crate) const CAPS_CEILING_NOTICE: &str =
     "ceiling saved; it applies immediately to new uses and active subscriptions";
+/// Sent with a presentation policy change: it applies at once, to the
+/// next render.
+pub(crate) const PRESENTATION_POLICY_SAVED: &str =
+    "presentation policy saved; it applies to the next render";
+/// Sent with a presentation policy read.
+pub(crate) const PRESENTATION_POLICY_CURRENT: &str = "current presentation policy";
 
 /// Simultaneous bounded module uploads accepted by a world service.
 pub(crate) const MAX_CONCURRENT_MODULE_UPLOADS: usize = 2;
@@ -68,6 +75,12 @@ pub trait SessionIo: Send {
     fn recv(&mut self) -> impl Future<Output = Inbound> + Send;
     /// Send one text frame. Returns `false` when the peer is gone.
     fn send(&mut self, frame: String) -> impl Future<Output = bool> + Send;
+    /// Send shared text without requiring the transport to own the payload.
+    /// Existing adapters keep the owned-string path. Override this method
+    /// when writes can borrow the text until completion.
+    fn send_shared(&mut self, frame: &str) -> impl Future<Output = bool> + Send {
+        self.send(frame.to_owned())
+    }
     /// Whether this transport can carry binary frames. Only a session
     /// on a byte-capable transport may negotiate binary screen patches
     /// (F12.11 phase 3); on any other transport the negotiation falls
@@ -84,6 +97,33 @@ pub trait SessionIo: Send {
     /// Mark this session authorized after its application-level
     /// capability or admin credential has been validated.
     fn mark_authorized(&mut self) {}
+
+    /// Install a revocation flag for sends belonging to a joined session.
+    /// Transports with retrying outbound backpressure re-check it after waits.
+    fn set_revocation_flag(&mut self, _revoked: Option<Arc<std::sync::atomic::AtomicBool>>) {}
+
+    /// An authenticated account supplied by the server-side transport.
+    /// This is billing context only; it never grants world authority and
+    /// must not be derived from a client frame. Capability-only transports
+    /// leave it unset.
+    fn authenticated_caller_account(&self) -> Option<&str> {
+        None
+    }
+
+    /// The authenticated caller's home jurisdiction, resolved by the
+    /// server-side transport from its authoritative account record. This is
+    /// a partition boundary only; it never grants world authority and must
+    /// not be derived from a client frame, query parameter, or header.
+    /// Capability-only transports leave it unset.
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        None
+    }
+
+    /// Identity-free outbound send counters for this connection, when the
+    /// session runner provides them.
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        None
+    }
 }
 
 /// Tunables for [`run_session_with`].
@@ -91,18 +131,40 @@ pub trait SessionIo: Send {
 pub struct SessionConfig {
     /// How long a peer may take to send its first frame.
     pub join_timeout: Duration,
+    /// How long a joined session may go with no activity before the
+    /// server ends it. The main loop re-arms this deadline on every
+    /// iteration, so any inbound frame, world event, or view send
+    /// counts as activity; only a session silent for the whole window
+    /// is reaped — its presence clears and its hub permit is released.
+    /// The default matches the SSH transport's inactivity timeout
+    /// (`world_ssh::INACTIVITY_TIMEOUT`, 10 minutes), so both session
+    /// transports reap idle peers on the same posture.
+    pub idle_timeout: Duration,
     /// The server blob store documents are served from, when the
     /// transport holds one the world service does not (the SSH shell
     /// receives the store directly; D1-040 decision 7). Falls back to
     /// the world service's own blob store when `None`.
     pub documents_store: Option<Store>,
+    /// The carrier this session arrives on, when the transport declares
+    /// one (#18621). Paired with `join_policy`, it gates `join` frames:
+    /// transports that cannot name their carrier (in-memory tests, the
+    /// WebSocket front door) leave it `None` and are not gated.
+    pub carrier: Option<CarrierKind>,
+    /// The world's declared minimum-carrier join policy (#18621). When
+    /// both this and `carrier` are set, a `join` below the minimum tier
+    /// is refused with the policy's named reason, or admitted read-only
+    /// when the policy allows read-only joins below the minimum.
+    pub join_policy: Option<WorldJoinPolicy>,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
         Self {
             join_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         }
     }
 }
@@ -200,13 +262,38 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
     "program_changed",
 ];
 
+/// Pre-flight agreement confirmation fields carried on `ClientFrame::Join`.
+#[derive(Debug, Default)]
+pub(crate) struct JoinPreflight {
+    pub(crate) expected_agreement_digest: Option<String>,
+    pub(crate) preflight_surface: Option<String>,
+}
+
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ClientFrame {
     Join {
         capability: String,
+        /// The module identity verified by the client before opening this
+        /// session. Required whenever the world currently has an active
+        /// module; the actor compares it at the snapshot/admission point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_module_hash: Option<String>,
+        /// SHA-256 identity of the exact signed release manifest. This binds
+        /// the capability declaration and publisher to the same preflight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_release_identity: Option<String>,
+        /// Expected BLAKE3 `agreement_hash` synthesized during pre-flight
+        /// (`IDEA-0536` / `IDEA-0579`). Checked fail-closed before snapshot or
+        /// suffix replay when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agreement_digest: Option<String>,
+        /// Surface identifier used when synthesizing `expected_agreement_digest`
+        /// (e.g. `cli_terminal`, `web_wasm`, `world_session`, `roc-world`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preflight_surface: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
@@ -245,8 +332,23 @@ pub(crate) enum ClientFrame {
         #[serde(default)]
         device_input: Option<serde_json::Value>,
     },
+    /// Store a bounded content-addressed blob in the joined world. The
+    /// session's join capability authorizes the existing `blob.put` effect;
+    /// the host recomputes `hash` before writing the journal.
+    BlobPut {
+        hash: String,
+        data_base64: String,
+    },
     Info {
         capability: String,
+    },
+    /// Read-only pre-connect capability pre-flight query (`IDEA-0579`):
+    /// returns the canonical `WorldPreflightManifest` without writing to the
+    /// journal or closing the stream so the client may immediately `join`.
+    PreflightQuery {
+        capability: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<String>,
     },
     /// Read the world's host metrics (F11.7): the same snapshot
     /// `id world stats` prints under `metrics`.
@@ -260,6 +362,22 @@ pub(crate) enum ClientFrame {
         prefix: Option<String>,
         /// Continue after this key (exclusive).
         after: Option<String>,
+    },
+    /// Read a bounded explicit selection with per-ID authorization outcomes.
+    /// Values come back only for IDs the request-scoped check granted; denial
+    /// and budget outcomes carry no value or metadata.
+    SelectedRecords {
+        capability: String,
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        /// Requested record IDs, unique and in the caller's priority order.
+        ids: Vec<String>,
+        /// Largest number of granted values the caller wants back.
+        #[serde(rename = "maxObjects")]
+        max_objects: usize,
+        /// Largest encoded byte total the caller wants back.
+        #[serde(rename = "maxBytes")]
+        max_bytes: usize,
     },
     /// Ask for a read-only doc ticket to replicate the records peer-to-peer.
     RecordsTicket {
@@ -290,6 +408,24 @@ pub(crate) enum ClientFrame {
     DownloadModuleAdmin {
         admin_token: String,
         module_hash: String,
+    },
+    /// Admin-only, one-shot, read-only update discovery for the active bundle.
+    /// Offered records are verified and filtered to newer releases of its line;
+    /// no payload fetch, policy change or install is performed.
+    DiscoverUpdates {
+        admin_token: Option<String>,
+        offered: Vec<crate::program_bundle::BundleRecord>,
+    },
+    /// Admin-only, one-shot signed program bundle update for the active bundle
+    /// (#8546). Auth precedes world lookup; never creates a world.
+    ApplyUpdate {
+        #[serde(default)]
+        admin_token: Option<String>,
+        bundle_hex: String,
+        #[serde(default)]
+        seed: Option<u64>,
+        #[serde(default)]
+        approved: bool,
     },
     /// Admin: export the bounded ordered history, including host events.
     EventHistoryAdmin {
@@ -352,6 +488,61 @@ pub(crate) enum ClientFrame {
         admin_token: Option<String>,
         signed: Option<Signed>,
     },
+    /// Admin, or a signed request from a holder of the `EDIT_LOCKS`
+    /// power: set the world's admission lock for one verb (#21488). A
+    /// signed request covers `PUT /world/<name>/locks/<verb>` with the
+    /// lock as compact JSON for its body.
+    SetWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        /// A lock expression (`id_caps::admission_lock::LockExpr`), parsed
+        /// by the handler so a malformed one gets a named refusal.
+        lock: serde_json::Value,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `DELETE /world/<name>/locks/<verb>` from a
+    /// holder of `EDIT_LOCKS`: clear the world's lock for one verb.
+    ClearWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `GET /world/<name>/locks` from a holder of
+    /// `SEE_LOCKS`: list the world's admission locks.
+    GetWorldLocks {
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `GET /world/<name>/locks/<verb>/test/<subject>`
+    /// from a holder of `SEE_LOCKS`: dry-run the world's lock for one verb
+    /// against an account (#21488 slice 4b). `scopes` stands in for a
+    /// presented chain's scopes, for `scope` atoms; the signed body is the
+    /// scope names as a compact JSON array, or empty when none are given.
+    TestWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        #[serde(default)]
+        scopes: Option<Vec<String>>,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `PUT /world/<name>/tags/<subject>/<tag>` from a
+    /// holder of `TAG` (`MUTE` for the `muted` tag): put a tag on an
+    /// account.
+    AddTag {
+        subject: String,
+        tag: String,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `DELETE /world/<name>/tags/<subject>/<tag>`
+    /// under the same power as adding it: take a tag off an account.
+    RemoveTag {
+        subject: String,
+        tag: String,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
     /// Admin: compile Roc sources and install the result.
     Compile {
         admin_token: String,
@@ -406,6 +597,16 @@ pub(crate) enum ClientFrame {
         admin_token: Option<String>,
         capability: Option<String>,
     },
+    /// Admin: replace the world's presentation policy (design #5970 slice
+    /// 2b). The policy is validated, journaled and applies at once.
+    SetPresentationPolicy {
+        admin_token: String,
+        policy: id_core::presentation_policy::PresentationPolicy,
+    },
+    /// Read the world's presentation policy. It needs no token: the
+    /// policy is public pre-join metadata (#5970 §5), so a client can
+    /// see what a world allows before it joins.
+    PresentationPolicyInfo {},
     /// Show this world's capability grants, wants and usage.
     Caps {
         capability: String,
@@ -425,6 +626,12 @@ pub(crate) enum ClientFrame {
         presentation_token: String,
         action: String,
         values: serde_json::Map<String, serde_json::Value>,
+        /// Stable browser retry identity, persisted before the first send.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        /// Form definition revision pinned by the presentation token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         /// Stale-decision token; see [`ClientFrame::Chat`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen_revision: Option<u64>,
@@ -575,6 +782,40 @@ pub(crate) enum ClientFrame {
     },
 }
 
+impl ClientFrame {
+    /// Whether this opening admin frame must verify admin credentials before
+    /// looking up any world and must never auto-create a world (#8546).
+    pub(crate) const fn is_prelookup_admin_no_create(&self) -> bool {
+        matches!(
+            self,
+            Self::EventHistoryAdmin { .. }
+                | Self::DiscoverUpdates { .. }
+                | Self::ApplyUpdate { .. }
+        )
+    }
+}
+
+/// The admin secret a first frame carries, if it is an administrative one.
+/// Most admin frames can create the world they name; history reads and update
+/// frames cannot.
+pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
+    match frame {
+        ClientFrame::Invite { admin_token, .. }
+        | ClientFrame::Compile { admin_token, .. }
+        | ClientFrame::CreateWorld { admin_token }
+        | ClientFrame::ListWorlds { admin_token }
+        | ClientFrame::EventHistoryAdmin { admin_token }
+        | ClientFrame::SetExecutionProfile { admin_token, .. }
+        | ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
+        // A joined builder's install_begin omits the token (design #835
+        // phase 3); only a supplied one is an admin credential.
+        ClientFrame::InstallBegin { admin_token, .. }
+        | ClientFrame::DiscoverUpdates { admin_token, .. }
+        | ClientFrame::ApplyUpdate { admin_token, .. } => admin_token.as_deref(),
+        _ => None,
+    }
+}
+
 /// Signer metadata supplied with an uploaded module. Public keys and
 /// signatures are lower- or upper-case hexadecimal Ed25519 encodings. The
 /// signed message is `b"developing-today/id-world-module/v1\\0"` followed by
@@ -585,13 +826,44 @@ pub struct ModuleSignature {
     pub signature: String,
 }
 
+/// Status of one selected-ID authorization check.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SelectedRecordStatus {
+    Granted,
+    Missing,
+    Denied,
+    OverBudget,
+}
+
+/// Per-ID result; deliberately contains no denial metadata.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct SelectedRecordOutcome {
+    pub(crate) id: String,
+    pub(crate) status: SelectedRecordStatus,
+}
+
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ServerFrame<'a> {
     Snapshot {
         snapshot: &'a WorldSnapshot,
+        /// Confirmed BLAKE3 `agreement_hash` echoed back when the client
+        /// joined with `expected_agreement_digest` (omitted when `None`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agreement_digest: Option<&'a str>,
+    },
+    /// Read-only pre-flight manifest reply (`IDEA-0579`).
+    PreflightManifest {
+        manifest: serde_json::Value,
+        manifest_digest: String,
+        etag: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agreement_digest: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parity_card: Option<String>,
     },
     Event {
         event: &'a WorldEvent,
@@ -618,6 +890,10 @@ pub(crate) enum ServerFrame<'a> {
     FormResultStatus {
         form_id: &'a str,
         ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         presentation_token: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -699,6 +975,18 @@ pub(crate) enum ServerFrame<'a> {
         /// Present when more keys follow; pass as `after` to continue.
         next_after: Option<String>,
     },
+    /// Request-scoped selected-record answer: a status per requested ID in
+    /// request order, and values for granted IDs only. Denied, missing and
+    /// over-budget IDs carry no value, denial reason, or metadata, and IDs the
+    /// request did not name appear nowhere in the frame.
+    SelectedRecords {
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sequence: Option<u64>,
+        selection: Vec<SelectedRecordOutcome>,
+        records: crate::world::Records,
+    },
     /// A read-only iroh-docs ticket for the records document.
     RecordsTicket {
         ticket: String,
@@ -717,6 +1005,12 @@ pub(crate) enum ServerFrame<'a> {
         size: u64,
         text: String,
     },
+    /// A world-local blob was stored; the host-derived address is safe to
+    /// use with this world's existing `blob.get` capability.
+    BlobStored {
+        hash: String,
+        size: usize,
+    },
     ModuleBegin {
         module_hash: String,
         total_bytes: usize,
@@ -727,6 +1021,23 @@ pub(crate) enum ServerFrame<'a> {
     },
     ModuleEnd {
         module_hash: String,
+    },
+    /// Verified availability and indexed verification failures; never an apply.
+    UpdatesDiscovered {
+        candidates: Vec<crate::program_bundle::ProgramIdentity>,
+        unverified: Vec<(usize, String)>,
+    },
+    /// A verified bundle update applied carrying running state (#8546).
+    UpdateApplied {
+        module_hash: String,
+        sequence: u64,
+        summary: crate::program_update::UpdateSummary,
+    },
+    /// `update_approval_required` (#8546): nothing changed; carries the fixed
+    /// summary (including breached terms and signed changelog or fallback) to
+    /// approve.
+    UpdateApprovalRequired {
+        summary: crate::program_update::UpdateSummary,
     },
     /// Starts an admin-only ordered event-history transfer.
     EventHistoryBegin {
@@ -754,6 +1065,43 @@ pub(crate) enum ServerFrame<'a> {
         world: &'a str,
         isolation: Isolation,
     },
+    /// An admission lock was set (#21488).
+    WorldLock {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        version: u64,
+    },
+    /// An admission lock was cleared; `cleared` is `false` when the verb
+    /// had none.
+    WorldLockCleared {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        cleared: bool,
+    },
+    /// The world's admission locks.
+    WorldLocks {
+        world: &'a str,
+        locks: Vec<super::admission::WorldLockEntry>,
+    },
+    /// A lock dry run (#21488 slice 4b): whether the verb has a lock,
+    /// whether it admits the account, and the atom that decided it.
+    WorldLockTest {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        locked: bool,
+        admitted: bool,
+        deciding: Option<id_caps::admission_lock::LockExpr>,
+    },
+    /// A tag change: whether the account now carries the tag, and whether
+    /// this frame changed it.
+    Tag {
+        world: &'a str,
+        subject: String,
+        tag: String,
+        carried: bool,
+        changed: bool,
+    },
     /// The world's sharing and file settings after a change.
     Policy {
         world: &'a str,
@@ -766,6 +1114,11 @@ pub(crate) enum ServerFrame<'a> {
     /// The requested profile and an explicit deferred-application notice.
     ExecutionProfile {
         update: crate::world::ExecutionProfileUpdate,
+        message: &'static str,
+    },
+    /// The world's presentation policy, after a change or on request.
+    PresentationPolicy {
+        policy: id_core::presentation_policy::PresentationPolicy,
         message: &'static str,
     },
     /// The capability report after a ceiling change, and a notice that the
@@ -812,11 +1165,14 @@ pub(crate) enum ServerFrame<'a> {
     },
     Error {
         message: &'a str,
-        /// Stable denial code for joined role/capability refusals
-        /// (`actor_denied`, design #835 §5). Omitted for every existing
-        /// error, so their serialized shape is unchanged.
+        /// Stable error code for role/capability refusals (`actor_denied`,
+        /// design #835 §5) and scoped request failures (`records_fetch_failed`).
+        /// Omitted when an error has no code, preserving its wire shape.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
+        /// Whether the caller may retry this refusal after capacity recovers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retryable: Option<bool>,
     },
     /// A pointer event the host refused (#1831 slice S2): the event the
     /// environment cannot produce, or that the target app did not
@@ -915,11 +1271,15 @@ pub enum InstallError {
     UntrustedModule,
     /// The blob could not be pinned or the world actor refused activation.
     Unavailable,
+    /// A program update (#8546) was refused because the running program's
+    /// state did not carry into the replacement. The running program, its
+    /// state and its install record are unchanged.
+    StateNotCarried,
 }
 
 /// One source file in a compile request.
 #[derive(Debug, Deserialize)]
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 pub(crate) struct CompileFile {
     pub(crate) name: String,
     pub(crate) content: String,
@@ -929,10 +1289,14 @@ pub(crate) struct CompileFile {
 #[derive(Clone)]
 pub struct WorldService {
     pub(crate) world: WorldHandle,
+    /// Optional read-only service selected for member joins on a hosted
+    /// replica. Hub-level creation and admin-first frames remain on primary.
+    pub(crate) member_read_replica: Option<Arc<WorldService>>,
     pub(crate) admin_token: Option<String>,
     pub(crate) blobs: Option<Store>,
     pub(crate) module_pin: Arc<Mutex<Option<TempTag>>>,
     pub(crate) module_hash: Arc<RwLock<Option<String>>>,
+    pub(crate) module_provenance: Arc<RwLock<Option<crate::world::ModuleProvenance>>>,
     pub(crate) upload_slots: Arc<Semaphore>,
     pub(crate) module_dir: Option<crate::world_store::ModuleDir>,
     pub(crate) records: Option<Arc<crate::world_records::RecordsStore>>,
@@ -946,6 +1310,7 @@ pub struct WorldService {
     pub(crate) runtime: crate::world_limits::RuntimeLimits,
     pub(crate) mail: Option<Arc<dyn crate::directory_mail::MailSink>>,
     pub(crate) outbox: Option<Arc<Mutex<crate::envelope_outbox::Outbox>>>,
+    pub(crate) envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
     pub(crate) profile_operation: Arc<Mutex<()>>,
     /// The world's host metrics registry (F11.7), shared with the actor:
     /// the session layer records the frame bytes it sends into it.
@@ -955,6 +1320,15 @@ pub struct WorldService {
     /// Bounded retained screens a reconnecting client may resume from, keyed
     /// by an opaque token bound to a participant, viewport and view revision.
     pub(crate) resume_baselines: Arc<Mutex<super::resume::BaselineCache>>,
+    /// Shared per-account F12.10 storage quota ledger (#1067, #8546), attached
+    /// via `WorldService::with_storage_quota` or inherited install-if-absent
+    /// from a [`crate::world_hub::WorldHub`].
+    pub(crate) storage_quota: Arc<
+        std::sync::Mutex<Option<Arc<std::sync::Mutex<crate::account_charge::AccountStorageQuota>>>>,
+    >,
+    /// Optional default billing account for direct `WorldService::update_bundle`
+    /// calls when no session caller account is supplied.
+    pub(crate) storage_account: Option<String>,
 }
 
 impl std::fmt::Debug for WorldService {

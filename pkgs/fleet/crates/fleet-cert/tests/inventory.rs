@@ -53,6 +53,8 @@ fn build_two_bundles(tmp: &TempDir) -> (PathBuf, PathBuf) {
     let root_dir = tmp.path().join("roots");
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "Test Org LLC".into(),
             country: "US".into(),
             algorithms: vec![AlgorithmId::Ed25519],
@@ -102,6 +104,8 @@ fn issue_leaf(issuer: &Path, out: &Path, name: &str, valid_for: CalendarDuration
             name: name.into(),
             common_name: None,
             dns_names: vec!["www.example.test".into()],
+            ip_addresses: vec![],
+            csr: None,
             key_algorithm: None,
             issuer_algorithm: None,
             issuer_partition: None,

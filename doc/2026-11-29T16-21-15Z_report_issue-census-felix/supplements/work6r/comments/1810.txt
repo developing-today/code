@@ -1,0 +1,5 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: the gate is stated plainly — the physical on-site inventory pass over the ~12 basement machines under epic #1080.
+FIXES I APPLIED: none needed — labels accurate; I added the missing native edges from its dependents (#1811, #1813) in this pass rather than an edge here (the gate is physical, not an issue).
+REMAINS: FOR DREWRY / hands — the on-site inventory pass; it heads the chain for #1811/#1813 and the #2179 remainder.

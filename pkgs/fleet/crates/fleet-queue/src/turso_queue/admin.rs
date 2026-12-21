@@ -7,6 +7,17 @@
 
 use super::*;
 
+mod health_lease_recovery;
+pub(crate) use health_lease_recovery::*;
+
+fn blocked_deps_snapshot(row: &Value) -> Arg {
+    match row.get("blocked_deps") {
+        None | Some(Value::Null) => Arg::Null,
+        Some(Value::String(raw)) => Arg::Text(raw.clone()),
+        Some(value) => Arg::Text(value.to_string()),
+    }
+}
+
 pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
     let worker = req_str(req, "worker").unwrap_or("").to_string();
@@ -56,6 +67,17 @@ pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
         }
         None => (None, None, None, None, json!({})),
     };
+    let (cache_deps, dep_writes) = if let Some(ds) = deps.as_ref() {
+        super::links::prepare_task_deps(
+            task_id,
+            dep_until.as_deref().unwrap_or(""),
+            ds,
+            &iso(now_unix_v),
+            "block",
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let work = (|| -> Result<Value, TErr> {
         // #10714: a lane block supersedes any stale last_error. The
         // quarantine rechecker (#10648) selects blocked rows by a
@@ -65,12 +87,13 @@ pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
         // blocked it. Clearing the fossil here keeps the lane's block
         // authoritative; the rechecker's release branch also refuses
         // lane-blocked rows (defence in depth).
-        t.exec(
+        let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+        statements.push((
             "UPDATE tasks SET status = 'blocked', worker_id = NULL, lease_until = NULL, \
                progress = ?, result = ?, blocked_deps = ?, dep_next_recheck_at = ?, \
                dep_blocked_until = ?, dep_recheck_seconds = ?, last_error = NULL, updated_at = ? \
-             WHERE id = ?",
-            &[
+             WHERE id = ? AND status = 'claimed' AND worker_id = ?",
+            vec![
                 Arg::Text(progress.to_string()),
                 Arg::Text(result.to_string()),
                 arg_str(dep_json.as_deref()),
@@ -79,9 +102,41 @@ pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
                 dep_rs.map(Arg::Int).unwrap_or(Arg::Null),
                 Arg::Text(now_iso()),
                 Arg::Int(task_id),
+                Arg::Text(worker.clone()),
             ],
-        )?;
-        t.exec("DELETE FROM leases WHERE task_id = ?", &[Arg::Int(task_id)])?;
+        ));
+        if deps.is_some() {
+            statements.push((
+                "UPDATE tasks SET blocked_deps = ? WHERE id = ?",
+                vec![Arg::Text(json!(cache_deps).to_string()), Arg::Int(task_id)],
+            ));
+        }
+        let expected_cache = deps.as_ref().map(|_| json!(cache_deps).to_string());
+        statements.push(super::links::clear_task_deps_guarded_statement(
+            task_id,
+            None,
+            &worker,
+            "superseded_by_new_block",
+            &iso(now_unix_v),
+            "blocked",
+            dep_until.as_deref(),
+            expected_cache.as_deref(),
+        ));
+        statements.extend(super::links::guard_task_dep_writes(
+            dep_writes,
+            task_id,
+            dep_until.as_deref(),
+            &cache_deps,
+        ));
+        statements.push((
+            "DELETE FROM leases WHERE task_id = ?",
+            vec![Arg::Int(task_id)],
+        ));
+        statements.push(("COMMIT", Vec::new()));
+        let results = t.exec_batch(&statements)?;
+        if results.get(1).map(|r| r.affected).unwrap_or(0) == 0 {
+            return Err("block_task: claim changed before the block committed".into());
+        }
         event(
             t,
             Some(&worker),
@@ -154,14 +209,33 @@ pub(crate) fn dep_recheck_one(
     }
     if let Some(until) = row.get("dep_blocked_until").and_then(|v| v.as_str()) {
         if until <= now.as_str() {
-            let cleared = t.exec(
+            let prior_cache = blocked_deps_snapshot(row);
+            let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+            statements.push((
                 "UPDATE tasks SET status = 'queued', blocked_deps = NULL, \
                    dep_next_recheck_at = NULL, dep_blocked_until = NULL, \
                    dep_recheck_seconds = NULL, updated_at = ? \
-                 WHERE id = ? AND status = 'blocked'",
-                &[Arg::Text(now.clone()), Arg::Int(task_id)],
-            )?;
-            if cleared.affected > 0 {
+                 WHERE id = ? AND status = 'blocked' AND dep_blocked_until IS ? AND COALESCE(json(blocked_deps), 'null') = COALESCE(json(?), 'null')",
+                vec![
+                    Arg::Text(now.clone()),
+                    Arg::Int(task_id),
+                    Arg::Text(until.to_owned()),
+                    prior_cache,
+                ],
+            ));
+            statements.push(super::links::clear_task_deps_guarded_statement(
+                task_id,
+                Some(until),
+                "dep-rechecker",
+                "ttl_expired",
+                &now,
+                "queued",
+                None,
+                None,
+            ));
+            statements.push(("COMMIT", Vec::new()));
+            let results = t.exec_batch(&statements)?;
+            if results.get(1).map(|r| r.affected).unwrap_or(0) > 0 {
                 event(
                     t,
                     Some("dep-rechecker"),
@@ -235,14 +309,37 @@ pub(crate) fn dep_recheck_one(
         }
     }
     if deps_all_resolved(&new_deps) {
-        let cleared = t.exec(
+        let block_until = row.get("dep_blocked_until").and_then(Value::as_str);
+        let storage_block_id = super::links::task_dep_block_id(row, &deps);
+        let prior_cache = blocked_deps_snapshot(row);
+        let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+        statements.push((
             "UPDATE tasks SET status = 'queued', blocked_deps = NULL, \
                dep_next_recheck_at = NULL, dep_blocked_until = NULL, \
                dep_recheck_seconds = NULL, updated_at = ? \
-             WHERE id = ? AND status = 'blocked'",
-            &[Arg::Text(now.clone()), Arg::Int(task_id)],
-        )?;
-        if cleared.affected == 0 {
+             WHERE id = ? AND status = 'blocked' AND dep_blocked_until IS ? AND COALESCE(json(blocked_deps), 'null') = COALESCE(json(?), 'null')",
+            vec![
+                Arg::Text(now.clone()),
+                Arg::Int(task_id),
+                block_until
+                    .map(|value| Arg::Text(value.to_owned()))
+                    .unwrap_or(Arg::Null),
+                prior_cache,
+            ],
+        ));
+        statements.push(super::links::clear_task_deps_guarded_statement(
+            task_id,
+            Some(&storage_block_id),
+            "dep-rechecker",
+            "resolved",
+            &now,
+            "queued",
+            None,
+            None,
+        ));
+        statements.push(("COMMIT", Vec::new()));
+        let results = t.exec_batch(&statements)?;
+        if results.get(1).map(|r| r.affected).unwrap_or(0) == 0 {
             // Lost a race with a manual unblock or a re-block;
             // that transition owns the audit trail.
             return Ok(("still_blocked", failures));
@@ -263,11 +360,17 @@ pub(crate) fn dep_recheck_one(
         )?;
         return Ok(("unblocked", failures));
     }
-    t.exec(
+    let block_id = super::links::task_dep_block_id(row, &deps);
+    let (cache_deps, dep_writes) =
+        super::links::prepare_task_deps(task_id, &block_id, &new_deps, &now, "dep_recheck");
+    let prior_cache = blocked_deps_snapshot(row);
+    let block_until = row.get("dep_blocked_until").and_then(Value::as_str);
+    let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+    statements.push((
         "UPDATE tasks SET blocked_deps = ?, dep_next_recheck_at = ?, updated_at = ? \
-         WHERE id = ? AND status = 'blocked'",
-        &[
-            Arg::Text(json!(new_deps).to_string()),
+         WHERE id = ? AND status = 'blocked' AND dep_blocked_until IS ? AND COALESCE(json(blocked_deps), 'null') = COALESCE(json(?), 'null')",
+        vec![
+            Arg::Text(json!(cache_deps).to_string()),
             // The max TTL is a hard deadline: never schedule
             // the next recheck past dep_blocked_until, or expiry
             // would only be noticed one recheck too late. (ISO
@@ -281,8 +384,23 @@ pub(crate) fn dep_recheck_one(
             }),
             Arg::Text(now.clone()),
             Arg::Int(task_id),
+            block_until
+                .map(|value| Arg::Text(value.to_owned()))
+                .unwrap_or(Arg::Null),
+            prior_cache,
         ],
-    )?;
+    ));
+    statements.extend(super::links::guard_task_dep_writes(
+        dep_writes,
+        task_id,
+        block_until,
+        &cache_deps,
+    ));
+    statements.push(("COMMIT", Vec::new()));
+    let results = t.exec_batch(&statements)?;
+    if results.get(1).map(|r| r.affected).unwrap_or(0) == 0 {
+        return Ok(("still_blocked", failures));
+    }
     emit_dep_transitions(t, task_id, row, &transitions)?;
     Ok(("still_blocked", failures))
 }
@@ -679,13 +797,40 @@ fn unblock_drop(
         )
     })?;
     if remaining.is_empty() {
-        t.exec(
+        let now = now_iso();
+        let block_until = row.get("dep_blocked_until").and_then(Value::as_str);
+        let storage_block_id = super::links::task_dep_block_id(row, &current);
+        let current_cache = json!(current).to_string();
+        let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+        statements.push((
             "UPDATE tasks SET status = 'queued', blocked_deps = NULL, \
                dep_next_recheck_at = NULL, dep_blocked_until = NULL, \
                dep_recheck_seconds = NULL, updated_at = ? \
-             WHERE id = ? AND status = 'blocked'",
-            &[Arg::Text(now_iso()), Arg::Int(task_id)],
-        )?;
+             WHERE id = ? AND status = 'blocked' AND dep_blocked_until IS ? AND COALESCE(json(blocked_deps), 'null') = COALESCE(json(?), 'null')",
+            vec![
+                Arg::Text(now.clone()),
+                Arg::Int(task_id),
+                block_until.map(|value| Arg::Text(value.to_owned())).unwrap_or(Arg::Null),
+                Arg::Text(current_cache),
+            ],
+        ));
+        statements.push(super::links::clear_task_deps_guarded_statement(
+            task_id,
+            Some(&storage_block_id),
+            worker,
+            "drop_all",
+            &now,
+            "queued",
+            None,
+            None,
+        ));
+        statements.push(("COMMIT", Vec::new()));
+        let results = t.exec_batch(&statements)?;
+        if results.get(1).map(|r| r.affected).unwrap_or(0) == 0 {
+            return Err(format!(
+                "unblock_task: task {task_id} changed while dropping deps"
+            ));
+        }
         event(
             t,
             Some(worker),
@@ -698,15 +843,52 @@ fn unblock_drop(
             ),
         )?;
     } else {
-        t.exec(
-            "UPDATE tasks SET blocked_deps = ?, updated_at = ? \
-             WHERE id = ? AND status = 'blocked'",
-            &[
-                Arg::Text(json!(remaining).to_string()),
-                Arg::Text(now_iso()),
-                Arg::Int(task_id),
-            ],
-        )?;
+        let now = now_iso();
+        let block_id = super::links::task_dep_block_id(row, &current);
+        let (cache_deps, dep_writes) =
+            super::links::prepare_task_deps(task_id, &block_id, &remaining, &now, "unblock_drop");
+        let block_until = row.get("dep_blocked_until").and_then(Value::as_str);
+        let (missing_sql, missing_args) = super::links::clear_missing_task_deps_statement(
+            task_id,
+            &block_id,
+            &cache_deps,
+            worker,
+            "removed_from_block",
+            &now,
+            block_until,
+            &cache_deps,
+        );
+        let mut owned = vec![
+            ("BEGIN IMMEDIATE".to_owned(), Vec::new()),
+            (
+                "UPDATE tasks SET blocked_deps = ?, updated_at = ? WHERE id = ? AND status = 'blocked' \
+                 AND dep_blocked_until IS ? AND COALESCE(json(blocked_deps), 'null') = COALESCE(json(?), 'null')".to_owned(),
+                vec![
+                    Arg::Text(json!(cache_deps).to_string()),
+                    Arg::Text(now),
+                    Arg::Int(task_id),
+                    block_until.map(|value| Arg::Text(value.to_owned())).unwrap_or(Arg::Null),
+                    Arg::Text(json!(current).to_string()),
+                ],
+            ),
+            (missing_sql, missing_args),
+        ];
+        owned.extend(
+            super::links::guard_task_dep_writes(dep_writes, task_id, block_until, &cache_deps)
+                .into_iter()
+                .map(|(sql, args)| (sql.to_owned(), args)),
+        );
+        owned.push(("COMMIT".to_owned(), Vec::new()));
+        let batch: Vec<(&str, Vec<Arg>)> = owned
+            .iter()
+            .map(|(sql, args)| (sql.as_str(), args.clone()))
+            .collect();
+        let results = t.exec_batch(&batch)?;
+        if results.get(1).map(|r| r.affected).unwrap_or(0) == 0 {
+            return Err(format!(
+                "unblock_task: task {task_id} changed while dropping deps"
+            ));
+        }
         event(
             t,
             Some(worker),
@@ -768,14 +950,38 @@ pub(crate) fn verb_unblock(t: &TursoBackend, req: &Value) -> Value {
             }
         }
         let prev_deps = deps_of(&row);
-        t.exec(
+        let now = now_iso();
+        let block_until = row.get("dep_blocked_until").and_then(Value::as_str);
+        let storage_block_id = super::links::task_dep_block_id(&row, &prev_deps);
+        let prior_cache = blocked_deps_snapshot(&row);
+        let mut statements = vec![("BEGIN IMMEDIATE", Vec::new())];
+        statements.push((
             "UPDATE tasks SET status = 'queued', blocked_deps = NULL, \
                dep_next_recheck_at = NULL, dep_blocked_until = NULL, \
                dep_recheck_seconds = NULL, updated_at = ? \
-             WHERE id = ? AND status = 'blocked'",
-            &[Arg::Text(now_iso()), Arg::Int(task_id)],
-        )
-        .map_err(|e| e)?;
+             WHERE id = ? AND status = 'blocked' AND dep_blocked_until IS ? AND COALESCE(json(blocked_deps), 'null') = COALESCE(json(?), 'null')",
+            vec![
+                Arg::Text(now.clone()),
+                Arg::Int(task_id),
+                block_until.map(|value| Arg::Text(value.to_owned())).unwrap_or(Arg::Null),
+                prior_cache,
+            ],
+        ));
+        statements.push(super::links::clear_task_deps_guarded_statement(
+            task_id,
+            Some(&storage_block_id),
+            &worker,
+            "manual_unblock",
+            &now,
+            "queued",
+            None,
+            None,
+        ));
+        statements.push(("COMMIT", Vec::new()));
+        let results = t.exec_batch(&statements).map_err(|e| e)?;
+        if results.get(1).map(|r| r.affected).unwrap_or(0) == 0 {
+            return Err(format!("unblock_task: task {task_id} is no longer blocked"));
+        }
         let (kind, detail) = if prev_deps.is_empty() {
             (
                 "unblocked",
@@ -1253,6 +1459,110 @@ pub(crate) fn gate_completion(
     }
 }
 
+/// #14268 ask 2: the suspect-completion shape — a task reaching
+/// terminal `done` carrying no result, with no recorded worker
+/// activity between its claim and its completion. That is the
+/// visible signature of the false completions #14268 filed (zero
+/// history events, no result, the packet's work never ran). The
+/// completion is NOT refused: the intake risk note warns that
+/// tightening completion validation could strand lanes that
+/// complete through a legitimate low-event path. It is surfaced
+/// instead — a `suspect_completion` stamp on the stored result
+/// and a `suspect_completion` event beside the `completed` one,
+/// so audits can count and list such completions directly rather
+/// than trusting the terminal state.
+pub(crate) fn suspect_completion_stamp(result: &Value, activity_events: i64) -> Option<Value> {
+    let result_empty = match result {
+        Value::Null => true,
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    };
+    if result_empty && activity_events == 0 {
+        Some(json!({
+            "reason": "done_with_no_result_and_no_activity_history",
+            "activity_events": 0,
+            "via": "complete_task_turso",
+        }))
+    } else {
+        None
+    }
+}
+
+/// #16904 item 2: the completion telemetry the broker records
+/// for a completion — pool / model / effort / cost_usd, the
+/// #1582 record shape the client fills at `complete` time
+/// (client/support.rs `derive_completion_telemetry`). The
+/// caller's own fields win; a field the caller left absent or
+/// null is filled from the task's claim stamp, the claim-side
+/// sources the client's derive also uses, so a completion that
+/// reaches the broker with an empty result (a direct broker
+/// caller, an older client) still attributes instead of
+/// recording another null row in #4919's unmeasurable window.
+/// A claim stamped through the route provider names the pool
+/// (route id) in claim_model, never a serving leaf: it fills
+/// pool, not model. `cost_usd` is never invented — no broker
+/// source prices a completion, so it stays null unless the
+/// caller supplied it. Caller values of the wrong shape (a
+/// non-string pool, a negative cost) count as absent: telemetry
+/// is attribution metadata, and a bad field must never strand
+/// a completion.
+pub(crate) fn completion_telemetry(result: &Value, row: &Value) -> Value {
+    let clean_str = |v: Option<&Value>| -> Option<String> {
+        v.and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let claim_str = |name: &str| clean_str(row.get(name));
+    let route_alias = claim_str("claim_provider").as_deref() == Some("opencode-route");
+    let claim_model = claim_str("claim_model");
+    let model = clean_str(result.get("model")).or_else(|| {
+        if route_alias {
+            None
+        } else {
+            claim_model.clone()
+        }
+    });
+    let effort = clean_str(result.get("effort"))
+        .or_else(|| claim_str("claim_variant").filter(|v| v != "default"));
+    let pool = clean_str(result.get("pool")).or_else(|| {
+        if route_alias {
+            claim_model.clone()
+        } else {
+            None
+        }
+    });
+    let cost = match result.get("cost_usd") {
+        Some(Value::Number(n)) if n.as_f64().is_some_and(|f| f >= 0.0) => Value::Number(n.clone()),
+        _ => Value::Null,
+    };
+    json!({
+        "pool": pool,
+        "model": model,
+        "effort": effort,
+        "cost_usd": cost,
+    })
+}
+
+/// A task's recorded activity beyond the claim ceremony itself:
+/// the claim's own writes (`claimed`, the session binding, the
+/// model stamp) are not work, so they never clear the suspect
+/// shape on their own. Checkpoints, parks, releases and every
+/// other recorded transition count.
+pub(crate) fn activity_event_count(t: &TursoBackend, task_id: i64) -> Result<i64, TErr> {
+    let rows = t.query_objs(
+        "SELECT COUNT(*) AS n FROM events WHERE task_id = ? \
+         AND kind NOT IN ('claimed', 'session_bound', 'lane_session_bound', 'model_stamp')",
+        &[Arg::Int(task_id)],
+        &[],
+    )?;
+    Ok(rows
+        .into_iter()
+        .next()
+        .and_then(|r| r.get("n").cloned())
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0))
+}
+
 /// The issue a task is for: its packet's `issue.number`, else the
 /// issue its repo-health dedupe key names under the packet's repo.
 pub(crate) fn task_issue(payload: &Value, dedupe_key: &str) -> Option<i64> {
@@ -1396,26 +1706,83 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
         &row.get("result").cloned().unwrap_or(json!({})),
         &req.get("result").cloned().unwrap_or(json!({})),
     );
+    // #14268 ask 2: surface the suspect shape — no result on the
+    // completion and no recorded activity since the claim. The
+    // count read fails open: surfacing must never strand a
+    // completion, so a store error stamps nothing.
+    let suspect = match activity_event_count(t, task_id) {
+        Ok(n) => suspect_completion_stamp(&result, n),
+        Err(_) => None,
+    };
+    let result = match &suspect {
+        Some(stamp) => {
+            let stamped = json!({"suspect_completion": stamp});
+            if result.is_object() {
+                merge_obj(&result, &stamped)
+            } else {
+                stamped
+            }
+        }
+        None => result,
+    };
+    // #16904 item 2: record the completion telemetry on the
+    // stored result (fill-only — well-formed caller values win,
+    // the claim stamp supplies the rest) and on the completed
+    // event below, so the #4919 measurement reads done rows and
+    // the events window without depending on which surface the
+    // completion arrived through. The suspect check above ran
+    // on the caller's result as supplied: the fill never clears
+    // the #14268 shape retroactively.
+    let telemetry = completion_telemetry(&result, &row);
+    let result = if result.is_object() {
+        let mut filled = result.clone();
+        if let Some(obj) = filled.as_object_mut() {
+            for field in ["pool", "model", "effort", "cost_usd"] {
+                let well_formed = match obj.get(field) {
+                    Some(Value::String(s)) if field != "cost_usd" => !s.is_empty(),
+                    Some(Value::Number(n)) if field == "cost_usd" => {
+                        n.as_f64().is_some_and(|f| f >= 0.0)
+                    }
+                    _ => false,
+                };
+                if !well_formed {
+                    obj.insert(field.to_string(), telemetry[field].clone());
+                }
+            }
+        }
+        filled
+    } else {
+        result
+    };
     let work = (|| -> Result<Value, TErr> {
-        t.exec(
-            "UPDATE tasks SET status = 'done', lease_until = NULL, result = ?, \
-               resolution = ?, resolution_category = ?, resolution_substatus = ?, \
-               resolution_reason = ?, resolution_ref = ?, resolved_by = ?, resolved_at = ?, \
-               completed_at = ?, updated_at = ? WHERE id = ?",
-            &[
-                Arg::Text(result.to_string()),
-                Arg::Text(fields.resolution.clone()),
-                Arg::Text(fields.category.clone()),
-                arg_str(fields.substatus.as_deref()),
-                arg_str(fields.reason.as_deref()),
-                arg_str(fields.reference.as_deref()),
-                Arg::Text(worker.clone()),
-                Arg::Text(resolved_at.clone()),
-                Arg::Text(resolved_at.clone()),
-                Arg::Text(resolved_at.clone()),
-                Arg::Int(task_id),
-            ],
+        // #9487: the completion carries the holder guard; a claim
+        // that changed after claimed_by read it completes nothing.
+        let mut args = vec![
+            Arg::Text(result.to_string()),
+            Arg::Text(fields.resolution.clone()),
+            Arg::Text(fields.category.clone()),
+            arg_str(fields.substatus.as_deref()),
+            arg_str(fields.reason.as_deref()),
+            arg_str(fields.reference.as_deref()),
+            Arg::Text(worker.clone()),
+            Arg::Text(resolved_at.clone()),
+            Arg::Text(resolved_at.clone()),
+            Arg::Text(resolved_at.clone()),
+            Arg::Int(task_id),
+        ];
+        args.extend(holder_guard_args(&worker, &row));
+        let upd = t.exec(
+            &format!(
+                "UPDATE tasks SET status = 'done', lease_until = NULL, result = ?, \
+                   resolution = ?, resolution_category = ?, resolution_substatus = ?, \
+                   resolution_reason = ?, resolution_ref = ?, resolved_by = ?, resolved_at = ?, \
+                   completed_at = ?, updated_at = ? WHERE id = ?{HOLDER_GUARD}"
+            ),
+            &args,
         )?;
+        if upd.affected == 0 {
+            return Ok(claim_changed("complete_task", task_id));
+        }
         t.exec("DELETE FROM leases WHERE task_id = ?", &[Arg::Int(task_id)])?;
         touch_worker(t, &worker, None)?;
         event(
@@ -1431,10 +1798,25 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                     "resolution_substatus": fields.substatus,
                     "resolution_reason": fields.reason,
                     "resolution_ref": fields.reference,
+                    "suspect_completion": suspect.is_some(),
+                    "telemetry": telemetry,
                 }),
                 &row,
             ),
         )?;
+        // #14268 ask 2: the suspect shape gets its own event kind
+        // so audits can count and list such completions directly
+        // (events_seen / events_count), not only by reading the
+        // stamped result back.
+        if let Some(stamp) = &suspect {
+            event(
+                t,
+                Some(&worker),
+                Some(task_id),
+                "suspect_completion",
+                &with_marks(stamp, &row),
+            )?;
+        }
         // #9046: close the binding window on the timeline. The
         // binding itself stays on the row as the execution record
         // (migration 0023 header above); this event only ends the
@@ -1453,6 +1835,7 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
         // against any live fix task for the same key; a terminal
         // predecessor links via progress like an enqueue revive.
         let mut follow_on_id: Option<i64> = None;
+        let mut follow_on_collision: Option<Value> = None;
         if triage_outcome == Some(TriageOutcome::FollowOn) {
             let queue = row
                 .get("queue")
@@ -1464,14 +1847,44 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            match follow_on_key(&triage_key) {
+            // A triage completion that already recorded a verified
+            // follow_up names the live successor, so no fix-family
+            // clone may be made from the triage key: the clone
+            // (fleet failures 28147/28159/28470/28479) carries the
+            // triage packet's scope and can only fail "fix-class
+            // completion requires merged PR evidence".
+            let follow_up_recorded = disposition
+                .as_ref()
+                .map(|d| d.follow_up.is_some())
+                .unwrap_or(false);
+            match if follow_up_recorded {
+                None
+            } else {
+                follow_on_key(&triage_key)
+            } {
                 Some(fix_key) => {
+                    // #20632: a dispatch-suffixed key
+                    // (`<fix key>:dispatch:<suffix>`) is the same
+                    // (repo, issue, kind) work identity as its base
+                    // key — the #13879 recurrence (tasks 27201 ->
+                    // 27762 -> 27770) escaped this exact-key lookup
+                    // because the live reconciliation task carried
+                    // the suffixed form, so the follow-on looped.
+                    // Match both key forms; dedupe_partition keeps
+                    // the live/terminal semantics identical.
+                    let dispatch_prefix = format!("{fix_key}:dispatch:");
                     let existing = t.query_objs(
                         &format!(
                             "SELECT {TASK_COLS} FROM tasks \
-                             WHERE queue = ? AND dedupe_key = ? ORDER BY id ASC"
+                             WHERE queue = ? AND (dedupe_key = ? \
+                               OR substr(dedupe_key, 1, ?) = ?) ORDER BY id ASC"
                         ),
-                        &[Arg::Text(queue.clone()), Arg::Text(fix_key.clone())],
+                        &[
+                            Arg::Text(queue.clone()),
+                            Arg::Text(fix_key.clone()),
+                            Arg::Int(dispatch_prefix.len() as i64),
+                            Arg::Text(dispatch_prefix),
+                        ],
                         &TASK_JSON_COLS,
                     )?;
                     let (live, terminal) = dedupe_partition(&existing);
@@ -1495,6 +1908,24 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         // the mirror never gates work, and the
                         // inherited priority stands on any failure.
                         let _ = enrich_payload_labels(t, &mut fpayload, Some(&triage_key));
+                        // #10627: share enqueue's cross-queue live
+                        // work-identity check. Terminal predecessors
+                        // still allow this follow-on path to file again.
+                        let identity = super::work_identity::work_identity(&json!({
+                            "queue": queue,
+                            "payload": fpayload,
+                        }));
+                        let override_reason = super::work_identity::dedupe_override(&fpayload);
+                        let collision = if let (Some(identity), None) =
+                            (&identity, &override_reason)
+                        {
+                            super::work_identity::live_identity_holder(t, identity, "small_fix")?
+                                .map(|holder| {
+                                    super::work_identity::collision_detail(&holder, identity)
+                                })
+                        } else {
+                            None
+                        };
                         let fprogress = match &terminal {
                             Some(pred) => json!({
                                 "triage_source_task": task_id,
@@ -1506,7 +1937,11 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                             }),
                             None => json!({"triage_source_task": task_id}),
                         };
-                        let ins = t.exec(
+                        let new_id = if let Some(detail) = collision {
+                            follow_on_collision = Some(detail.clone());
+                            detail["task_id"].as_i64().unwrap_or(0)
+                        } else {
+                            let ins = t.exec(
                             "INSERT INTO tasks (queue, title, body, payload, dedupe_key, \
                                priority, status, max_attempts, required_budget_minutes, progress, result, \
                                created_at, updated_at) \
@@ -1549,28 +1984,56 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                                 Arg::Text(now_iso()),
                                 Arg::Text(now_iso()),
                             ],
-                        )?;
-                        let new_id = ins.last_insert_rowid.unwrap_or(0);
-                        event(
-                            t,
-                            Some(&worker),
-                            Some(new_id),
-                            "enqueued",
-                            &json!({
-                                "via": "triage_completion_follow_on",
-                                "source_task": task_id, "dedupe_key": fix_key,
-                            }),
-                        )?;
+                            )?;
+                            let new_id = ins.last_insert_rowid.unwrap_or(0);
+                            event(
+                                t,
+                                Some(&worker),
+                                Some(new_id),
+                                "enqueued",
+                                &json!({
+                                    "via": "triage_completion_follow_on",
+                                    "source_task": task_id, "dedupe_key": fix_key,
+                                }),
+                            )?;
+                            if let Some(reason) = &override_reason {
+                                event(
+                                    t,
+                                    Some(&worker),
+                                    Some(new_id),
+                                    "dedupe_override",
+                                    &json!({
+                                        "reason": reason,
+                                        "identity": identity.as_ref().map(|i| i.key()),
+                                    }),
+                                )?;
+                            }
+                            new_id
+                        };
                         new_id
                     };
                     follow_on_id = Some(fid);
-                    event(
-                        t,
-                        Some(&worker),
-                        Some(task_id),
-                        "triage_follow_on_enqueued",
-                        &json!({"follow_on_task_id": fid, "dedupe_key": fix_key}),
-                    )?;
+                    if let Some(detail) = &follow_on_collision {
+                        event(
+                            t,
+                            Some(&worker),
+                            Some(task_id),
+                            "triage_follow_on_collision",
+                            &json!({
+                                "follow_on_task_id": fid,
+                                "dedupe_key": fix_key,
+                                "work_identity_collision": detail,
+                            }),
+                        )?;
+                    } else {
+                        event(
+                            t,
+                            Some(&worker),
+                            Some(task_id),
+                            "triage_follow_on_enqueued",
+                            &json!({"follow_on_task_id": fid, "dedupe_key": fix_key}),
+                        )?;
+                    }
                 }
                 None => {
                     event(
@@ -1579,7 +2042,11 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         Some(task_id),
                         "triage_follow_on_skipped",
                         &json!({
-                            "reason": "dedupe key has no fix-family counterpart",
+                            "reason": if follow_up_recorded {
+                                "disposition records a follow_up successor"
+                            } else {
+                                "dedupe key has no fix-family counterpart"
+                            },
                             "dedupe_key": triage_key,
                         }),
                     )?;
@@ -1590,6 +2057,9 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
         let mut envelope = verb_with_execution(t, req, row)?;
         if let (Some(obj), Some(fid)) = (envelope.as_object_mut(), follow_on_id) {
             obj.insert("follow_on_task_id".to_string(), json!(fid));
+        }
+        if let (Some(obj), Some(collision)) = (envelope.as_object_mut(), follow_on_collision) {
+            obj.insert("work_identity_collision".to_string(), collision);
         }
         Ok(envelope)
     })();
@@ -1606,10 +2076,23 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
         Err(e) => return fail(2, e),
     };
     let rich = req.get("rich").and_then(|r| r.as_bool()).unwrap_or(false);
+    // #14317: the rich projection is the read-back behind `queue
+    // show` and `list --json`, whose field list includes the park
+    // wait fields (park_kind, wait_kind, ready_condition) and
+    // last_error. Omitting them here dropped a parked task's
+    // stored ready_condition from every rich read-back — the row
+    // read `ready_condition: null` even though verb_park had
+    // persisted the supplied condition — so the projection must
+    // carry every column the show field list reads from the row.
+    // #16939: the same omission dropped resume_session_id —
+    // verb_enqueue persists the packet's hint on the row, but a
+    // claimant reading the rich /list saw null and could never
+    // see the session it was asked to resume.
     let select = if rich {
         "id, queue, title, priority, status, dedupe_key, created_at, not_before, \
          worker_id, claimed_at, lease_until, lane_id, platform, attempts, max_attempts, \
-         claim_provider, claim_model, claim_variant, claim_session_id, progress, payload, \
+         claim_provider, claim_model, claim_variant, claim_session_id, resume_session_id, progress, payload, \
+         park_kind, wait_kind, ready_condition, last_error, \
          blocked_deps, dep_next_recheck_at, dep_blocked_until, labels, labels_synced_at"
     } else {
         "id, queue, title, priority, status, dedupe_key, created_at, not_before, platform"
@@ -1624,9 +2107,19 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
         conds += " AND queue = ?";
         args.push(Arg::Text(queue));
     }
+    // #13068: dep-blocked tasks are not a stored status — they are
+    // `blocked` rows carrying a `blocked_deps` record (#8276), which
+    // health counts separately as `dep_blocked`. `--status dep_blocked`
+    // selects exactly those rows, matching the health count;
+    // `--status blocked` keeps its meaning and lists every blocked row,
+    // dep-blocked ones included.
     if let Some(s) = req_str(req, "status") {
-        conds += " AND status = ?";
-        args.push(Arg::Text(s.to_string()));
+        if s == "dep_blocked" {
+            conds += " AND status = 'blocked' AND blocked_deps IS NOT NULL";
+        } else {
+            conds += " AND status = ?";
+            args.push(Arg::Text(s.to_string()));
+        }
     }
     // #5444: recover a lane's or worker's live claims before lease
     // expiry — list filters end-to-end (client -> broker -> here).
@@ -1654,6 +2147,18 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
     if let Some(d) = req_str(req, "dedupe_key") {
         conds += " AND dedupe_key = ?";
         args.push(Arg::Text(d.to_string()));
+    }
+    // #21696: exact by-session lookup for dispatch's repo gate.
+    // Matches only the live progress.session_id binding or the
+    // durable progress.session_cleared.session_id record; never a
+    // substring. No index added: progress is JSON and this replaces
+    // up to 320 paged list calls with one broker-side scan; add a
+    // generated-column index only if broker measurement shows need.
+    if let Some(sid) = req_str(req, "session_id").filter(|s| !s.is_empty()) {
+        conds += " AND (json_extract(progress, '$.session_id') = ? \
+                   OR json_extract(progress, '$.session_cleared.session_id') = ?)";
+        args.push(Arg::Text(sid.to_string()));
+        args.push(Arg::Text(sid.to_string()));
     }
     if let Some(filters) = req.get("meta").and_then(Value::as_object) {
         for (key, value) in filters {
@@ -1687,7 +2192,13 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
         "SELECT {select} FROM tasks{conds} ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT {limit} OFFSET {offset}"
     );
     let json_cols: &[&str] = if rich {
-        &["progress", "payload", "blocked_deps", "labels"]
+        &[
+            "progress",
+            "payload",
+            "blocked_deps",
+            "ready_condition",
+            "labels",
+        ]
     } else {
         &[]
     };
@@ -1718,6 +2229,8 @@ pub(crate) fn health_entry(queue: &str) -> Value {
         "failed": 0, "total": 0, "oldest_queued_at": Value::Null,
         "terminal_events_24h": 0, "terminal_events_7d": 0,
         "failed_events_24h": 0, "failed_events_7d": 0,
+        "lease_recovered_24h": 0, "lease_recovered_7d": 0,
+        "lease_recovered_previous_7d": 0,
     })
 }
 
@@ -1825,6 +2338,7 @@ pub(crate) fn apply_malformed_parked(by_queue: &mut Map<String, Value>, rows: &[
 
 pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
     let queue_filter = req_str(req, "queue").map(str::to_string);
+    let now = now_unix();
     let work = (|| -> Result<Value, TErr> {
         let mut sql = "SELECT queue, status, COUNT(*) AS n, \
                MIN(CASE WHEN status = 'queued' THEN created_at END) AS oldest_queued_at \
@@ -1945,9 +2459,9 @@ pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
              WHERE e.kind IN ('completed', 'failed', 'lease_expired_at_cap') AND e.created_at > ?"
         );
         let mut targs: Vec<Arg> = vec![
-            Arg::Text(iso(now_unix() - 86_400)),
-            Arg::Text(iso(now_unix() - 86_400)),
-            Arg::Text(iso(now_unix() - 7 * 86_400)),
+            Arg::Text(iso(now - 86_400)),
+            Arg::Text(iso(now - 86_400)),
+            Arg::Text(iso(now - 7 * 86_400)),
         ];
         if let Some(q) = &queue_filter {
             tsql += " AND t.queue = ?";
@@ -1956,6 +2470,8 @@ pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
         tsql += " GROUP BY t.queue";
         let trows = t.query_objs(&tsql, &targs, &[])?;
         apply_terminal_events(&mut by_queue, &trows);
+        let (rsql, rargs) = health_lease_recovery_query(now, queue_filter.as_deref());
+        apply_lease_recoveries(&mut by_queue, &t.query_objs(&rsql, &rargs, &[])?);
         Ok(Value::Array(by_queue.into_iter().map(|(_, v)| v).collect()))
     })();
     match work {

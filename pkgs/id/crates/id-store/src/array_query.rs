@@ -453,6 +453,14 @@ impl CursorPager {
             }
             rows.push(row.clone());
         }
+        if !cancelled && !truncated && cancel.is_some_and(CancelFlag::is_cancelled) {
+            // The scan ended without any row reaching the in-loop check
+            // (no row matched the query/cursor filters, or the snapshot
+            // was empty): a cancelled flag is still the terminal state,
+            // never a completed page.
+            cancelled = true;
+            truncated = true;
+        }
         let terminal = if cancelled {
             Some(TerminalReason::Cancelled)
         } else if truncated {
@@ -594,7 +602,7 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
     }
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(s.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push((hi << 4) | lo);

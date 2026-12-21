@@ -25,10 +25,9 @@ export async function platformRead(
   if (seg.length === 1) {
     switch (seg[0]) {
       case "queue":
-        return {
-          counts: await ops.queueCounts(),
-          tasks: await ops.queueList(query.get("status") ?? "queued", query.get("q"), query.get("limit")),
-        };
+        // Counts and the filtered page are independent reads of the same
+        // store: one round trip answers both (#20876).
+        return ops.queuePage(query.get("status") ?? "queued", query.get("q"), query.get("limit"));
       case "priorities":
         return ops.priorities();
       case "prs":
@@ -37,6 +36,19 @@ export async function platformRead(
         return ops.releases();
       case "platform":
         return ops.platform();
+      // The Cloudflare configuration's last successful apply (#13495):
+      // the apply workflow's runs are GitHub's record, so this is
+      // answered wherever the app is served from, like the rest here.
+      case "cloudflare-apply":
+        return ops.cloudflareApply();
+      // The stores, asked live (#14254). Where a store's token
+      // cannot be fetched (the edge holds none by name), that store
+      // answers as not answering; the others still show.
+      case "stores":
+        return ops.platformStores();
+      // The last migration started from here, per store (#14256).
+      case "store-migrations":
+        return ops.storeMigrations();
       case "roadmaps":
         return plan.capabilities();
       case "roadmap":

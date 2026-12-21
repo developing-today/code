@@ -142,20 +142,25 @@ export class RangeParty {
   private xor: Uint8Array[] = [];
 
   constructor(entries: SyncKey[]) {
-    const sorted = [...entries].sort((a, b) => compareBytes(keyBytes(a), keyBytes(b)));
-    for (let i = 1; i < sorted.length; i++) {
-      if (compareBytes(keyBytes(sorted[i - 1]), keyBytes(sorted[i])) === 0) {
+    // Encode each key once: keyBytes parses hex and walks a BigInt, so
+    // calling it inside the comparator costs O(n log n) encodings.
+    const encoded = entries.map((key) => ({ key, raw: keyBytes(key) }));
+    encoded.sort((a, b) => compareBytes(a.raw, b.raw));
+    for (let i = 1; i < encoded.length; i++) {
+      if (compareBytes(encoded[i - 1].raw, encoded[i].raw) === 0) {
         throw new Error("sync keys are not distinct");
       }
     }
+    const sorted = encoded.map((e) => e.key);
     this.keys = sorted;
-    this.keyRaw = sorted.map(keyBytes);
+    this.keyRaw = encoded.map((e) => e.raw);
     this.ids = sorted.map((k) => k.id);
     const acc = new Uint8Array(16);
     this.xor = [new Uint8Array(acc)];
-    for (const id of this.ids) {
-      const raw = hexToBytes(id);
-      for (let i = 0; i < 16; i++) acc[i] ^= raw[i];
+    // Reuse the id bytes already decoded at offset 40..56 of each 72-byte
+    // keyRaw entry instead of re-parsing hexToBytes(id) per key.
+    for (const raw of this.keyRaw) {
+      for (let i = 0; i < 16; i++) acc[i] ^= raw[40 + i];
       this.xor.push(new Uint8Array(acc));
     }
   }
@@ -290,13 +295,25 @@ export class RangeParty {
 
 // ----- frames --------------------------------------------------------
 
-function putVarint(out: number[], x: number): void {
+function varintSize(x: number): number {
+  let n = 1;
   let v = x;
   while (v >= 0x80) {
-    out.push((v & 0x7f) | 0x80);
+    v = Math.floor(v / 128);
+    n += 1;
+  }
+  return n;
+}
+
+function writeVarint(buf: Uint8Array, offset: number, x: number): number {
+  let v = x;
+  let pos = offset;
+  while (v >= 0x80) {
+    buf[pos++] = (v & 0x7f) | 0x80;
     v = Math.floor(v / 128);
   }
-  out.push(v);
+  buf[pos++] = v;
+  return pos;
 }
 
 class Reader {
@@ -334,57 +351,77 @@ class Reader {
 }
 
 function encodeEntry(entry: RangeEntry): Uint8Array {
-  const out: number[] = [];
-  if (entry.upper === null) {
-    out.push(0);
-  } else {
-    if (entry.upper.length < 1 || entry.upper.length > KEY_LEN) {
-      throw new Error(`a finite bound must contain 1..=${KEY_LEN} bytes`);
-    }
-    out.push(entry.upper.length);
-    out.push(...entry.upper);
+  if (entry.upper !== null && (entry.upper.length < 1 || entry.upper.length > KEY_LEN)) {
+    throw new Error(`a finite bound must contain 1..=${KEY_LEN} bytes`);
+  }
+  const boundLen = entry.upper === null ? 0 : entry.upper.length;
+  let modeLen = 1;
+  if (entry.mode.t === "fp") {
+    modeLen += entry.mode.fp.length + varintSize(entry.mode.count);
+  } else if (entry.mode.t === "ids") {
+    modeLen += varintSize(entry.mode.ids.length) + entry.mode.ids.length * 32;
+  }
+  const out = new Uint8Array(1 + boundLen + modeLen);
+  let pos = 0;
+  out[pos++] = boundLen;
+  if (entry.upper !== null) {
+    out.set(entry.upper, pos);
+    pos += boundLen;
   }
   switch (entry.mode.t) {
     case "skip":
-      out.push(0);
+      out[pos++] = 0;
       break;
     case "fp":
-      out.push(1);
-      out.push(...entry.mode.fp);
-      putVarint(out, entry.mode.count);
+      out[pos++] = 1;
+      out.set(entry.mode.fp, pos);
+      pos += entry.mode.fp.length;
+      writeVarint(out, pos, entry.mode.count);
       break;
     case "ids":
-      out.push(entry.mode.reply ? 3 : 2);
-      putVarint(out, entry.mode.ids.length);
-      for (const id of entry.mode.ids) out.push(...hexToBytes(id));
+      out[pos++] = entry.mode.reply ? 3 : 2;
+      pos = writeVarint(out, pos, entry.mode.ids.length);
+      for (const id of entry.mode.ids) {
+        const raw = hexToBytes(id);
+        out.set(raw, pos);
+        pos += raw.length;
+      }
       break;
   }
-  return new Uint8Array(out);
+  return out;
 }
 
 /** Splits a flight into frames of at most `budget` bytes each.
  * Every frame but the last is marked `more`. */
 export function frameFlight(entries: RangeEntry[], budget: number): Uint8Array[] {
   const out: Uint8Array[] = [];
-  let body: number[] = [];
+  let chunks: Uint8Array[] = [];
+  let bodyLen = 0;
   let count = 0;
   const finish = (more: boolean) => {
-    const frame: number[] = [more ? 1 : 0];
-    putVarint(frame, count);
-    frame.push(...body);
-    out.push(new Uint8Array(frame));
+    const headerLen = 1 + varintSize(count);
+    const frame = new Uint8Array(headerLen + bodyLen);
+    frame[0] = more ? 1 : 0;
+    let pos = writeVarint(frame, 1, count);
+    for (const chunk of chunks) {
+      frame.set(chunk, pos);
+      pos += chunk.length;
+    }
+    out.push(frame);
   };
   for (const entry of entries) {
     const encoded = encodeEntry(entry);
     if (encoded.length + FRAME_HEADER_RESERVE > budget) {
       throw new Error(`an entry of ${encoded.length} bytes does not fit a ${budget}-byte frame`);
     }
-    if (count > 0 && body.length + encoded.length + FRAME_HEADER_RESERVE > budget) {
+    if (count > 0 && bodyLen + encoded.length + FRAME_HEADER_RESERVE > budget) {
       finish(true);
-      body = [];
+      chunks = [];
+      bodyLen = 0;
       count = 0;
     }
-    body.push(...encoded);
+    chunks.push(encoded);
+    bodyLen += encoded.length;
     count += 1;
   }
   finish(false);
@@ -486,7 +523,7 @@ export function simulateExchange(
     const receiverParams = aSends ? pb : pa;
     const wire = frameFlight(msg, senderParams.frameBudget);
     const bytes = wire.reduce((sum, f) => sum + f.length, 0);
-    maxFrame = Math.max(maxFrame, ...wire.map((f) => f.length));
+    for (const f of wire) if (f.length > maxFrame) maxFrame = f.length;
     if (aSends) bytesA += bytes;
     else bytesB += bytes;
     const incoming = decodeFlight(wire);

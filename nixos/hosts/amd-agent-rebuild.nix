@@ -10,12 +10,19 @@ let
   # agent running as `user`, so a passwordless switch from it would let
   # any of them become root. Building from main means only reviewed,
   # merged changes can reach the running system through this path.
-  flakeRef = "github:developing-today/code/main#amd";
+  flakeUrl = "github:developing-today/code/main";
 
   # Same token file ./rebuild (lib/auth.sh) already uses. Read as root
   # inside the command, validated as a bare token so a stray line in it
   # cannot inject other nix.conf settings into a root nix invocation.
   tokenFile = "/home/user/auth";
+
+  # Immutable reviewed code, not an agent-writable checkout. Same fixed live
+  # ledger default as the Home Manager recorder; never create it on deploy.
+  overrideLedger = pkgs.writeText "override_ledger.py" (
+    builtins.readFile ../../scripts/override_ledger.py
+  );
+  liveOverrideLedger = "/home/user/.local/state/fleet/overrides";
 
   agentRebuildSwitch = pkgs.writeShellApplication {
     name = "agent-rebuild-switch";
@@ -28,6 +35,7 @@ let
       pkgs.git
       pkgs.coreutils
       pkgs.curl
+      pkgs.jq
       pkgs.util-linux
       pkgs.systemd
     ];
@@ -43,10 +51,10 @@ let
         exit 1
       fi
 
-      # One rebuild at a time.
-      exec 9>/run/agent-rebuild-switch.lock
-      if ! flock -n 9; then
-        echo "agent-rebuild-switch: another rebuild is already running" >&2
+      # One cooperative Home Manager apply or system rebuild at a time.
+      # Trusted helper opens the pre-provisioned root-owned inode read-only.
+      ${builtins.readFile ./agent-rebuild-override-lock.sh}
+      if ! agent_rebuild_lock_overrides; then
         exit 1
       fi
 
@@ -92,6 +100,33 @@ let
         fi
       }
 
+      ${builtins.readFile ./agent-rebuild-switch-gates.sh}
+
+      # Send command output to the run log and journal/terminal. The
+      # command's status, never tee's status, decides the gate.
+      run_logged() {
+        local rc
+        set +e
+        if [[ -n $log_file ]]; then
+          "$@" 2>&1 | { tee -a "$log_file" || true; }
+          rc=''${PIPESTATUS[0]}
+        else
+          "$@"
+          rc=$?
+        fi
+        set -e
+        return "$rc"
+      }
+
+      agent_rebuild_override_guard() {
+        # Read user-controlled data only as that user. Python is isolated;
+        # the guard validates records but never executes their probes.
+        run_logged ${pkgs.util-linux}/bin/runuser -u user -- \
+          ${pkgs.python3}/bin/python3 -I ${overrideLedger} guard \
+          --ledger-dir ${liveOverrideLedger} \
+          --host ${pkgs.lib.escapeShellArg config.networking.hostName} --user user
+      }
+
       # lib/auth.sh raises this for large evaluations too.
       ulimit -n "$(ulimit -Hn)" || true
 
@@ -123,28 +158,21 @@ let
       # so evaluation refused those packages. Set it here for parity.
       export NIXPKGS_ALLOW_UNFREE=1
 
-      logger -t agent-rebuild-switch "switch to ${flakeRef} started by ''${SUDO_USER:-unknown}; log: ''${log_file:-none}"
+      logger -t agent-rebuild-switch "gated switch started by ''${SUDO_USER:-unknown}; log: ''${log_file:-none}"
       # Nix resolves an installable that contains a slash against the
       # cwd, following a symlink there into the store. Run from root-owned
       # / so no caller can plant an entry that stands in for the flake
       # reference (the unit also sets WorkingDirectory=/).
       cd /
-      set +e
-      if [[ -n $log_file ]]; then
-        # stdout+stderr into the log and on to stdout (terminal/journal).
-        # The tee never decides the status; nixos-rebuild's does.
-        nixos-rebuild switch --refresh --accept-flake-config --flake ${flakeRef} 2>&1 |
-          { tee -a "$log_file" || true; }
-        rc=''${PIPESTATUS[0]}
+      if agent_rebuild_run "${flakeUrl}"; then
+        rc=0
       else
-        nixos-rebuild switch --refresh --accept-flake-config --flake ${flakeRef}
         rc=$?
       fi
-      set -e
       if ((rc == 0)); then
-        logger -t agent-rebuild-switch "switch to ${flakeRef} succeeded"
+        logger -t agent-rebuild-switch "gated rebuild completed or was safely deferred"
       else
-        logger -t agent-rebuild-switch "switch to ${flakeRef} failed (exit $rc)"
+        logger -t agent-rebuild-switch "gated rebuild failed (exit $rc)"
       fi
       if [[ -n $log_file ]]; then
         printf '# agent-rebuild-switch log: finished %s exit status %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$rc" >>"$log_file" || true
@@ -166,6 +194,13 @@ in
   # Either way the run's output is also in /var/log/agent-rebuild/
   # (latest.log is the newest), readable by wheel, so `user` can read it.
   environment.systemPackages = [ agentRebuildSwitch ];
+
+  # Persistent inode for cooperative locking, not ledger initialization.
+  # No age/cleanup/replace rule: users may flock it, never replace its name.
+  systemd.tmpfiles.rules = [
+    "d /run/fleet-overrides 0755 root root -"
+    "f /run/fleet-overrides/activation.lock 0660 root users -"
+  ];
 
   security.sudo.extraRules = [
     {
@@ -192,6 +227,12 @@ in
     restartIfChanged = false;
     stopIfChanged = false;
   };
+
+  # CF-9 (#14949, #14107 M2): the laptop PM edition follows main daily
+  # through this gated switch. The timer itself, pm-stack-follow-main, is
+  # defined once, in nixos/services/pm-stack (its schedule of record is
+  # the doc/fleet-schedule-registry.md row); defining it here too made
+  # the amd evaluation fail on conflicting values.
 
   security.polkit.extraConfig = ''
     polkit.addRule(function (action, subject) {

@@ -5,12 +5,18 @@
 // idle timeout, and the fragment contract (ids + patch re-GET hooks)
 // is untouched.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { renderSearch } from "../src/render.ts";
 
 const SRC = join(import.meta.dir, "..", "src");
-const renderSource = readFileSync(join(SRC, "render.ts"), "utf8");
+// The render layer is split across render.ts + render-*.ts (#13051); scan
+// the whole module set — the same code the single render.ts used to hold.
+const renderSource = readdirSync(SRC)
+  .filter((f) => f.startsWith("render") && f.endsWith(".ts"))
+  .sort()
+  .map((f) => readFileSync(join(SRC, f), "utf8"))
+  .join("\n");
 const serverSource = readFileSync(join(SRC, "server.ts"), "utf8");
 const uiCss = readFileSync(join(SRC, "ui.css"), "utf8");
 
@@ -94,10 +100,16 @@ describe("stylesheet pipeline (Phase C)", () => {
   });
 
   test("the legacy rules the suite pins moved with the stylesheet, verbatim key lines", () => {
+    // Phase C kept the historic dark palette; the color values now come
+    // from the explicit theme variables (--bg/--text, dark by default)
+    // instead of being hardcoded in the body rule. Assert the shape of the
+    // rule plus the concrete palette values it resolves to.
     expect(uiCss).toContain(
-      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: #0e1117; color: #e6edf3; }",
+      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }",
     );
-    expect(uiCss).toContain("@media (prefers-color-scheme: light)");
+    expect(uiCss).toContain("--bg: #0e1117;");
+    expect(uiCss).toContain("--text: #e6edf3;");
+    expect(uiCss).toContain('html[data-theme="light"]');
   });
 });
 

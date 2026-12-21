@@ -7,7 +7,7 @@ use std::io::Cursor;
 use proptest::prelude::*;
 
 use super::*;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::sandbox::{CallMetrics, GuestCall};
 use crate::world::MetricsSnapshot;
 use crate::world::{JournalEntry, Participant};
@@ -284,7 +284,7 @@ fn sample_keeps_only_the_newest() {
     assert_eq!(ids, vec![3, 2]);
     req.limits.sample_limit = 0;
     let report = project(Cursor::new(bytes), &req, None).unwrap();
-    assert!(report.joins.recent.is_empty());
+    assert_eq!(report.joins.recent, [] as [JoinSample; 0]);
     assert_eq!(report.joins.count, 3);
 }
 
@@ -446,7 +446,7 @@ fn live_snapshot_reads_the_metrics_counts() {
     assert_eq!(old.participants, 0);
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn program_calls_are_process_local_and_never_complete() {
     let calls = ProgramCallCounts::from_call_metrics(&CallMetrics::default(), Some(7));

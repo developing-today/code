@@ -9,6 +9,11 @@ import type { AttachTargetInfo } from "../src/server.ts";
 // src/server.ts loads config at import; the broker token file fixture keeps the queue unconfigured.
 // (#5120), so pin a fixture project before the dynamic import below.
 process.env.QUEUE_BROKER_TOKEN_FILE ??= "/nonexistent-dispatch-test/broker-token";
+// server.test.ts pins DISPATCH_API_TOKEN for its agent-wake bearer tests, but
+// src/server.ts freezes config at first import and this file can load first in
+// the shared Bun process — pin the same token here so cfg.apiToken is the test
+// token whichever file imports the server first (else agent-wake answers 401).
+process.env.DISPATCH_API_TOKEN ??= "dispatch-wake-test-token";
 const { verifyAttachTarget } = await import("../src/server.ts");
 import { GitHubClient, isNotFoundError } from "../src/github.ts";
 

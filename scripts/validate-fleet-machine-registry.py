@@ -33,6 +33,44 @@ standard (doc/2026-11-04T05-15-02Z_design_machine-onboarding-standard-v1,
   `status: healthy` is a fabricated pass and fails here. `last_seen`,
   when present, must be ISO-8601.
 
+Transport offers and enrollment (#14714, transport & pooling design
+doc/2026-11-23T21-10-36Z_design_fleet-transport-pooling §1.2), both
+optional per record:
+
+- `transports` is a list of offers, one per transport the host serves.
+  Each offer carries exactly `name` (unique within the record), `kind`
+  (commander-door|laptop-agent|ssh|tsnet|iroh), `endpoint` (the kind's
+  endpoint data) and `credentials` (the authenticating credentials BY
+  NAME). Any other key is an error: a `token`, `secret` or `bearer`
+  beside the offer is a credential value in the registry.
+- endpoint keys come from url|address|port|target|node_id|relay, values
+  are scalars, URLs are http(s) with no userinfo, query or fragment, and
+  each kind names its own required keys (commander-door and laptop-agent
+  a door `url`, ssh a `target`, tsnet an `address` and `port`, iroh a
+  `node_id`).
+- a credential is a dotted/dashed lowercase name (the secrets broker's
+  naming, e.g. `desktop-commander.machine-bearer`); a long digit-bearing
+  run, anything with `:`, `/`, `=`, `_` or capitals, or a non-string is
+  value-shaped and rejected. Every offer but iroh names at least one
+  credential (iroh authenticates by the NodeId in its endpoint).
+- `enrollment` maps an agent class (lowercase slug: opencode-lanes,
+  muse-seats, external-mcp-clients, ...) to the non-empty list of offer
+  names it may use; every name must be an offer of the same record, and
+  `enrollment` without `transports` is an error.
+- liveness is not part of an offer (that is the watchdog's health block).
+
+Host iroh NodeId custody (#14719; pkgs/deploy/iroh-nodeid.md): the
+private key is a machine-local host key and never appears here; only the
+public NodeId does, bound to the record that carries it.
+
+- an iroh `endpoint.node_id` is a public NodeId in display form: 64
+  lowercase hex, or the 52-character z-base-32 form pkarr uses;
+- an iroh endpoint carries only `node_id` and an optional `relay`, and an
+  iroh offer names no credentials (the key is never a broker credential);
+- a record has at most one iroh offer, a NodeId appears in at most one
+  record, and a `retired` record carries no iroh offer (decommission
+  retires the identity and its offer together).
+
 Exit 0 and one `ok:` line per record on success; exit 1 with one
 `error:` line per violation otherwise. Requires PyYAML.
 """
@@ -41,6 +79,7 @@ import argparse
 import re
 import sys
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -57,6 +96,24 @@ HEALTH_CHECKS = {
 CHECK_STATES = {"ok", "failed", "unknown"}
 CAPABILITIES = {"queue_worker", "opencode_sessions", "builds", "gpu"}
 SECRET_CLASS = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+TRANSPORT_KINDS = {"commander-door", "laptop-agent", "ssh", "tsnet", "iroh"}
+OFFER_FIELDS = {"name", "kind", "endpoint", "credentials"}
+ENDPOINT_KEYS = {"url", "address", "port", "target", "node_id", "relay"}
+ENDPOINT_REQUIRED = {
+    "commander-door": {"url"},
+    "laptop-agent": {"url"},
+    "ssh": {"target"},
+    "tsnet": {"address", "port"},
+    "iroh": {"node_id"},
+}
+IROH_ENDPOINT_KEYS = {"node_id", "relay"}
+NODE_ID = re.compile(r"^(?:[0-9a-f]{64}|[ybndrfg8ejkmcpqxot1uwisza345h769]{52})$")
+CREDENTIAL_NAME = re.compile(r"^[a-z0-9]+([.-][a-z0-9]+)*$")
+# A name segment this long that also carries a digit reads as a token,
+# not a name; any segment past the hard cap is value-shaped outright.
+VALUE_SEGMENT_WITH_DIGIT = 20
+VALUE_SEGMENT_MAX = 32
+URL = re.compile(r"^https?://[^/@?#\s]+(/[^?#\s]*)?$")
 REQUIRED_FIELDS = {
     "id",
     "hostname",
@@ -71,6 +128,32 @@ REQUIRED_FIELDS = {
 }
 
 
+def server_url_ok(value):
+    """True for a plain `http(s)://host:port[/path]` endpoint (code#20506).
+
+    The watchdog hands this value to a shell on the target host; it is
+    quoted there, and this keeps the declaration to the shape it names:
+    a scheme, a host, a port, and no whitespace, quotes, or shell syntax.
+    """
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9.:/\[\]_~%-]+", value
+    ):
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and port is not None
+        and not parts.query
+        and not parts.fragment
+        and parts.username is None
+    )
+
+
 def validate(doc):
     """Return a list of violation strings; empty means the doc is valid."""
     errors = []
@@ -80,6 +163,7 @@ def validate(doc):
     if not machines:
         errors.append("`machines` list is empty")
     seen_ids = set()
+    node_ids = {}
     for i, rec in enumerate(machines):
         where = f"machines[{i}]"
         if not isinstance(rec, dict):
@@ -113,6 +197,11 @@ def validate(doc):
             or not access.get("opencode_server")
         ):
             errors.append(f"{where}: access must name ssh and opencode_server")
+        elif not server_url_ok(access["opencode_server"]):
+            errors.append(
+                f"{where}: access.opencode_server must be an http(s) URL with a "
+                f"host and port and nothing else"
+            )
         caps = rec["capabilities"]
         if not isinstance(caps, dict) or set(caps) != CAPABILITIES:
             errors.append(
@@ -155,6 +244,180 @@ def validate(doc):
             errors.append(f"{where}: health.source must name who reports (§1.5)")
         if isinstance(health, dict):
             errors.extend(_health_earned_errors(where, health))
+        errors.extend(_transport_errors(where, rec))
+        for node_id in _iroh_node_ids(rec):
+            if node_id in node_ids:
+                errors.append(
+                    f"{where}: iroh node_id already bound to {node_ids[node_id]} "
+                    "(a NodeId belongs to one registry identity)"
+                )
+            else:
+                node_ids[node_id] = where
+    return errors
+
+
+def _iroh_offers(rec):
+    transports = rec.get("transports")
+    if not isinstance(transports, list):
+        return []
+    return [o for o in transports if isinstance(o, dict) and o.get("kind") == "iroh"]
+
+
+def _iroh_node_ids(rec):
+    ids = []
+    for offer in _iroh_offers(rec):
+        endpoint = offer.get("endpoint")
+        if isinstance(endpoint, dict) and isinstance(endpoint.get("node_id"), str):
+            ids.append(endpoint["node_id"])
+    return ids
+
+
+def _is_credential_name(value):
+    if not isinstance(value, str) or not CREDENTIAL_NAME.match(value):
+        return False
+    for segment in re.split(r"[.-]", value):
+        if len(segment) > VALUE_SEGMENT_MAX:
+            return False
+        if len(segment) >= VALUE_SEGMENT_WITH_DIGIT and re.search(r"\d", segment):
+            return False
+    return True
+
+
+def _offer_errors(at, offer):
+    errors = []
+    if not isinstance(offer, dict):
+        return [f"{at}: offer is not a mapping"]
+    extra = set(offer) - OFFER_FIELDS
+    if extra:
+        errors.append(
+            f"{at}: unexpected keys {sorted(extra)} (an offer names its "
+            "credentials under `credentials`; values never live here)"
+        )
+    missing = OFFER_FIELDS - set(offer)
+    if missing:
+        errors.append(f"{at}: missing keys {sorted(missing)}")
+    kind = offer.get("kind")
+    if kind not in TRANSPORT_KINDS:
+        errors.append(f"{at}: kind {kind!r} not in {sorted(TRANSPORT_KINDS)}")
+    endpoint = offer.get("endpoint")
+    if "endpoint" in offer:
+        if not isinstance(endpoint, dict) or not endpoint:
+            errors.append(f"{at}: endpoint must be a non-empty mapping")
+        else:
+            unknown = set(endpoint) - ENDPOINT_KEYS
+            if unknown:
+                errors.append(
+                    f"{at}: endpoint keys {sorted(unknown)} not in {sorted(ENDPOINT_KEYS)}"
+                )
+            for key, value in endpoint.items():
+                if isinstance(value, bool) or not isinstance(value, (str, int)):
+                    errors.append(f"{at}: endpoint.{key} must be a scalar")
+                elif key in ("url", "relay") and not (
+                    isinstance(value, str) and URL.match(value)
+                ):
+                    errors.append(
+                        f"{at}: endpoint.{key} must be an http(s) URL with no "
+                        "userinfo, query or fragment"
+                    )
+                elif key == "port" and not (
+                    isinstance(value, int) and 0 < value < 65536
+                ):
+                    errors.append(f"{at}: endpoint.port must be 1-65535")
+            if kind in ENDPOINT_REQUIRED:
+                need = ENDPOINT_REQUIRED[kind] - set(endpoint)
+                if need:
+                    errors.append(f"{at}: {kind} endpoint must name {sorted(need)}")
+            if kind == "iroh":
+                errors.extend(_iroh_endpoint_errors(at, endpoint))
+    credentials = offer.get("credentials")
+    if "credentials" in offer:
+        if not isinstance(credentials, list):
+            errors.append(f"{at}: credentials must be a list of credential names")
+        else:
+            for j, cred in enumerate(credentials):
+                if not _is_credential_name(cred):
+                    errors.append(
+                        f"{at}: credentials[{j}] is not a credential name "
+                        "(value-shaped; the registry carries names only)"
+                    )
+            if not credentials and kind != "iroh":
+                errors.append(f"{at}: a {kind} offer must name its credential")
+            if credentials and kind == "iroh":
+                errors.append(
+                    f"{at}: an iroh offer names no credentials (the NodeId key "
+                    "is a machine-local host key, never a broker credential)"
+                )
+    return errors
+
+
+def _iroh_endpoint_errors(at, endpoint):
+    errors = []
+    extra = set(endpoint) - IROH_ENDPOINT_KEYS
+    if extra:
+        errors.append(
+            f"{at}: iroh endpoint keys {sorted(extra)} not in "
+            f"{sorted(IROH_ENDPOINT_KEYS)}"
+        )
+    node_id = endpoint.get("node_id")
+    if "node_id" in endpoint and not (
+        isinstance(node_id, str) and NODE_ID.match(node_id)
+    ):
+        errors.append(
+            f"{at}: endpoint.node_id must be a public NodeId (64 lowercase "
+            "hex or 52-character z-base-32), never key material"
+        )
+    return errors
+
+
+def _transport_errors(where, rec):
+    """The §1.2 offer + enrollment shape (#14714)."""
+    errors = []
+    transports = rec.get("transports")
+    enrollment = rec.get("enrollment")
+    names = set()
+    if transports is not None:
+        if not isinstance(transports, list) or not transports:
+            return [f"{where}: transports must be a non-empty list of offers"]
+        for i, offer in enumerate(transports):
+            at = f"{where}: transports[{i}]"
+            errors.extend(_offer_errors(at, offer))
+            name = offer.get("name") if isinstance(offer, dict) else None
+            if not (isinstance(name, str) and SECRET_CLASS.match(name)):
+                errors.append(f"{at}: name must be a lowercase slug")
+            elif name in names:
+                errors.append(f"{at}: duplicate offer name {name!r}")
+            else:
+                names.add(name)
+        iroh = _iroh_offers(rec)
+        if len(iroh) > 1:
+            errors.append(
+                f"{where}: {len(iroh)} iroh offers; a host identity has one NodeId"
+            )
+        if iroh and rec.get("state") == "retired":
+            errors.append(
+                f"{where}: a retired record carries no iroh offer "
+                "(decommission retires the identity and its NodeId together)"
+            )
+    if enrollment is not None:
+        if transports is None:
+            errors.append(f"{where}: enrollment without transports enrolls nothing")
+        elif not isinstance(enrollment, dict) or not enrollment:
+            errors.append(f"{where}: enrollment must be a non-empty mapping")
+        else:
+            for agent_class, offers in enrollment.items():
+                at = f"{where}: enrollment.{agent_class}"
+                if not (
+                    isinstance(agent_class, str) and SECRET_CLASS.match(agent_class)
+                ):
+                    errors.append(f"{at}: agent class must be a lowercase slug")
+                if not isinstance(offers, list) or not offers:
+                    errors.append(f"{at}: must list at least one offer name")
+                    continue
+                for offer_name in offers:
+                    if offer_name not in names:
+                        errors.append(
+                            f"{at}: {offer_name!r} is not an offer of this machine"
+                        )
     return errors
 
 

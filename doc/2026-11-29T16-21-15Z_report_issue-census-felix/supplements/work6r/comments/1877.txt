@@ -1,0 +1,7 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: repeatedly triaged with the value gate stated (C ABI + WASM rungs unbuilt, value-gated).
+PRIORITY VALIDATION: priority/low, single, correct — speculative rungs, "do when convenient."
+GAPS: carried the legacy label `status:to-do` (not in the repo's current label set) and no current status/* label.
+FIXES I APPLIED: removed legacy `status:to-do`; added status/triaged.
+REMAINS: the unbuilt rungs, only if the value case is made; no Drewry decision needed.

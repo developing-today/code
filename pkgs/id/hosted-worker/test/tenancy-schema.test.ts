@@ -8,6 +8,10 @@
 // identity_link tables, the SSO relying-party design record
 // (doc/2026-11-24T04-50-00Z_design_sso-relying-party-9086) section
 // 4.3 — migration 0002 adds them and bumps schema_version to 2.
+// Migration 0003 (#15538) adds tenant_db.database_id for D1 tenants
+// and bumps schema_version to 3. Migration 0004 (#15538) adds the
+// event-log residency columns and bumps schema_version to 4. Migration
+// 0005 adds the D1 Worker activation proof used by front-door dispatch.
 //
 // The suite applies every migration under ../tenancy/migrations to
 // an in-memory SQLite database (the tenancy DB is a Turso/SQLite
@@ -26,6 +30,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TenancyRegistry } from "../src/tenancy-registry.ts";
+import type { TenancyDatabase, RegistryBinding } from "../src/tenancy-registry.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, "..", "tenancy", "migrations");
@@ -45,11 +51,45 @@ function freshTenancyDb(): DatabaseSync {
   return db;
 }
 
+function registryDatabase(db: DatabaseSync): TenancyDatabase {
+  return {
+    prepare(query: string) {
+      return {
+        bind(...values: Array<string | number | null>) {
+          const statement = db.prepare(query);
+          return {
+            async first<T extends Record<string, unknown>>(): Promise<T | null> {
+              return (statement.get(...values) as T | undefined) ?? null;
+            },
+            async run() {
+              return statement.run(...values);
+            },
+          };
+        },
+      };
+    },
+  } as unknown as TenancyDatabase;
+}
+
+interface RegistryWriterForTest {
+  createOrGetAccount(input: {
+    accountId: string;
+    sub: string;
+    emailContact: string | null;
+    createdAt: string;
+    tier: string;
+  }): Promise<{ accountId: string; sub: string; state: string; tier: string }>;
+  createInitialBinding(input: {
+    bindingId: string;
+    accountId: string;
+    irohId: string;
+    boundAt: string;
+  }): Promise<RegistryBinding>;
+}
+
 function tableNames(db: DatabaseSync): string[] {
   const rows = db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    )
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     .all() as { name: string }[];
   return rows.map((r) => r.name);
 }
@@ -114,6 +154,10 @@ const EXPECTED_SCHEMA: Record<string, string[]> = {
     "schema_version",
     "created_at",
     "deleted_at",
+    "database_id",
+    "event_log",
+    "event_log_rehomed_at",
+    "tenant_worker_activation",
   ],
 };
 
@@ -155,7 +199,26 @@ test("migrations apply cleanly and create exactly the schema-of-record tables", 
   const row = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(row.value, "2");
+  assert.equal(row.value, "5");
+});
+
+test("event-log residency defaults to the DO and admits only do | d1 (#15538)", () => {
+  const db = freshTenancyDb();
+  const at = "2026-12-03T00:00:00Z";
+  db.prepare(
+    "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES ('t1', 'user_hosted', 'us', 'd1', 'active', 5, ?)",
+  ).run(at);
+  const row = db.prepare("SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = 't1'").get() as {
+    event_log: string;
+    event_log_rehomed_at: string | null;
+  };
+  assert.equal(row.event_log, "do", "a row written before any rehome is DO-resident");
+  assert.equal(row.event_log_rehomed_at, null);
+  db.prepare("UPDATE tenant_db SET event_log = 'd1', event_log_rehomed_at = ? WHERE tenant_id = 't1'").run(at);
+  assert.throws(
+    () => db.prepare("UPDATE tenant_db SET event_log = 'turso' WHERE tenant_id = 't1'").run(),
+    /CHECK constraint failed/,
+  );
 });
 
 test("schema matches the section 2.1 baseline (plus the H2 link tables) column for column", () => {
@@ -195,9 +258,9 @@ test("the never-central guard actually bites", () => {
 
 test("peer principle: one participant_kind vocabulary, no hosted-only objects", () => {
   const db = freshTenancyDb();
-  const row = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tenant_db'")
-    .get() as { sql: string };
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tenant_db'").get() as {
+    sql: string;
+  };
   for (const kind of ["user_hosted", "user_native", "self_hosted_node", "public"]) {
     assert.ok(row.sql.includes(`'${kind}'`), `participant_kind must include ${kind}`);
   }
@@ -206,9 +269,9 @@ test("peer principle: one participant_kind vocabulary, no hosted-only objects", 
   const withKind = tableNames(db).filter((t) => columnNames(db, t).includes("participant_kind"));
   assert.deepEqual(withKind, ["tenant_db"]);
   // No schema object is named for one participant kind.
-  const objects = db
-    .prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
-    .all() as { name: string }[];
+  const objects = db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as {
+    name: string;
+  }[];
   for (const { name } of objects) {
     assert.ok(!/hosted/.test(name), `schema object ${name} special-cases hosted tenants`);
   }
@@ -247,14 +310,112 @@ test("binding rule: at most one active binding per account, rebind chain allowed
   db.prepare("UPDATE binding SET status = 'active' WHERE binding_id = ?").run(BINDING_B);
 });
 
+test("central registry creates an account idempotently and writes its first active binding", async () => {
+  // Oracle: account.sub is unique and binding has a partial unique index
+  // for one active row per account in tenancy/migrations/0001_tenancy_baseline.sql.
+  const db = freshTenancyDb();
+  const registry = new TenancyRegistry(registryDatabase(db)) as unknown as RegistryWriterForTest;
+  const first = await registry.createOrGetAccount({
+    accountId: ACCOUNT,
+    sub: "provider-subject-1",
+    emailContact: "first@example.test",
+    createdAt: NOW,
+    tier: "standard",
+  });
+  const retry = await registry.createOrGetAccount({
+    accountId: "acct-from-retry",
+    sub: "provider-subject-1",
+    emailContact: "changed@example.test",
+    createdAt: "2026-11-24T00:00:00Z",
+    tier: "premium",
+  });
+  assert.equal(first.accountId, ACCOUNT);
+  assert.deepEqual(retry, first, "a repeated verified subject resolves to its existing account without overwriting it");
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM account").get() as { n: number }).n, 1);
+
+  const binding = await registry.createInitialBinding({
+    bindingId: BINDING_A,
+    accountId: first.accountId,
+    irohId: "iroh-public-key",
+    boundAt: NOW,
+  });
+  assert.equal(binding.bindingId, BINDING_A);
+  assert.equal(binding.bindingStatus, "active");
+  assert.equal(binding.accountState, "active");
+  await assert.rejects(
+    registry.createInitialBinding({
+      bindingId: BINDING_B,
+      accountId: first.accountId,
+      irohId: "another-public-key",
+      boundAt: NOW,
+    }),
+    /account already has an active binding/,
+    "the central writer refuses a second active binding without creating it",
+  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 1);
+});
+
+test("the central tenant gate publishes and reads back the per-tenant D1 id", async () => {
+  const db = freshTenancyDb();
+  insertAccount(db);
+  insertBinding(db, BINDING_A, "active", null);
+  const registry = new TenancyRegistry(registryDatabase(db));
+  const databaseId = "11111111-2222-3333-4444-555555555555";
+  await registry.publishTenantGate({
+    tenantId: BINDING_A,
+    participantKind: "user_hosted",
+    jurisdiction: "us",
+    backend: "d1",
+    databaseId,
+    state: "active",
+    schemaVersion: 5,
+    createdAt: NOW,
+    deletedAt: null,
+  });
+  assert.equal((db.prepare("SELECT database_id FROM tenant_db WHERE tenant_id = ?").get(BINDING_A) as { database_id: string }).database_id, databaseId);
+  assert.equal((await registry.binding(BINDING_A))?.tenantDatabaseId, databaseId);
+  assert.equal((await registry.binding(BINDING_A))?.tenantBackend, "d1");
+  const activation = {
+    databaseId,
+    scriptName: `tenant-d1-${databaseId}`,
+    moduleDigest: "a".repeat(64),
+    stateDigest: "b".repeat(64),
+    migrationId: "tenant-worker-migration",
+    activatedAt: NOW,
+  };
+  await registry.publishTenantWorkerActivation(BINDING_A, activation);
+  assert.deepEqual((await registry.binding(BINDING_A))?.tenantWorkerActivation, activation);
+});
+
+test("central registry refuses an initial binding for a suspended account", async () => {
+  const db = freshTenancyDb();
+  const registry = new TenancyRegistry(registryDatabase(db)) as unknown as RegistryWriterForTest;
+  const account = await registry.createOrGetAccount({
+    accountId: ACCOUNT,
+    sub: "provider-subject-1",
+    emailContact: null,
+    createdAt: NOW,
+    tier: "standard",
+  });
+  db.prepare("UPDATE account SET state = 'suspended' WHERE account_id = ?").run(account.accountId);
+  await assert.rejects(
+    registry.createInitialBinding({
+      bindingId: BINDING_A,
+      accountId: account.accountId,
+      irohId: "iroh-key",
+      boundAt: NOW,
+    }),
+    /active central account/,
+  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 0);
+});
+
 test("closed vocabularies and foreign keys are enforced", () => {
   const db = freshTenancyDb();
   assert.throws(
     () =>
       db
-        .prepare(
-          "INSERT INTO account (account_id, sub, created_at, state, tier) VALUES ('x', 's', ?, 'bogus', 't')",
-        )
+        .prepare("INSERT INTO account (account_id, sub, created_at, state, tier) VALUES ('x', 's', ?, 'bogus', 't')")
         .run(NOW),
     /CHECK/,
   );
@@ -263,7 +424,9 @@ test("closed vocabularies and foreign keys are enforced", () => {
   assert.throws(
     () =>
       db
-        .prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'nope', 'k', 'active', ?)")
+        .prepare(
+          "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'nope', 'k', 'active', ?)",
+        )
         .run(BINDING_A, NOW),
     /FOREIGN KEY/,
   );

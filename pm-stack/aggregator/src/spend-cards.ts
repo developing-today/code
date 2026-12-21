@@ -21,6 +21,7 @@
 //   its reason-code breakdown behind a <details> disclosure (one
 //   click) when the caller supplies the attribution projection's
 //   reason lines.
+import { esc } from "./esc.ts";
 import { selectRollups, type RollupCoverage, type RollupWindowKind, type SpendRollup } from "./spend-rollups.ts";
 
 /** Forecast-to-complete for one scope, supplied by the caller from
@@ -159,10 +160,6 @@ export function buildSpendCards(records: readonly SpendRollup[], opts: BuildSpen
 
 // --- HTML (self-contained escaper: render.ts imports this module,
 // --- so this module must not import render.ts back) -----------------
-
-function esc(s: unknown): string {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
 
 function monthLabel(iso: string): string {
   const d = new Date(iso);

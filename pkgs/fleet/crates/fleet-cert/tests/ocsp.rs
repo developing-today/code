@@ -73,6 +73,8 @@ fn build_hierarchy(tmp: &TempDir) -> Hierarchy {
     let root_dir = tmp.path().join("roots");
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "OCSP Test Org".into(),
             country: "US".into(),
             algorithms: vec![AlgorithmId::Ed25519, AlgorithmId::P256],
@@ -124,6 +126,8 @@ fn build_hierarchy(tmp: &TempDir) -> Hierarchy {
                 } else {
                     vec![]
                 },
+                ip_addresses: vec![],
+                csr: None,
                 key_algorithm: None,
                 issuer_algorithm: Some(AlgorithmId::P256),
                 issuer_partition: None,

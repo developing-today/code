@@ -24,12 +24,15 @@
 /// advertise against, owned by `id-core` (slice 9110-02, #10160).
 pub use id_core::port;
 
+pub mod admission;
 pub mod attestation;
+pub mod entity_creation;
 pub mod event_store;
 pub mod event_sync;
 pub mod graph_admission;
 pub mod groups;
 pub mod idset;
+pub mod link_creation;
 pub mod local_claims;
 pub mod local_events;
 pub mod pull_policy;

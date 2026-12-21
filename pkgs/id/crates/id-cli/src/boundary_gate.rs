@@ -161,6 +161,25 @@ impl BoundaryGate for ServerBoundaryGate {
     }
 }
 
+impl id_sync::relay_ingest::RelayBoundaryGate for ServerBoundaryGate {
+    fn check_relay(&self, subject: &str) -> FrameworkOutcome {
+        <Self as BoundaryGate>::check(self, EnforcementPoint::RelayTransit, subject)
+    }
+}
+
+impl id_sync::envelope_net::EnvelopeBoundaryGate for ServerBoundaryGate {
+    fn check_envelope(&self, subject: &str, world: Option<&str>) -> FrameworkOutcome {
+        let gate = Self::new(
+            self.boundaries.clone(),
+            self.server.clone(),
+            world.map(str::to_owned),
+            Arc::clone(&self.verifier),
+            Arc::clone(&self.claims),
+        );
+        <Self as BoundaryGate>::check(&gate, EnforcementPoint::BridgeFederation, subject)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -170,6 +189,7 @@ mod tests {
     use id_core::boundary_surfaces::FrameworkOutcome;
     use id_core::residency::EvidenceVerifier;
     use id_directory::directory::BoundaryGate;
+    use id_sync::envelope_net::EnvelopeBoundaryGate;
 
     use super::ServerBoundaryGate;
     use crate::boundary_evidence::AppEvidenceVerifier;
@@ -210,6 +230,36 @@ mod tests {
         );
         assert_eq!(
             gate.check(EnforcementPoint::Login, "ann"),
+            FrameworkOutcome::Allow
+        );
+    }
+
+    #[test]
+    fn server_envelope_gate_uses_shared_bridge_federation_evaluator() {
+        // Oracle: a boundary naming bridge_federation is evaluated through
+        // the same ServerBoundaryGate and check_surface adapter as other
+        // serving boundaries; an undeclared surface remains allowed.
+        let config = ServerConfig::parse(&boundary("\"bridge_federation\"")).unwrap();
+        let gate = ServerBoundaryGate::without_hop_evidence(
+            config.boundaries().clone(),
+            "main".to_owned(),
+            None,
+            verifier(),
+        );
+        assert!(matches!(
+            gate.check_envelope("ann", Some("lobby")),
+            FrameworkOutcome::Deny { .. }
+        ));
+
+        let config = ServerConfig::parse("").unwrap();
+        let gate = ServerBoundaryGate::without_hop_evidence(
+            config.boundaries().clone(),
+            "main".to_owned(),
+            None,
+            verifier(),
+        );
+        assert_eq!(
+            gate.check_envelope("ann", Some("lobby")),
             FrameworkOutcome::Allow
         );
     }

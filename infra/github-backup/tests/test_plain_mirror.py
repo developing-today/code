@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Plain mirror sync oracle: destination refs equal the source after a run."""
 
+import io
 import os
 import random
 import subprocess
@@ -201,7 +202,7 @@ class PlainMirrorTests(unittest.TestCase):
             mock.patch.object(
                 plain_mirror,
                 "_gh",
-                side_effect=["old", ""],
+                side_effect=["false", "old", ""],
             ) as gh,
             mock.patch.object(
                 plain_mirror,
@@ -221,6 +222,13 @@ class PlainMirrorTests(unittest.TestCase):
             calls.mock_calls,
             [
                 mock.call.refs("/source.git"),
+                mock.call.gh(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
                 mock.call.gh(
                     ["repos/developing-today/code-mirror", "--jq", ".default_branch"]
                 ),
@@ -260,6 +268,203 @@ class PlainMirrorTests(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_ensure_actions_disabled_noops_when_already_disabled(self):
+        # #18167 oracle: enabled=false reads back once, no PUT is sent.
+        with mock.patch.object(plain_mirror, "_gh", side_effect=["false"]) as gh:
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        gh.assert_called_once_with(
+            [
+                "repos/developing-today/code-mirror/actions/permissions",
+                "--jq",
+                ".enabled",
+            ]
+        )
+
+    def test_ensure_actions_disabled_redisable_and_readback(self):
+        # #18167 oracle: enabled=true triggers one PUT enabled=false
+        # and a read-back that must report false.
+        with mock.patch.object(
+            plain_mirror, "_gh", side_effect=["true", "", "false"]
+        ) as gh:
+            self.assertTrue(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        self.assertEqual(
+            gh.call_args_list,
+            [
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--method",
+                        "PUT",
+                        "-F",
+                        "enabled=false",
+                    ]
+                ),
+                mock.call(
+                    [
+                        "repos/developing-today/code-mirror/actions/permissions",
+                        "--jq",
+                        ".enabled",
+                    ]
+                ),
+            ],
+        )
+
+    def test_ensure_actions_disabled_fails_when_still_enabled(self):
+        # #18167 oracle: a mirror that still reads enabled after the
+        # re-disable attempt fails loudly instead of publishing.
+        with mock.patch.object(plain_mirror, "_gh", side_effect=["true", "", "true"]):
+            with self.assertRaisesRegex(
+                RuntimeError, "still has GitHub Actions enabled"
+            ):
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+
+    def test_ensure_actions_disabled_rejects_unexpected_answer(self):
+        with mock.patch.object(plain_mirror, "_gh", side_effect=["maybe"]):
+            with self.assertRaisesRegex(RuntimeError, "unexpected Actions permissions"):
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+
+    def test_ensure_actions_disabled_uses_guard_token_when_provided(self):
+        # #15539 oracle: with GH_GUARD_TOKEN set, guard calls authenticate
+        # as the guard token (GH_TOKEN swapped for the call, then restored)
+        # because the publish token is not granted the guard permissions.
+        seen_tokens = []
+
+        def fake_gh(args):
+            seen_tokens.append(os.environ.get("GH_TOKEN"))
+            return "false"
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GH_TOKEN": "publish-token", "GH_GUARD_TOKEN": "guard-token"},
+            ),
+            mock.patch.object(plain_mirror, "_gh", side_effect=fake_gh),
+        ):
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+            self.assertEqual(os.environ["GH_TOKEN"], "publish-token")
+        self.assertEqual(seen_tokens, ["guard-token"])
+
+    def test_ensure_actions_disabled_skips_loudly_when_guard_token_empty(self):
+        # #15539 oracle: GH_GUARD_TOKEN set but empty means the hosted
+        # guard-token step failed (installation does not grant the guard
+        # permissions); the guard is skipped with a warning and no gh call
+        # is attempted, so the publish is not held hostage.
+        with (
+            mock.patch.dict(os.environ, {"GH_GUARD_TOKEN": ""}),
+            mock.patch.object(plain_mirror, "_gh") as gh,
+            mock.patch("sys.stderr", new_callable=io.StringIO) as stderr,
+        ):
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        gh.assert_not_called()
+        self.assertIn("skipping the Actions-policy guard", stderr.getvalue())
+
+    def test_push_retries_transient_bulk_failure(self):
+        # #25769 oracle: a bulk push answered with GitHub's remote
+        # Internal Server Error is retried, not failed outright.
+        with (
+            mock.patch.object(
+                plain_mirror,
+                "_git",
+                side_effect=[
+                    RuntimeError("git push failed: remote: Internal Server Error"),
+                    "",
+                ],
+            ) as git_call,
+            mock.patch.object(plain_mirror.time, "sleep") as sleep,
+        ):
+            plain_mirror._push(
+                "/source.git",
+                "https://github.com/developing-today/code-mirror.git",
+                {"refs/heads/main": "oid"},
+            )
+        self.assertEqual(git_call.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_push_isolates_a_poison_ref(self):
+        # #25769 oracle: when the bulk push keeps failing transiently,
+        # refs are pushed one by one — the refs GitHub accepts land,
+        # and the failure names only the ref it rejects.
+        def fake_git(args):
+            refspec = args[-1]
+            if "*" in refspec:
+                raise RuntimeError(
+                    "git push failed: remote: Internal Server Error "
+                    "! [remote rejected] refs/heads/poison (Internal Server Error)"
+                )
+            if "poison" in refspec:
+                raise RuntimeError(
+                    "git push failed: remote: Internal Server Error "
+                    "! [remote rejected] refs/heads/poison (Internal Server Error)"
+                )
+            return ""
+
+        with (
+            mock.patch.object(plain_mirror, "_git", side_effect=fake_git),
+            mock.patch.object(plain_mirror, "_refs", return_value={}),
+            mock.patch.object(plain_mirror.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, r"failed for 1 ref\(s\).*refs/heads/poison"
+            ):
+                plain_mirror._push(
+                    "/source.git",
+                    "https://github.com/developing-today/code-mirror.git",
+                    {"refs/heads/main": "a", "refs/heads/poison": "b"},
+                )
+
+    def test_push_per_ref_recovery_succeeds_when_every_ref_lands(self):
+        # #25769 oracle: per-ref isolation that lands every ref is a
+        # successful push (the caller's ref verification still runs).
+        def fake_git(args):
+            if "*" in args[-1]:
+                raise RuntimeError("git push failed: remote: Internal Server Error")
+            return ""
+
+        with (
+            mock.patch.object(plain_mirror, "_git", side_effect=fake_git),
+            mock.patch.object(plain_mirror, "_refs", return_value={}),
+            mock.patch.object(plain_mirror.time, "sleep"),
+        ):
+            plain_mirror._push(
+                "/source.git",
+                "https://github.com/developing-today/code-mirror.git",
+                {"refs/heads/main": "a"},
+                prune=True,
+            )
+
+    def test_push_does_not_retry_non_transient_failure(self):
+        with (
+            mock.patch.object(
+                plain_mirror,
+                "_git",
+                side_effect=RuntimeError("git push failed: permission denied"),
+            ) as git_call,
+            mock.patch.object(plain_mirror.time, "sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "permission denied"):
+                plain_mirror._push(
+                    "/source.git",
+                    "https://github.com/developing-today/code-mirror.git",
+                    {"refs/heads/main": "oid"},
+                )
+        self.assertEqual(git_call.call_count, 1)
+        sleep.assert_not_called()
 
     def test_rejects_non_bare_source_before_push(self):
         with tempfile.TemporaryDirectory() as root:

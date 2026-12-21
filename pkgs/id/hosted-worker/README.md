@@ -1,13 +1,34 @@
 # id-hosted-worker — hosted data-plane scaffold (#5199)
 
+World identity bridge (#21827): [`src/worker.ts`](src/worker.ts) routes
+`GET /ws/world`, `POST|DELETE /id/session/{id}`, and
+`GET /id/session/{id}/stream` only after bearer authentication and active
+central binding/account checks. It strips caller-supplied identity/context
+headers and jurisdiction/binding query overrides, then forwards a 30-second
+signed caller context through the optional `WORLD_SESSION_SERVICE` binding.
+Missing service or context configuration fails closed. The local-only
+`wrangler.toml` does not provision a production service binding or secret.
+
+The Rust session adapter must verify `x-id-world-caller-context` before
+populating the shared caller-jurisdiction guard. This package change provides
+the authenticated Worker side only; it does not enable a world session or
+complete #21827. See the [boundary and verification contract](../../../doc/2026-12-11T12-43-00Z_component_world_caller_context/2026-12-11T12-43-00Z_component_world_caller_context.md).
+
 First local-only vertical slice of the hosted data plane (slice 3 of
 #2852, child of #3811, grounded in #2258 §5 and the #2046 ruling):
 
-- `src/worker.ts` — the front door. Consumes the already-authenticated
-  resolved context (`X-Binding-Id`, `X-Jurisdiction`, set by the
-  authenticated internal caller; the binding ceremony itself lives in
-  `pkgs/id/src/hosted_binding.rs`), strips client-supplied internal
-  headers, and forwards to the per-tenant Durable Object.
+- `src/worker.ts` — the front door. Authenticates the caller
+  (#15479, `src/front-door-auth.ts`): the `Authorization: Bearer`
+  credential resolves server-side, through the caller directory
+  (`FRONT_DOOR_CALLERS`), to the one binding and jurisdiction it may
+  act for, and routing uses only that resolved record.
+  Client-supplied `X-Binding-Id` / `X-Jurisdiction` grant nothing on
+  their own and are refused when they disagree with the resolved
+  record; no configured directory fails closed for every request.
+  The binding ceremony itself lives in
+  `pkgs/id/src/hosted_binding.rs`. The front door strips
+  client-supplied internal headers (and the credential itself) and
+  forwards to the per-tenant Durable Object.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
   binding time (32 lowercase hex chars) — never email, never a provider
@@ -19,19 +40,220 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
   write and fails closed on unrouted requests, identity mismatch, or a
-  runtime-reported jurisdiction mismatch. Routes (13 paths,
-  15 method routes): `GET /v1/state`; `GET /v1/usage` (usage,
-  ceiling, and `at_cap`); `GET /v1/export` (full KV plus blob index;
+  runtime-reported jurisdiction mismatch. Routes (14 paths,
+  16 method routes): `GET /v1/state`; `GET /v1/usage` (usage,
+  ceiling, `at_cap`, `budget_step` and `watermark`); `GET
+/v1/storage` (contract version, head, backend manifest,
+  capability flags, declared limits and budget — see the storage
+  contract section below); `GET /v1/export` (full KV plus blob index;
   stays available at cap); `PUT|GET|DELETE /v1/kv/<key>` (per-tenant
   store; the key must match `[A-Za-z0-9._-]{1,128}`); `PUT /v1/blobs`,
-  `GET|DELETE /v1/blobs/<64-hex>` (content-addressed blobs in R2,
-  deduplicated across users; DELETE drops only this user's
-  reference); and the signed-object bridge routes (`GET
+  `GET|DELETE /v1/blobs/<64-hex>` (content-addressed blobs in
+  jurisdiction-bound R2 — `BLOBS_US`/`BLOBS_EU`/`BLOBS_FEDRAMP` picked
+  strictly from the authoritative jurisdiction and deduped within each
+  bucket — except client-encrypted blobs (§7 of the #2258 spec), whose
+  R2 keys are scoped to the owning binding and dedupe only per user.
+  DELETE drops only this user's reference); and the signed-object bridge routes (`GET
 /v1/bridge/challenge`, `GET /v1/bridge/heads`, `POST
-/v1/bridge/push`, `POST /v1/bridge/pull`, `GET /v1/bridge/export`,
-  `GET /v1/bridge/ws`), covered in the bridge section below. Storage
+/v1/bridge/pull`, `GET /v1/bridge/export`, `GET /v1/bridge/ws`),
+  covered in the bridge section below. Storage
   metering and the per-user ceiling (`USER_CEILING_BYTES`) are
-  implemented, not later steps.
+  implemented, not later steps. So is the per-binding request cap
+  (#15485): with `USER_REQUEST_CEILING` set, requests past that many
+  in a `USER_REQUEST_WINDOW_SECONDS` window (default one day) get a
+  retryable 429 with `Retry-After`; `GET /v1/usage` stays available
+  and reports the window. A malformed value fails requests closed.
+- The durable source fence for jurisdiction migration (#3404,
+  `src/migration-fence.ts`): the migration principal (an internal
+  header the front door strips) can `POST /v1/migration/freeze`,
+  `/seal` and `/unfreeze` with `{migration_id, routing_epoch}`, and
+  `GET /v1/migration/fence`. While frozen or sealed, every mutation
+  (bridge push and WebSocket batches, blob and KV writes and deletes,
+  new bridge sessions) gets a retryable 503 `source_frozen` or
+  `source_sealed`, checked at its commit point; reads and export stay
+  open. A freeze closes live bridge sessions and acknowledges the
+  mutation watermark. Unfreeze (abort) needs a newer epoch, a sealed
+  source never unfreezes, and a replayed freeze at an old epoch is
+  refused.
+- Directory migration epochs (#3404, `planDirectoryTransition` and
+  `PersistentHostedAccountDirectory.transition`): an account record
+  moves stable, pending, frozen, verified, switched and back to stable
+  by compare-and-set on the whole record it was read as. Begin and
+  switch advance the routing epoch, abort advances it again, a retried
+  step returns the applied row, and a stale or competing step gets 409
+  `directory_cas_conflict`. Migrating records still route to the
+  source; a switched record gets a retryable 503 `migration_switching`
+  at the front door until the migration completes.
+- Migration snapshot and staged target (#3404, `src/migration-snapshot.ts`):
+  the source answers `POST /v1/migration/snapshot` only while its
+  fence stands for that migration and epoch, with every data table
+  (KV, blob references, the bridge chain store), the freeze watermark
+  and a SHA-256 digest. The target takes it at `POST /v1/migration/import`
+  only when fresh, checks the digest before and after writing, and
+  stays staged: every client route gets a retryable 503
+  `target_not_serving`. `POST /v1/migration/activate` at the switch
+  epoch serves it once every referenced blob is in the target's
+  bucket; `/discard` empties a staged target for a retry.
+- The migration coordinator (#3404, `src/migration-coordinator.ts`):
+  `driveMigration` takes the account's migration lease
+  (`migrations/0003_migration_leases.sql`, a token that rises whenever
+  the lease changes hands) and drives begin, freeze, snapshot, blob
+  copy, import, check, switch, activate, seal and complete, every
+  directory step a compare-and-set that also checks the lease. It keeps
+  no state of its own and resumes from the directory's phase after a
+  crash or a lost response. `abortMigration` discards the staged copy,
+  moves the directory back to the source at a fresh epoch and reopens
+  the source, which then refuses a stale freeze. The internal operator
+  API at `POST /v1/internal/migrations/{start,resume,abort}` exposes these
+  operations only when the dedicated `MIGRATION_OPERATOR_TOKEN` secret is
+  configured; it is unset by default, so the route remains disabled.
+  Requests use a binding ID and stable migration ID, and retries resume
+  from the durable directory phase. Abort remains refused after switch.
+
+## Tenant Worker upload control (#20353)
+
+`src/tenant-worker-upload.ts` supplies the platform-only WFP uploader.
+`POST /v1/tenant/worker/upload` on TenantOpsDO requires a platform actor and a
+provisioned D1 row; tenant/database/jurisdiction are read from that row, not the
+request body. Owner-scoped front-door requests cannot invoke it. Configure only
+the control plane with `WFP_PROVISIONING_ACCOUNT_ID`, the secret
+`WFP_PROVISIONING_API_TOKEN`, `TENANT_WORKER_DISPATCH_NAMESPACE`, trusted bundled
+ES-module source in `TENANT_WORKER_MODULE`, and JSON jurisdiction-to-bucket names
+in `TENANT_WORKER_BLOB_BUCKETS`. Absent configuration fails closed.
+
+The deterministic PUT sends one D1 binding, its plain-text identity, the local
+SQLite UserDO namespace and only the selected jurisdiction's blob bucket. No
+account credential is included in these bindings. The upload receipt is only
+code/binding acknowledgement. TenantOps then freezes the current shared UserDO,
+imports the snapshot, verifies its staged digest, activates the matching D1
+target, writes a central activation proof and seals the source. The snapshot
+digest covers KV, blob-serving references, bridge state and whitelisted
+continuity metadata for request metering, request windows, budget steps,
+event-log residency and store watermarks. The front door keeps the shared
+UserDO selected until the central proof matches the registry D1 id and
+deterministic WFP script. Before an upload, TenantOps compares the trusted
+module digest with any active proof; it permits the same module on retry and
+refuses a changed module before the deterministic script is overwritten.
+Active code updates need versioned script names and a central route switch.
+No production deployment is part of this code-only change. See the [upload
+design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
+
+## Storage contract, budget ladder and backend manifest (#15483)
+
+`src/storage-contract.ts` is the one place on the hosted stack that
+defines these; sibling slices (caps, the tenant data split #15482 and
+its rehome slice, the Turso adapter #12801) import it and do not
+restate a value. It is pure (no IO) and carries:
+
+- the #5863 typed refusals (`limit`, `unavailable`, `fork`,
+  `version`, `verification`) and their HTTP statuses, the watermark
+  read check (`checkReadAtWatermark`, read-at-≥N), the head shape,
+  the snapshot-plus-delta check (`checkSnapshotDelta`), the version
+  check, declared limits and the §4.2 capability flags per backend;
+- the #5868 budget ladder: `DEFAULT_LADDER_THRESHOLDS` (50/75/90 %,
+  10-point hysteresis), `ladderStep(used, ceiling, previous)`, the
+  per-step `LADDER_POLICY` over operation classes in the fixed
+  `DEGRADE_ORDER`, and `admit`, which never refuses a journal append
+  below the hard ceiling (the refused band is its reserve);
+- the #5867 backend manifest: `createManifest`, `validateManifest`
+  (missing, malformed or conflicting placement fails closed as
+  `unavailable`/`placement_unknown`), `advanceManifest` and
+  `checkPlacementGeneration`.
+
+What `UserDO` wires today: every write goes through `admit` over the
+storage ceiling (KV and blob PUTs as `write`, bridge pushes and the
+WebSocket leg as `journal_append`, writes that do not grow storage as
+`reclaim`). The hard ceiling keeps its `413 ceiling_exceeded`; a
+ladder refusal is `413 budget_refused`; both bodies add the typed
+`refusal`. The step is persisted for hysteresis and reported by
+`GET /v1/usage` and `GET /v1/storage`. Every committed mutation
+advances the store's head; successful answers carry
+`x-storage-watermark`, a request carrying `x-read-at-watermark: N`
+is refused `503 watermark_unavailable` until the store reaches `N`,
+and one carrying `x-placement-generation` must name the current
+generation (`503 placement_stale`). The object records its manifest
+(`do_sqlite`, generation 1, cutover 0) in `meta` on first serve and
+fails closed (`503 placement_unknown`) if that record is invalid. Not
+wired yet: snapshot/delta export and replay-in (the rehome slice),
+signing of the manifest (the #5681 manifest authority), and row
+meters (`meters.rows_read`/`rows_written` are reported as null).
+Tests: `test/storage-contract.test.ts`.
+
+### Check attachment availability before a move
+
+A trusted operator can call `attachmentPage` from
+[`src/attachment-availability.ts`](src/attachment-availability.ts) against
+one already resolved tenant or public database with the
+[`content_reference` schema](references/migrations/0001_reference_record.sql).
+Use the same partition as the object plane. Never take a database handle,
+partition or bucket name from a browser. The central directory and legacy
+blob index use different schemas and cannot be used here.
+
+```ts
+const source = { backend: "d1" as const, db: env.TENANT_DB, partition };
+// For an existing Turso store use { backend: "turso" as const, db: libsqlClient, partition }.
+const page = await attachmentPage(source, objectPlane, { limit: 12 });
+if (page.ok) {
+  const { counts, next } = page.value;
+  // Pass { after: next } with the same source and partition to continue if next is non-null.
+}
+```
+
+Each call issues one parameterized read for distinct live content IDs,
+then at most 20 object metadata lookups (each can consult replicas).
+A missing object and a failed metadata lookup are reported separately.
+A database outage returns a typed refusal, never an empty page.
+The report is advisory and can change during paging. It grants no
+access, makes no repairs, and cannot prove integrity or justify
+deletion. Use the existing verified read for bytes. Keep content IDs
+and cursors inside the operator boundary. There is no HTTP route,
+new database, scheduled scan, or change to D1 provisioning defaults.
+
+The R2 adapter uses the Workers [list API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
+for staging cleanup, passing the same partition prefix on every page
+and continuing on `truncated` even when a page is short.
+
+### Export verified attachment bytes
+
+Use [`exportAttachmentPage`](src/attachment-export.ts) for a trusted
+operator moving live attachments from one resolved D1 or Turso database.
+The function returns a page of binary objects sorted by content ID, the
+partition, total byte count and the next cursor. Each object includes its
+SHA-256 content ID and the index of the verified replica that supplied it.
+No capability or database credential is included.
+
+```ts
+const page = await exportAttachmentPage(source, objectPlane, authorize, {
+  limit: 8,
+  maxBytes: 2 * 1024 * 1024,
+});
+if (page.ok) {
+  const { partition, objects, sizeBytes, next } = page.value;
+  // Verify and commit the complete page in the destination before
+  // recording next. Use { after: next } only if next is non-null.
+}
+```
+
+The caller must already have permission to enumerate this database.
+Supply an `authorize(contentId)` callback that checks the caller's current
+rights, returning a short-lived whole-object grant or null. The R2 adapter
+checks the grant before reading and rejects oversized bodies before
+buffering. A replica with a bad length or digest can fall back to a good
+copy. Every exported object's digest is checked again at the page boundary.
+
+The page ceiling is 20 distinct attachments and 8 MiB of returned bytes.
+The byte ceiling bounds payloads, not total provider traffic across
+replicas. A refusal returns neither data nor a cursor. For `byte_limit`,
+retry from the previous cursor with fewer objects. A single object over
+8 MiB requires a different transfer path. `denied` requires fresh
+authorization, `no_verified_copy` requires checking replicas, and a backend
+outage produces a typed unavailable response. Pages can observe different
+reference states. Freeze the source for consistent migration and preserve
+reference metadata separately. An export alone never authorizes deletion.
+
+This helper does no writes and adds no HTTP route. See
+[`test/attachment-availability.test.ts`](test/attachment-availability.test.ts)
+for page reconstruction, replica fallback, refusal and byte-limit cases.
 
 ## Tenancy control plane (component E, #9083)
 
@@ -42,6 +264,20 @@ and credential metadata, as numbered migrations. It holds no user
 content, no keys and no token values (design §2.3, "never central");
 `test/tenancy-schema.test.ts` fails if a content/key/token column
 ever appears. See `tenancy/README.md`.
+
+After the login service has verified provider identity and the
+client-held ID-key proof, it can create the first account and binding
+with `POST /v1/internal/tenancy/initial-binding`. The request uses the
+central registry's account and binding fields; configure
+`TENANCY_REGISTRY_WRITE_TOKEN` only for that trusted service. The route
+is disabled when the token is absent and writes through `TenancyRegistry`.
+
+The binding service can publish a completed rebind with
+`POST /v1/internal/bindings/rebind`, using the snake_case
+`RebindRecord` produced by `pkgs/id/src/hosted_binding.rs`. The Worker
+verifies both signatures against the configured
+`REBIND_SERVICE_PUBLIC_KEY` before it updates the central binding row;
+without that pinned key, the route stays closed.
 
 - `src/tenant-ops.ts` — `TenantOpsDO` (E2 of #9083, #12797): one
   object per tenant, named by `binding_id`, implementing the design
@@ -67,10 +303,20 @@ jurisdiction. So locally the application worker fails closed with
 the designed behaviour, not a bug: falling back to the unrestricted
 namespace would silently create the second, unrestricted store the
 design forbids. Residency on a real account can only be established by
-the deployed canary gated on #2285 (still open/escalated) — this
-package makes no residency claim and authorizes no deployment, no
-production binding/config, and no billable resource (#3403 stays
-blocked pending user authorization).
+the deployed canary and resource read-back; local tests do not establish
+where production data resides. Production signup and migration remain
+disabled until that validation passes.
+
+The hosted account directory is one shared D1 database and is the **single
+shared durable-directory residency exception**. Its allowlisted records
+contain pseudonymous subject keys and minimal binding, jurisdiction, and
+migration metadata. A hashed subject is potentially personal data, not
+anonymous. The directory does not hold graph content, journals, blob bytes,
+or private profile data. This exception describes D1 only and is not an
+end-to-end residency claim: KV caches may be global; logs and request
+processing may occur outside a tenant's jurisdiction; vendor backup
+placement is a separate, unverified residency gap. These locations and
+processing paths need their own disclosure and evidence.
 
 ## The signed-object bridge (#3818)
 
@@ -100,10 +346,22 @@ serves no authoritative snapshot.
   reference client.
 - Routes: `GET /v1/bridge/challenge`, `GET /v1/bridge/heads`,
   `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
-  `GET /v1/bridge/ws`. Bridge bytes count toward the storage
+  `GET /v1/bridge/ws`. Push/ACK outcomes surface conflict reports
+  naming both forked event IDs; no branch is selected. `SyncCoord`
+  persists one live owner and the latest tenant watermark per peer in
+  the tenant DB; it stores no event content.
+  Bridge bytes count toward the storage
   ceiling. Design record:
   `doc/2026-11-23T05-00-00Z_design_bridge_v1_implementation/`.
   Cross-language fixtures: `pkgs/id/tests/bridge_fixtures.rs`.
+- The `/v1/bridge/ws` socket hibernates (#15484): the DO accepts it
+  with `state.acceptWebSocket`, never `server.accept()`, so an idle
+  session does not keep the object resident. The socket's
+  attachment names its session, and the session's state is written
+  to `bridge_ws_sessions` after every frame, so a fresh instance
+  after an eviction continues the same session. A socket whose
+  state is gone gets a `session_lost` error and is closed; the
+  client reconnects and resumes with its token.
 - `src/export.ts` — §6 export production (slice 4b of #2852,
   #13157): enumerates the DO's applied events and the R2 blobs
   they cite into the object/blob sets `build_export`

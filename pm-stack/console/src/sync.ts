@@ -47,6 +47,11 @@ export interface LinkOptions {
   url: string;
   /** The host's key pair. Made on first use; the private half stays here. */
   keys: Store;
+  /** A code the owner minted on the Machines screen (#13492): when
+   * given, the public half is enrolled with it before the first report,
+   * so a machine the tunnel does not lead to is taken under its own key.
+   * A code is used once; one the edge refuses is not offered again. */
+  enrollCode?: string | null;
   /** What became of each held action, so none is run twice. */
   done: Store;
   /** The same record, when something else keeps it too (the console's
@@ -60,8 +65,15 @@ export interface LinkOptions {
   run: (held: Held) => Promise<void>;
   /** The commit this console is running, if it could be found. */
   version?: string;
+  /** The release tree object ID from immutable .release metadata. */
+  tree?: string;
   /** What this machine is called, and the kinds of action it does. */
   machine?: () => { name: string; actions: string[] };
+  /** The owner's changed settings, as the edge said them in its answer
+   * (undefined when it said none): the machine runs with them from now,
+   * and this says the revision it then runs with, which the next report
+   * carries. Null keeps what it runs with now (#14957). */
+  adopt?: (said: SyncResponse["settings"]) => number | null;
   /** The signed Android build on this host, if there is one, and a way
    * to read it when the edge asks for it. */
   apk?: () => Promise<{ sha256: string; size: number; at: number; read: () => Promise<Uint8Array> } | null>;
@@ -94,6 +106,11 @@ export class EdgeLink {
   private log: (line: string) => void;
   /** The last answer from the edge, or null while it cannot be reached. */
   last: SyncResponse | null = null;
+  /** The revision of the owner's changed settings this machine runs
+   * with: 0, its own, until the edge says otherwise. */
+  private settingsRev = 0;
+  /** Whether the enrollment code has had its answer from the edge. */
+  private enrollAnswered = false;
 
   constructor(private o: LinkOptions) {
     this.now = o.now ?? Date.now;
@@ -205,6 +222,45 @@ export class EdgeLink {
     this.log(`${why}; reporting without it for ten minutes`);
   }
 
+  /** Enroll this host's key with the owner's code (#13492), once.
+   * Answers what came of it: "enrolled", "refused" (the code was not one
+   * the owner minted, or it ran out: the owner mints another), or
+   * "unreached" (asked again before the next report). Null when there is
+   * no code, or it already had its answer. */
+  async enroll(): Promise<"enrolled" | "refused" | "unreached" | null> {
+    const code = this.o.enrollCode ?? null;
+    if (code === null || this.enrollAnswered) return null;
+    const pair = await this.keys();
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.o.url}/console/edge/enroll`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: pair.publicJwk, code }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(SYNC_TIMEOUT_MS),
+      });
+    } catch (error) {
+      this.log(`cannot reach the edge to enroll: ${(error as Error).message}`);
+      return "unreached";
+    }
+    const answer = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+    if (res.ok && answer?.ok === true) {
+      this.enrollAnswered = true;
+      this.log(`enrolled with the edge under key ${pair.kid}`);
+      return "enrolled";
+    }
+    if (res.status >= 500 || res.status === 0) {
+      this.log(`the edge could not take the enrollment: http ${res.status}`);
+      return "unreached";
+    }
+    this.enrollAnswered = true;
+    this.log(
+      `the edge refused the enrollment code: ${answer?.error ?? `http ${res.status}`}; mint another on the Machines screen`,
+    );
+    return "refused";
+  }
+
   /** One report to the edge. Returns its answer, or null if it could not
    * be reached or refused the report; nothing is lost either way. */
   async once(): Promise<SyncResponse | null> {
@@ -212,6 +268,9 @@ export class EdgeLink {
     this.busy = true;
     try {
       const pair = await this.keys();
+      // A machine the owner enrolled reports under its key only once
+      // the edge has it: the code goes first.
+      await this.enroll();
       this.more = false;
       // What the edge said it reads itself is not reported to it: not
       // the copy, and not this host's word on how current it is.
@@ -246,7 +305,9 @@ export class EdgeLink {
           v: 1,
           at,
           ...(this.o.version ? { version: this.o.version } : {}),
+          ...(this.o.tree ? { tree: this.o.tree } : {}),
           ...(machine ? { machine } : {}),
+          ...(this.o.adopt ? { settingsRev: this.settingsRev } : {}),
           ...(apk ? { apk } : {}),
           config,
           sections: carried,
@@ -316,6 +377,19 @@ export class EdgeLink {
       this.want = new Set(answer.want ?? []);
       this.last = answer;
       await this.o.phones.mergeLinks(answer.phones);
+      if (this.o.adopt) {
+        try {
+          const rev = this.o.adopt(answer.settings);
+          if (rev !== null) {
+            if (rev !== this.settingsRev) this.log(`running with the owner's settings at revision ${rev}`);
+            this.settingsRev = rev;
+          } else {
+            this.log("the owner's settings the edge sent do not read as settings; running with the ones before");
+          }
+        } catch (error) {
+          this.log(`could not take the owner's settings: ${(error as Error).message}`);
+        }
+      }
       for (const held of answer.commands ?? []) await this.doHeld(held);
       return answer;
     } finally {

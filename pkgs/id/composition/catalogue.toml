@@ -46,29 +46,44 @@ unrepresentable = ["currency-poc-tb"]
 
 [core]
 description = "Local identity and keysets; event log (redb); blob store (iroh-blobs FsStore/MemStore); graph index; sync base (iroh + gossip + mDNS + relay); client command set; REPL."
-ports = ["record-store", "blob-store", "event-log", "world-store", "object-bucket", "message-stream", "transport"]
+ports = [
+  "record-store",
+  "blob-store",
+  "event-log",
+  "world-store",
+  "object-bucket",
+  "message-stream",
+  "transport",
+]
 
 # ------------------------------------------------------------- features ---
 
 [[feature]]
 name = "world-state"
-status = "seam"
-tree = "world"
+status = "shipped"
+tree = "world-state"
+tree_aliases = ["world"]
 adds = "World state: journal replay, read/render of world state, the #1066 unsupported-version degrade contract (read-only + receipt, never partial execution)."
 requires = []
 roles = ["host", "consume"]
-forwards = ["id-core/world", "id-cli/world", "dep:num-bigint"]
-note = "Today's `world` conflates state with the execution-adjacent command surface (§0.3). S3 (the world split) separates them; until then this entry tracks the conflated feature and `sandbox-exec` overlaps it."
+forwards = ["id-core/world-state", "id-cli/world-state", "dep:num-bigint"]
+note = "S3 split world state from sandbox execution while keeping `world` as a root Cargo compatibility alias."
 
 [[feature]]
 name = "sandbox-exec"
 status = "shipped"
-tree = "sandbox"
+tree = "sandbox-exec"
+tree_aliases = ["sandbox"]
 adds = "wasmtime program execution: running world programs locally."
 requires = ["world-state"]
 roles = ["host", "consume"]
-forwards = ["id-core/sandbox", "id-caps/sandbox", "id-worlds/sandbox", "id-cli/sandbox"]
-note = "Renamed in effect from today's `sandbox` (plan §4.2); the rename lands with the S3 split. Defining omission of the plain profile."
+forwards = [
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+  "id-cli/sandbox-exec",
+]
+note = "S3 split sandbox execution from world state while keeping `sandbox` as a root Cargo compatibility alias. Defining omission of the plain profile."
 
 [[feature]]
 name = "serve"
@@ -87,7 +102,7 @@ adds = "Axum web UI (id-web): gallery hosting, world serving over WS."
 requires = ["serve", "world-state"]
 roles = ["host"]
 forwards = ["dep:id-web", "id-core/web", "id-cli/web"]
-known_gap = "Root `web` does not forward `id-web/sandbox`, yet id-web/src/world_ws.rs keys code on id-web's own `sandbox` feature (§2.1). Decided and fixed in S2; until then a root-`web` build and an `--all-features` build differ in world-WS behaviour."
+known_gap = "Resolved in S2: id-web's sandbox feature only gated test helpers; production code has no such cfg, and its tests obtain sandbox support from the id-worlds dev-dependency. The dead feature and cfg gates were removed."
 
 [[feature]]
 name = "ssh-serve"
@@ -124,6 +139,16 @@ requires = ["serve"]
 roles = ["host"]
 forwards = ["id-currency-registry"]
 note = "Crate ships; no root feature exists. The currency-poc-tb harness binding stays unrepresentable — it is not this feature."
+
+[[feature]]
+name = "currency-registry-postgres"
+status = "shipped"
+tree = "currency-registry-postgres"
+adds = "Durable Postgres adapter for the currency registry (id-currency-registry/postgres)."
+requires = ["currency"]
+roles = ["host"]
+forwards = ["id-currency-registry/postgres"]
+note = "Opt-in Postgres adapter for the currency registry; ordinary `id` builds keep Postgres out of their dependency graph."
 
 [[feature]]
 name = "rust"
@@ -359,7 +384,31 @@ status = "active"
 [[profile]]
 name = "full"
 description = "Curated all-on backend/server build — a profile, never --all-features (§0.3, §6). Slower boot accepted, measured per §9."
-features = ["world-state", "sandbox-exec", "serve", "web", "ssh-serve", "dht", "directory", "currency", "rust", "roc-composer", "mcp-server", "import-notion", "import-obsidian", "import-evernote", "import-logseq", "import-joplin", "import-onenote", "transport-mcp", "transport-email", "transport-mqtt", "transport-irc", "transport-overlay", "transport-sneakernet"]
+features = [
+  "world-state",
+  "sandbox-exec",
+  "serve",
+  "web",
+  "ssh-serve",
+  "dht",
+  "directory",
+  "currency",
+  "rust",
+  "roc-composer",
+  "mcp-server",
+  "import-notion",
+  "import-obsidian",
+  "import-evernote",
+  "import-logseq",
+  "import-joplin",
+  "import-onenote",
+  "transport-mcp",
+  "transport-email",
+  "transport-mqtt",
+  "transport-irc",
+  "transport-overlay",
+  "transport-sneakernet",
+]
 aliases = []
 status = "active"
 note = "If a future feature is not in `full`, that is a catalogue decision recorded in the registry — never an accident of a flag list. `rust` is listed directly (compile capability of the server build) as well as arriving via `roc-composer`."

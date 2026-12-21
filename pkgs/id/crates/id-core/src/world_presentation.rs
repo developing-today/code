@@ -53,8 +53,6 @@
 //! and bold of overlapping style spans and retain their background. Text
 //! strips styling. Rendering and dithering are trusted adapter operations.
 
-use std::fmt::Write as _;
-
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -62,6 +60,13 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// Maximum dimensions accepted from one world screen.
+mod form;
+pub use form::*;
+mod paint;
+use paint::LogicalCell;
+mod semantic;
+pub use semantic::*;
+
 pub const MAX_SCREEN_WIDTH: usize = 120;
 /// Maximum height accepted from one world screen.
 pub const MAX_SCREEN_HEIGHT: usize = 50;
@@ -138,6 +143,10 @@ pub enum WorldSurface {
     /// by shells with a media presenter; other shells use its text
     /// projection.
     Media(MediaSurface),
+    /// A semantic UI tree (`semantic/1`): target-neutral `#5849` + layout/embed
+    /// document emitted by `Ui.roc` for zero-WASM native HTML, terminal,
+    /// Gopher, and Gemini lowering.
+    Semantic(SemanticSurface),
 }
 
 impl WorldSurface {
@@ -155,465 +164,9 @@ impl WorldSurface {
             Self::Audio(audio) => audio.text_projection(),
             Self::Widget(widget) => widget.text_projection(),
             Self::Media(media) => media.text_projection(),
+            Self::Semantic(semantic) => semantic.text_projection(),
         }
     }
-}
-
-/// A versioned form document. Guest input is data only: there are no HTML,
-/// CSS, or executable-validation fields.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormSurface {
-    pub version: u8,
-    pub form_id: String,
-    /// Opaque host-generated token identifying one presentation of this form.
-    /// Programs copy it from the `form.present` result into their view; hosts
-    /// require it on deferred submissions to reject stale widget callbacks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub presentation_token: Option<String>,
-    pub title: String,
-    pub fields: Vec<FormField>,
-    pub actions: Vec<FormAction>,
-}
-
-/// Closed set of supported form input fields.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum FormField {
-    /// Free text; requires a device manifest with `input.text_entry` other
-    /// than `"none"`.
-    Text {
-        id: String,
-        label: String,
-        required: bool,
-        max_length: u16,
-    },
-    /// A closed list of labels; requires at least one trusted selectable
-    /// control (keys, encoder, or pointer).
-    Choice {
-        id: String,
-        label: String,
-        required: bool,
-        options: Vec<String>,
-    },
-    /// An integer range; requires text entry or a trusted selectable control.
-    Number {
-        id: String,
-        label: String,
-        required: bool,
-        min: i64,
-        max: i64,
-    },
-    /// An ISO-8601 calendar date; requires text entry in this v1 surface.
-    Date {
-        id: String,
-        label: String,
-        required: bool,
-        min: Option<String>,
-        max: Option<String>,
-    },
-    /// A yes/no confirmation; requires a trusted selectable control.
-    Confirm {
-        id: String,
-        label: String,
-        required: bool,
-    },
-}
-
-/// A submit or cancel action offered by a form.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormAction {
-    pub id: String,
-    pub label: String,
-    /// What submitting this action means. Missing values default to `submit`.
-    #[serde(default)]
-    pub kind: FormActionKind,
-}
-
-/// Whether an action submits field values or abandons the form.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FormActionKind {
-    /// Validate all required fields and deliver their values.
-    #[default]
-    Submit,
-    /// Abandon the form without requiring any field values.
-    Cancel,
-}
-
-/// A deferred answer to a presented form. The host correlates this value by
-/// `form_id`; it is delivered independently of the request that presented it.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormResult {
-    pub form_id: String,
-    /// Host-generated token returned by the matching `form.present` request.
-    pub presentation_token: String,
-    pub action: String,
-    pub values: serde_json::Map<String, Value>,
-}
-
-impl FormSurface {
-    /// Validate the closed field/action model, identifiers, safe text and size.
-    ///
-    /// # Errors
-    ///
-    /// Rejects unsupported versions, empty or oversized field/action sets,
-    /// duplicate ids, control characters, inverted ranges and oversize forms.
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.version == 1,
-            "unsupported world form version {}",
-            self.version
-        );
-        ensure!(
-            safe_form_id(&self.form_id) && safe_form_text(&self.title),
-            "invalid form id or title"
-        );
-        ensure!(
-            !self.fields.is_empty() && self.fields.len() <= MAX_FORM_ITEMS,
-            "invalid form field count"
-        );
-        ensure!(
-            !self.actions.is_empty() && self.actions.len() <= MAX_FORM_ITEMS,
-            "invalid form action count"
-        );
-        let mut ids = std::collections::HashSet::new();
-        for field in &self.fields {
-            let (id, label) = match field {
-                FormField::Text {
-                    id,
-                    label,
-                    max_length,
-                    ..
-                } => {
-                    ensure!(*max_length > 0, "text field max_length must be positive");
-                    (id, label)
-                }
-                FormField::Choice {
-                    id, label, options, ..
-                } => {
-                    ensure!(
-                        !options.is_empty() && options.len() <= MAX_FORM_ITEMS,
-                        "invalid choice option count"
-                    );
-                    ensure!(
-                        options.iter().all(|value| safe_form_text(value)),
-                        "invalid choice option"
-                    );
-                    (id, label)
-                }
-                FormField::Number {
-                    id,
-                    label,
-                    min,
-                    max,
-                    ..
-                } => {
-                    ensure!(min <= max, "number field min exceeds max");
-                    (id, label)
-                }
-                FormField::Date {
-                    id,
-                    label,
-                    min,
-                    max,
-                    ..
-                } => {
-                    ensure!(
-                        min.as_deref().is_none_or(valid_form_date)
-                            && max.as_deref().is_none_or(valid_form_date),
-                        "invalid date bound"
-                    );
-                    ensure!(
-                        min.as_deref()
-                            .zip(max.as_deref())
-                            .is_none_or(|(min, max)| min <= max),
-                        "date field min exceeds max"
-                    );
-                    (id, label)
-                }
-                FormField::Confirm { id, label, .. } => (id, label),
-            };
-            ensure!(
-                safe_form_id(id) && safe_form_text(label),
-                "invalid form field id or label"
-            );
-            ensure!(ids.insert(id.as_str()), "duplicate form id");
-        }
-        for action in &self.actions {
-            ensure!(
-                safe_form_id(&action.id) && safe_form_text(&action.label),
-                "invalid form action id or label"
-            );
-            ensure!(ids.insert(action.id.as_str()), "duplicate form id");
-        }
-        ensure!(
-            self.presentation_token
-                .as_deref()
-                .is_none_or(safe_form_token),
-            "invalid form presentation token"
-        );
-        ensure!(
-            serde_json::to_vec(self)?.len() <= MAX_FORM_BYTES,
-            "form exceeds {MAX_FORM_BYTES} bytes"
-        );
-        Ok(())
-    }
-
-    /// Check that one trusted presenter can collect all fields in this form.
-    /// The caller passes that presenter's `DeviceManifest.input` object, not
-    /// the hosting server's manifest: a headless server may serve browser or
-    /// terminal presenters that have different input affordances.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the input object cannot satisfy any field's
-    /// minimum requirements.
-    pub fn validate_device_input(&self, input: &Value) -> Result<()> {
-        self.validate()?;
-        let can_enter_text = input
-            .get("text_entry")
-            .and_then(Value::as_str)
-            .is_some_and(|mode| mode != "none");
-        let has_discrete_control = input
-            .get("keys")
-            .and_then(Value::as_u64)
-            .is_some_and(|count| count > 0)
-            || input
-                .get("encoder")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            || input
-                .get("pointer")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-        for field in &self.fields {
-            match field {
-                FormField::Text { .. } | FormField::Date { .. } => ensure!(
-                    can_enter_text,
-                    "text entry unavailable for form field {:?}",
-                    field.id()
-                ),
-                FormField::Choice { .. } | FormField::Confirm { .. } => ensure!(
-                    has_discrete_control,
-                    "selectable input unavailable for form field {:?}",
-                    field.id()
-                ),
-                FormField::Number { .. } => ensure!(
-                    can_enter_text || has_discrete_control,
-                    "numeric input unavailable for form field {:?}",
-                    field.id()
-                ),
-            }
-        }
-        Ok(())
-    }
-
-    /// Deterministic escape-free projection: the title, numbered fields,
-    /// then numbered actions.
-    #[must_use]
-    pub fn text_projection(&self) -> String {
-        let mut lines = vec![self.title.clone()];
-        for (index, field) in self.fields.iter().enumerate() {
-            let (label, detail) = match field {
-                FormField::Text {
-                    label, max_length, ..
-                } => (label, format!("text, max {max_length}")),
-                FormField::Choice { label, options, .. } => {
-                    (label, format!("choice: {}", options.join(", ")))
-                }
-                FormField::Number {
-                    label, min, max, ..
-                } => (label, format!("number: {min}..{max}")),
-                FormField::Date {
-                    label, min, max, ..
-                } => (
-                    label,
-                    format!(
-                        "date: {}..{}",
-                        min.as_deref().unwrap_or("*"),
-                        max.as_deref().unwrap_or("*")
-                    ),
-                ),
-                FormField::Confirm { label, .. } => (label, "confirm".to_owned()),
-            };
-            lines.push(format!("{}. {} ({detail})", index + 1, label));
-        }
-        lines.extend(
-            self.actions
-                .iter()
-                .enumerate()
-                .map(|(index, action)| format!("{}. {}", index + 1, action.label)),
-        );
-        lines.join("\n")
-    }
-
-    /// Validate a submitted result against this form's closed field model.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an unknown action or field, missing required value, or value
-    /// whose JSON type or declared bounds do not match the field.
-    pub fn validate_result(&self, result: &FormResult) -> Result<()> {
-        self.validate()?;
-        ensure!(
-            safe_form_id(&result.form_id) && result.form_id == self.form_id,
-            "form result id does not match the presented form"
-        );
-        ensure!(
-            safe_form_token(&result.presentation_token),
-            "invalid form result presentation token"
-        );
-        ensure!(
-            self.presentation_token
-                .as_deref()
-                .is_none_or(|token| token == result.presentation_token),
-            "form result is for a stale presentation"
-        );
-        let action = self
-            .actions
-            .iter()
-            .find(|action| action.id == result.action)
-            .context("form result action is not declared")?;
-        if action.kind == FormActionKind::Cancel {
-            ensure!(
-                result.values.is_empty(),
-                "cancel action must not include values"
-            );
-            return Ok(());
-        }
-        for key in result.values.keys() {
-            ensure!(
-                self.fields.iter().any(|field| field.id() == key),
-                "form result contains an unknown field"
-            );
-        }
-        for field in &self.fields {
-            let Some(value) = result.values.get(field.id()) else {
-                ensure!(!field.required(), "required form value is missing");
-                continue;
-            };
-            ensure!(!value.is_null(), "form value must not be null");
-            match field {
-                FormField::Text { max_length, .. } => {
-                    let text = value.as_str().context("text form value must be a string")?;
-                    ensure!(
-                        !field.required() || !text.trim().is_empty(),
-                        "required text form value is empty"
-                    );
-                    ensure!(
-                        text.graphemes(true).count() <= usize::from(*max_length),
-                        "text form value exceeds max_length"
-                    );
-                }
-                FormField::Choice { options, .. } => {
-                    let choice = value
-                        .as_str()
-                        .context("choice form value must be a string")?;
-                    ensure!(
-                        options.iter().any(|option| option == choice),
-                        "invalid choice value"
-                    );
-                }
-                FormField::Number { min, max, .. } => {
-                    let number = value
-                        .as_i64()
-                        .context("number form value must be an integer")?;
-                    ensure!(
-                        (*min..=*max).contains(&number),
-                        "number form value is out of range"
-                    );
-                }
-                FormField::Date { min, max, .. } => {
-                    let date = value.as_str().context("date form value must be a string")?;
-                    ensure!(valid_form_date(date), "date form value must be YYYY-MM-DD");
-                    ensure!(
-                        min.as_deref().is_none_or(|bound| date >= bound)
-                            && max.as_deref().is_none_or(|bound| date <= bound),
-                        "date form value is out of range"
-                    );
-                }
-                FormField::Confirm { .. } => {
-                    value
-                        .as_bool()
-                        .context("confirm form value must be a boolean")?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl FormField {
-    fn id(&self) -> &str {
-        match self {
-            Self::Text { id, .. }
-            | Self::Choice { id, .. }
-            | Self::Number { id, .. }
-            | Self::Date { id, .. }
-            | Self::Confirm { id, .. } => id,
-        }
-    }
-
-    fn required(&self) -> bool {
-        match self {
-            Self::Text { required, .. }
-            | Self::Choice { required, .. }
-            | Self::Number { required, .. }
-            | Self::Date { required, .. }
-            | Self::Confirm { required, .. } => *required,
-        }
-    }
-}
-
-fn safe_form_text(value: &str) -> bool {
-    !value.trim().is_empty() && !value.chars().any(char::is_control)
-}
-
-fn safe_form_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-fn safe_form_token(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn valid_form_date(value: &str) -> bool {
-    let Some((year, rest)) = value.split_once('-') else {
-        return false;
-    };
-    let Some((month, day)) = rest.split_once('-') else {
-        return false;
-    };
-    if year.len() != 4
-        || month.len() != 2
-        || day.len() != 2
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'-')
-    {
-        return false;
-    }
-    let (Ok(year), Ok(month), Ok(day)) =
-        (year.parse::<u16>(), month.parse::<u8>(), day.parse::<u8>())
-    else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&day)
 }
 
 /// A validated `text/1` document: UTF-8 lines, wrapped to `width` columns
@@ -1032,6 +585,33 @@ pub struct AudioSurface {
     pub cues: Vec<AudioCue>,
 }
 
+/// Logical mixer bus routing for an [`AudioCue`].
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioBus {
+    /// Foreground interactive sound effects.
+    Sfx,
+    /// Background music score or adaptive stems.
+    Music,
+    /// Continuous atmospheric ambient loops.
+    Ambient,
+    /// Spoken narration or dialog lines.
+    Voice,
+}
+
+impl AudioBus {
+    /// The canonical document spelling of the mixer bus.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Sfx => "sfx",
+            Self::Music => "music",
+            Self::Ambient => "ambient",
+            Self::Voice => "voice",
+        }
+    }
+}
+
 /// One named sound in an [`AudioSurface`].
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1048,6 +628,18 @@ pub struct AudioCue {
     pub duration_ms: u32,
     /// Whether the sound repeats until the view changes.
     pub repeat: bool,
+    /// Optional mixer bus classification (`sfx`, `music`, `ambient`, `voice`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus: Option<AudioBus>,
+    /// Optional cue gain level as an integer percentage (`0..=100`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_percent: Option<u8>,
+    /// Optional 3D source coordinates `[x, y, z]` bounded within `-10_000..=10_000`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<[i32; 3]>,
+    /// Optional musical tempo in beats per minute (`20..=320`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_bpm: Option<u16>,
 }
 
 /// The closed set of sound encodings an `audio/1` cue may name. Guest
@@ -1061,6 +653,10 @@ pub enum AudioFormat {
     Ogg,
     /// MP3 audio.
     Mp3,
+    /// Standard MIDI sequence.
+    Midi,
+    /// Text-based Music Macro Language sequence.
+    Mml,
 }
 
 impl AudioFormat {
@@ -1071,6 +667,8 @@ impl AudioFormat {
             Self::Wav => "wav",
             Self::Ogg => "ogg",
             Self::Mp3 => "mp3",
+            Self::Midi => "midi",
+            Self::Mml => "mml",
         }
     }
 }
@@ -1084,7 +682,7 @@ impl AudioSurface {
     ///
     /// Rejects unsupported versions, unsafe titles, empty or oversized
     /// cue sets, duplicate ids, unsafe labels, out-of-bound durations,
-    /// and oversize documents.
+    /// out-of-bound gain/tempo/spatial metadata, and oversize documents.
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1,
@@ -1110,6 +708,19 @@ impl AudioSurface {
                 (1..=MAX_AUDIO_DURATION_MS).contains(&cue.duration_ms),
                 "audio cue duration out of bounds"
             );
+            ensure!(
+                cue.gain_percent.is_none_or(|gain| gain <= 100),
+                "audio cue gain out of bounds"
+            );
+            ensure!(
+                cue.tempo_bpm.is_none_or(|bpm| (20..=320).contains(&bpm)),
+                "audio cue tempo out of bounds"
+            );
+            ensure!(
+                cue.spatial
+                    .is_none_or(|coords| coords.iter().all(|c| (-10_000..=10_000).contains(c))),
+                "audio cue spatial coordinates out of bounds"
+            );
         }
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_AUDIO_BYTES,
@@ -1127,15 +738,23 @@ impl AudioSurface {
     pub fn text_projection(&self) -> String {
         let mut lines = vec![self.title.clone().unwrap_or_else(|| "Audio".to_owned())];
         for (index, cue) in self.cues.iter().enumerate() {
-            let repeat = if cue.repeat { "; repeats" } else { "" };
-            lines.push(format!(
-                "{}. {} ({}; {} ms{})",
-                index + 1,
-                cue.label,
-                cue.format.as_str(),
-                cue.duration_ms,
-                repeat,
-            ));
+            let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
+            if let Some(bus) = cue.bus {
+                details.push_str(&format!("; bus {}", bus.as_str()));
+            }
+            if let Some(gain) = cue.gain_percent {
+                details.push_str(&format!("; {gain}%"));
+            }
+            if let Some(bpm) = cue.tempo_bpm {
+                details.push_str(&format!("; {bpm} BPM"));
+            }
+            if let Some([x, y, z]) = cue.spatial {
+                details.push_str(&format!("; at {x}, {y}, {z}"));
+            }
+            if cue.repeat {
+                details.push_str("; repeats");
+            }
+            lines.push(format!("{}. {} ({details})", index + 1, cue.label));
         }
         lines.join("\n")
     }
@@ -1596,6 +1215,487 @@ impl ScreenPatch {
     }
 }
 
+/// Screen format version that carries semantic tags on its cells
+/// (#14731 slice 5, decision on #14731 2026-11-26): Screen v1 stays
+/// byte-for-byte and semantically unchanged, and semantic tags exist
+/// only in this versioned v2 representation.
+pub const SCREEN_VERSION_TAGGED: u8 = 2;
+/// Maximum semantic tags carried by one tagged cell.
+pub const MAX_CELL_TAGS: usize = 16;
+/// Maximum length of one semantic tag, in bytes.
+pub const MAX_TAG_BYTES: usize = 64;
+
+/// Validate one semantic tag for a Screen v2 cell (#6010).
+///
+/// A tag is a dotted, namespaced name: the root segment is `sys` (core
+/// vocabulary) or `world` (world-declared vocabulary), followed by at
+/// least one more segment. Every segment starts with a lowercase ASCII
+/// letter and continues with lowercase ASCII letters, digits, or
+/// underscores — for example `sys.color.blue`,
+/// `world.appearance.cape`, or `sys.effect.sparkle`. The rule is
+/// deliberately closed: an unnamespaced, malformed, or over-long tag
+/// is rejected instead of being carried opaquely, so every renderer
+/// can rely on the namespace split.
+///
+/// # Errors
+///
+/// Returns an error naming the rule the tag breaks.
+pub fn validate_semantic_tag(tag: &str) -> Result<()> {
+    ensure!(
+        !tag.is_empty() && tag.len() <= MAX_TAG_BYTES,
+        "semantic tag must be 1..={MAX_TAG_BYTES} bytes"
+    );
+    let segments: Vec<&str> = tag.split('.').collect();
+    ensure!(
+        segments.len() >= 2,
+        "semantic tag {tag:?} must be namespaced (root.name)"
+    );
+    ensure!(
+        matches!(segments[0], "sys" | "world"),
+        "semantic tag {tag:?} root must be sys or world"
+    );
+    for segment in &segments {
+        let mut chars = segment.chars();
+        let first = chars.next().unwrap_or_default();
+        ensure!(
+            first.is_ascii_lowercase()
+                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+            "semantic tag {tag:?} segment {segment:?} must start with a lowercase letter and use only lowercase letters, digits, or underscores"
+        );
+    }
+    Ok(())
+}
+
+/// Validate a cell's whole tag set: bounded, every tag valid, and in
+/// strictly ascending order with no duplicates, so the set has exactly
+/// one wire representation and diagnostics derived from it are
+/// deterministic.
+fn validate_tag_set(tags: &[String]) -> Result<()> {
+    ensure!(
+        tags.len() <= MAX_CELL_TAGS,
+        "a tagged cell carries at most {MAX_CELL_TAGS} semantic tags"
+    );
+    for tag in tags {
+        validate_semantic_tag(tag)?;
+    }
+    for pair in tags.windows(2) {
+        ensure!(
+            pair[0] < pair[1],
+            "semantic tags must be sorted and unique ({} before {})",
+            pair[0],
+            pair[1]
+        );
+    }
+    Ok(())
+}
+
+/// One Screen v2 cell: exactly the Screen v1 cell fields, plus the
+/// cell's semantic tags. This is an explicit, separate representation
+/// — `ScreenCell` itself gains no field, so strict Screen v1 decoding
+/// (which denies unknown fields) and v1 behaviour are untouched, and a
+/// v1 decoder rejects a tagged cell instead of silently dropping its
+/// tags.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaggedScreenCell {
+    /// One safe Unicode grapheme, or empty for a wide glyph's continuation cell.
+    pub symbol: String,
+    /// Xterm-256 foreground index; zero selects the presenter default.
+    pub fg: u8,
+    /// Xterm-256 background index; zero selects the presenter default.
+    pub bg: u8,
+    /// Whether the cell is bold.
+    pub bold: bool,
+    /// Terminal columns occupied by this grapheme (zero for continuation cells).
+    pub columns: u8,
+    /// Semantic intent, if supplied by the guest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<StyleToken>,
+    /// The cell's semantic tags, sorted and unique (see
+    /// [`validate_semantic_tag`]). Present (possibly empty) on every
+    /// v2 cell: the field is what makes the representation v2.
+    pub tags: Vec<String>,
+}
+
+impl TaggedScreenCell {
+    /// Build a tagged cell from a v1 cell and a tag set, validating the tags.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the tag set is oversized, malformed,
+    /// unsorted, or duplicated.
+    pub fn new(cell: ScreenCell, tags: Vec<String>) -> Result<Self> {
+        validate_tag_set(&tags)?;
+        Ok(Self {
+            symbol: cell.symbol,
+            fg: cell.fg,
+            bg: cell.bg,
+            bold: cell.bold,
+            columns: cell.columns,
+            token: cell.token,
+            tags,
+        })
+    }
+
+    /// The Screen v1 cell this tagged cell projects to (tags dropped).
+    /// Only used after validation, for geometry/glyph checks and for
+    /// presenters that render the v1 projection.
+    #[must_use]
+    pub fn base_cell(&self) -> ScreenCell {
+        ScreenCell {
+            symbol: self.symbol.clone(),
+            fg: self.fg,
+            bg: self.bg,
+            bold: self.bold,
+            columns: self.columns,
+            token: self.token,
+        }
+    }
+
+    /// Validate this cell's tag set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the tag set is invalid (see [`Self::new`]).
+    pub fn validate(&self) -> Result<()> {
+        validate_tag_set(&self.tags)
+    }
+}
+
+/// A Screen v2 surface: a validated screen whose cells carry semantic
+/// tags. Construction goes through the same glyph/geometry validation
+/// as Screen v1 (via [`ScreenSurface::from_cells`] on the base cells),
+/// plus tag validation on every cell.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenSurfaceV2 {
+    /// Screen format version; always [`SCREEN_VERSION_TAGGED`] (2).
+    pub version: u8,
+    /// Number of terminal columns.
+    pub width: u16,
+    /// Number of terminal rows.
+    pub height: u16,
+    /// Normalized row-major tagged cells.
+    pub cells: Vec<TaggedScreenCell>,
+}
+
+impl ScreenSurfaceV2 {
+    /// Build a validated Screen v2 surface from tagged cells.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a mismatched cell count, invalid glyphs/geometry (the
+    /// Screen v1 rules), and any invalid tag set.
+    pub fn from_tagged_cells(
+        width: usize,
+        height: usize,
+        cells: Vec<TaggedScreenCell>,
+    ) -> Result<Self> {
+        for cell in &cells {
+            cell.validate()?;
+        }
+        let base = ScreenSurface::from_cells(
+            width,
+            height,
+            cells.iter().map(TaggedScreenCell::base_cell).collect(),
+        )?;
+        Ok(Self {
+            version: SCREEN_VERSION_TAGGED,
+            width: base.width,
+            height: base.height,
+            cells,
+        })
+    }
+
+    /// Re-validate a decoded surface: version, dimensions, glyph and
+    /// geometry rules, and every cell's tag set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on the first rule the surface breaks.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.version == SCREEN_VERSION_TAGGED,
+            "unsupported tagged screen version {}",
+            self.version
+        );
+        let rebuilt = Self::from_tagged_cells(
+            usize::from(self.width),
+            usize::from(self.height),
+            self.cells.clone(),
+        )?;
+        ensure!(
+            rebuilt.width == self.width && rebuilt.height == self.height,
+            "tagged screen dimensions do not match its cells"
+        );
+        Ok(())
+    }
+
+    /// The Screen v1 projection: same cells and geometry, version 1,
+    /// tags dropped. This is the only sanctioned way tags leave a
+    /// surface, and it is explicit at the call site.
+    #[must_use]
+    pub fn to_v1(&self) -> ScreenSurface {
+        ScreenSurface {
+            version: 1,
+            width: self.width,
+            height: self.height,
+            cells: self.cells.iter().map(TaggedScreenCell::base_cell).collect(),
+        }
+    }
+
+    /// Connect the four-rung fallback resolver
+    /// ([`crate::presentation_fallback`]) to one tagged cell: the
+    /// cell's tags are the resolver's source tags, and the result
+    /// carries the cell's own symbol alongside the selected rung and
+    /// art, so a renderer always has the cell's non-blank glyph
+    /// available at every rung (the resolver separately guarantees a
+    /// glyph-rung result is never blank or `?`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResolveCellError`] when `index` is out of bounds, the
+    /// cell's tags are invalid, or the plan's candidates claim tags or
+    /// filters the cell does not carry.
+    pub fn resolve_cell(
+        &self,
+        index: usize,
+        plan: &crate::presentation_fallback::FallbackPlan,
+        start_at: crate::presentation_policy::Rung,
+        source_filters: &[crate::presentation_asset::FilterRef],
+    ) -> Result<ResolvedTaggedCell, ResolveCellError> {
+        let cell = self
+            .cells
+            .get(index)
+            .ok_or(ResolveCellError::NoSuchCell(index))?;
+        cell.validate().map_err(ResolveCellError::InvalidTags)?;
+        let source_tags: std::collections::BTreeSet<String> = cell.tags.iter().cloned().collect();
+        let resolved = plan
+            .resolve(start_at, &source_tags, source_filters)
+            .map_err(ResolveCellError::Fallback)?;
+        Ok(ResolvedTaggedCell {
+            index,
+            symbol: cell.symbol.clone(),
+            tags: cell.tags.clone(),
+            rung: resolved.rung,
+            art: resolved.art,
+            dropped_tags: resolved.dropped_tags,
+            dropped_filters: resolved.dropped_filters,
+        })
+    }
+}
+
+/// Why connecting the resolver to a tagged cell failed.
+#[derive(Debug)]
+pub enum ResolveCellError {
+    /// The requested cell index is outside the surface.
+    NoSuchCell(usize),
+    /// The cell's tag set is invalid, so it cannot be resolved honestly.
+    InvalidTags(anyhow::Error),
+    /// The fallback plan did not validate against the cell's tags/filters.
+    Fallback(crate::presentation_fallback::FallbackError),
+}
+
+/// One tagged cell after fallback resolution: the rendering-path
+/// record a presenter consumes. `dropped_tags` / `dropped_filters` are
+/// the deterministic diagnostic (source order for filters, sorted
+/// order for tags); `symbol` is the cell's own glyph, carried at every
+/// rung so no rung renders blank for this cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedTaggedCell {
+    /// Row-major index of the cell in its surface.
+    pub index: usize,
+    /// The cell's own glyph (non-empty for a headed cell).
+    pub symbol: String,
+    /// The cell's semantic tags, as authored.
+    pub tags: Vec<String>,
+    /// The rung the resolver selected.
+    pub rung: crate::presentation_policy::Rung,
+    /// The authored output for that rung.
+    pub art: crate::presentation_fallback::RenderedArt,
+    /// Tags no longer represented at the selected rung, sorted.
+    pub dropped_tags: Vec<String>,
+    /// Filter occurrences no longer applied at the selected rung, in source order.
+    pub dropped_filters: Vec<crate::presentation_asset::FilterRef>,
+}
+
+/// One maximal run of consecutive row-major tagged cells that changed
+/// (the Screen v2 counterpart of [`CellRun`]).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaggedCellRun {
+    /// Row-major index of the run's first cell.
+    pub start: u32,
+    /// The replacement tagged cells, in row-major order.
+    pub cells: Vec<TaggedScreenCell>,
+}
+
+/// A cell-run delta between two consecutive Screen v2 surfaces. Patch
+/// application validates every incoming cell's tags, so a patch can
+/// never smuggle an unvalidated tag set into a surface.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenPatchV2 {
+    /// Screen format version; always [`SCREEN_VERSION_TAGGED`] (2).
+    pub version: u8,
+    /// Number of terminal columns; matches the surfaces it patches.
+    pub width: u16,
+    /// Number of terminal rows; matches the surfaces it patches.
+    pub height: u16,
+    /// The changed tagged-cell runs, in row-major order, non-overlapping.
+    pub runs: Vec<TaggedCellRun>,
+}
+
+impl ScreenPatchV2 {
+    /// Validate the patch shape: v2 version and every cell's tag set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on a wrong version or an invalid tag set.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.version == SCREEN_VERSION_TAGGED,
+            "unsupported tagged screen patch version {}",
+            self.version
+        );
+        for run in &self.runs {
+            for cell in &run.cells {
+                cell.validate()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The patch that turns `prev` into `next`, or `None` when the
+    /// surfaces do not share version and dimensions (the caller sends
+    /// a full frame instead), mirroring [`ScreenPatch::diff`].
+    #[must_use]
+    pub fn diff(prev: &ScreenSurfaceV2, next: &ScreenSurfaceV2) -> Option<Self> {
+        if prev.version != next.version || prev.width != next.width || prev.height != next.height {
+            return None;
+        }
+        let mut runs = Vec::new();
+        let mut current: Option<(usize, Vec<TaggedScreenCell>)> = None;
+        for (index, (before, after)) in prev.cells.iter().zip(&next.cells).enumerate() {
+            if before == after {
+                if let Some((start, cells)) = current.take() {
+                    runs.push(TaggedCellRun {
+                        start: u32::try_from(start).unwrap_or(u32::MAX),
+                        cells,
+                    });
+                }
+                continue;
+            }
+            match &mut current {
+                Some((_, cells)) => cells.push(after.clone()),
+                None => current = Some((index, vec![after.clone()])),
+            }
+        }
+        if let Some((start, cells)) = current.take() {
+            runs.push(TaggedCellRun {
+                start: u32::try_from(start).unwrap_or(u32::MAX),
+                cells,
+            });
+        }
+        Some(Self {
+            version: next.version,
+            width: next.width,
+            height: next.height,
+            runs,
+        })
+    }
+
+    /// The Screen v2 surface this patch produces from `prev`. Returns
+    /// `None` when the patch does not belong to `prev`, a run is out
+    /// of order/overlapping/out of bounds, or any incoming cell's tag
+    /// set is invalid — the caller falls back to a full frame.
+    #[must_use]
+    pub fn apply(&self, prev: &ScreenSurfaceV2) -> Option<ScreenSurfaceV2> {
+        if self.validate().is_err()
+            || self.version != prev.version
+            || self.width != prev.width
+            || self.height != prev.height
+        {
+            return None;
+        }
+        let mut cells = prev.cells.clone();
+        let mut covered_until = 0usize;
+        for run in &self.runs {
+            let start = usize::try_from(run.start).ok()?;
+            let end = start.checked_add(run.cells.len())?;
+            if start < covered_until || end > cells.len() {
+                return None;
+            }
+            cells[start..end].clone_from_slice(&run.cells);
+            covered_until = end;
+        }
+        ScreenSurfaceV2::from_tagged_cells(usize::from(prev.width), usize::from(prev.height), cells)
+            .ok()
+    }
+
+    /// Whether the patch changes nothing.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaggedScreenPayload {
+    kind: String,
+    version: u8,
+    width: usize,
+    height: usize,
+    cells: Vec<TaggedScreenCell>,
+}
+
+/// Parse the Screen v2 tagged-cell document
+/// (`{"kind":"screen","version":2,"width":…,"height":…,"cells":[…]}`),
+/// the explicit JSON form of [`ScreenSurfaceV2`].
+///
+/// Returns `Ok(None)` for a document that is not a screen document at
+/// all (the legacy plain-text path, exactly as [`parse_surface`]).
+/// A screen document that is not a valid v2 tagged surface — wrong
+/// version (including a v1 document), unknown fields, invalid tags —
+/// is an error, never a silent downgrade: Screen v1 documents keep
+/// going through [`parse_surface`], which conversely rejects v2.
+///
+/// # Errors
+///
+/// Returns an error on a malformed or invalid screen document.
+pub fn parse_tagged_surface(data: &str) -> Result<Option<ScreenSurfaceV2>> {
+    let value: Value = match crate::json_unique::parse_json_without_duplicate_keys(data) {
+        Ok(value) => value,
+        Err(err) => {
+            if err.to_string().contains("duplicate JSON object key") {
+                let lenient: Option<Value> = serde_json::from_str(data).ok();
+                let kind = lenient
+                    .as_ref()
+                    .and_then(|value| value.get("kind"))
+                    .and_then(Value::as_str);
+                if kind == Some("screen") || top_level_kind_is_duplicated(data) {
+                    return Err(err).context("duplicate JSON object key in tagged screen");
+                }
+            }
+            return Ok(None);
+        }
+    };
+    if value.get("kind").and_then(Value::as_str) != Some("screen") {
+        return Ok(None);
+    }
+    let payload: TaggedScreenPayload =
+        serde_json::from_value(value).context("decode world tagged screen presentation")?;
+    ensure!(payload.kind == "screen", "invalid world screen kind");
+    ensure!(
+        payload.version == SCREEN_VERSION_TAGGED,
+        "unsupported world tagged screen version {}",
+        payload.version
+    );
+    let surface = ScreenSurfaceV2::from_tagged_cells(payload.width, payload.height, payload.cells)?;
+    Ok(Some(surface))
+}
+
 /// Semantic intent retained for adapters, not guest-supplied markup.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1764,7 +1864,16 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                     .and_then(Value::as_str);
                 if matches!(
                     kind,
-                    Some("screen" | "text" | "form" | "scene" | "audio" | "widget" | "media")
+                    Some(
+                        "screen"
+                            | "text"
+                            | "form"
+                            | "scene"
+                            | "audio"
+                            | "widget"
+                            | "media"
+                            | "semantic"
+                    )
                 ) || top_level_kind_is_duplicated(data)
                 {
                     return Err(err).context("duplicate JSON object key in world presentation");
@@ -1824,6 +1933,16 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                 serde_json::from_value(value).context("decode world media presentation")?;
             media.validate()?;
             return Ok(Some(WorldSurface::Media(media)));
+        }
+        Some("semantic") => {
+            let mut value = value;
+            if let Some(object) = value.as_object_mut() {
+                object.remove("kind");
+            }
+            let semantic: SemanticSurface =
+                serde_json::from_value(value).context("decode world semantic presentation")?;
+            semantic.validate()?;
+            return Ok(Some(WorldSurface::Semantic(semantic)));
         }
         Some("text") => {
             let payload: TextPayload =
@@ -2036,190 +2155,6 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
     })))
 }
 
-impl ScreenSurface {
-    /// The screen's text projection: one line per row, cell symbols in
-    /// order (wide-glyph continuation cells contribute nothing), trailing
-    /// blanks trimmed, rows joined by `\n`. Styles are dropped, so the
-    /// projection is escape-free and line-oriented.
-    #[must_use]
-    pub fn text_projection(&self) -> String {
-        let width = usize::from(self.width);
-        if width == 0 {
-            return String::new();
-        }
-        let mut rows = Vec::with_capacity(usize::from(self.height));
-        for row in self.cells.chunks(width) {
-            let mut line = String::new();
-            for cell in row {
-                if cell.columns != 0 {
-                    line.push_str(&cell.symbol);
-                }
-            }
-            rows.push(line.trim_end().to_owned());
-        }
-        rows.join("\n")
-    }
-
-    /// Render a safe terminal frame. Escape sequences are generated only from
-    /// validated numeric style fields; guest-provided glyphs contain no controls.
-    #[must_use]
-    pub fn render_ansi(&self) -> Option<String> {
-        if !self.is_valid() {
-            return None;
-        }
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
-        let mut output = String::from("\x1b[H\x1b[2J");
-        for row in 0..height {
-            let mut previous_style: Option<(u8, u8, bool)> = None;
-            for cell in &self.cells[row * width..(row + 1) * width] {
-                if cell.columns == 0 {
-                    continue;
-                }
-                let style = (cell.fg, cell.bg, cell.bold);
-                if previous_style != Some(style) {
-                    output.push_str(&style_sequence(style.0, style.1, style.2));
-                    previous_style = Some(style);
-                }
-                output.push_str(&cell.symbol);
-            }
-            output.push_str("\x1b[0m");
-            if row + 1 < height {
-                output.push_str("\r\n");
-            }
-        }
-        Some(output)
-    }
-
-    /// Render only rows that differ from the preceding screen. A changed row
-    /// is rewritten from column one so wide-to-narrow glyph transitions cannot
-    /// leave a stale continuation cell behind. `None` means the caller must
-    /// use a full repaint (invalid screen or changed dimensions/version).
-    #[must_use]
-    pub fn render_ansi_diff(&self, previous: &Self) -> Option<String> {
-        if !self.is_valid()
-            || !previous.is_valid()
-            || self.version != previous.version
-            || self.width != previous.width
-            || self.height != previous.height
-        {
-            return None;
-        }
-
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
-        let mut output = String::new();
-        for row in 0..height {
-            let start = row * width;
-            let end = start + width;
-            if self.cells[start..end] == previous.cells[start..end] {
-                continue;
-            }
-
-            // Repaint a complete changed row. This also replaces both cells
-            // when a glyph changes between narrow and wide forms.
-            write!(&mut output, "\x1b[{};1H", row + 1).ok()?;
-            let mut previous_style: Option<(u8, u8, bool)> = None;
-            for cell in &self.cells[start..end] {
-                if cell.columns == 0 {
-                    continue;
-                }
-                let style = (cell.fg, cell.bg, cell.bold);
-                if previous_style != Some(style) {
-                    output.push_str(&style_sequence(style.0, style.1, style.2));
-                    previous_style = Some(style);
-                }
-                output.push_str(&cell.symbol);
-            }
-            output.push_str("\x1b[0m");
-        }
-        if !output.is_empty() {
-            // An absolute move clears the terminal's pending-wrap state after
-            // writing a row through its last column, without changing cells.
-            write!(&mut output, "\x1b[{};{}H", height, width).ok()?;
-        }
-        Some(output)
-    }
-
-    fn is_valid(&self) -> bool {
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
-        if width == 0
-            || width > MAX_SCREEN_WIDTH
-            || height == 0
-            || height > MAX_SCREEN_HEIGHT
-            || width.checked_mul(height) != Some(self.cells.len())
-        {
-            return false;
-        }
-        for (index, cell) in self.cells.iter().enumerate() {
-            let x = index % width;
-            if cell.columns == 0 {
-                if x == 0 {
-                    return false;
-                }
-                let Some(previous) = index
-                    .checked_sub(1)
-                    .and_then(|previous| self.cells.get(previous))
-                else {
-                    return false;
-                };
-                if previous.columns != 2
-                    || previous.fg != cell.fg
-                    || previous.bg != cell.bg
-                    || previous.bold != cell.bold
-                    || previous.token != cell.token
-                    || !cell.symbol.is_empty()
-                {
-                    return false;
-                }
-            } else if cell.columns == 1 || cell.columns == 2 {
-                if cell.symbol.graphemes(true).count() != 1
-                    || cell.symbol.chars().any(char::is_control)
-                    || UnicodeWidthStr::width(cell.symbol.as_str()) != usize::from(cell.columns)
-                    || (cell.columns == 2 && x + 1 == width)
-                {
-                    return false;
-                }
-                if cell.columns == 2 {
-                    let Some(continuation) = index
-                        .checked_add(1)
-                        .and_then(|continuation| self.cells.get(continuation))
-                    else {
-                        return false;
-                    };
-                    if continuation.columns != 0
-                        || continuation.fg != cell.fg
-                        || continuation.bg != cell.bg
-                        || continuation.bold != cell.bold
-                        || continuation.token != cell.token
-                        || !continuation.symbol.is_empty()
-                    {
-                        return false;
-                    }
-                }
-            } else {
-                return false;
-            }
-        }
-        true
-    }
-}
-
-fn style_sequence(fg: u8, bg: u8, bold: bool) -> String {
-    let mut codes = vec!["0".to_owned()];
-    if bold {
-        codes.push("1".to_owned());
-    }
-    if fg != 0 {
-        codes.push(format!("38;5;{fg}"));
-    }
-    if bg != 0 {
-        codes.push(format!("48;5;{bg}"));
-    }
-    format!("\x1b[{}m", codes.join(";"))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -2280,6 +2215,160 @@ mod tests {
 
     fn grid(width: usize, height: usize, fill: &str) -> ScreenSurface {
         ScreenSurface::from_cells(width, height, vec![cell(fill); width * height]).unwrap()
+    }
+
+    #[derive(Deserialize)]
+    struct PaintFixtures {
+        cases: Vec<PaintFixtureCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct PaintFixtureCase {
+        name: String,
+        width: usize,
+        height: usize,
+        #[serde(default)]
+        next_width: Option<usize>,
+        #[serde(default)]
+        next_height: Option<usize>,
+        prev: Vec<PaintFixtureWrite>,
+        next: Vec<PaintFixtureWrite>,
+        paint: String,
+        full: String,
+    }
+
+    #[derive(Deserialize)]
+    struct PaintFixtureWrite {
+        x: usize,
+        y: usize,
+        text: String,
+        #[serde(default)]
+        fg: u8,
+        #[serde(default)]
+        bg: u8,
+        #[serde(default)]
+        bold: bool,
+    }
+
+    /// Build a stored screen from a fixture case: apply the put-text
+    /// writes grapheme-wise to a blank logical grid, then expand wide
+    /// graphemes into head + continuation stored cells, exactly as a
+    /// parsed guest frame stores them.
+    fn paint_fixture_screen(
+        width: usize,
+        height: usize,
+        writes: &[PaintFixtureWrite],
+    ) -> ScreenSurface {
+        let mut logical = vec![vec![LogicalCell::default(); width]; height];
+        for write in writes {
+            for (offset, grapheme) in
+                UnicodeSegmentation::graphemes(write.text.as_str(), true).enumerate()
+            {
+                let (x, y) = (write.x + offset, write.y);
+                if x < width && y < height {
+                    logical[y][x] = LogicalCell {
+                        symbol: grapheme.to_owned(),
+                        fg: write.fg,
+                        bg: write.bg,
+                        bold: write.bold,
+                    };
+                }
+            }
+        }
+        let mut stored_width = 0usize;
+        let mut rows = Vec::with_capacity(height);
+        for row in &logical {
+            let mut stored = Vec::new();
+            for logical_cell in row {
+                let columns = u8::try_from(UnicodeWidthStr::width(logical_cell.symbol.as_str()))
+                    .unwrap_or(1)
+                    .max(1);
+                stored.push(ScreenCell {
+                    symbol: logical_cell.symbol.clone(),
+                    fg: logical_cell.fg,
+                    bg: logical_cell.bg,
+                    bold: logical_cell.bold,
+                    columns,
+                    token: None,
+                });
+                for _ in 1..columns {
+                    stored.push(ScreenCell {
+                        symbol: String::new(),
+                        fg: logical_cell.fg,
+                        bg: logical_cell.bg,
+                        bold: logical_cell.bold,
+                        columns: 0,
+                        token: None,
+                    });
+                }
+            }
+            stored_width = stored_width.max(stored.len());
+            rows.push(stored);
+        }
+        let mut cells = Vec::with_capacity(stored_width * height);
+        for mut row in rows {
+            row.resize(stored_width, cell(" "));
+            cells.extend(row);
+        }
+        ScreenSurface {
+            version: 1,
+            width: u16::try_from(stored_width).unwrap(),
+            height: u16::try_from(height).unwrap(),
+            cells,
+        }
+    }
+
+    /// The primary-mode painter is the host half of the `Term.roc`
+    /// harness contract (#14861 slice 2): both implementations must
+    /// produce the exact bytes pinned in the shared fixtures, which
+    /// `scripts/term-parity-test.sh` also generates Roc expects from.
+    #[test]
+    fn paint_primary_matches_the_shared_term_fixtures() {
+        let fixtures: PaintFixtures = serde_json::from_str(include_str!(
+            "../../../test-data/paint-primary-fixtures.json"
+        ))
+        .unwrap();
+        assert!(
+            fixtures.cases.len() >= 10,
+            "paint fixture corpus shrank to {} cases",
+            fixtures.cases.len()
+        );
+        for case in &fixtures.cases {
+            let previous = paint_fixture_screen(case.width, case.height, &case.prev);
+            let next = paint_fixture_screen(
+                case.next_width.unwrap_or(case.width),
+                case.next_height.unwrap_or(case.height),
+                &case.next,
+            );
+            assert_eq!(
+                next.paint_primary(&previous).as_deref(),
+                Some(case.paint.as_str()),
+                "case {}: transition bytes",
+                case.name
+            );
+            assert_eq!(
+                next.paint_primary_full().as_deref(),
+                Some(case.full.as_str()),
+                "case {}: full repaint bytes",
+                case.name
+            );
+        }
+    }
+
+    #[test]
+    fn paint_primary_refuses_invalid_screens() {
+        let valid = grid(2, 1, " ");
+        // A stored cell count that disagrees with the declared
+        // dimensions is not a valid screen.
+        let invalid = ScreenSurface {
+            version: 1,
+            width: 2,
+            height: 1,
+            cells: vec![cell(" ")],
+        };
+        assert_eq!(valid.paint_primary(&invalid), None);
+        assert_eq!(invalid.paint_primary(&valid), None);
+        assert_eq!(invalid.paint_primary_full(), None);
     }
 
     fn codec_patch() -> ScreenPatch {
@@ -2729,6 +2818,10 @@ mod tests {
             panic!("expected form surface")
         };
         assert_eq!(
+            form.revision, 1,
+            "legacy form documents default to revision 1"
+        );
+        assert_eq!(
             form.text_projection(),
             "Join\n1. Name (text, max 40)\n2. Role (choice: Builder, Guide)\n3. Age (number: 0..120)\n4. Start date (date: 2026-01-01..2027-12-31)\n5. Accept? (confirm)\n1. Continue"
         );
@@ -2769,6 +2862,7 @@ mod tests {
         let oversized = FormSurface {
             version: 1,
             form_id: "join-4".into(),
+            revision: 1,
             presentation_token: None,
             title: "Join".into(),
             fields: vec![FormField::Text {
@@ -2777,6 +2871,7 @@ mod tests {
                 required: false,
                 max_length: 1,
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "cancel".into(),
                 label: "Cancel".into(),
@@ -2784,6 +2879,107 @@ mod tests {
             }],
         };
         assert!(oversized.validate().is_err());
+    }
+
+    #[test]
+    fn optional_form_results_accept_explicit_skip_values() {
+        // The field validator is the oracle: null means skipped only for
+        // optional fields, while required fields remain unsatisfied.
+        let form = FormSurface {
+            version: 1,
+            form_id: "skip-form".into(),
+            revision: 1,
+            presentation_token: None,
+            title: "Field notes".into(),
+            fields: vec![
+                FormField::Text {
+                    id: "comment".into(),
+                    label: "Comment".into(),
+                    required: false,
+                    max_length: 100,
+                },
+                FormField::Confirm {
+                    id: "consent".into(),
+                    label: "Consent".into(),
+                    required: true,
+                },
+            ],
+            branches: vec![],
+            actions: vec![FormAction {
+                id: "submit".into(),
+                label: "Submit".into(),
+                kind: FormActionKind::Submit,
+            }],
+        };
+        let result = FormResult {
+            form_id: "skip-form".into(),
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"comment": null, "consent": true})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&result).is_ok());
+
+        let required_skip = FormResult {
+            values: serde_json::json!({"comment": null, "consent": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..result
+        };
+        assert!(form.validate_result(&required_skip).is_err());
+    }
+
+    #[test]
+    fn form_revision_and_branch_contract_reject_stale_or_hidden_answers() {
+        // Oracle: a pinned surface accepts answers only for its current host
+        // presentation; branch-hidden fields are neither required nor answerable.
+        let document = serde_json::json!({
+            "kind": "form", "version": 1, "revision": 2,
+            "form_id": "field-notes", "presentation_token": "fedcba9876543210fedcba9876543210",
+            "title": "Field notes",
+            "fields": [
+                {"kind": "confirm", "id": "needs_details", "label": "Add detail?", "required": true},
+                {"kind": "text", "id": "details", "label": "Details", "required": true, "max_length": 120}
+            ],
+            "branches": [{"field_id": "details", "depends_on": "needs_details", "equals": true}],
+            "actions": [{"id": "submit", "label": "Submit"}]
+        });
+        let parsed = parse_surface(&document.to_string()).unwrap().unwrap();
+        let WorldSurface::Form(form) = parsed else {
+            panic!("expected form surface")
+        };
+        let hidden = FormResult {
+            form_id: "field-notes".into(),
+            presentation_token: "fedcba9876543210fedcba9876543210".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"needs_details": false})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&hidden).is_ok());
+
+        let stale_branch_value = FormResult {
+            values: serde_json::json!({"needs_details": false, "details": "stale answer"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..hidden.clone()
+        };
+        assert!(form.validate_result(&stale_branch_value).is_err());
+
+        let old_revision_token = FormResult {
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            values: serde_json::json!({"needs_details": true, "details": "bridge is out"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..hidden
+        };
+        assert!(form.validate_result(&old_revision_token).is_err());
     }
 
     #[test]
@@ -3391,6 +3587,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "cancel-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Required form".into(),
             fields: vec![FormField::Text {
@@ -3399,6 +3596,7 @@ mod tests {
                 required: true,
                 max_length: 30,
             }],
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".into(),
@@ -3446,6 +3644,7 @@ mod tests {
         let encoder_form = FormSurface {
             version: 1,
             form_id: "encoder-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Choose".into(),
             fields: vec![FormField::Choice {
@@ -3454,6 +3653,7 @@ mod tests {
                 required: true,
                 options: vec!["quiet".into(), "loud".into()],
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "submit".into(),
                 label: "Submit".into(),
@@ -3850,5 +4050,267 @@ mod tests {
         let once = serde_json::to_string(&first).unwrap();
         assert_eq!(serde_json::to_string(&second).unwrap(), once);
         assert_eq!(serde_json::to_string(&first).unwrap(), once);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tagged_screen_tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::presentation_fallback::{FallbackCandidate, FallbackPlan, RenderedArt};
+    use crate::presentation_policy::Rung;
+
+    fn plain(symbol: &str) -> ScreenCell {
+        ScreenCell {
+            symbol: symbol.to_owned(),
+            fg: 0,
+            bg: 0,
+            bold: false,
+            columns: 1,
+            token: None,
+        }
+    }
+
+    fn blue_cape_tags() -> Vec<String> {
+        vec![
+            "sys.color.blue".to_owned(),
+            "sys.effect.sparkle".to_owned(),
+            "world.appearance.cape".to_owned(),
+        ]
+    }
+
+    fn blue_cape_surface() -> ScreenSurfaceV2 {
+        ScreenSurfaceV2::from_tagged_cells(
+            2,
+            1,
+            vec![
+                TaggedScreenCell::new(plain("C"), blue_cape_tags()).unwrap(),
+                TaggedScreenCell::new(plain(" "), Vec::new()).unwrap(),
+            ],
+        )
+        .unwrap()
+    }
+
+    fn blue_cape_plan() -> FallbackPlan {
+        let asset = |id: &str, tags: &[&str], filters: &[&str]| {
+            FallbackCandidate::asset(
+                id.parse().unwrap(),
+                tags.iter().map(|t| (*t).to_owned()).collect(),
+                filters
+                    .iter()
+                    .map(|f| f.parse().unwrap())
+                    .collect::<Vec<crate::presentation_asset::FilterRef>>(),
+            )
+        };
+        FallbackPlan {
+            rich: Some(asset(
+                "hero@1",
+                &[
+                    "sys.color.blue",
+                    "sys.effect.sparkle",
+                    "world.appearance.cape",
+                ],
+                &["fx/sparkle@1"],
+            )),
+            static_substitute: Some(asset(
+                "hero-static@1",
+                &[
+                    "sys.color.blue",
+                    "sys.effect.sparkle",
+                    "world.appearance.cape",
+                ],
+                &[],
+            )),
+            tileset: Some(asset(
+                "tiles.blue-cape@1",
+                &["sys.color.blue", "world.appearance.cape"],
+                &[],
+            )),
+            glyph: FallbackCandidate::glyph("C", BTreeSet::new(), vec![]).unwrap(),
+        }
+    }
+
+    #[test]
+    fn semantic_tag_validation_accepts_namespaced_and_rejects_the_rest() {
+        for good in [
+            "sys.color.blue",
+            "world.appearance.cape",
+            "sys.effect.sparkle",
+            "world.a1.b_2",
+        ] {
+            assert!(validate_semantic_tag(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "blue",
+            "sys",
+            "other.color.blue",
+            "sys.Color.blue",
+            "sys..blue",
+            "sys.1blue",
+            "sys.color.blue ",
+            "sys.color.blue-cape",
+        ] {
+            assert!(
+                validate_semantic_tag(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+        // Unsorted or duplicated tag sets have no single wire form.
+        assert!(
+            TaggedScreenCell::new(
+                plain("C"),
+                vec![
+                    "world.appearance.cape".to_owned(),
+                    "sys.color.blue".to_owned()
+                ],
+            )
+            .is_err()
+        );
+        assert!(
+            TaggedScreenCell::new(
+                plain("C"),
+                vec!["sys.color.blue".to_owned(), "sys.color.blue".to_owned()],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn screen_v2_round_trips_and_v1_paths_stay_strict() {
+        let surface = blue_cape_surface();
+        assert_eq!(surface.version, SCREEN_VERSION_TAGGED);
+        let json = serde_json::to_string(&surface).unwrap();
+        let decoded: ScreenSurfaceV2 = serde_json::from_str(&json).unwrap();
+        decoded.validate().unwrap();
+        assert_eq!(decoded, surface);
+        assert_eq!(decoded.cells[0].tags, blue_cape_tags());
+
+        // The explicit JSON document form parses as v2...
+        let doc = format!(
+            r#"{{"kind":"screen","version":2,"width":2,"height":1,"cells":{}}}"#,
+            serde_json::to_string(&surface.cells).unwrap()
+        );
+        assert_eq!(parse_tagged_surface(&doc).unwrap(), Some(surface.clone()));
+        // ...a v1 document is not a tagged surface...
+        assert!(
+            parse_tagged_surface(
+                r#"{"kind":"screen","version":1,"width":1,"height":1,"rows":["x"]}"#
+            )
+            .is_err()
+        );
+        // ...and the v1 parser still rejects a v2 document outright
+        // instead of dropping its tags.
+        assert!(parse_surface(&doc).is_err());
+        // A non-screen document stays on the legacy path.
+        assert_eq!(parse_tagged_surface("hello").unwrap(), None);
+        // The v1 projection is explicit and tag-free.
+        let v1 = surface.to_v1();
+        assert_eq!(v1.version, 1);
+        assert_eq!(v1.cells[0].symbol, "C");
+    }
+
+    #[test]
+    fn screen_v2_patch_diff_apply_preserves_tags_and_rejects_bad_tags() {
+        let before = blue_cape_surface();
+        let mut changed_cells = before.cells.clone();
+        changed_cells[1] =
+            TaggedScreenCell::new(plain("x"), vec!["sys.color.blue".to_owned()]).unwrap();
+        let after = ScreenSurfaceV2::from_tagged_cells(2, 1, changed_cells).unwrap();
+        let patch = ScreenPatchV2::diff(&before, &after).unwrap();
+        assert!(!patch.is_empty());
+        assert_eq!(patch.apply(&before), Some(after.clone()));
+        assert_eq!(patch.apply(&after), Some(after));
+
+        // A hand-built patch carrying an invalid tag set is refused,
+        // not applied.
+        let bad = ScreenPatchV2 {
+            version: SCREEN_VERSION_TAGGED,
+            width: 2,
+            height: 1,
+            runs: vec![TaggedCellRun {
+                start: 1,
+                cells: vec![TaggedScreenCell {
+                    symbol: "x".to_owned(),
+                    fg: 0,
+                    bg: 0,
+                    bold: false,
+                    columns: 1,
+                    token: None,
+                    tags: vec!["not-namespaced".to_owned()],
+                }],
+            }],
+        };
+        assert_eq!(bad.apply(&before), None);
+    }
+
+    #[test]
+    fn resolver_connects_to_tagged_cells_blue_cape_at_every_rung() {
+        let surface = blue_cape_surface();
+        let plan = blue_cape_plan();
+        let filters: Vec<crate::presentation_asset::FilterRef> =
+            vec!["fx/sparkle@1".parse().unwrap()];
+        let expected: [(Rung, Vec<&str>, usize); 4] = [
+            (Rung::Rich, Vec::new(), 0),
+            (Rung::Static, Vec::new(), 1),
+            (Rung::Tileset, vec!["sys.effect.sparkle"], 1),
+            (
+                Rung::Glyph,
+                vec![
+                    "sys.color.blue",
+                    "sys.effect.sparkle",
+                    "world.appearance.cape",
+                ],
+                1,
+            ),
+        ];
+        for (start, dropped, dropped_filter_count) in expected {
+            let resolved = surface.resolve_cell(0, &plan, start, &filters).unwrap();
+            assert_eq!(resolved.rung, start);
+            assert_eq!(resolved.symbol, "C", "non-blank glyph at rung {start:?}");
+            assert!(!resolved.symbol.trim().is_empty() && resolved.symbol != "?");
+            assert_eq!(
+                resolved.dropped_tags,
+                dropped.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>()
+            );
+            assert_eq!(resolved.dropped_filters.len(), dropped_filter_count);
+            if start == Rung::Glyph {
+                assert!(matches!(resolved.art, RenderedArt::Glyph(_)));
+            }
+        }
+        // Deterministic: resolving twice yields identical records.
+        let a = surface
+            .resolve_cell(0, &plan, Rung::Tileset, &filters)
+            .unwrap();
+        let b = surface
+            .resolve_cell(0, &plan, Rung::Tileset, &filters)
+            .unwrap();
+        assert_eq!(a, b);
+        // Out-of-bounds is an explicit error, never a blank cell.
+        assert!(matches!(
+            surface.resolve_cell(99, &plan, Rung::Rich, &filters),
+            Err(ResolveCellError::NoSuchCell(99))
+        ));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn tagged_patch_apply_matches_diff_for_arbitrary_tag_sets(
+            tag_pick in proptest::collection::vec(0u8..4, 2..=2),
+        ) {
+            let vocab = ["sys.color.blue", "sys.color.red", "sys.effect.sparkle", "world.appearance.cape"];
+            let mk = |pick: &[u8], symbol: &str| {
+                let mut tags: Vec<String> = pick.iter().map(|i| vocab[usize::from(*i)].to_owned()).collect();
+                tags.sort();
+                tags.dedup();
+                TaggedScreenCell::new(plain(symbol), tags).unwrap()
+            };
+            let before = ScreenSurfaceV2::from_tagged_cells(2, 1, vec![mk(&tag_pick[..1], "C"), mk(&tag_pick[1..], " ")]).unwrap();
+            let after = ScreenSurfaceV2::from_tagged_cells(2, 1, vec![mk(&tag_pick[1..], "C"), mk(&tag_pick[..1], "x")]).unwrap();
+            let patch = ScreenPatchV2::diff(&before, &after).unwrap();
+            proptest::prop_assert_eq!(patch.apply(&before), Some(after));
+        }
     }
 }

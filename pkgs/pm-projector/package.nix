@@ -66,7 +66,7 @@ let
 
     outputHashAlgo = "sha256";
     outputHashMode = "recursive";
-    outputHash = "sha256-nzFNa8cYt6peCVO3PnpYpHxnuyc6sgRL6ZchqhSThcI=";
+    outputHash = "sha256-bVzqNIXjlQdcnjxCeBQwCSwGnrMFJ1szAzLogzv3Xgo=";
   };
 in
 stdenvNoCC.mkDerivation {

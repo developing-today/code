@@ -109,6 +109,20 @@ bash "${SCRIPT_DIR}/backup.sh" >/dev/null 2>&1
 latest="$(readlink "${AGENT_BACKUP_DIR}/latest")"
 [[ ${latest} == "2028-01-01T00-00-00" ]]
 
+# The fleet closure record (#9221) is part of the snapshot set: a seat with
+# a closure log gets it copied into the snapshot under its state path.
+mkdir -p "${HOME}/.local/state/fleet"
+printf '{"v":"fleet-closure/v1","item":"developing-today/code#9221"}\n' \
+  >"${HOME}/.local/state/fleet/closure-records.jsonl"
+export AGENT_BACKUP_TEST_STAMP="2028-01-02T00-00-00"
+bash "${SCRIPT_DIR}/backup.sh" >/dev/null 2>&1
+closure_snapshot="${AGENT_BACKUP_DIR}/2028-01-02T00-00-00/.local/state/fleet/closure-records.jsonl"
+[[ -f ${closure_snapshot} ]]
+[[ "$(cat "${closure_snapshot}")" == '{"v":"fleet-closure/v1","item":"developing-today/code#9221"}' ]]
+latest="$(readlink "${AGENT_BACKUP_DIR}/latest")"
+[[ ${latest} == "2028-01-02T00-00-00" ]]
+
+echo "agent-backup closure record (#9221) snapshot: PASS"
 echo "agent-backup same-second collision regression: PASS"
 echo "agent-backup future-dated PREV/latest regression: PASS"
 echo "agent-backup mode-aware dedup regression: PASS"

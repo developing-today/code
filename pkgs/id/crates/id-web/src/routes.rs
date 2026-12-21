@@ -20,17 +20,25 @@ use super::content_mode::{ContentMode, detect_mode, detect_mode_with_content, ge
 use super::markdown::prosemirror_to_markdown;
 use super::security::{self, WebSecurity};
 use super::templates::{
-    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_page,
-    render_file_list, render_file_list_content, render_main_page_wrapper, render_media_viewer,
-    render_page, render_peers, render_peers_content, render_settings,
+    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_mode,
+    render_editor_page, render_editor_page_mode, render_file_list, render_file_list_content,
+    render_main_page_wrapper, render_media_viewer, render_page, render_peers, render_peers_content,
+    render_settings,
 };
 use id_events::event_store::{Block, BlockKind};
 use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
+pub(crate) mod blob_stream;
+use blob_stream::{blob_handler, blob_upload_handler};
+
+mod discussions;
 pub(crate) mod file_handlers;
 use file_handlers::*;
+
+pub(crate) mod talk_threads;
+use talk_threads::*;
 
 /// Default number of files per page.
 const DEFAULT_PER_PAGE: usize = 50;
@@ -62,6 +70,13 @@ pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_SIZE + UPLOAD_MULTIPART_AL
 
 /// Request-body limit for the router as a whole (all non-upload routes).
 pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Largest message a JSON WebSocket route takes from a client (#21546):
+/// the `/v1/sessions/{id}/socket` input frames and `/ws/stream` posts carry
+/// the same JSON bodies as their HTTP routes, so a socket takes no more than
+/// [`DEFAULT_BODY_LIMIT`] would let through. Without it, axum's own 64 MiB
+/// default applied, so one message could buffer 64 MiB before any check.
+pub(crate) const MAX_JSON_WS_MESSAGE_BYTES: usize = DEFAULT_BODY_LIMIT;
 
 /// Image MIME types allowed for upload.
 const ALLOWED_IMAGE_TYPES: &[&str] = &[
@@ -146,7 +161,9 @@ fn decode_utf16_text(data: &[u8]) -> Option<String> {
         return None;
     };
     let units: Vec<u16> = body
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if little_endian {
                 u16::from_le_bytes([c[0], c[1]])
@@ -553,6 +570,7 @@ pub fn create_program_router(
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.as_ref().map(|hub| hub.pinned_to(world_name)),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = Router::new()
         .route("/", get(program_page_handler))
@@ -595,6 +613,26 @@ fn create_router_inner(state: AppState) -> Router {
             get(blocks_partial_handler).post(block_create_handler),
         )
         .route("/api/blocks/remove", post(block_remove_handler))
+        .route(
+            "/api/talk/threads",
+            get(talk_threads_handler).post(talk_thread_step_handler),
+        )
+        .route(
+            "/talk/threads",
+            get(talk_threads_page_handler).post(talk_thread_step_page_handler),
+        )
+        .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
+        .route("/api/talk/object", get(talk_object_handler))
+        .route(
+            "/api/talk/discussions",
+            get(discussions::list)
+                .post(discussions::create)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
+            "/talk/threads/accept",
+            post(talk_thread_accept_page_handler),
+        )
         // File management API routes
         .route("/api/save", post(save_handler))
         .route("/api/new", post(new_file_handler))
@@ -613,6 +651,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route(
             "/api/upload",
             post(upload_handler).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+        // Generic streaming blob upload API — bypasses DEFAULT_BODY_LIMIT so
+        // arbitrary-size payloads stream directly into the store in O(1) RAM.
+        .route(
+            "/api/blobs/upload",
+            post(blob_upload_handler).layer(DefaultBodyLimit::disable()),
         )
         // Image listing API
         .route("/api/images", get(images_list_handler))
@@ -654,6 +698,7 @@ fn create_router_inner(state: AppState) -> Router {
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.clone(),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = match &world_socket {
         Some(socket) => {
@@ -664,6 +709,10 @@ fn create_router_inner(state: AppState) -> Router {
     // The program gallery's read surface (#10003): 404 on every route
     // unless the serving process wired a gallery in.
     let router = router.merge(super::gallery::gallery_routes().with_state(state.gallery.clone()));
+    // The public registry endpoint's read surface (#18467): 404 on every
+    // route unless the serving process wired registry lists in.
+    let router =
+        router.merge(super::registry::registry_routes().with_state(state.registry.clone()));
     // #10392 §6.1 (#14224): `POST /v1/runs` runs one subcommand of this
     // binary with argv parity, for loopback clients only, checking app
     // runs against the state's app manifests (#14226; see `super::runs`).
@@ -675,6 +724,7 @@ fn create_router_inner(state: AppState) -> Router {
         None => router,
     };
     let router = router
+        .merge(super::default_home::default_home_routes())
         .layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
         .with_state(state.clone());
     // #2147 slice 3: dynamic publication mounts intercept here --
@@ -785,23 +835,35 @@ fn is_partial_request(headers: &HeaderMap) -> bool {
     is_partial
 }
 
-/// Index page handler - discovery home.
-async fn index_handler(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    let worlds = state.world.as_ref().map_or_else(Vec::new, |hub| hub.list());
-    let default_world = state
-        .world
-        .as_ref()
-        .map_or("lobby", |hub| hub.default_world());
-    let content = super::home::render_home(
-        &worlds,
-        default_world,
-        state.world.is_some(),
-        &state.web_route,
-    );
+/// Index page handler - Default `id` Layout View (`id-default-home`) on full
+/// page loads, and SPA discovery fragment when `X-Partial-Request` is set.
+async fn index_handler(
+    State(state): State<AppState>,
+    Query(query): Query<super::default_home::DefaultHomeQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if is_partial_request(&headers) {
+        let worlds = state.world.as_ref().map_or_else(Vec::new, |hub| hub.list());
+        let default_world = state
+            .world
+            .as_ref()
+            .map_or("lobby", |hub| hub.default_world());
+        let content = super::home::render_home(
+            &worlds,
+            default_world,
+            state.world.is_some(),
+            &state.web_route,
+        );
         Html(render_main_page_wrapper(&content))
     } else {
-        Html(render_page("Home", &content, "", &state.assets))
+        let view = super::default_home::normalize_default_view(query.view.as_deref());
+        let zero_js_only = query.mode.as_deref() == Some("zero-js") || query.view.is_some();
+        Html(super::default_home::render_default_home_html_with_doc(
+            &state.default_home,
+            view,
+            zero_js_only,
+            query.doc_id.as_deref(),
+        ))
     }
 }
 
@@ -922,9 +984,22 @@ async fn file_by_name_handler(
         let escaped = html_escape_inline(&name);
         let err_html = format!("<p>File not found: {escaped}</p>");
         if is_partial {
-            return Html(render_editor("", &name, &err_html, ""));
+            return Html(render_editor_mode(
+                "",
+                &name,
+                &err_html,
+                "",
+                ContentMode::Plain,
+            ));
         }
-        return Html(render_editor_page("", &name, &err_html, "", &state.assets));
+        return Html(render_editor_page_mode(
+            "",
+            &name,
+            &err_html,
+            "",
+            ContentMode::Plain,
+            &state.assets,
+        ));
     };
 
     // Get file content bytes from store
@@ -961,16 +1036,17 @@ async fn file_by_name_handler(
                         ))
                     }
                 }
-                _ => {
+                mode => {
                     let content = get_file_content_html(&bytes);
                     if is_partial {
-                        Html(render_editor(&name, &name, &content, &hash))
+                        Html(render_editor_mode(&name, &name, &content, &hash, mode))
                     } else {
-                        Html(render_editor_page(
+                        Html(render_editor_page_mode(
                             &name,
                             &name,
                             &content,
                             &hash,
+                            mode,
                             &state.assets,
                         ))
                     }
@@ -979,13 +1055,20 @@ async fn file_by_name_handler(
         }
         Err(err_msg) => {
             if is_partial {
-                Html(render_editor(&name, &name, &err_msg, &hash))
-            } else {
-                Html(render_editor_page(
+                Html(render_editor_mode(
                     &name,
                     &name,
                     &err_msg,
                     &hash,
+                    ContentMode::Plain,
+                ))
+            } else {
+                Html(render_editor_page_mode(
+                    &name,
+                    &name,
+                    &err_msg,
+                    &hash,
+                    ContentMode::Plain,
                     &state.assets,
                 ))
             }
@@ -993,15 +1076,36 @@ async fn file_by_name_handler(
     }
 }
 
+/// Optional query parameters for `/hash/{hash}` resolution.
+#[derive(Debug, Default, Deserialize)]
+struct HashRedirectQuery {
+    /// Optional per-test isolation scope (`#176`). When provided, resolution is
+    /// restricted strictly to aliases registered within that scope.
+    scope: Option<String>,
+}
+
 /// Handler for `/hash/:hash` — redirect hash-based URLs to name-based URLs.
 ///
-/// Resolves the hash to a file name and issues a 302 redirect to `/edit/{name}`.
+/// Resolves the hash deterministically to a file name and issues a 302 redirect
+/// to `/edit/{name}` (or `/scope/{scope}/file/{alias}` when `?scope=` is set).
 /// Returns 404 if no file is found with that hash.
 async fn hash_redirect_handler(
     State(state): State<AppState>,
     Path(hash): Path<String>,
+    Query(query): Query<HashRedirectQuery>,
 ) -> impl IntoResponse {
     tracing::info!("[routes] hash_redirect_handler called for hash: {}", hash);
+
+    if let Some(scope) = query.scope.as_deref() {
+        return match state.default_home.resolve_scoped_hash(scope, &hash) {
+            Some(rec) => {
+                let encoded = urlencoding::encode(&rec.alias);
+                let redirect_url = format!("/scope/{}/file/{encoded}", rec.scope_id);
+                (StatusCode::FOUND, [(header::LOCATION, redirect_url)]).into_response()
+            }
+            None => (StatusCode::NOT_FOUND, "File not found for hash in scope").into_response(),
+        };
+    }
 
     if let Some(name) = get_file_name(&state.store, &hash).await {
         let encoded_name = urlencoding::encode(&name);
@@ -1017,14 +1121,56 @@ async fn hash_redirect_handler(
     }
 }
 
-/// Handler for `/view/*name` — read-only view stub.
-///
-/// Currently redirects to the editor at `/edit/{name}`.
-/// Will be enhanced to provide a proper read-only view in the future.
-async fn view_handler(Path(name): Path<String>) -> impl IntoResponse {
-    let encoded_name = urlencoding::encode(&name);
-    let redirect_url = format!("/edit/{encoded_name}");
-    Redirect::to(&redirect_url)
+/// Maximum complete blob size rendered inline by the read-only file page.
+const MAX_READ_ONLY_PREVIEW_BYTES: u64 = 256 * 1024;
+
+/// Resolve the same tagged name as the editor without loading any edit controls.
+async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(hash) = get_hash_for_name(&state.store, &name).await else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(parsed) = id_core::iroh_hash::parse_hash(&hash) else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(iroh_blobs::api::blobs::BlobStatus::Complete { size }) =
+        state.store.blobs().status(parsed).await
+    else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+
+    let filename = urlencoding::encode(&name);
+    let preview = if size <= MAX_READ_ONLY_PREVIEW_BYTES {
+        let Ok(bytes) = state.store.blobs().get_bytes(parsed).await else {
+            return (StatusCode::NOT_FOUND, "File not found").into_response();
+        };
+        std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+            .map(|text| format!("<pre>{}</pre>", html_escape_inline(text)))
+    } else {
+        None
+    };
+    let content = preview.unwrap_or_else(|| {
+        format!(
+            "<p>No inline text preview. <a href=\"/blob/{hash}?filename={filename}\">Open original file</a>.</p>"
+        )
+    });
+    let title = html_escape_inline(&name);
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title><main><h1>{title}</h1>{content}</main></html>"
+    );
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        Html(page),
+    )
+        .into_response()
 }
 
 /// Content type a blob may be served with, and whether it may be
@@ -1111,65 +1257,6 @@ fn reconcile_upload_filename(name: &str, ext: &str) -> String {
     // Keep any directory-free parent prefix out: upload names are plain
     // file names, and `file_stem` already drops the old extension.
     format!("{stem}.{ext}")
-}
-
-/// Blob handler - serves raw file content with appropriate Content-Type.
-///
-/// Used for media files to render directly in browser (images, video, audio, PDF).
-async fn blob_handler(
-    State(state): State<AppState>,
-    Path(hash): Path<String>,
-    Query(query): Query<BlobQuery>,
-) -> Response {
-    // Parse the hash
-    let Ok(parsed_hash) = id_core::iroh_hash::parse_hash(&hash) else {
-        return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
-    };
-
-    // Read the blob content
-    let Ok(bytes) = state.store.blobs().get_bytes(parsed_hash).await else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
-    };
-
-    // Determine content type from filename if provided, otherwise from hash lookup
-    let filename = match query.filename {
-        Some(name) => name,
-        None => get_file_name(&state.store, &hash)
-            .await
-            .unwrap_or_else(|| "file.bin".to_owned()),
-    };
-
-    // #908: the filename — including the caller-supplied `?filename=`
-    // parameter — must never select an *active* content type. Only a
-    // fixed allowlist of passive media/text types is served inline;
-    // everything else (html, css, js, json, xml, unknown) is served as
-    // an attachment download. Every blob response also carries `nosniff`
-    // and a sandboxing CSP so even an allowlisted type that can carry
-    // script (SVG) cannot execute in this origin on a top-level visit,
-    // while `<img>` embedding of images keeps working.
-    let (content_type, inline) = safe_blob_content_type(&filename);
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        );
-    if !inline {
-        builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
-    }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to build response",
-            )
-                .into_response()
-        })
 }
 
 /// API handler for file list (partial fragment).
@@ -1854,31 +1941,43 @@ async fn get_file_list_page(
 
 /// Get the human-readable name for a hash, preferring primary file names.
 ///
-/// When multiple tags share the same hash, returns the first primary
-/// (non-auto, non-archive) name found. Falls back to any matching name.
+/// When multiple tags share the same hash, skips scoped/hidden internal tags
+/// (`scope:` or leading `.`) and returns the lexicographically first primary
+/// (non-auto, non-archive) name so resolution is deterministic regardless of
+/// tag-store iteration order (`#176`). Falls back to the lexicographically
+/// first matching non-primary name if no primary tag exists.
 async fn get_file_name(store: &iroh_blobs::api::Store, hash: &str) -> Option<String> {
     use futures_lite::StreamExt;
 
     // Parse hash
     let hash: iroh_blobs::Hash = hash.parse().ok()?;
 
-    // Find tag with this hash, preferring primary names
+    // Collect matching tags and sort deterministically so identical-content
+    // hashes never resolve non-deterministically by map iteration order (#176).
     let mut tags = store.tags().list().await.ok()?;
-    let mut first_match: Option<String> = None;
+    let mut primary_matches: Vec<String> = Vec::new();
+    let mut fallback_matches: Vec<String> = Vec::new();
     while let Some(Ok(tag_info)) = tags.next().await {
         if tag_info.hash == hash {
-            let name = String::from_utf8_lossy(tag_info.name.as_ref()).to_string();
+            let name = String::from_utf8_lossy(tag_info.name.as_ref()).into_owned();
+            if name.starts_with("scope:") || name.starts_with('.') {
+                continue;
+            }
             let (kind, _) = classify_tag(&name);
             if kind == FileKind::Primary {
-                return Some(name);
-            }
-            if first_match.is_none() {
-                first_match = Some(name);
+                primary_matches.push(name);
+            } else {
+                fallback_matches.push(name);
             }
         }
     }
 
-    first_match
+    primary_matches.sort();
+    if let Some(first) = primary_matches.into_iter().next() {
+        return Some(first);
+    }
+    fallback_matches.sort();
+    fallback_matches.into_iter().next()
 }
 
 /// Get file bytes from the blob store.
@@ -2214,7 +2313,7 @@ mod save_publication_tests {
     use serde_json::json;
 
     use super::*;
-    use id_events::local_events::Entry;
+    use id_events::local_events::{Entry, Head};
     use id_store::tags::TagStore;
 
     use crate::{AppState, SaveRateLimiter};
@@ -2247,7 +2346,349 @@ mod save_publication_tests {
         )
         .await
         .unwrap();
+        // The events store's durable admission ledger (#17179) appends
+        // by path lazily at save-commit time, under a sibling of the
+        // identity file inside this tempdir. Dropping `dir` here would
+        // delete that tree before any save runs (the fail-closed
+        // ledger panic diagnosed on #15142), so keep the directory
+        // alive for the rest of the test process.
+        std::mem::forget(dir);
         (state, endpoint, docs)
+    }
+
+    #[tokio::test]
+    async fn test_discussion_handlers_require_local_group_membership() {
+        // Oracle: a non-member sees neither history nor a signed write,
+        // and neither refusal may be stored by a shared HTTP cache.
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"other group").to_hex();
+        let read = serde_json::from_value(json!({ "group": group })).unwrap();
+        let write = serde_json::from_value(json!({
+            "group": group, "target": "id:app/forum", "text": "Not a member",
+        }))
+        .unwrap();
+        for response in [
+            discussions::list(State(state.clone()), Query(read)).await,
+            discussions::create(State(state), Json(write)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response_json(response).await["error"].is_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn talk_threads_refuses_a_malformed_group_and_a_group_this_node_is_not_in() {
+        let (state, _endpoint, _docs) = state().await;
+
+        let bad = talk_threads_handler(
+            State(state.clone()),
+            Query(TalkThreadsQuery {
+                group: "not-hex".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        let stranger = talk_threads_handler(
+            State(state),
+            Query(TalkThreadsQuery {
+                group: p2panda_core::Hash::digest(b"someone else's group").to_hex(),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["lines"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_asks_for_a_group_and_shows_the_same_refusals() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |group: Option<&str>| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: group.map(str::to_owned),
+                    object: None,
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let empty = page(None).await;
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = text(empty).await;
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("class=\"error\""));
+
+        let bad = page(Some("<b>nope</b>")).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let stranger = page(Some(&group)).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(text(stranger).await.contains("not a member"));
+    }
+
+    #[tokio::test]
+    async fn talk_object_answers_by_the_object_and_never_confirms_an_unseen_one() {
+        let (state, _endpoint, _docs) = state().await;
+        let lookup = |object: &str| {
+            talk_object_handler(
+                State(state.clone()),
+                Query(TalkObjectQuery {
+                    object: object.to_owned(),
+                }),
+            )
+        };
+
+        let bad = lookup("not-hex").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        // An object this node has never seen gets the talk page's refusal, as a 404.
+        let unknown = lookup(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response_json(unknown).await["error"],
+            id_events::local_events::OBJECT_NOT_VISIBLE
+        );
+
+        // A note this node wrote, with no conversation bound to it, is unbound.
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = lookup(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::OK);
+        let body = response_json(unbound).await;
+        assert_eq!(body["state"], "unbound");
+        assert_eq!(body["object"], note.to_hex());
+        assert!(body["conversation"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_by_object_opens_no_conversation_without_a_canonical_binding() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |object: &str| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: None,
+                    object: Some(object.to_owned()),
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let bad = page("<b>nope</b>").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let unknown = page(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(text(unknown).await.contains("not visible"));
+
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = page(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::NOT_FOUND);
+        let body = text(unbound).await;
+        assert!(body.contains("No conversation this node can read is the talk page"));
+        // No conversation is opened: the page is the plain group form, without the
+        // step and accept forms a named group brings.
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("action=\"/talk/threads/accept\""));
+    }
+
+    #[test]
+    fn disputed_object_talk_copy_handles_one_distinct_conversation() {
+        let object = p2panda_core::Hash::digest(b"an object with competing bindings");
+        let conversation = p2panda_core::Hash::digest(b"the shared conversation");
+        let body = disputed_object_threads_content(&object, &[conversation]);
+
+        assert!(body.contains("talk-page bindings"));
+        assert!(body.contains("conflict"));
+        assert!(body.contains("none is opened"));
+        assert!(body.contains("This node can read 1 distinct conversation:"));
+        assert!(!body.contains("these distinct conversations"));
+        assert!(!body.contains("more than one conversation"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 1);
+        assert!(body.contains(&conversation.to_hex()));
+
+        let other = p2panda_core::Hash::digest(b"another distinct conversation");
+        let body = disputed_object_threads_content(&object, &[conversation, other]);
+        assert!(body.contains("This node can read 2 distinct conversations:"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 2);
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_refuses_a_bad_group_a_bad_line_an_accept_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let step = |group: &str, line: &str| {
+            talk_thread_step_handler(
+                State(state.clone()),
+                Json(TalkThreadStepForm {
+                    group: group.to_owned(),
+                    line: line.to_owned(),
+                }),
+            )
+        };
+
+        let resolve = format!("resolve {thread} no-action");
+        let bad_group = step("not-hex", &resolve).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad_group).await["error"].is_string());
+
+        let bad_line = step(&stranger_group, "resolve nonsense").await;
+        assert_eq!(bad_line.status(), StatusCode::BAD_REQUEST);
+
+        let accept = step(&stranger_group, &format!("accept {thread}")).await;
+        assert_eq!(accept.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(accept).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("id talk accept")
+        );
+
+        let stranger = step(&stranger_group, &resolve).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["event"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_thread_accept_refuses_a_bad_group_a_bad_proposal_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let proposal = p2panda_core::Hash::digest(b"a proposal").to_hex();
+        let accept = |group: &str, proposal: &str| {
+            talk_thread_accept_handler(
+                State(state.clone()),
+                Json(TalkThreadAcceptForm {
+                    group: group.to_owned(),
+                    proposal: proposal.to_owned(),
+                    media_type: None,
+                    content: "new text".to_owned(),
+                }),
+            )
+        };
+
+        let bad_group = accept("not-hex", &proposal).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_group).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("group:")
+        );
+
+        let bad_proposal = accept(&stranger_group, "nope").await;
+        assert_eq!(bad_proposal.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_proposal).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("proposal:")
+        );
+
+        let stranger = accept(&stranger_group, &proposal).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["revision"].is_null());
+
+        let page = talk_thread_accept_page_handler(
+            State(state.clone()),
+            Form(TalkThreadAcceptForm {
+                group: stranger_group,
+                proposal: proposal.clone(),
+                media_type: Some(String::new()),
+                content: "<i>kept</i>".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(page.status(), StatusCode::FORBIDDEN);
+        let body = String::from_utf8(
+            to_bytes(page.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("action=\"/talk/threads/accept\""));
+        assert!(body.contains(&proposal));
+        assert!(body.contains("&lt;i&gt;kept&lt;/i&gt;"));
+        assert!(body.contains("value=\"text/markdown\""));
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_page_keeps_a_refused_line_in_the_form() {
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let line = "withdraw <b>x</b>";
+        let response = talk_thread_step_page_handler(
+            State(state.clone()),
+            Form(TalkThreadStepForm {
+                group: group.clone(),
+                line: line.to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("class=\"error\""));
+        assert!(body.contains("method=\"post\" action=\"/talk/threads\""));
+        assert!(body.contains("withdraw &lt;b&gt;x&lt;/b&gt;"));
+        assert!(!body.contains("<b>x</b>"));
+
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger = talk_thread_step_page_handler(
+            State(state),
+            Form(TalkThreadStepForm {
+                group,
+                line: format!("resolve {thread} no-action"),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -2608,14 +3049,9 @@ mod save_publication_tests {
         let (state, _endpoint, _docs) = state().await;
         let response = save(state.clone(), &format!("{}.md", "x".repeat(600)), "content").await;
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(
-            state
-                .local_events
-                .lock()
-                .await
-                .frontier()
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            state.local_events.lock().await.frontier().unwrap(),
+            [] as [Head; 0]
         );
     }
 }
@@ -3609,6 +4045,45 @@ mod upload_router_tests {
         let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, headers, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn read_only_view_renders_plain_text_without_the_editor() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "notes & ideas.md", "text/markdown", b"A & B <C>").await;
+
+        let (status, headers, body) = get_blob(router, "/view/notes%20%26%20ideas.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!headers.contains_key(axum::http::header::LOCATION));
+        assert_eq!(
+            headers[axum::http::header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains("<h1>notes &amp; ideas.md</h1>"));
+        assert!(text.contains("<pre>A &amp; B &lt;C&gt;</pre>"));
+        assert!(!text.contains("<script"));
+        assert!(!text.contains("<form"));
+    }
+
+    #[tokio::test]
+    async fn read_only_view_handles_missing_and_nonpreviewable_files() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "sample.bin", "application/octet-stream", b"\0\xff").await;
+        let large = vec![b'x'; usize::try_from(MAX_READ_ONLY_PREVIEW_BYTES).unwrap() + 1];
+        add_tagged_blob(&state, "large.txt", "text/plain", &large).await;
+
+        for name in ["sample.bin", "large.txt"] {
+            let (status, _, body) = get_blob(router.clone(), &format!("/view/{name}")).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains("href=\"/blob/"));
+            assert!(text.contains("Open original file"));
+            assert!(!text.contains("<pre>"));
+        }
+
+        let (status, _, _) = get_blob(router, "/view/missing.md").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     // `iroh_blobs::Hash::from_str` panics on text that is not 52 or 64
@@ -4745,7 +5220,7 @@ mod upload_router_tests {
             body.contains("do not match the declared image type"),
             "body: {body}"
         );
-        assert!(list_images(router).await.is_empty());
+        assert_eq!(list_images(router).await, [] as [serde_json::Value; 0]);
     }
 
     #[tokio::test]
@@ -4772,7 +5247,7 @@ mod upload_router_tests {
             .await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{content_type}: {body}");
         }
-        assert!(list_images(router).await.is_empty());
+        assert_eq!(list_images(router).await, [] as [serde_json::Value; 0]);
     }
 
     #[tokio::test]
@@ -4925,7 +5400,12 @@ async fn identity_me_handler(
 ) -> impl IntoResponse {
     let Some((fresh_token, identity)) = state.identity.verify_and_refresh(&params.token).await
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        // RFC 9457 problem details (#21544 slice 1): API clients get
+        // the standard error envelope, not a bare status.
+        return super::problem::Problem::about_blank(StatusCode::UNAUTHORIZED)
+            .with_detail("invalid or expired identity token")
+            .with_instance("/api/identity/me")
+            .into_response();
     };
 
     (
@@ -5928,5 +6408,161 @@ mod collab_route_tests {
     #[tokio::test]
     async fn a_real_second_segment_does_not_match() {
         assert_eq!(get_doc("/ws/collab/a/b.md").await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hash_redirect_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use iroh_blobs::store::mem::MemStore;
+    use std::sync::Arc;
+    use tower::ServiceExt as _;
+
+    async fn test_state() -> (AppState, tempfile::TempDir) {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: iroh_blobs::api::Store = MemStore::new().into();
+        let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+        let docs = iroh_docs::protocol::Docs::memory()
+            .spawn(endpoint, store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tag_store = Arc::new(
+            TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
+                .await
+                .unwrap(),
+        );
+        let state = AppState::new(
+            store,
+            None,
+            "test-node".to_owned(),
+            tag_store,
+            [11u8; 32],
+            dir.path().join("identities.redb"),
+        )
+        .await
+        .unwrap();
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn hash_redirect_resolves_deterministically_and_skips_scoped_tags() {
+        let (state, _dir) = test_state().await;
+        let payload = b"shared content for #176 deterministic hash resolution";
+        let added = state
+            .store
+            .blobs()
+            .add_bytes(payload.as_slice())
+            .await
+            .unwrap();
+        let hash_str = added.hash.to_string();
+
+        // Insert a hidden/scoped tag and two primary tags in reverse order.
+        state
+            .store
+            .tags()
+            .set("scope:other:hidden.md", added.hash)
+            .await
+            .unwrap();
+        state
+            .store
+            .tags()
+            .set("zebra.md", added.hash)
+            .await
+            .unwrap();
+        state
+            .store
+            .tags()
+            .set("alpha.md", added.hash)
+            .await
+            .unwrap();
+
+        let resolved = get_file_name(&state.store, &hash_str).await;
+        assert_eq!(resolved.as_deref(), Some("alpha.md"));
+
+        let router = create_router(state, WebSecurity::default());
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/hash/{hash_str}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "/edit/alpha.md"
+        );
+    }
+
+    #[tokio::test]
+    async fn hash_redirect_with_scope_query_prevents_cross_scope_collision() {
+        let (state, _dir) = test_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let r1 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-a/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"alias":"a-only.md","content":"same bytes #176"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::CREATED);
+        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let j1: serde_json::Value = serde_json::from_slice(&b1).unwrap();
+        let hash = j1["hash"].as_str().unwrap();
+
+        let r2 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-b/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"alias":"b-only.md","content":"same bytes #176"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::CREATED);
+
+        let lookup_b = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/hash/{hash}?scope=scope-b"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lookup_b.status(), StatusCode::FOUND);
+        let loc_b = lookup_b
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(loc_b.contains("b-only.md"));
+        assert!(!loc_b.contains("a-only.md"));
     }
 }

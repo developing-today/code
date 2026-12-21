@@ -12,18 +12,17 @@ name: pm-console-cloudflare config
 # and policy for pm.security.cab, the tunnel route, DNS, the edge
 # Worker route, and the Worker's secrets, whose values come from the
 # repository's secrets at apply time and are never in the repo.
-# Slice 1 of #13495: until this workflow's first apply is confirmed
-# on the issue, the laptop timer's expose.py keeps enforcing the
-# same things, which the parity test holds it to.
+# Direct-mode tokens and repository-owned edge configuration are managed
+# here; the laptop timer owns only its named tunnel's ingress.
 on:
   push:
     branches: [main]
     paths:
       - "infra/pm-cloudflare/**"
-      - ".github/workflows/pm-cloudflare-config.yml"
-  pull_request:
-    paths:
-      - "infra/pm-cloudflare/**"
+      - "pm-stack/console/scripts/expose.py"
+      - "pm-stack/console/scripts/test_expose.py"
+      - "pm-stack/systemd/pm-console-expose.service"
+      - "pm-stack/systemd/pm-console-expose.timer"
       - ".github/workflows/pm-cloudflare-config.yml"
   workflow_dispatch:
     inputs:
@@ -33,6 +32,11 @@ on:
         default: "check"
         type: choice
         options: [check, apply]
+      refresh_tokens:
+        description: "replace the Worker's repository tokens with the current repository secrets"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -49,12 +53,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - name: State is valid and the applier matches expose.py
-        run: python3 -I infra/pm-cloudflare/test_apply.py -v
+      - name: Validate repository applier and laptop tunnel boundary
+        run: |
+          python3 -I infra/pm-cloudflare/test_apply.py -v
+          python3 -I pm-stack/console/scripts/test_expose.py -v
 
   apply:
     name: apply from the repository state
@@ -83,9 +89,9 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.secrets.outputs.ready == 'true'
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         if: steps.secrets.outputs.ready == 'true'
         with:
           python-version: "3.12"
@@ -99,9 +105,18 @@ jobs:
           PMCF_GITHUB_TOKEN: ${{ secrets.PMCF_GITHUB_TOKEN }}
           PMCF_QUEUE_TOKEN: ${{ secrets.PMCF_QUEUE_TOKEN }}
           PMCF_BRIDGE_TOKEN: ${{ secrets.PMCF_BRIDGE_TOKEN }}
+          PMCF_BROKER_ACCESS_ID: ${{ secrets.PMCF_BROKER_ACCESS_ID }}
+          PMCF_BROKER_ACCESS_SECRET: ${{ secrets.PMCF_BROKER_ACCESS_SECRET }}
+          PMCF_GITHUB_APP_ID: ${{ secrets.PMCF_GITHUB_APP_ID }}
+          PMCF_GITHUB_APP_PRIVATE_KEY: ${{ secrets.PMCF_GITHUB_APP_PRIVATE_KEY }}
+          PMCF_GITHUB_APP_INSTALLATION_ID: ${{ secrets.PMCF_GITHUB_APP_INSTALLATION_ID }}
+          PMCF_REFRESH_TOKENS: ${{ inputs.refresh_tokens }}
         run: |
-          # The input goes through the env, never into the script text;
-          # the script only knows --check and --apply.
-          python3 -I infra/pm-cloudflare/apply.py --apply
+          # The input goes through the env; it is never interpolated into
+          # script text. Rotation replaces unreadable secret values.
+          if [ "$PMCF_REFRESH_TOKENS" = "true" ]; then
+            python3 -I infra/pm-cloudflare/apply.py --apply --refresh-tokens
+          else
+            python3 -I infra/pm-cloudflare/apply.py --apply
+          fi
           echo "Applied the PM stack Cloudflare config from ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
-          echo "Confirm on developing-today/code#13495 before the laptop timer stops enforcing it." >> "$GITHUB_STEP_SUMMARY"

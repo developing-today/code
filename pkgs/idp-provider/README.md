@@ -31,16 +31,21 @@ SSO never rebinds an id key (#2060).
 - ID token claims carry the account's **#1253 role set** (owner /
   orchestrator / agent / read-only) from the account row, so
   consumers check roles server-side.
-- One account row (the owner) with linked external identities;
-  roles live on the account, not the door. The stand-up door is the
-  design's _devtoday local_ identity: `GET /authorize` with valid
-  client parameters serves a login form that POSTs back to
-  `/authorize`; the presented credential is verified against a
-  PBKDF2-HMAC-SHA256 hash held in the **on-host** provider config
-  (never in the repo — generate it on-host with
-  `IDP_LOCAL_CREDENTIAL=... idp-provider hash-credential`).
-- **Deny-by-default allowlist** holding only the owner's identity
-  keys, enforced in the provider before the credential is checked.
+- One config account row (the owner) with its declared linked
+  external identities; roles live on the account, not the door.
+  Any other allowlisted identity enrolls at first door login into
+  its own account holding only `read-only` (#15249, design #9086
+  §4.4); enrolled accounts live in the identity store, and grants
+  beyond read-only are explicit operator actions afterwards. The
+  stand-up door is the design's _devtoday local_ identity:
+  `GET /authorize` with valid client parameters serves a login
+  form that POSTs back to `/authorize`; the presented credential
+  is verified against a PBKDF2-HMAC-SHA256 hash held in the
+  **on-host** provider config (never in the repo — generate it
+  on-host with `IDP_LOCAL_CREDENTIAL=... idp-provider hash-credential`).
+- **Deny-by-default allowlist** of identity keys permitted to
+  sign in or enroll, enforced in the provider before the
+  credential is checked.
   **Every** authorize/token attempt — allowed, denied, or login-form
   challenge — is appended to an append-only audit record (SQLite;
   UPDATE/DELETE are blocked by triggers, and a failed audit write
@@ -90,6 +95,21 @@ itself is down.
 
 ## Configuration (environment)
 
+SAML IdP metadata is served at `/saml/metadata` when
+`IDP_PROVIDER_SAML_KEY` points to the encrypted Slice 2 SAML private
+key. The passphrase comes from the existing `IDP_CA_PASSPHRASE`
+environment variable. Startup checks that the key matches the
+published SAML certificate.
+
+The SAML signing key is a served set, following the Slice 5 OIDC
+rollover pattern (S4 parity): `IDP_PROVIDER_SAML_KEYS` /
+`IDP_PROVIDER_SAML_CERTS` configure parallel key/certificate lists,
+metadata publishes every certificate in the set as its own
+`KeyDescriptor`, responses and metadata are signed with the key
+named by `IDP_PROVIDER_SAML_ACTIVE_KID`, and a rollover is publish
+the successor alongside the incumbent, flip the active kid, then
+retire the incumbent by removing its pair — no SP flag day.
+
 | Variable                                                                                | Default                                                                   | Meaning                                                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IDP_PROVIDER_ISSUER`                                                                   | `http://127.0.0.1:8911`                                                   | Issuer URL used in discovery and endpoint URLs.                                                                                                                                                           |
@@ -100,12 +120,20 @@ itself is down.
 | `IDP_PROVIDER_OIDC_ACTIVE_KID`                                                          | _(first certificate's kid)_                                               | Which key in the set signs new tokens; the rest still verify.                                                                                                                                             |
 | `IDP_PROVIDER_CONFIG`                                                                   | _(unset)_                                                                 | Path to the provider registry config JSON. Unset = public-only mode (discovery + JWKS; flow endpoints refuse service).                                                                                    |
 | `IDP_PROVIDER_OIDC_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 OIDC private key. Required when `IDP_PROVIDER_CONFIG` is set.                                                                                                               |
+| `IDP_PROVIDER_SAML_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 SAML private key; enables signed SAML metadata. Uses `IDP_CA_PASSPHRASE`.                                                                                                   |
+| `IDP_PROVIDER_SAML_CERT`                                                                | `pkgs/idp-pki/trust/saml-signing.crt.pem` (relative to the repo checkout) | Optional path override for the published SAML signing certificate.                                                                                                                                        |
+| `IDP_PROVIDER_SAML_KEYS`                                                                | _(unset)_                                                                 | Comma-separated SAML signing-key list, parallel to `IDP_PROVIDER_SAML_CERTS` (S4 rollover); overrides `IDP_PROVIDER_SAML_KEY` when set.                                                                   |
+| `IDP_PROVIDER_SAML_CERTS`                                                               | _(unset)_                                                                 | Comma-separated SAML certificate list for the metadata served set; overrides `IDP_PROVIDER_SAML_CERT` when set.                                                                                           |
+| `IDP_PROVIDER_SAML_ACTIVE_KID`                                                          | _(first certificate's kid)_                                               | Which key in the SAML set signs responses and metadata; the rest are still published.                                                                                                                     |
 | `IDP_CA_PASSPHRASE`                                                                     | _(unset)_                                                                 | Passphrase for the signing key, in process memory only (vault name `idp.ca-passphrase`). Required when `IDP_PROVIDER_CONFIG` is set. Never logged, never written to disk by the provider.                 |
 | `IDP_PROVIDER_AUDIT_DB`                                                                 | _(registry config's `audit_db_path`, else in-memory)_                     | Append-only audit SQLite path override.                                                                                                                                                                   |
 | `IDP_PROVIDER_IDENTITY_DB`                                                              | _(registry config's `identity_db_path`, else in-memory)_                  | Identity store (#13415) SQLite path override.                                                                                                                                                             |
+| `IDP_PROVIDER_PASSKEY_DB`                                                               | _(`passkeys.sqlite3` beside the identity DB)_                             | Passkey store (#13973) SQLite path override. Unset, the passkey store lives alongside the identity store.                                                                                                 |
 | `IDP_GITHUB_CLIENT_SECRET` / `IDP_GOOGLE_CLIENT_SECRET` / `IDP_MICROSOFT_CLIENT_SECRET` | _(unset)_                                                                 | Federated-door client secrets, in process memory only (vault names `idp.github.client-secret` / `idp.google.client-secret` / `idp.microsoft.client-secret`). A door whose secret is unset stays disabled. |
 
 ## Endpoints
+
+The router (`src/lib.rs`) serves 21 paths / 23 method routes:
 
 - `GET /healthz` — `{"status":"ok"}`.
 - `GET /.well-known/openid-configuration` — OIDC discovery document
@@ -122,6 +150,30 @@ itself is down.
 - `GET /userinfo` — Bearer access token in, account claims out.
 - `GET /door/{name}/start` — federated door entry: re-validates the authorize request, parks it, redirects upstream.
 - `GET /door/{name}/callback` — upstream return: verifies the upstream identity, enforces the allowlist and link state, mints our code, redirects to the relying party.
+- `GET /saml/metadata` — SAML IdP metadata, signed when the SAML signing key is configured (see the SAML paragraphs above).
+- `GET /saml/sso` — SAML SSO entry (redirect binding): validates the AuthnRequest, parks it, and serves the login form; the signed response is issued after authentication.
+- `POST /saml/sso` — SAML SSO entry (POST binding); same flow as the GET.
+- `GET /account/pending` — account surface: list the identity claims awaiting an operator decision.
+- `POST /account/pending/approve` — approve a pending claim (`provider` + `subject` form fields).
+- `POST /account/pending/reject` — reject a pending claim; same form fields.
+- `GET /account/passkeys` — account surface: list the signed-in account's passkeys.
+- `POST /account/passkeys/register/begin` — begin registering a new passkey (ceremony options).
+- `POST /account/passkeys/register/finish` — finish passkey registration.
+- `POST /account/passkeys/attach` — attach a provider identity to a passkey.
+- `POST /account/passkeys/detach` — detach a provider identity from a passkey.
+- `POST /account/passkeys/rename` — rename a passkey.
+- `POST /account/passkeys/rebind` — rebind a passkey to another account.
+- `POST /account/passkeys/revoke` — revoke a passkey.
+- `GET /account/factors` — account surface: the two-factor policy (or `null`), whether this session's sign-in satisfied it, the sign-in paths a policy can name, and the policy history.
+- `POST /account/factors/set` — enable two-factor or change the pair (`slot_a`, `slot_b`, each a factor reference such as `provider:<provider>:<subject>`, `passkey:<credential-id>`, `any-passkey` or `any-other-provider`). While a policy is active, only a session signed in with both of its factors may change it; a pair the account cannot complete with the paths it holds is refused. Takes effect on the next sign-in.
+- `POST /account/factors/clear` — back to single-factor sign-in, under the same full-session rule.
+- `GET /account/merge` — account surface: the open merge offers this account takes part in, with the merge preview once claimed.
+- `POST /account/merge/offer` — the primary account's session opens a merge offer and gets its one-time `offer` code.
+- `POST /account/merge/claim` — the other account's session presents the `offer` code, consenting to be merged in; answers with the preview (identities that repoint, secondary-only roles).
+- `POST /account/merge/confirm` — the primary's session completes a claimed offer (`offer`, plus comma-separated `keep` / `drop` covering every secondary-only role).
+- `POST /account/merge/cancel` — either party ends an open offer (`offer`).
+- `GET /account/profile` — where each profile attribute reads from now, and the accounts it may be sourced from.
+- `POST /account/profile/repoint` — source one profile attribute (`attribute`, `source`) from this account or an account merged into it.
 
 ## Federated doors (#13411 / #13412 / #13414)
 
@@ -142,9 +194,12 @@ upstream code, and verifies the upstream identity:
 
 The deny-by-default allowlist is then enforced in the provider,
 exactly as for the local door, and a code of _our own_ is minted
-into the same code store — a door login's tokens are
-indistinguishable from a local login's (same account `sub`, same
-role claims). Door client secrets are never in the config file:
+into the same code store, bound to the account the identity
+resolved to — the config account for its declared identities, the
+identity's own enrolled read-only account otherwise (#15249) —
+so a door login's tokens carry that account's `sub` and role
+claims in the same shape as a local login's. Door client secrets
+are never in the config file:
 each door names an environment variable (`client_secret_env`) the
 launcher fills from the vault by name (`idp.github.client-secret`
 → `IDP_GITHUB_CLIENT_SECRET`, `idp.google.client-secret` →
@@ -164,14 +219,19 @@ an append-only event history (`seed` / `link` / `relink` /
 `unlink`, trigger-protected like the audit table). Rows are never
 hard-deleted while the account lives.
 
-- An allowlisted identity arriving at a door for the first time is
-  **linked by that login** (actor `door-login`); the event lands in
-  the identity history _and_ the audit record.
+- An allowlisted identity arriving at a door for the first time
+  **enrolls by that login** (actor `door-login`): unless it is one
+  of the config account's declared identities (seeded), it is
+  linked to a fresh account of its own holding only `read-only`
+  (#15249); the event lands in the identity history _and_ the
+  audit record.
 - An operator unlinks with `idp-provider unlink <provider>
-<subject>` (relink: `link`; inspect: `links`). An unlinked
-  identity's door login is denied (`identity_unlinked`, audited) —
-  a login never silently undoes an unlink — while the account
-  stays reachable via the other doors.
+<subject>` (relink: `link`, which also moves the identity onto
+  the config account — the explicit grant path for an enrolled
+  identity; inspect: `links`). An unlinked identity's door login
+  is denied (`identity_unlinked`, audited) — a login never
+  silently undoes an unlink — while the account stays reachable
+  via the other doors.
 
 ## Key rollover (Slice 5)
 
