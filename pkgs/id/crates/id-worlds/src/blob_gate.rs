@@ -67,6 +67,24 @@ impl FoldedWorlds {
             references,
         }
     }
+
+    /// Number of distinct blob hashes currently tracked in the reference index.
+    #[must_use]
+    pub fn indexed_blob_count(&self) -> usize {
+        self.references.len()
+    }
+
+    /// Whether `hash` appears in the reference index for at least one world.
+    #[must_use]
+    pub fn is_blob_indexed(&self, hash: &Hash) -> bool {
+        self.references.contains_key(hash)
+    }
+
+    /// Whether this gate is backed by a full group-log projection rather than per-world folds.
+    #[must_use]
+    pub const fn is_group_projection(&self) -> bool {
+        matches!(self.membership, FoldedMembership::GroupProjection(_))
+    }
 }
 
 impl WorldAccess for FoldedWorlds {
@@ -250,6 +268,30 @@ impl RefreshingWorlds {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Number of distinct blob hashes in the active fold's reference index (0 on poisoned lock).
+    #[must_use]
+    pub fn indexed_blob_count(&self) -> usize {
+        self.inner
+            .read()
+            .map_or(0, |folded| folded.indexed_blob_count())
+    }
+
+    /// Whether `hash` is currently indexed in the active fold (false on poisoned lock).
+    #[must_use]
+    pub fn is_blob_indexed(&self, hash: &Hash) -> bool {
+        self.inner
+            .read()
+            .is_ok_and(|folded| folded.is_blob_indexed(hash))
+    }
+
+    /// Whether the active fold uses a full group-log projection (false on poisoned lock).
+    #[must_use]
+    pub fn is_group_projection(&self) -> bool {
+        self.inner
+            .read()
+            .is_ok_and(|folded| folded.is_group_projection())
     }
 }
 
@@ -611,5 +653,36 @@ mod tests {
             !decide(&gate, &policy, &member, &blob(7), Request::Fetch),
             "a removed member loses fetch once a rebuild succeeds"
         );
+    }
+
+    #[test]
+    fn folded_and_refreshing_worlds_introspection_helpers() {
+        let per_world = gate(folded(id(1), id(2), false), blob(9));
+        assert!(!per_world.is_group_projection());
+        assert_eq!(per_world.indexed_blob_count(), 1);
+        assert!(per_world.is_blob_indexed(&blob(9)));
+        assert!(!per_world.is_blob_indexed(&blob(5)));
+
+        let (events, world) = group_events(id(2), false);
+        let projection = fold_group_events(&events).expect("the log folds");
+        let index = build_reference_index([(blob(7), world.clone())], |_| Vec::new());
+        let refreshing =
+            RefreshingWorlds::new(FoldedWorlds::from_group_projection(projection, index));
+        assert!(refreshing.is_group_projection());
+        assert_eq!(refreshing.indexed_blob_count(), 1);
+        assert!(refreshing.is_blob_indexed(&blob(7)));
+        assert!(!refreshing.is_blob_indexed(&blob(8)));
+
+        let next_projection = fold_group_events(&events).expect("the log folds");
+        let next_index = build_reference_index(
+            [(blob(7), world.clone()), (blob(8), world)],
+            |_| Vec::new(),
+        );
+        refreshing.refresh(FoldedWorlds::from_group_projection(
+            next_projection,
+            next_index,
+        ));
+        assert_eq!(refreshing.indexed_blob_count(), 2);
+        assert!(refreshing.is_blob_indexed(&blob(8)));
     }
 }
