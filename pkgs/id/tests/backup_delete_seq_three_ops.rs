@@ -1,7 +1,13 @@
 //! Sequential multi-operation ledger independence oracle for BackupAdmission::admit_delete
 //! (P-ING-06, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -156,7 +162,10 @@ fn three_sequential_operations_commit_independently() {
     let mut store = BackupStore::new();
     let admission = BackupAdmission::new(pipeline);
     let mut receipts = Vec::new();
-    for (idx, (name, seed)) in [("alice", 11u8), ("bob", 22u8), ("carol", 33u8)].iter().enumerate() {
+    for (idx, (name, seed)) in [("alice", 11u8), ("bob", 22u8), ("carol", 33u8)]
+        .iter()
+        .enumerate()
+    {
         seed_upload(&mut store, name, *seed, &format!("seed-up-seq-{}", idx + 1));
         let k = signing_key(*seed);
         let pk = k.verifying_key().to_bytes();

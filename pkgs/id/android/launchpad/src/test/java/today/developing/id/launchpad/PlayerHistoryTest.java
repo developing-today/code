@@ -58,4 +58,25 @@ public class PlayerHistoryTest {
         assertEquals("notebook", history.current());
         assertNull(new PlayerHistory(Set.of(), "notebook", history.snapshot()).current());
     }
+
+    @Test public void installedSetIsDefensivelyCopiedAndBackStateTracksDepth() {
+        java.util.HashSet<String> mutable = new java.util.HashSet<>(Arrays.asList("chess", "notebook", null));
+        PlayerHistory history = new PlayerHistory(mutable, "chess", null);
+        mutable.clear();
+        mutable.add("injected");
+
+        assertEquals(1, history.size());
+        assertFalse(history.canGoBack());
+        assertFalse(history.visit(OfflineAssets.page("injected")));
+        assertTrue(history.visit(OfflineAssets.page("notebook")));
+        assertEquals(2, history.size());
+        assertTrue(history.canGoBack());
+        assertEquals("chess", history.previous());
+        assertFalse(history.canGoBack());
+
+        PlayerHistory empty = new PlayerHistory(null, "chess", Arrays.asList("chess"));
+        assertEquals(0, empty.size());
+        assertFalse(empty.canGoBack());
+        assertNull(empty.current());
+    }
 }

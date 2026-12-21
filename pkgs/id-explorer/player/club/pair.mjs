@@ -61,10 +61,12 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   const summary = document.createElement("summary");
   summary.textContent = "Play with a friend";
   const help = document.createElement("p");
+  const hasRelay = () => Boolean(document.body?.hasAttribute("data-launchpad"));
   const actions = document.createElement("div");
   actions.className = "row";
   const local = button("Pair tabs","local",actions);
   const remote = button("Host Iroh β","host",actions);
+  const relay = button("Host Relay","relay",actions);
   const join = button("Join invite","join",actions);
   const dismiss = button("Dismiss invite","dismiss",actions);
   const leave = button("Leave","leave",actions);
@@ -74,10 +76,11 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   choices.className = "row";
   const resumeLocal = button("Resume in tabs","resume-local",choices);
   const resumeIroh = button("Resume via Iroh β","resume-iroh",choices);
+  const resumeRelay = button("Resume via Relay","resume-relay",choices);
   const discard = button("Forget round","forget",choices);
   resume.append(resumeHint,choices);
   const explain = document.createElement("small");
-  explain.textContent = "Pair tabs uses this browser profile. Iroh works across devices via n0 public relays. Both players need internet access.";
+  explain.textContent = "Pair tabs uses this browser profile. Iroh works across devices via n0 public relays. Host Relay routes via Launchpad when relays are blocked.";
   const row = document.createElement("div");
   row.className = "row";
   const invite = document.createElement("input");
@@ -133,11 +136,13 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     root.removeAttribute("data-busy");
     dismiss.hidden = incoming === null;
     join.hidden = !valid;
-    join.textContent = transport==="local" ? "Join in this tab" : "Join via Iroh β";
+    join.textContent = transport==="local" ? "Join in this tab" : transport==="relay" ? "Join via Relay" : "Join via Iroh β";
     help.textContent = continuing ? "This guest seat starts from the host’s shared round. Your personal game returns when you leave."
       : "Start a fresh game. Your personal game returns when you leave. Share the invite with one trusted friend. Unused invites expire in five minutes.";
     local.hidden = remote.hidden = valid;
+    relay.hidden = valid || !hasRelay();
     resume.hidden = !saved || valid;
+    resumeRelay.hidden = !hasRelay();
     if (saved) resumeHint.textContent = "Continue the last shared round with a fresh invite. This shares the round’s moves and clock with your next guest. Reloading or starting another shared round clears it.";
     row.hidden = leave.hidden = true;
     invite.value = "";
@@ -229,7 +234,8 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     invite.value = "";
     root.dataset.live = "true";
     document.body.dataset.paired = s.guest ? "guest" : "host";
-    s.notice = (s.resuming ? "Round restored · " : "")+(s.mode==="iroh" ? "Iroh relay" : "Two tabs")+
+    const modeLabel = s.mode === "iroh" ? "Iroh relay" : s.mode === "relay" ? "Launchpad relay" : "Two tabs";
+    s.notice = (s.resuming ? "Round restored · " : "") + modeLabel +
       (s.guest ? " · Host controls the clock and restarts." : " · You control the clock and restarts.");
     status.textContent = s.notice;
     render(s);
@@ -346,10 +352,11 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     if (active || busy()) return;
     const s = {mode,resuming,guest:!!code,seat:code?2:1,seq:0,now:0};
     active = s;
-    resume.hidden = dismiss.hidden = local.hidden = remote.hidden = join.hidden = true;
+    resume.hidden = dismiss.hidden = local.hidden = remote.hidden = relay.hidden = join.hidden = true;
     leave.hidden = false;
     copy.textContent = "Copy invite";
-    status.textContent = mode==="iroh" ? "Connecting to an Iroh relay…" : "Opening a local table…";
+    status.textContent = mode==="iroh" ? "Connecting to an Iroh relay…" :
+      mode==="relay" ? "Opening a Launchpad relay…" : "Opening a local table…";
     root.dataset.busy = "true";
     try {
       s.app = await instantiate();
@@ -373,16 +380,24 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
         onMessage(message) {
           try { receive(s,message); } catch { invalid(s); }
         },
-        onClose(reason) { finish(s,reason); },
+        onClose(reason) {
+          let note = reason;
+          if (mode === "iroh" && !s.undo && hasRelay() && note && !note.includes("left")) {
+            note += ' You can try "Host Relay" instead.';
+          }
+          finish(s, note);
+        },
       });
     } catch { finish(s,"Unable to start a shared game."); }
   }
   local.onclick=()=>start("local");
   remote.onclick=()=>start("iroh");
+  relay.onclick=()=>start("relay");
   join.onclick=()=>start(transport,incoming,continuing);
   dismiss.onclick=()=>{ forgetInvite(); idle("Invite dismissed."); };
   resumeLocal.onclick=()=>start("local",null,true);
   resumeIroh.onclick=()=>start("iroh",null,true);
+  resumeRelay.onclick=()=>start("relay",null,true);
   discard.onclick=()=>{ saved=null; idle("Shared round forgotten."); };
   leave.onclick=()=>finish(active,"You left the table.");
   window.addEventListener("pagehide",()=>{ if (active) finish(active,"You left the table."); });

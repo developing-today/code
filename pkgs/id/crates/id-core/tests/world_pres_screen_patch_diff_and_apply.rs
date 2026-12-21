@@ -18,13 +18,27 @@ fn screen_patch_diff_and_apply_roundtrip_and_detect_dimension_mismatch() {
     let s1 = ScreenSurface::from_cells(
         3,
         2,
-        vec![cell("a"), cell("b"), cell("c"), cell("d"), cell("e"), cell("f")],
+        vec![
+            cell("a"),
+            cell("b"),
+            cell("c"),
+            cell("d"),
+            cell("e"),
+            cell("f"),
+        ],
     )
     .unwrap();
     let s2 = ScreenSurface::from_cells(
         3,
         2,
-        vec![cell("a"), cell("B"), cell("c"), cell("d"), cell("E"), cell("F")],
+        vec![
+            cell("a"),
+            cell("B"),
+            cell("c"),
+            cell("d"),
+            cell("E"),
+            cell("F"),
+        ],
     )
     .unwrap();
     let other_dim = ScreenSurface::from_cells(2, 2, vec![cell("a"); 4]).unwrap();

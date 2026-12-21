@@ -27,8 +27,19 @@ mkdir -p "$dest/graph"
 cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/pack.mjs --bundle --format=esm --outfile="$dest/graph/pack.mjs"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
+mkdir -p "$dest/super/avatars"
+cp super/avatars/actions.mjs "$dest/super/avatars/"
+cp super/expressions.mjs "$dest/super/"
+cp super/contacts.mjs "$dest/super/"
+cp super/places.mjs "$dest/super/"
+cp super/room-text.mjs "$dest/super/"
+node_modules/.bin/esbuild super/marks.mjs --bundle --minify --format=esm --outfile="$dest/super/marks.mjs"
+cp super/{index.html,hotel.css,sw.mjs,main.mjs,camera.mjs,controls.mjs,touch.mjs,walk.mjs,cabinet.mjs,cabinet-registry.mjs,cards.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,history.mjs,labels.mjs,music-jukebox.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,sync.mjs,theme-dag.mjs,tube.mjs} "$dest/super/"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css} "$dest/store/"
+cp store/{index.html,store.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css,sw.js,manifest.webmanifest,icon.svg,wasm-preview.mjs} "$dest/store/"
+if [[ -d store/cabinet-icons ]]; then
+  cp -r store/cabinet-icons "$dest/store/cabinet-icons"
+fi
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
@@ -51,23 +62,35 @@ sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to 
 wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
-mkdir -p "$dest/player/apps"
+mkdir -p "$dest/player/apps" "$dest/player/replays"
+cp player/replays/{index.html,library.css,evidence.mjs,library.mjs} "$dest/player/replays/"
+cp src/replay-library.mjs "$dest/player/"
+node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$dest/player/replay-graph.mjs"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,flight,expedition,checker,garden,classics,motion,profile,identity,pacifism,pair,peers}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,score-proof,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
-cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity}.mjs "$dest/player/"
-cp player/{boards,checklist,vault}.css "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,midway.mjs,styles.css} "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
+cp player/{boards,checklist,vault,replay}.css "$dest/player/"
+printf '%s\n' 'export { inspect } from "./src/run-evidence.mjs"' | node_modules/.bin/esbuild --bundle --format=esm --outfile="$dest/player/replay-inspect.mjs"
+if [[ -f player/replay-worker.mjs ]]; then
+  cp player/replay-worker.mjs "$dest/player/"
+  node_modules/.bin/esbuild "$dest/player/replay-worker.mjs" --bundle --format=esm --outfile="$stage/validator.mjs"
+  mv "$stage/validator.mjs" "$dest/player/replay-worker.mjs"
+fi
 node --input-type=module - "$dest/player" <<'JS'
+import { createHash } from "node:crypto";
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";
 const target = process.argv[2];
 const entries = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>!x.service);
-for (const {id} of entries) {
-  const wasm = id+"-web.wasm";
-  copyFileSync("../id/examples/roc-web-wasm/web/apps/"+wasm, target+"/apps/"+wasm);
+for (const entry of entries) {
+  const wasm = entry.id+"-web.wasm";
+  const src = "../id/examples/roc-web-wasm/web/apps/"+wasm;
+  copyFileSync(src, target+"/apps/"+wasm);
+  entry.wasmSha256 = createHash("sha256").update(readFileSync(src)).digest("hex");
 }
 writeFileSync(target+"/catalog.json", JSON.stringify(entries));
 for (const id of everyday) copyFileSync(target+"/apps/"+id+"-web.wasm",target+"/../"+id+".wasm");
@@ -80,10 +103,15 @@ cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
 mkdir -p "$dest/reach"
 cp live/lanes.mjs "$dest/live/"
-cp reach/{app,sprint,world,mesh,iroh,protocol,sea,rescue,rescue-sprites,rescue-waters,rescue-audio,rescue-chart,surf,surf-music,surf-scene,surf-world}.mjs reach/{index.html,reach.css} "$dest/reach/"
+cp reach/{app,sprint,world,mesh,iroh,protocol,sea,rescue,rescue-sprites,rescue-waters,rescue-audio,rescue-chart,surf,surf-records,surf-replay,surf-viewer,wake-proof,surf-music,surf-scene,surf-world}.mjs reach/{index.html,reach.css} "$dest/reach/"
 node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 node haven/portable.mjs "$dest"
+# Archive the exact hybrid JS simulation alongside the Aurora Reach guest.
+cp reach/wake-worker.mjs "$dest/reach/"
+node_modules/.bin/esbuild "$dest/reach/wake-worker.mjs" --bundle --format=esm --outfile="$stage/wake-validator.mjs"
+mv "$stage/wake-validator.mjs" "$dest/reach/wake-worker.mjs"
+node test/catalog-runtime.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built
