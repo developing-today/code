@@ -268,18 +268,19 @@ package [Consumer] {
         self.assertGreaterEqual(matrix["app_count"], 286)
         by_id = {app["id"]: app for app in matrix["apps"]}
 
-        for world_only_id in ("eights", "harbor-hex"):
-            row = by_id[world_only_id]
-            self.assertTrue(row["world_only"])
-            self.assertEqual(row["hosts"]["web"]["status"], "unsupported")
+        for adapted_id in ("eights", "harbor-hex"):
+            row = by_id[adapted_id]
+            self.assertFalse(row["world_only"])
+            self.assertEqual(row["hosts"]["web"]["status"], "supported")
             self.assertEqual(row["hosts"]["world"]["status"], "supported")
-            self.assertEqual(row["hosts"]["stdio"]["status"], "unsupported")
+            self.assertEqual(row["hosts"]["stdio"]["status"], "supported")
             self.assertEqual(row["hosts"]["native"]["status"], "supported")
-            self.assertEqual(row["hosts"]["android"]["status"], "degraded")
+            self.assertEqual(row["hosts"]["android"]["status"], "supported")
 
         basalt = by_id["basalt-borough"]
         self.assertEqual(basalt["hosts"]["web"]["status"], "supported")
-        self.assertEqual(basalt["hosts"]["world"]["status"], "unsupported")
+        self.assertEqual(basalt["hosts"]["world"]["status"], "supported")
+        self.assertEqual(basalt["hosts"]["stdio"]["status"], "supported")
         self.assertEqual(basalt["hosts"]["android"]["status"], "supported")
 
         atlas = by_id["atlas-notes"]

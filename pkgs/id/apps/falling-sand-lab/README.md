@@ -29,22 +29,41 @@ exactly. The seed also picks one of three starting scenes.
 - `brush <1|2|3>`: paint a 1×1, 3×3 or 5×5 square.
 - `paint <x> <y>`, `rect <x0> <y0> <x1> <y1>`: paint cells.
 - `clear`, `reset`, `new <seed>`.
+- `blueprint save <name>`, `blueprint load <name>`, `blueprint list`,
+  `blueprint export [name]`, `blueprint delete <name>`: manage up to 16
+  named contraptions/recipes.
+- `graph`: toggle ID-graph triple export (`{"operations":[...]}` from
+  `Graph.plan`) for saved blueprints, or the current canvas as `current`
+  when none are saved.
 
 In the browser the host clock advances one tick every 100 ms. A primary
 press, drag or click paints with the current element and brush; a
 secondary one erases.
 
-## Records
+## Records and ID-graph export
 
+`app.toml` declares `["time.tick", "graph", "graph.read"]`.
 `records` gives the tick, the element and brush, a count of each element,
 the rows as glyphs and a 32-bit FNV-1a `hash` of every cell, which is what
-the replay checks compare. Snapshots hold the grid as hex rows with the
-hash, and `restore` refuses a snapshot whose hash does not match.
+the replay checks compare. Additive fields:
+
+- `blueprints`: array of `id.sand-blueprint/v1` saved recipes (`name`,
+  `seed`, `tick`, `width`, `height`, `hash`, `counts`, `rows`, `grid`).
+- `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`
+  containing a `document` op, `schema`/`app_id`/`name`/`seed`/`tick`/`hash`
+  properties, a `created_by` link to `falling-sand-lab`, and a
+  `uses_element` link for each element present.
+
+Snapshots hold the grid as hex rows with the hash, and `restore` refuses a
+snapshot whose hash does not match. Saved blueprints are appended to
+`snapshot` only when non-empty so legacy snapshots keep their exact encoding.
 
 ## Tests
 
 - `roc test apps/falling-sand-lab/game/main.roc` checks the physics of each
-  element, the scenes, replay hashes, commands, painting and snapshots.
+  element, the scenes, replay hashes, commands, painting, blueprints,
+  ID-graph export, and snapshots.
 - `node test-web.mjs` runs the browser WASM against an independent
   simulator for 60 ticks over six seeds, comparing every cell after every
   tick, with edits, host ticks and mid-run snapshot restores.
+

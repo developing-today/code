@@ -799,3 +799,11 @@ iframe {
     padding: 5px 8px;
   }
 }
+.freight-tools {
+  display: flex;
+  gap: 6px;
+  margin-block: 6px;
+}
+.freight-tools button {
+  flex: 1;
+}

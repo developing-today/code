@@ -5,6 +5,14 @@ import packagedApps from "./packaged.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
 
+const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
+const SEED_META_FIELDS = [
+  "category", "genres", "tags", "playStyle", "era", "players",
+  "mechanics", "hasReplayOverlay", "hasProgression",
+  "graphIntegrated", "qualityTier", "qualityScore",
+  "cabinetIcon", "screenshot",
+];
+
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
   ...tools.map(t=>[t.id,t.title,t.description,"/try/#"+t.id,t.audience,["WebAssembly"],"/try/everyday.download"]),
@@ -14,16 +22,26 @@ const seeds = [
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
-].map(([id,title,description,launch,audience,required,asset], i) => ({
-  id, namespace:"id", name:id, title, description, launch, audience, required,
-  kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
-  optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
-  degraded: asset === "/try/everyday.download" ? "Without storage, use JSON files to save your work." : "",
-  topology:"local", shards:1, capacity:1, version:"Bundled", featured:i === 0,
-  image:"", video:"", pages:[], asset, filename: {
-    "/try/flight.download":"ID-Flight.html", "/try/tables.download":"ID-Tables.html", "/try/everyday.download":"ID-Everyday.html", "/try/runtime.mjs":"runtime.mjs",
-  }[asset] ?? null
-})).concat(bundled);
+].map(([id,title,description,launch,audience,required,asset], i) => {
+  const pkgMeta = PACKAGED_SEED_META.get(id);
+  const meta = {};
+  if (pkgMeta) {
+    for (const field of SEED_META_FIELDS) {
+      if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
+    }
+  }
+  return {
+    ...meta,
+    id, namespace:"id", name:id, title, description, launch, audience, required,
+    kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
+    optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
+    degraded: asset === "/try/everyday.download" ? "Without storage, use JSON files to save your work." : "",
+    topology:"local", shards:1, capacity:1, version:"Bundled", featured:i === 0,
+    image:"", video:"", pages:[], asset, filename: {
+      "/try/flight.download":"ID-Flight.html", "/try/tables.download":"ID-Tables.html", "/try/everyday.download":"ID-Everyday.html", "/try/runtime.mjs":"runtime.mjs",
+    }[asset] ?? null
+  };
+}).concat(bundled);
 
 function check(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), {status});
@@ -81,18 +99,18 @@ const CLI_COMMAND_MAP = new Map([
 // Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).
 const RESULT_KIND_BY_ID = new Map([
   ...([
-    "ant-colony-sim", "artillery-wind", "atc-sequencing", "bellhop-peak", "binairo",
+    "abyss-ledger", "ant-colony-sim", "artillery-wind", "atc-sequencing", "bellhop-peak", "binairo",
     "bridge-builder", "burrow", "burrow-bell", "cave-copter", "cells", "chip8",
-    "cistern-keep", "cloud-cobbler", "colony", "comet-rally", "crank-castle",
-    "cube-drills", "delta-works", "domino-topple", "drift-salvage", "eight-queens",
+    "cistern-keep", "cloud-cobbler", "colony", "comet-rally", "core-arena", "crank-castle",
+    "cube-drills", "deck-delver", "delta-works", "domino-topple", "drift-salvage", "echo-spire", "eight-queens",
     "elevator-dispatch", "emberhold", "epidemic-grid", "faultline", "fillomino",
-    "fish-tank-sim", "fleet-five", "gilded-draw", "glimmer-otter", "honey-run",
+    "fish-tank-sim", "fleet-five", "gilded-draw", "glimmer-otter", "honey-run", "horde-vanguard",
     "knight-tour", "lantern-logic", "marble-roll", "maze-race", "minesweeper",
     "moon-wheel", "night-ferryman", "nonogram-picross", "orbit-arcade",
     "orbit-sweep", "pair-paths", "paper-comet", "particle-playground",
     "peg-solitaire", "pinwheel-pier", "pipe-puzzle", "prism-quay", "pyramid-sun",
-    "rain-diver", "reef-rush", "ribbon-rush", "river-crossing", "rune-caverns",
-    "shikaku", "shutter-nine", "sky-courier", "slitherlink", "sokoban",
+    "rain-diver", "reef-rush", "ribbon-rush", "river-crossing", "rune-caverns", "sand-factory",
+    "shikaku", "shutter-nine", "sky-courier", "slitherlink", "sokoban", "street-brawler",
     "summit-dice", "switchback", "tents-and-trees", "tidal-abbey",
     "tower-defense-grid", "traffic-jam", "twin-banco", "velvet-twenty-one",
     "volt-vault", "wildfire-spread", "window-tax", "word-search",
@@ -102,7 +120,7 @@ const RESULT_KIND_BY_ID = new Map([
     "checkers", "chess", "citadel-race", "compass-flip", "connect-four",
     "coral-casino", "crest-tricks", "cribbage", "crown-crossing",
     "dockyard-dash", "domino-docks", "eights", "euchre-table", "farkle",
-    "galley-rush", "gin-rummy", "glass-orchard", "go", "harbor-auction",
+    "galley-rush", "gin-rummy", "glass-orchard", "go", "guildhall-frontier", "harbor-auction",
     "hearts", "holdem", "ice-crown", "lantern-boxes", "lantern-karts",
     "lantern-lanes", "liars-dice", "light-trails", "loomdeep", "mancala",
     "mexican-train", "morris-mill", "oh-hell", "orchard-eights", "paddle-ball",
@@ -127,28 +145,28 @@ const RESULT_KIND_BY_ID = new Map([
 
 // Exact seed support extracted from checked-in Roc sources (matches roc_kit_catalog._inspect_roc_support).
 const HAS_SEED_IDS = new Set([
-  "ant-colony-sim", "artillery-wind", "asteroids", "atc-sequencing",
+  "abyss-ledger", "ant-colony-sim", "artillery-wind", "asteroids", "atc-sequencing",
   "aurora-reach", "backgammon", "binairo", "brass-darts", "bricks", "bridge",
   "bridge-builder", "bulls-and-cows", "burrow-bell", "cave-copter", "checkers",
   "chess", "chip8", "cistern-keep", "citadel-race", "codenames", "comet-rally",
-  "compass-flip", "coral-casino", "craps", "crest-tricks", "cribbage",
-  "cube-drills", "default-view", "delta-works", "domino-docks", "domino-topple",
-  "drift-salvage", "eights", "elevator-dispatch", "emberhold", "epidemic-grid",
+  "compass-flip", "coral-casino", "core-arena", "craps", "crest-tricks", "cribbage",
+  "cube-drills", "deck-delver", "default-view", "delta-works", "domino-docks", "domino-topple",
+  "drift-salvage", "echo-spire", "eights", "elevator-dispatch", "emberhold", "epidemic-grid",
   "euchre-table", "falling-sand-lab", "farkle", "faultline", "fifteen-puzzle",
   "fillomino", "fish-tank-sim", "fleet-five", "freecell", "futoshiki",
-  "galley-rush", "gilded-draw", "gin-rummy", "gravity-slalom", "hanabi",
-  "harbor-auction", "hearts", "holdem", "honey-run", "ice-crown", "kakuro",
+  "galley-rush", "gilded-draw", "gin-rummy", "glimmer-otter", "gravity-slalom", "guildhall-frontier", "hanabi",
+  "harbor-auction", "hearts", "holdem", "honey-run", "horde-vanguard", "ice-crown", "kakuro",
   "knight-tour", "lantern-lanes", "lantern-logic", "liars-dice", "light-trails",
   "loomdeep", "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train",
   "minesweeper", "mini-crossword", "moon-wheel", "night-ferryman",
   "nonogram-picross", "oh-hell", "orbit-arcade", "orbit-sweep",
-  "orchard-eights", "pacifism", "paddle-ball", "pair-paths", "pairs-parlor",
+  "orchard-eights", "pacifism", "paddle-ball", "pair-paths", "pairs-parlor", "paper-comet",
   "particle-playground", "patience", "peg-solitaire", "pentomino-tiling",
   "pig-picnic", "pinball-table", "pinochle", "pinwheel-pier", "pipe-puzzle",
   "poker-dice", "pyramid-sun", "qotd", "quarry-four", "rain-diver", "reef-rush",
-  "rhythm-lanes", "ribbon-rush", "river-crossing", "rummy-500", "rune-caverns",
+  "rhythm-lanes", "ribbon-rush", "river-crossing", "rummy-500", "rune-caverns", "sand-factory",
   "set-daily", "shikaku", "shogi", "shutter-nine", "skat", "slitherlink",
-  "sokoban", "space-invaders", "spades", "spider-solitaire", "summit-bluff",
+  "sokoban", "space-invaders", "spades", "spider-solitaire", "street-brawler", "summit-bluff",
   "summit-dice", "switchback", "tents-and-trees", "tide-merge",
   "tower-defense-grid", "traffic-flow-sim", "traffic-jam", "trio-drop",
   "tunnel-digger", "twelve-bridges", "twin-banco", "twinstick-arena",
@@ -156,7 +174,7 @@ const HAS_SEED_IDS = new Set([
   "wildfire-spread", "window-tax", "word-search", "yacht",
 ]);
 const HAS_SETTINGS_IDS = new Set(["pacifism"]);
-const HAS_PAUSE_NEXT_TICK_IDS = new Set();
+const HAS_PAUSE_NEXT_TICK_IDS = new Set(["echo-spire"]);
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
 const IMPURE_IDS = new Set([
@@ -164,7 +182,7 @@ const IMPURE_IDS = new Set([
   "burrow-bell", "cal-personal", "cave-copter", "checkers", "chess",
   "comet-rally", "core-graph", "crank-castle", "dockyard-dash", "domino-topple",
   "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
-  "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom",
+  "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom", "guildhall-frontier",
   "honey-run", "html-viewer", "instagram", "irc", "jira", "lantern-karts",
   "light-trails", "loomdeep", "lounge", "marble-roll", "maze-race",
   "night-ferryman", "notebook", "notion", "obsidian", "orbit-arcade",
@@ -178,72 +196,7 @@ const IMPURE_IDS = new Set([
 ]);
 const UNSET_PURITY_IDS = new Set(["atlas-notes", "meeting-planner"]);
 
-export const WORLD_ONLY_APPS = [
-  {
-    id: "eights",
-    namespace: "id",
-    name: "eights",
-    title: "Crazy Eights",
-    description: "A two-to-four seat Roc world Crazy Eights shedding game with per-viewer hands, a committed shuffle and a reveal journal.",
-    version: "0.1.0",
-    kind: "app",
-    programKind: "roc-world",
-    worldOnly: true,
-    platforms: ["World"],
-    supportedPlatforms: ["roc-world"],
-    surface: "text",
-    lineMode: true,
-    purity: "pure",
-    permissions: [],
-    required: [],
-    optional: ["Network"],
-    degraded: "Open through a native or remote ID world host; no standalone browser Wasm bundle is shipped.",
-    topology: "local",
-    shards: 1,
-    capacity: 4,
-    launch: "",
-    asset: null,
-    filename: null,
-    hasAppResult: true,
-    resultKind: "match",
-    hasSeed: true,
-    hasSettings: false,
-    hasPauseNextTick: false,
-    hasSnapshotRestore: true,
-  },
-  {
-    id: "harbor-hex",
-    namespace: "id",
-    name: "harbor-hex",
-    title: "Harbor Hex",
-    description: "A pure route model for an original two-seat hex-channel connection game.",
-    version: "0.1.0",
-    kind: "app",
-    programKind: "roc-world",
-    worldOnly: true,
-    platforms: ["World"],
-    supportedPlatforms: ["roc-world"],
-    surface: "text",
-    lineMode: false,
-    purity: "pure",
-    permissions: [],
-    required: [],
-    optional: ["Network"],
-    degraded: "Open through a native or remote ID world host; no standalone browser Wasm bundle is shipped.",
-    topology: "local",
-    shards: 1,
-    capacity: 2,
-    launch: "",
-    asset: null,
-    filename: null,
-    hasAppResult: false,
-    resultKind: null,
-    hasSeed: false,
-    hasSettings: false,
-    hasPauseNextTick: false,
-    hasSnapshotRestore: true,
-  },
-];
+export const WORLD_ONLY_APPS = [];
 
 export const POOL_FIXTURES = [
   {

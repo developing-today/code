@@ -927,6 +927,13 @@ if (HAS_DOM) {
   function menu(){
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
     button(root,'Rooms',()=>rooms(api))
+    button(root,'Random cabinet',()=>{
+      const pool=(api.catalog??[]).filter(g=>g?.id&&g.id!=='super')
+      if(!pool.length)return
+      const pick=pool[Math.floor(Math.random()*pool.length)]
+      close()
+      launch(pick)
+    })
     api.contacts.protect()
     if(preferences.tapWalk&&player.y>=220&&!api.validating()&&!tube.riding())
       button(root,'Walk to…',()=>{
