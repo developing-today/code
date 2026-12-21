@@ -41,7 +41,8 @@ fn cursor_paging_and_invalid_cursor_errors() {
 
     let mut req = WireRequest::new(WireOp::Neighbors, "hub");
     req.page_size = Some(2);
-    let WireResponse::Page { items, next, .. } = execute(&graph, &req, &allow_all, &Bounds::default())
+    let WireResponse::Page { items, next, .. } =
+        execute(&graph, &req, &allow_all, &Bounds::default())
     else {
         panic!("expected page");
     };
@@ -50,7 +51,8 @@ fn cursor_paging_and_invalid_cursor_errors() {
 
     // Resume page 2.
     req.cursor = Some(cursor.clone());
-    let WireResponse::Page { items, next, .. } = execute(&graph, &req, &allow_all, &Bounds::default())
+    let WireResponse::Page { items, next, .. } =
+        execute(&graph, &req, &allow_all, &Bounds::default())
     else {
         panic!("expected page");
     };

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use id_core::graph::link_display::{
-    Answer, FrameError, Graph, GraphData, Intent, LinkData, ObjectData, QueryIn, Readers,
-    UriShape, build_frame, respond,
+    Answer, FrameError, Graph, GraphData, Intent, LinkData, ObjectData, QueryIn, Readers, UriShape,
+    build_frame, respond,
 };
 
 #[test]

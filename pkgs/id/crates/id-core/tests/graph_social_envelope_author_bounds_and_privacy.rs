@@ -35,7 +35,11 @@ fn author_bounds_and_control_characters_never_echo_untrusted_text() {
     );
     assert_eq!(empty_err.class(), "malformed");
 
-    assert!(profile_with_author("a".repeat(MAX_AUTHOR_BYTES)).validate().is_ok());
+    assert!(
+        profile_with_author("a".repeat(MAX_AUTHOR_BYTES))
+            .validate()
+            .is_ok()
+    );
 
     let too_long = profile_with_author("z".repeat(MAX_AUTHOR_BYTES + 1))
         .validate()

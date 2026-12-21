@@ -9,12 +9,17 @@ use id_core::graph::link_display::{
 
 #[test]
 fn sanitise_replaces_controls_and_bidi_and_floor_truncates_long_labels() {
-    for ch in ['\u{0000}', '\u{001B}', '\u{007F}', '\u{2028}', '\u{202E}', '\u{2066}'] {
+    for ch in [
+        '\u{0000}', '\u{001B}', '\u{007F}', '\u{2028}', '\u{202E}', '\u{2066}',
+    ] {
         assert!(is_unsafe_label_char(ch));
     }
     assert!(!is_unsafe_label_char('A'));
     assert!(!is_unsafe_label_char(' '));
-    assert_eq!(sanitise("ok\u{001B}[31mred\u{202E}"), "ok\u{FFFD}[31mred\u{FFFD}");
+    assert_eq!(
+        sanitise("ok\u{001B}[31mred\u{202E}"),
+        "ok\u{FFFD}[31mred\u{FFFD}"
+    );
 
     let long_title = format!("{}X\u{001B}", "a".repeat(LABEL_CHARS));
     let g = Graph::new(GraphData {

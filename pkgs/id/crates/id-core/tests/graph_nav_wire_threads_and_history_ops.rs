@@ -2,8 +2,8 @@
 
 use id_core::graph::navigation::Bounds;
 use id_core::graph::navigation_wire::{
-    WireDisputedThread, WireEdge, WireGraph, WireItem, WireNode, WireOp, WireRequest,
-    WireResponse, execute,
+    WireDisputedThread, WireEdge, WireGraph, WireItem, WireNode, WireOp, WireRequest, WireResponse,
+    execute,
 };
 
 #[test]

@@ -68,7 +68,8 @@ fn neighbors_and_backlinks_filter_by_direction_kind_and_visibility() {
     let mut req = WireRequest::new(WireOp::Neighbors, "n1");
     req.direction = Some("out".to_owned());
     req.edge_kinds = Some(vec!["references".to_owned()]);
-    let WireResponse::Page { items, next, .. } = execute(&graph, &req, &can_see, &Bounds::default())
+    let WireResponse::Page { items, next, .. } =
+        execute(&graph, &req, &can_see, &Bounds::default())
     else {
         panic!("expected page");
     };
