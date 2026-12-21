@@ -4,6 +4,13 @@ Fixed := { raw : I32 }.{
     scale : I64
     scale = 65536
 
+    ## Canonical additive and multiplicative Q16.16 identities.
+    zero : Fixed
+    zero = { raw: 0 }
+
+    one : Fixed
+    one = { raw: 65536 }
+
     from_raw : I32 -> Fixed
     from_raw = |bits| { raw: bits }
 
@@ -57,6 +64,31 @@ Fixed := { raw : I32 }.{
 
     negate : Fixed -> Try(Fixed, [Overflow])
     negate = |value| checked(0 - wide(value))
+
+    ## Exact checked magnitude; rejects I32 min (-32768.0) instead of wrapping.
+    abs : Fixed -> Try(Fixed, [Overflow])
+    abs = |value| if value.raw < 0 { negate(value) } else { Ok(value) }
+
+    ## Return -1 for negative, 0 for zero, and 1 for positive values.
+    sign : Fixed -> I64
+    sign = |value|
+        if value.raw < 0 { -1 }
+        else if value.raw > 0 { 1 }
+        else { 0 }
+
+    min : Fixed, Fixed -> Fixed
+    min = |left, right| if left.raw <= right.raw { left } else { right }
+
+    max : Fixed, Fixed -> Fixed
+    max = |left, right| if left.raw >= right.raw { left } else { right }
+
+    ## Clamp a value to an inclusive [low, high] interval.
+    clamp : Fixed, Fixed, Fixed -> Try(Fixed, [InvalidRange])
+    clamp = |value, low, high|
+        if low.raw > high.raw { Err(InvalidRange) }
+        else if value.raw < low.raw { Ok(low) }
+        else if value.raw > high.raw { Ok(high) }
+        else { Ok(value) }
 
     ## Keep the full I64 product before rescaling toward zero.
     mul : Fixed, Fixed -> Try(Fixed, [Overflow])

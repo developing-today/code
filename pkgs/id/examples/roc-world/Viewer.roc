@@ -28,6 +28,37 @@ Viewer := [
             _ => Bool.False
         }
     }
+
+    ## Extract the participant ID when the viewer is a Seat or Role.
+    participant_id : Viewer -> Try(U64, [NoParticipant])
+    participant_id = |viewer| match viewer {
+        Seat(pid) => Ok(pid)
+        Role(identity) => Ok(identity.pid)
+        Spectator => Err(NoParticipant)
+        PublicArchive => Err(NoParticipant)
+    }
+
+    ## True only for an exact Seat(pid); a Role with the same pid never aliases a Seat.
+    is_seat : Viewer, U64 -> Bool
+    is_seat = |viewer, pid| match viewer {
+        Seat(other) => other == pid
+        _ => Bool.False
+    }
+
+    ## True only for a Role carrying the exact case-sensitive role name.
+    has_role : Viewer, Str -> Bool
+    has_role = |viewer, expected| match viewer {
+        Role(identity) => identity.role == expected
+        _ => Bool.False
+    }
+
+    ## True for non-participant public projections (Spectator or PublicArchive).
+    is_public : Viewer -> Bool
+    is_public = |viewer| match viewer {
+        Spectator => Bool.True
+        PublicArchive => Bool.True
+        _ => Bool.False
+    }
 }
 
 # Oracle: the R2 tagged-identity model. Equal iff tag and all payloads match.
@@ -47,3 +78,14 @@ expect !Viewer.is_eq(Viewer.Spectator, Viewer.PublicArchive)
 expect !Viewer.is_eq(Viewer.PublicArchive, Viewer.Spectator)
 expect !Viewer.is_eq(Viewer.Seat(0), Viewer.Spectator)
 expect !Viewer.is_eq(Viewer.PublicArchive, Viewer.Seat(0))
+expect Viewer.participant_id(Viewer.Seat(7)) == Ok(7)
+expect Viewer.participant_id(Viewer.Role({ pid: 7, role: "dealer" })) == Ok(7)
+expect Viewer.participant_id(Viewer.Spectator) == Err(NoParticipant)
+expect Viewer.participant_id(Viewer.PublicArchive) == Err(NoParticipant)
+expect Viewer.is_seat(Viewer.Seat(7), 7)
+expect !Viewer.is_seat(Viewer.Role({ pid: 7, role: "dealer" }), 7)
+expect Viewer.has_role(Viewer.Role({ pid: 7, role: "dealer" }), "dealer")
+expect !Viewer.has_role(Viewer.Role({ pid: 7, role: "Dealer" }), "dealer")
+expect !Viewer.has_role(Viewer.Seat(7), "")
+expect Viewer.is_public(Viewer.Spectator) and Viewer.is_public(Viewer.PublicArchive)
+expect !Viewer.is_public(Viewer.Seat(0)) and !Viewer.is_public(Viewer.Role({ pid: 0, role: "observer" }))

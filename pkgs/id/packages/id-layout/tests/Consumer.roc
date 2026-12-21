@@ -97,3 +97,19 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    slots = Layout.solve(Layout.preset_quarters, { x: 5, y: 7, width: 40, height: 25 })
+    active = Layout.active_slots(slots)
+    found = match (Layout.find_slot(slots, "bottom_right"), Layout.find_slot(slots, "missing")) {
+        (Ok(s), Err(NotFound)) => s.active and s.rect.width == 20 and s.rect.height == 12
+        _ => Bool.False
+    }
+    List.len(active) == 4 and Layout.total_active_area(slots) == 1000.U64 and found
+}
+
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0, y: 0, width: 50, height: 11 })
+    active = Layout.active_slots(slots)
+    List.len(active) == 1 and Layout.total_active_area(slots) == 500.U64
+}

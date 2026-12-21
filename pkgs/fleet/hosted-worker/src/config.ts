@@ -89,6 +89,16 @@ export interface HostedEnv {
    * source. A secret, set per issuance; never logged; health
    * reports booleans. */
   TENANCY_EXTRA_4_JSON?: string;
+  /** Fifth additive tenancy source (#28775): the same fixture
+   * shape, consulted after TENANCY_EXTRA_4_JSON (earlier sources
+   * win on a key collision). It exists for the same reason as the
+   * second through fourth: the earlier extra sources' full
+   * contents are not recoverable, so a new issuance must never
+   * rewrite them blind. Records issued from #28775 on are
+   * recorded here instead, and revoking one touches only this
+   * source. A secret, set per issuance; never logged; health
+   * reports booleans. */
+  TENANCY_EXTRA_5_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -464,6 +474,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_2_JSON,
     env.TENANCY_EXTRA_3_JSON,
     env.TENANCY_EXTRA_4_JSON,
+    env.TENANCY_EXTRA_5_JSON,
   ]) {
     if (!raw) continue;
     try {
