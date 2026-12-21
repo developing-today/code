@@ -327,6 +327,9 @@ it is — a valid world capability, minted by the host's admin with
 | `doc`           |                                | Publish documents; list events/frontier/history         |
 | `claim`         |                                | Tag claims on any subject (set, clear, search)          |
 | `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
+| `backup`        |                                | Whole-node streaming `IDBUNDLE/2` backup, verify, sync  |
+| `restore`       |                                | Atomically verify and restore an `IDBUNDLE/2` archive   |
+| `instance`      |                                | Manage persistent game/utility instances and replays    |
 | `graph`         |                                | Evaluate app plans, query and share portable graph collections |
 | `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
 | `talk`          |                                | Talk pages: post on and list an object's discussion     |
