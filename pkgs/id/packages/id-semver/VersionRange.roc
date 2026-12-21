@@ -86,7 +86,34 @@ VersionRange := {}.{
     lowest_bounded : Str, List(Str), U64 -> Try(Selection, CandidateBudgetFailure)
     lowest_bounded = |range, candidates, maximum| select_bounded(range, candidates, maximum, Bool.True)
 
+    ## Select the lowest matching candidate for a single range expression.
+    lowest : Str, List(Str) -> Try(Selection, Failure)
+    lowest = |range, candidates| match parse_range(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rule) => select_matching([rule], candidates, Bool.True)
+    }
 
+    ## True when the range (including " || " alternatives) parses cleanly.
+    is_valid_range : Str -> Bool
+    is_valid_range = |range| match parse_alternatives(range) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Count how many candidates satisfy at least one range alternative.
+    count_matching : Str, List(Str) -> Try(U64, Failure)
+    count_matching = |range, candidates| match matching_any(range, candidates) {
+        Ok(found) => Ok(List.len(found))
+        Err(problem) => Err(problem)
+    }
+
+    ## True when at least one candidate satisfies the range expression.
+    has_match : Str, List(Str) -> Try(Bool, Failure)
+    has_match = |range, candidates| match highest_any(range, candidates) {
+        Ok(Found(_)) => Ok(Bool.True)
+        Ok(NoMatch) => Ok(Bool.False)
+        Err(problem) => Err(problem)
+    }
 }
 
 partition_candidates : List(Rule), List(Str) -> Try(Partition, Failure)
@@ -344,3 +371,10 @@ select_matching = |rules, candidates, prefer_older| {
         Ok(Chosen(best)) => Ok(Found(best.text))
     }
 }
+
+expect VersionRange.is_valid_range("^1.2.0 || ~2.0.0") == Bool.True
+expect VersionRange.is_valid_range("not-a-range") == Bool.False
+expect VersionRange.lowest("^1.2.0", ["1.9.0", "1.2.1", "2.0.0"]) == Ok(Found("1.2.1"))
+expect VersionRange.count_matching("^1.0.0", ["0.9.0", "1.0.0", "1.5.2", "2.0.0"]) == Ok(2)
+expect VersionRange.has_match("^2.0.0", ["1.0.0", "1.9.9"]) == Ok(Bool.False)
+expect VersionRange.has_match("^2.0.0", ["1.0.0", "2.1.0"]) == Ok(Bool.True)
