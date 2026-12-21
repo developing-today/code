@@ -36,9 +36,9 @@ func TestRealPlaywrightHover(t *testing.T) {
 	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
 const before = await browser.browser_snapshot({});
 const snapshot = typeof before === "string" ? before : JSON.stringify(before);
-const target = snapshot.match(/\[ref=(e\d+)\]/);
+const target = snapshot.match(/button "Hover target".*?\[ref=(e\d+)\]/);
 if (!target) throw new Error("hover target missing from accessibility snapshot: " + snapshot);
-await browser.browser_hover({ element: "Hover target button", ref: target[1] });
+await browser.browser_hover({ element: "Hover target button", target: target[1] });
 const after = await browser.browser_snapshot({});
 console.log("SNAPSHOT " + JSON.stringify(after));`, page.URL)
 	out, err := e.try("exec", "--session", "browser-hover", script)
