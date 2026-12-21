@@ -55,6 +55,35 @@ TurnOrder := {}.{
         List.map(List.keep_if(ordered, |row| !row.active and ready(row.entry)), |row| row.entry)
     }
 
+    StatusChange := { id : Str, before : Status, after : Status }.{}
+    Transition := { round_changed : Bool, active_changed : Bool, added : List(Str),
+        removed : List(Str), status_changes : List(StatusChange) }.{}
+
+    ## Compare two validated panels for announcements without advancing time.
+    ## Additions and status changes follow new order; removals follow old order.
+    transition : Panel, Panel -> Transition
+    transition = |before, after| {
+        old_status = List.fold(before.rows, Dict.empty(), |by_id, row|
+            Dict.insert(by_id, row.entry.id, row.entry.status))
+        new_status = List.fold(after.rows, Dict.empty(), |by_id, row|
+            Dict.insert(by_id, row.entry.id, row.entry.status))
+        changes = List.fold(after.rows, { added: [], statuses: [] }, |collected, row| {
+            id = row.entry.id
+            next = row.entry.status
+            match Dict.get(old_status, id) {
+                Err(_) => { ..collected, added: List.append(collected.added, id) }
+                Ok(previous) => if same_status(previous, next) { collected }
+                    else { { ..collected, statuses: List.append(collected.statuses, { id, before: previous, after: next }) } }
+            }
+        })
+        removed = List.fold(before.rows, [], |ids, row|
+            if Dict.contains(new_status, row.entry.id) { ids } else { List.append(ids, row.entry.id) })
+        old_active = match active_entry(before) { Ok(entry) => entry.id, Err(_) => "" }
+        new_active = match active_entry(after) { Ok(entry) => entry.id, Err(_) => "" }
+        { round_changed: before.round != after.round, active_changed: old_active != new_active,
+            added: changes.added, removed, status_changes: changes.statuses }
+    }
+
     ## Number of participants currently waiting for their turn.
     waiting_count : Panel -> U64
     waiting_count = |panel| List.len(List.keep_if(panel.rows, |row| match row.entry.status {
@@ -68,6 +97,14 @@ TurnOrder := {}.{
         Status.Out => Bool.True
         _ => Bool.False
     }))
+}
+
+same_status : TurnOrder.Status, TurnOrder.Status -> Bool
+same_status = |a, b| match (a, b) {
+    (TurnOrder.Status.Ready, TurnOrder.Status.Ready) |
+    (TurnOrder.Status.Waiting, TurnOrder.Status.Waiting) |
+    (TurnOrder.Status.Out, TurnOrder.Status.Out) => Bool.True
+    _ => Bool.False
 }
 
 valid_text : Str, U64 -> Bool
