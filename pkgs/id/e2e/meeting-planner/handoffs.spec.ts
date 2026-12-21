@@ -13,7 +13,10 @@ async function serve(handlers: string, journal: string, run: (base: string) => P
   const child = spawn("python3", [app, "serve", "--port", "0", "--date-destinations", handlers, "--journal", journal]);
   try {
     const [data] = await Promise.race([
-      once(child.stdout, "data"), once(child, "exit").then(() => { throw Error("Planner exited"); }),
+      once(child.stdout, "data"),
+      once(child, "exit").then(() => {
+        throw Error("Planner exited");
+      }),
     ]);
     await run(data.toString().trim());
   } finally {
@@ -25,8 +28,10 @@ test("no handler exports only a portable date from the visible review", async ({
   const source = info.outputPath("selection.json");
   const value = { ...JSON.parse(await readFile(fixture, "utf8")), expires_at: "2099-01-02T12:00:00Z" };
   await writeFile(source, JSON.stringify(value));
-  await serve("none", info.outputPath("unused.db"), async base => {
-    await page.goto(base + "/handoff?" + new URLSearchParams({ date: value.selection.date, expires_at: value.expires_at }));
+  await serve("none", info.outputPath("unused.db"), async (base) => {
+    await page.goto(
+      base + "/handoff?" + new URLSearchParams({ date: value.selection.date, expires_at: value.expires_at }),
+    );
     await expect(page.getByText("No installed handler.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Open local draft" })).toHaveCount(0);
     const ready = page.waitForEvent("download");
@@ -40,13 +45,17 @@ test("no handler exports only a portable date from the visible review", async ({
 test("choose, cancel, revoke and retry across browser and fresh terminal processes", async ({ page }, info) => {
   const source = info.outputPath("selection.json");
   const journal = info.outputPath("drafts.db");
-  const original = JSON.stringify({ ...JSON.parse(await readFile(fixture, "utf8")), expires_at: "2099-03-08T12:00:00Z" });
+  const original = JSON.stringify({
+    ...JSON.parse(await readFile(fixture, "utf8")),
+    expires_at: "2099-03-08T12:00:00Z",
+  });
   await writeFile(source, original);
-  const issue = () => cli("review", "--selection-file", source, "--issue", "--journal", journal).split("\n")[0].split(" ")[1];
+  const issue = () =>
+    cli("review", "--selection-file", source, "--issue", "--journal", journal).split("\n")[0].split(" ")[1];
   const ticket = issue();
   const route = "/handoff?ticket=" + ticket + "&origin=America%2FChicago";
   await page.setViewportSize({ width: 365, height: 780 });
-  await serve(both, journal, async base => {
+  await serve(both, journal, async (base) => {
     await page.goto(base + route);
     await expect(page.getByRole("link", { name: "Open local draft" })).toHaveCount(2);
     await page.getByRole("link", { name: "Decline handoff" }).click();
@@ -64,9 +73,23 @@ test("choose, cancel, revoke and retry across browser and fresh terminal process
     await page.getByRole("button", { name: "Save initial draft" }).click();
     await expect(page.getByRole("status")).toContainText("Initial draft saved");
   });
-  expect(cli("draft", "--ticket", ticket, "--journal", journal, "--save", "--date-destinations", both,
-    "--recipient", "meeting-planner-utc", "--from-zone", "America/Chicago")).toContain("Initial draft saved");
-  await serve(both, journal, async base => {
+  expect(
+    cli(
+      "draft",
+      "--ticket",
+      ticket,
+      "--journal",
+      journal,
+      "--save",
+      "--date-destinations",
+      both,
+      "--recipient",
+      "meeting-planner-utc",
+      "--from-zone",
+      "America/Chicago",
+    ),
+  ).toContain("Initial draft saved");
+  await serve(both, journal, async (base) => {
     await page.goto(base + route);
     await expect(page.getByRole("link", { name: "Open local draft" })).toHaveCount(1);
     await page.getByRole("link", { name: "Open local draft" }).click();
@@ -85,10 +108,15 @@ test("choose, cancel, revoke and retry across browser and fresh terminal process
 test("revocation while another tab holds an open draft blocks stale confirmation", async ({ page, context }, info) => {
   const source = info.outputPath("selection.json");
   const journal = info.outputPath("drafts.db");
-  const original = JSON.stringify({ ...JSON.parse(await readFile(fixture, "utf8")), expires_at: "2099-03-08T12:00:00Z" });
+  const original = JSON.stringify({
+    ...JSON.parse(await readFile(fixture, "utf8")),
+    expires_at: "2099-03-08T12:00:00Z",
+  });
   await writeFile(source, original);
-  const ticket = cli("review", "--selection-file", source, "--issue", "--journal", journal).split("\n")[0].split(" ")[1];
-  await serve(both, journal, async base => {
+  const ticket = cli("review", "--selection-file", source, "--issue", "--journal", journal)
+    .split("\n")[0]
+    .split(" ")[1];
+  await serve(both, journal, async (base) => {
     const url = base + "/handoff?ticket=" + ticket + "&origin=America%2FChicago";
     const sender = await context.newPage();
     await Promise.all([sender.goto(url), page.goto(url)]);
@@ -100,9 +128,15 @@ test("revocation while another tab holds an open draft blocks stale confirmation
     await expect(page.getByRole("alert")).toContainText("Unknown or revoked handoff.");
     await expect(page.getByRole("status")).toHaveCount(0);
   });
-  const remaining = execFileSync("python3", ["-c",
-    "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute('SELECT count(*) FROM date_drafts').fetchone()[0])",
-    journal], { encoding: "utf8", timeout: 10000 }).trim();
+  const remaining = execFileSync(
+    "python3",
+    [
+      "-c",
+      "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute('SELECT count(*) FROM date_drafts').fetchone()[0])",
+      journal,
+    ],
+    { encoding: "utf8", timeout: 10000 },
+  ).trim();
   expect(remaining).toBe("0");
   expect(await readFile(source, "utf8")).toEqual(original);
 });
@@ -110,36 +144,49 @@ test("revocation while another tab holds an open draft blocks stale confirmation
 test("competing open destination tabs save exactly one durable draft", async ({ page, context }, info) => {
   const source = info.outputPath("selection.json");
   const journal = info.outputPath("drafts.db");
-  const original = JSON.stringify({ ...JSON.parse(await readFile(fixture, "utf8")), expires_at: "2099-03-08T12:00:00Z" });
+  const original = JSON.stringify({
+    ...JSON.parse(await readFile(fixture, "utf8")),
+    expires_at: "2099-03-08T12:00:00Z",
+  });
   await writeFile(source, original);
-  const ticket = cli("review", "--selection-file", source, "--issue", "--journal", journal).split("\n")[0].split(" ")[1];
+  const ticket = cli("review", "--selection-file", source, "--issue", "--journal", journal)
+    .split("\n")[0]
+    .split(" ")[1];
   const route = "/handoff?ticket=" + ticket + "&origin=America%2FChicago";
   const other = await context.newPage();
   let winner = "";
-  await serve(both, journal, async base => {
+  await serve(both, journal, async (base) => {
     await Promise.all([page.goto(base + route), other.goto(base + route)]);
     await Promise.all([
       page.getByRole("listitem").filter({ hasText: "meeting-planner (" }).getByRole("link").click(),
       other.getByRole("listitem").filter({ hasText: "meeting-planner-utc" }).getByRole("link").click(),
     ]);
-    await Promise.all([page, other].map(tab => tab.getByRole("button", { name: "Save initial draft" }).click()));
+    await Promise.all([page, other].map((tab) => tab.getByRole("button", { name: "Save initial draft" }).click()));
     const localSaved = await page.getByRole("status").count();
     const utcSaved = await other.getByRole("status").count();
     expect(localSaved + utcSaved).toBe(1);
     winner = localSaved === 1 ? "meeting-planner" : "meeting-planner-utc";
     await expect((localSaved === 1 ? other : page).getByRole("alert")).toContainText("already saved a different draft");
   });
-  const row = execFileSync("python3", ["-c",
-    "import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps(db.execute('SELECT recipient, origin FROM date_drafts').fetchall()))",
-    journal], { encoding: "utf8", timeout: 10000 });
+  const row = execFileSync(
+    "python3",
+    [
+      "-c",
+      "import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps(db.execute('SELECT recipient, origin FROM date_drafts').fetchall()))",
+      journal,
+    ],
+    { encoding: "utf8", timeout: 10000 },
+  );
   expect(JSON.parse(row)).toEqual([[winner, winner === "meeting-planner" ? "America/Chicago" : "UTC"]]);
-  await serve(both, journal, async base => {
+  await serve(both, journal, async (base) => {
     await page.goto(base + route);
     const link = page.getByRole("link", { name: "Open local draft" });
     await expect(link).toHaveCount(1);
     await link.click();
     await expect(page.getByRole("status")).toContainText("Initial draft saved");
-    await expect(page.getByLabel("Starting time zone")).toHaveValue(winner === "meeting-planner" ? "America/Chicago" : "UTC");
+    await expect(page.getByLabel("Starting time zone")).toHaveValue(
+      winner === "meeting-planner" ? "America/Chicago" : "UTC",
+    );
   });
   expect(await readFile(source, "utf8")).toEqual(original);
 });

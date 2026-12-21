@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Integration tests for `id_config::namespaces` (Refs #10192).
 
+use id_config::ConfigError;
 use id_config::namespaces::{
     BUILTIN_NAMESPACE_REGISTRY, MAX_NAMESPACE_REGISTRY_ID_LEN, Namespaces, RegistryRef,
     ResolvedNamespaces,
 };
-use id_config::ConfigError;
 
 #[test]
 fn registry_ref_parses_builtin_server_and_handle_forms() {
@@ -46,7 +46,10 @@ fn namespaces_default_resolves_to_builtin_and_custom_roundtrips() {
     let resolved = default_ns.resolved();
     assert!(resolved.is_default());
     assert_eq!(resolved, ResolvedNamespaces::default());
-    assert_eq!(resolved.registry_ref().expect("builtin"), RegistryRef::Builtin);
+    assert_eq!(
+        resolved.registry_ref().expect("builtin"),
+        RegistryRef::Builtin
+    );
 
     let custom = Namespaces {
         registry: Some("server:eu-west-1".to_owned()),

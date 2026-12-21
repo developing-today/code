@@ -27,9 +27,18 @@ fn surface_enforcement_points_round_trip_via_for_point() {
 #[test]
 fn assurance_conversions_are_bijective() {
     let pairs = [
-        (ResidencyAssurance::SelfDeclared, BoundaryAssurance::SelfDeclared),
-        (ResidencyAssurance::OrgAttested, BoundaryAssurance::OrgAttested),
-        (ResidencyAssurance::ProviderVerified, BoundaryAssurance::ProviderVerified),
+        (
+            ResidencyAssurance::SelfDeclared,
+            BoundaryAssurance::SelfDeclared,
+        ),
+        (
+            ResidencyAssurance::OrgAttested,
+            BoundaryAssurance::OrgAttested,
+        ),
+        (
+            ResidencyAssurance::ProviderVerified,
+            BoundaryAssurance::ProviderVerified,
+        ),
     ];
     for (res, bnd) in pairs {
         assert_eq!(assurance_to_boundary(res), bnd);

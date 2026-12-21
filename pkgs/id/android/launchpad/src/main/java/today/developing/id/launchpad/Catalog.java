@@ -75,6 +75,7 @@ final class Catalog {
     }
 
     static JSONObject publicSnapshot(JSONObject data, long time) throws JSONException {
+        if (data == null) throw new JSONException("Missing catalog");
         JSONArray rows = data.getJSONArray("listings");
         if (rows.length() == 0) throw new JSONException("No listings");
         HashSet<String> ids = new HashSet<>();
@@ -129,6 +130,7 @@ final class Catalog {
     }
 
     static JSONObject bundled(JSONArray seed) throws JSONException {
+        if (seed == null) throw new JSONException("Missing seed");
         JSONObject aliases = new JSONObject();
         for (int i = 0; i < seed.length(); i++) {
             JSONObject x = seed.getJSONObject(i);
@@ -160,6 +162,7 @@ final class Catalog {
     }
 
     static String discussion(JSONObject x) {
+        if (x == null) return null;
         String id = x.optString("id");
         if (x.optString("namespace").equals("id") && x.optString("launch").startsWith("/try/player/?app=")) {
             if (id.equals("phpbb")) return "forum";
@@ -190,11 +193,57 @@ final class Catalog {
         }
     }
 
+    private static final java.util.Set<String> GAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+            ("ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon "
+                    + "basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder "
+                    + "bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race "
+                    + "cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino crank-castle craps "
+                    + "crest-tricks cribbage crown-crossing cube-drills delta-works dockyard-dash domino-docks "
+                    + "domino-topple drift-salvage driftline eight-queens elevator-dispatch emberhold epidemic-grid "
+                    + "euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim "
+                    + "fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard "
+                    + "glimmer-otter go gravity-slalom hanabi harbor-auction hearts holdem honey-run ice-crown "
+                    + "kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice "
+                    + "light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train "
+                    + "minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross "
+                    + "oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor "
+                    + "paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling "
+                    + "pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay "
+                    + "pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush "
+                    + "river-crossing rummy-500 rune-caverns set-daily shikaku shogi shutter-nine signal-loom "
+                    + "skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades "
+                    + "spider-solitaire summit-bluff summit-dice switchback tents-and-trees territory "
+                    + "tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim "
+                    + "traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena "
+                    + "vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax "
+                    + "word-search yacht").split(" ")));
+
+    private static final java.util.Set<String> FIXTURES =
+            java.util.Collections.unmodifiableSet(new java.util.HashSet<>(
+                    java.util.Arrays.asList("burrow", "colony", "cells", "orbit")));
+
+    static boolean isGame(JSONObject x) {
+        if (x == null || x.optBoolean("hidden")) return false;
+        String id = x.optString("id");
+        if (FIXTURES.contains(id) || !"id".equals(x.optString("namespace"))) return false;
+        String path = x.optString("launch");
+        return GAMES.contains(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/");
+    }
+
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */
     static String destination(JSONObject x, String room) {
         String id = x.optString("id"), path = x.optString("launch");
+        boolean flagship = ("super".equals(id) && path.equals("/try/super/"))
+                || path.equals("/try/live/") || path.equals("/try/reach/")
+                || path.equals("/try/haven/") || path.equals("/try/sprites/")
+                || path.equals("/try/realms/") || path.equals("/try/realms/hollow.html")
+                || path.equals("/try/realms/expedition.html") || path.equals("/try/tables/")
+                || path.equals("/try/signal/") || path.equals("/try/crew/")
+                || path.equals("/try/pages/") || path.equals("/try/community/")
+                || (validId(id) && (path.equals("/try/reach/" + id + "/")
+                || path.equals("/try/realms/" + id + ".html")));
         if (!"id".equals(x.optString("namespace")) || x.optInt("shards", 1) > 1
-                || !(path.equals("/try/") || path.equals("/try/#" + id)
+                || !(flagship || path.equals("/try/") || path.equals("/try/#" + id)
                 || path.equals("/try/player/?app=" + id)
                 || path.equals("/try/services/" + id + "/")
                 || path.equals("/try/platforms/?id=" + id)
@@ -209,6 +258,7 @@ final class Catalog {
     }
 
     static String values(JSONObject row, String key) {
+        if (row == null || key == null) return "";
         JSONArray a = row.optJSONArray(key);
         StringBuilder b = new StringBuilder();
         if (a != null) for (int i = 0; i < a.length(); i++) {
@@ -219,19 +269,43 @@ final class Catalog {
     }
 
     static boolean matches(JSONObject x, String query, String filter) {
-        if (filter.equals("Featured") && !x.optBoolean("featured")) return false;
-        if (filter.equals("Platforms") && !"platform".equals(x.optString("kind"))) return false;
-        if (filter.equals("Apps") && !"app".equals(x.optString("kind"))) return false;
-        if (filter.equals("Community") && "id".equals(x.optString("namespace"))) return false;
-        if (query.trim().isEmpty()) return true;
+        if (x == null) return false;
+        String activeFilter = filter == null ? "All" : filter;
+        if ("Featured".equals(activeFilter) && !x.optBoolean("featured")) return false;
+        if ("Games".equals(activeFilter) && !isGame(x)) return false;
+        if ("Platforms".equals(activeFilter) && !"platform".equals(x.optString("kind"))) return false;
+        if ("Apps".equals(activeFilter) && !"app".equals(x.optString("kind"))) return false;
+        if ("Community".equals(activeFilter) && "id".equals(x.optString("namespace"))) return false;
+        String trimmed = query == null ? "" : query.trim();
+        if (trimmed.isEmpty()) return true;
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
                 + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional"))
                 .toLowerCase(Locale.ROOT);
-        for (String word : query.toLowerCase(Locale.ROOT).trim().split("\\s+")) {
+        for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
             if (!index.contains(word)) return false;
         }
         return true;
+    }
+
+    /** Saved catalog view state: search text, tab filter and list scroll.
+     * Pure, so the save/restore round trip is testable without a Bundle. */
+    static final class ViewState {
+        final String query, filter;
+        final int position, offset;
+
+        ViewState(String query, String filter, int position, int offset) {
+            this.query = query == null ? "" : query;
+            this.filter = filter == null || filter.isEmpty() ? "All" : filter;
+            this.position = Math.max(0, position);
+            this.offset = Math.min(0, offset);
+        }
+
+        /** First-visible index to restore, clamped to the visible list;
+         * -1 when there is nothing to scroll to (empty catalog). */
+        int restorePosition(int visibleCount) {
+            return visibleCount <= 0 ? -1 : Math.min(position, visibleCount - 1);
+        }
     }
 
     static final class Target {
@@ -271,6 +345,7 @@ final class Catalog {
     // Recognize shared canonical links and existing NFC publisher / alias links.
     // Resolve against the local inventory. Shared text never starts a browser or a player.
     static Target shared(JSONObject catalog, String text) {
+        if (catalog == null) return null;
         try {
             URI uri = publicLink(text);
             if (uri == null || uri.getRawQuery() == null) return null;

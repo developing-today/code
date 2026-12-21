@@ -1,0 +1,57 @@
+## Variable tempo boundaries matching integer Standard MIDI File tempo rates.
+TempoMap := {}.{
+    Change := { tick : U64, bpm : U64 }.{}
+    Failure := [InvalidMap, Outside, Reversed].{}
+
+    ## A map starts at tick 0, has up to 128 strictly ordered changes and
+    ## uses integer BPM 20–400. Validate the whole map even for early queries.
+    at : List(Change), U64 -> Try(U64, Failure)
+    at = |changes, tick| {
+        if tick > 12288 { Err(Failure.Outside) }
+        else if !valid(changes) { Err(Failure.InvalidMap) }
+        else {
+            indices = List.map_with_index(changes, |_, index| index)
+            numerator = List.fold(indices, 0.U64, |elapsed, index| {
+                match List.get(changes, index) {
+                    Err(_) => elapsed
+                    Ok(current) => {
+                        end_tick = match List.get(changes, index + 1) {
+                            Ok(next) => if next.tick < tick { next.tick } else { tick }
+                            Err(_) => tick
+                        }
+                        if end_tick <= current.tick { elapsed }
+                        else { elapsed + (end_tick - current.tick) * (60000000 / current.bpm) }
+                    }
+                }
+            })
+            Ok(numerator / 16)
+        }
+    }
+
+    ## Subtract rounded absolute boundaries so adjacent spans add exactly.
+    span : List(Change), U64, U64 -> Try(U64, Failure)
+    span = |changes, first, last| {
+        if first > last { Err(Failure.Reversed) }
+        else { match (at(changes, first), at(changes, last)) {
+            (Ok(a), Ok(b)) => Ok(b - a)
+            (Err(reason), _) => Err(reason)
+            (_, Err(reason)) => Err(reason)
+        } }
+    }
+}
+
+valid : List(TempoMap.Change) -> Bool
+valid = |changes| {
+    if List.len(changes) == 0 or List.len(changes) > 128 { Bool.False }
+    else {
+        checks = List.map_with_index(changes, |change, index| {
+            ordered = if index == 0 { change.tick == 0 }
+                else { match List.get(changes, index - 1) {
+                    Ok(previous) => previous.tick < change.tick
+                    Err(_) => Bool.False
+                } }
+            ordered and change.tick <= 12288 and change.bpm >= 20 and change.bpm <= 400
+        })
+        List.all(checks, |holds| holds)
+    }
+}

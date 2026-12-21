@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -98,6 +97,10 @@ fn unsupported_signature_suite_is_refused_at_gate() {
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
     let mut env = env;
     env.body.suite = "rsa-2048-pkcs1".to_owned();
-    let err = admission.admit_route(op("op-suite"), &env, &ctx("alice"), |req| Ok(req.path.clone())).unwrap_err();
+    let err = admission
+        .admit_route(op("op-suite"), &env, &ctx("alice"), |req| {
+            Ok(req.path.clone())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "gate");
 }

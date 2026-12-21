@@ -1982,6 +1982,9 @@ pub enum Command {
         /// local network. This flag disables that.
         #[arg(long)]
         no_mdns: bool,
+        /// Enable BitTorrent Mainline DHT peer discovery (requires `--features dht`).
+        #[arg(long)]
+        dht: bool,
         /// Remote node ID to query (64-char hex).
         ///
         /// When set, queries this specific node instead of the

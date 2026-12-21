@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -100,8 +99,17 @@ fn bare_pipeline_with_no_hooks_commits_with_empty_annotations_and_outbox() {
     let dir = tempfile::tempdir().unwrap();
     let jpath = dir.path().join("journal.jsonl");
     let (mut journal, _initial) = FileJournal::open(&jpath, "world-1").unwrap();
-    let outcome = admission.admit_append(&mut journal, op("op-bare"), &env, &ctx("alice")).unwrap();
-    let WorldJournalAdmissionOutcome::Committed { annotations, pending_outbox, follow_ups, policy_epoch, .. } = outcome else {
+    let outcome = admission
+        .admit_append(&mut journal, op("op-bare"), &env, &ctx("alice"))
+        .unwrap();
+    let WorldJournalAdmissionOutcome::Committed {
+        annotations,
+        pending_outbox,
+        follow_ups,
+        policy_epoch,
+        ..
+    } = outcome
+    else {
         panic!("expected Committed outcome");
     };
     assert!(annotations.is_empty());

@@ -33,7 +33,10 @@ fn empty_authority_and_authority_exceeded_reject() {
     let mut input = base_input();
     input.tenant = Some(LayerOverride {
         name: "tenant:t1".to_owned(),
-        behavior: Behavior { sync_scope: Some(SyncScope::Full), ..Behavior::default() },
+        behavior: Behavior {
+            sync_scope: Some(SyncScope::Full),
+            ..Behavior::default()
+        },
         ceilings: CeilingOverride::default(),
     });
     assert_eq!(
@@ -64,12 +67,18 @@ fn resource_exceeded_at_mode_or_intermediate_layer_is_not_masked() {
     let mut input = base_input();
     input.tenant = Some(LayerOverride {
         name: "tenant:over".to_owned(),
-        behavior: Behavior { max_hops: Some(4), ..Behavior::default() },
+        behavior: Behavior {
+            max_hops: Some(4),
+            ..Behavior::default()
+        },
         ceilings: CeilingOverride::default(),
     });
     input.peer = Some(LayerOverride {
         name: "peer:low".to_owned(),
-        behavior: Behavior { max_hops: Some(1), ..Behavior::default() },
+        behavior: Behavior {
+            max_hops: Some(1),
+            ..Behavior::default()
+        },
         ceilings: CeilingOverride::default(),
     });
     assert_eq!(

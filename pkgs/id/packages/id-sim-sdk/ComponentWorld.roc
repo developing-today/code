@@ -15,6 +15,9 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
     component_count : ComponentWorld(a) -> U64
     component_count = |world| SparseSet.len(world.components)
 
+    is_empty : ComponentWorld(a) -> Bool
+    is_empty = |world| entity_count(world) == 0
+
     is_live : ComponentWorld(a), Entities.Handle -> Bool
     is_live = |world, handle| Entities.is_live(world.registry, handle)
 
@@ -22,6 +25,24 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
     spawn = |world| match Entities.spawn(world.registry) {
         Err(Full) => Err(Full)
         Ok(created) => Ok({ world: { ..world, registry: created.registry }, handle: created.handle })
+    }
+
+    ## Atomically spawn a live entity and attach an initial component.
+    ## Returns Err(Full) without leaking a bare entity if component capacity is full.
+    spawn_with : ComponentWorld(a), a -> Try({ world : ComponentWorld(a), handle : Entities.Handle }, [Full])
+    spawn_with = |world, value| match spawn(world) {
+        Err(Full) => Err(Full)
+        Ok(created) => match put(created.world, created.handle, value) {
+            Ok(next) => Ok({ world: next, handle: created.handle })
+            Err(_) => Err(Full)
+        }
+    }
+
+    ## Return Bool.True iff the handle is live and currently owns a component.
+    has_component : ComponentWorld(a), Entities.Handle -> Bool
+    has_component = |world, handle| match get(world, handle) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
     }
 
     ## Do not use a bare entity ID as authority to read a component.
@@ -46,6 +67,69 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
                 Err(Full) => Err(Full)
                 Err(Outside) => Err(Stale)
             }
+        }
+    }
+
+    ## Transform an existing component on a live entity without exposing partial state.
+    update : ComponentWorld(a), Entities.Handle, (a -> a) -> Try(ComponentWorld(a), [Stale, Missing, Full])
+    update = |world, handle, transform| match get(world, handle) {
+        Err(Stale) => Err(Stale)
+        Err(Missing) => Err(Missing)
+        Ok(current) => match put(world, handle, transform(current)) {
+            Ok(next) => Ok(next)
+            Err(Stale) => Err(Stale)
+            Err(Full) => Err(Full)
+        }
+    }
+
+    ## Apply a bounded edit list for current handles from this registry,
+    ## in strictly increasing entity-ID order. Errors expose no partial world.
+    ## As with select_rows, at most 256 rows are accepted in one call.
+    put_rows : ComponentWorld(a), List({ handle : Entities.Handle, value : a }), U64 -> Try(ComponentWorld(a), [OverBudget, NonIncreasing, Stale, Full])
+    put_rows = |world, edits, max_rows| {
+        requested = List.len(edits)
+        if requested > max_rows or requested > 256 { Err(OverBudget) }
+        else {
+            applied = List.fold_until(edits, Ok({ prior: 0, first: Bool.True, next: world }), |progress, edit| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(state) => {
+                    if !state.first and edit.handle.id <= state.prior { Break(Err(NonIncreasing)) }
+                    else match put(state.next, edit.handle, edit.value) {
+                        Err(Stale) => Break(Err(Stale))
+                        Err(Full) => Break(Err(Full))
+                        Ok(next) => Continue(Ok({ prior: edit.handle.id, first: Bool.False, next }))
+                    }
+                }
+            })
+            match applied {
+                Err(reason) => Err(reason)
+                Ok(state) => Ok(state.next)
+            }
+        }
+    }
+
+    ## Remove one component without retiring its entity. Return the
+    ## previous value and keep the live handle available for later put.
+    take_component : ComponentWorld(a), Entities.Handle ->
+        Try({ world : ComponentWorld(a), value : a }, [Stale, Missing])
+    take_component = |world, handle| {
+        if !is_live(world, handle) { Err(Stale) }
+        else match SparseSet.remove(world.components, handle.id) {
+            Ok(removed) => Ok({ world: { ..world, components: removed.store }, value: removed.value })
+            Err(Missing) => Err(Missing)
+            Err(Outside) => Err(Stale)
+        }
+    }
+
+    ## Exchange the existing components of two live entities in this
+    ## registry. A recycled ID is not a substitute for a live handle.
+    swap_components : ComponentWorld(a), Entities.Handle, Entities.Handle -> Try(ComponentWorld(a), [Stale, Missing])
+    swap_components = |world, left, right| {
+        if !is_live(world, left) or !is_live(world, right) { Err(Stale) }
+        else match SparseSet.swap_values(world.components, left.id, right.id) {
+            Ok(components) => Ok({ ..world, components })
+            Err(Missing) => Err(Missing)
+            Err(Outside) => Err(Stale)
         }
     }
 
@@ -193,6 +277,34 @@ expect {
     ) {
         (Err(Stale), Err(Missing), Ok(rows)) => List.is_empty(rows)
             and ComponentWorld.get(data, recycled.handle) == Ok("new value")
+        _ => Bool.False
+    }
+}
+
+expect {
+    fresh = ComponentWorld.empty(2, 1) ?? crash "valid capacities"
+    created = ComponentWorld.spawn_with(fresh, 10) ?? crash "first entity with component"
+    bumped = ComponentWorld.update(created.world, created.handle, |v| v + 5) ?? crash "live component"
+    match ComponentWorld.spawn_with(bumped, 99) {
+        Err(Full) => ComponentWorld.is_empty(fresh)
+            and !ComponentWorld.is_empty(bumped)
+            and ComponentWorld.has_component(bumped, created.handle)
+            and ComponentWorld.entity_count(bumped) == 1
+            and ComponentWorld.get(bumped, created.handle) == Ok(15)
+        Ok(_) => Bool.False
+    }
+}
+
+expect {
+    fresh = ComponentWorld.empty(2, 2) ?? crash "valid capacities"
+    bare = ComponentWorld.spawn(fresh) ?? crash "bare entity"
+    retired = ComponentWorld.retire(bare.world, bare.handle) ?? crash "live handle"
+    match (
+        ComponentWorld.update(bare.world, bare.handle, |v| v + 1),
+        ComponentWorld.update(retired, bare.handle, |v| v + 1),
+    ) {
+        (Err(Missing), Err(Stale)) => !ComponentWorld.has_component(bare.world, bare.handle)
+            and !ComponentWorld.has_component(retired, bare.handle)
         _ => Bool.False
     }
 }

@@ -263,7 +263,10 @@ fn hand_signed_v1_changelog_preserves_record_signature_id_and_bare_hash_validati
         .attach_legacy_summary("legacy summary".to_owned())
         .unwrap();
     assert_eq!(record_only.canonical_bytes().unwrap(), bytes);
-    assert_eq!(record_only.entry_hash().unwrap(), decoded.entry_hash().unwrap());
+    assert_eq!(
+        record_only.entry_hash().unwrap(),
+        decoded.entry_hash().unwrap()
+    );
     assert_eq!(
         decoded.entry_hash().unwrap(),
         ContentId::new(
