@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `219ea9b9bb734b42d98d84ab7555f0070e349960374d8d34c4c2952d8ee557e7` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `56f9d3c32c466e26634dd07ec8bde5c1a45fe1c25c63873ffbb82821a5a6487f` (sorted paths and manifest contents).
 
-Tracked app manifests: **295**.
+Tracked app manifests: **296**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -10,6 +10,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | --- | --- | --- |
 | `abyss-ledger` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `ant-colony-sim` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `aquarium-stocking` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `artillery-wind` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh, roc-stdio |
 | `atc-sequencing` | `program/` | roc-world, roc-web-wasm, roc-stdio |
