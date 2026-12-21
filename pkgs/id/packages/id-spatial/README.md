@@ -83,3 +83,8 @@ share their join cell once, but revisiting a cell later is retained.
 It checks the total before sampling, and accepts at most the supplied
 budget or 65,536 cells, whichever is smaller. This supports previews
 and brushes, not pathfinding or collision detection.
+
+Use `FieldOfView.trace_budget(bounds, origin, radius)` to get the exact
+geometric budget required by `scan` without an opacity callback. It
+validates the same bounds, origin, and radius; walls do not lower the
+budget, even when they stop a visibility ray early.
