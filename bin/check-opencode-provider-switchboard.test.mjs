@@ -63,6 +63,37 @@ test('malformed provider response fails closed instead of treating it as an empt
   assert.match(result.stderr, /provider.*id/i);
 });
 
+test('invalid tracked switchboard fails immediately before a live probe', (t) => {
+  const { configPath } = withFixtures(t, {
+    config: { not_disabled_providers: [] },
+    providers: { data: [{ id: 'openai' }] },
+  });
+  const result = spawnSync(process.execPath, [
+    SCRIPT,
+    '--config', configPath,
+    '--url', 'not-a-valid-url',
+  ], { encoding: 'utf8' });
+
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /disabled_providers array/);
+  assert.doesNotMatch(result.stderr, /could not be read/);
+});
+
+test('live endpoint failures are marked inconclusive for the watchdog grace window', (t) => {
+  const { configPath } = withFixtures(t, {
+    config: { disabled_providers: ['meta'] },
+    providers: { data: [{ id: 'openai' }] },
+  });
+  const result = spawnSync(process.execPath, [
+    SCRIPT,
+    '--config', configPath,
+    '--url', 'not-a-valid-url',
+  ], { encoding: 'utf8' });
+
+  assert.equal(result.status, 3);
+  assert.match(result.stderr, /ERROR:.*could not be read/i);
+});
+
 test('unknown arguments are rejected before fixture paths are read', () => {
   const result = spawnSync(process.execPath, [
     SCRIPT,
@@ -74,4 +105,35 @@ test('unknown arguments are rejected before fixture paths are read', () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /unknown argument.*--bogus/i);
   assert.doesNotMatch(result.stderr, /ENOENT/);
+});
+
+test('invocation through a symlink still runs the guard (#23872)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-switchboard-link-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, 'switchboard.mjs');
+  fs.symlinkSync(SCRIPT, link);
+  const result = spawnSync(process.execPath, [link, '--bogus'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown argument/);
+});
+
+test('padded provider IDs and an empty live list fail closed (#23872)', (t) => {
+  for (const providers of [
+    { data: [{ id: ' meta' }] },
+    { data: [{ id: 'openai' }, { id: 'openai' }] },
+    { data: [] },
+  ]) {
+    const { configPath, providerPath } = withFixtures(t, {
+      config: { disabled_providers: ['meta'] },
+      providers,
+    });
+    const result = runCheck(configPath, providerPath);
+    assert.equal(result.status, 2, JSON.stringify(providers));
+    assert.doesNotMatch(result.stdout, /OK:/);
+  }
+  const { configPath, providerPath } = withFixtures(t, {
+    config: { disabled_providers: [' meta'] },
+    providers: { data: [{ id: 'openai' }] },
+  });
+  assert.equal(runCheck(configPath, providerPath).status, 2);
 });

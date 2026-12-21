@@ -43,16 +43,18 @@
 #          and mutates nothing)
 # Deps:    gh, jq.
 set -euo pipefail
-# Argument contract (#3352, #23733): no positional arguments exist,
-# and DRY_RUN is exactly "true" or "false" -- anything else (a typo
-# like "tru" or "TRUE") is a usage error before any gh call, never
-# a silent live run that labels and comments.
+# Argument contract (#3352, #23733, #23778): no positional arguments
+# exist, and DRY_RUN is exactly "true" or "false" -- anything else
+# (a typo like "tru" or "TRUE", or explicitly empty from a workflow
+# env expression that evaluated to nothing) is a usage error before
+# any gh call, never a silent live run that labels and comments.
+# Only an UNSET DRY_RUN defaults to false.
 if [ "$#" -ne 0 ]; then
   echo "Usage: main-broken-budget.sh (no arguments; env: GH_REPO, DRY_RUN=true|false)" >&2
   exit 2
 fi
 : "${GH_REPO:?GH_REPO required}"
-DRY_RUN="${DRY_RUN:-false}"
+DRY_RUN="${DRY_RUN-false}"
 case "$DRY_RUN" in
 true | false) ;;
 *)
@@ -61,13 +63,15 @@ true | false) ;;
   ;;
 esac
 BUDGET=3
+# shellcheck source=main-broken-gh-read.sh
+source "${BASH_SOURCE[0]%/*}/main-broken-gh-read.sh"
 
 ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 # One list call serves both views; label filtering happens
 # locally (the find-existing helper's pattern, #9546) so the
 # script is testable against a canned issue list.
-issues=$(gh issue list --repo "$GH_REPO" --state open \
+issues=$(main_broken_gh_read issue list --repo "$GH_REPO" --state open \
   --label main-broken --limit 200 --json number,labels)
 
 labeled=$(jq -r '[.[] | select([.labels[].name] | index("dispatch/remediate")) | .number] | sort | .[]' <<<"$issues")
@@ -111,7 +115,7 @@ for n in $candidates; do
   # A failed read must not read as "undecided" (#23733): abort
   # the reconcile rather than grant/note a candidate whose
   # decided state could not be checked.
-  if ! bodies=$(gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" |
+  if ! bodies=$(main_broken_gh_read api "repos/$GH_REPO/issues/$n/comments?per_page=100" |
     jq -r '.[].body // empty'); then
     echo "main-broken-budget: cannot read comments for candidate #$n; aborting without deciding it" >&2
     exit 1

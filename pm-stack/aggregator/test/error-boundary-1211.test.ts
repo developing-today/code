@@ -4,9 +4,17 @@ import { errorBoundaryResponse, isApiPath, notFoundResponse, styledPageResponse 
 import type { Provenance } from "../src/model.ts";
 
 const prov: Provenance = {
-  board: "test", roadmap: "test", items: "test", comments: "test",
-  quota: "test", usage: "test", attention: "test", orchestration: "test",
-  dns: "test", registry: "test", aa: "test",
+  board: "test",
+  roadmap: "test",
+  items: "test",
+  comments: "test",
+  quota: "test",
+  usage: "test",
+  attention: "test",
+  orchestration: "test",
+  dns: "test",
+  registry: "test",
+  aa: "test",
 };
 
 // #1211: consistent not-found semantics + the top-level error
@@ -90,7 +98,12 @@ beforeAll(async () => {
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
     cwd: import.meta.dir + "/..",
-    env: { ...Bun.env, PM_AGG_PORT: String(port), PM_AGG_FRESHNESS_PORT: String(port + 1000), PM_AGG_SOURCE: "fixtures" },
+    env: {
+      ...Bun.env,
+      PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
+      PM_AGG_SOURCE: "fixtures",
+    },
     stdout: "pipe",
     stderr: "inherit",
   });

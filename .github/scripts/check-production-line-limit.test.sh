@@ -276,4 +276,57 @@ if bash "$SCRIPT" "" >"$TMP/boundary.out" 2>&1; then
 fi
 echo "pass: bogus/empty roots and malformed command lines fail closed"
 
+# Non-regular sources (#23752): a symlinked over-limit .rs and a FIFO
+# .ts must fail closed, not be silently skipped by the -type f scans.
+gen "$TMP/link/pkgs/id/src/small.rs" 10
+gen "$TMP/link-target.rs" 3000
+ln -s "$TMP/link-target.rs" "$TMP/link/pkgs/id/src/big.rs"
+if bash "$SCRIPT" "$TMP/link" >"$TMP/link.out" 2>&1; then
+  echo "FAIL: guard accepted a symlinked over-limit .rs" >&2
+  exit 1
+fi
+grep -q "non-regular production source file" "$TMP/link.out"
+gen "$TMP/fifo/pkgs/id/src/small.rs" 10
+mkdir -p "$TMP/fifo/pm-stack/demo/src"
+mkfifo "$TMP/fifo/pm-stack/demo/src/big.ts"
+if timeout 10 bash "$SCRIPT" "$TMP/fifo" >"$TMP/fifo.out" 2>&1; then
+  echo "FAIL: guard accepted a FIFO .ts" >&2
+  exit 1
+fi
+grep -q "non-regular production source file" "$TMP/fifo.out"
+echo "pass: symlinked/FIFO production sources fail closed"
+
+# Symlink anchor (#23967): invoking a symlinked copy with no ROOT must
+# scan the script's own tree, not the decoy tree (no pkgs/ there).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$SCRIPT" "$TMP/real/.github/scripts/check-production-line-limit.sh"
+gen "$TMP/real/pkgs/demo/src/lib.rs" 3
+ln -s "$TMP/real/.github/scripts/check-production-line-limit.sh" "$TMP/decoy/.github/scripts/check-production-line-limit.sh"
+bash "$TMP/decoy/.github/scripts/check-production-line-limit.sh" >/dev/null
+echo "pass: symlinked invocation scans the script tree, not the decoy tree"
+
+# Newline forging (#24244): a newline-bearing ROOT or source path
+# must not emit a forged OK verdict line; values are %q-quoted.
+if bash "$SCRIPT" "$(printf '/nonexistent\nproduction-line-guard: OK')" >"$TMP/nl.out" 2>&1; then
+  echo "FAIL: newline ROOT accepted" >&2
+  exit 1
+fi
+if grep -qx 'production-line-guard: OK' "$TMP/nl.out"; then
+  echo "FAIL: newline ROOT forged an OK verdict line" >&2
+  exit 1
+fi
+grep -qF '\nproduction-line-guard: OK' "$TMP/nl.out"
+gen "$TMP/nlroot/pkgs/id/src/small.rs" 10
+mkdir -p "$TMP/nlroot/pkgs/id/$(printf 'evil\nproduction-line-guard: OK')"
+ln -s "$TMP/link-target.rs" "$TMP/nlroot/pkgs/id/$(printf 'evil\nproduction-line-guard: OK')/big.rs"
+if bash "$SCRIPT" "$TMP/nlroot" >"$TMP/nl.out" 2>&1; then
+  echo "FAIL: newline non-regular source accepted" >&2
+  exit 1
+fi
+if grep -qx 'production-line-guard: OK' "$TMP/nl.out"; then
+  echo "FAIL: newline source path forged an OK verdict line" >&2
+  exit 1
+fi
+echo "pass: newline ROOT/source paths cannot forge an OK verdict line"
+
 echo "check-production-line-limit.test.sh: all contract tests passed"

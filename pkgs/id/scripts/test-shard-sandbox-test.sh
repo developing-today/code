@@ -184,4 +184,24 @@ bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err" || {
 grep -Fqx 'cargo nextest run --all-features --test=-dash -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail "dash-prefixed target not passed as --test=-dash (log: $(cat "${CARGO_LOG}"))"
 
+# Boundary (#23834): duplicate target names (foo.rs + foo/main.rs)
+# must refuse before cargo — dealing both breaks the partition.
+: >tests/dup.rs
+mkdir -p tests/dup
+: >tests/dup/main.rs
+expect_invalid 'duplicate test target: dup' 0 1
+rm -rf tests/dup tests/dup.rs
+
+# A newline in a target filename must refuse, not split into two
+# forged targets through the newline-joined sort.
+: >"$(printf 'tests/a\nb.rs')"
+expect_invalid 'invalid test target name' 0 1
+rm "$(printf 'tests/a\nb.rs')"
+
+# A symlinked target entry imports a target from outside the tree;
+# refuse it by name before cargo.
+ln -s /dev/null tests/linked.rs
+expect_invalid 'symlinked test target entry' 0 1
+rm tests/linked.rs
+
 echo 'test-shard-sandbox tests passed'

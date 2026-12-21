@@ -51,22 +51,22 @@ The old stress benchmark includes open + restore + replacement in its timed
 region and subtracts current RSS from process-lifetime VmHWM. Its historical
 ~89 MiB at 100k entries cannot alone be attributed to compaction. See
 `book/research/research-measurement.md` (compaction path memory row).
-The current `compact` serializes the **replacement**, not the old journal,
-into one Vec. A large old journal replaced by 64 entries is therefore a
-control; a large replacement exposes the actual rewrite buffer. This probe
-does not claim to fix recovery's O(n) memory or meet the issue's end-to-end
-<16 MiB target.
+Before [#23911](https://github.com/developing-today/code/pull/23911), `compact`
+encoded the whole **replacement** into one Vec. Replacing a large journal
+with 64 entries was the control; a large replacement exposed the old buffer.
+The implementation now streams JSONL through a 64 KiB buffer and flushes
+before syncing the replacement. This bounds the staging buffer, not the
+caller-owned entries or recovery's memory. The same four cells let us
+compare the rewrite across both sizes without treating it as an end-to-end
+memory budget.
 
-## Slice acceptance
+## What remains to verify
 
-After this slice, the command above emits isolated rewrite RSS observations
-and validates each replacement against a BLAKE3 byte-integrity oracle and
-exact reopened value equality. No product behavior
-changes, so no product red/green result is claimed. The next implementation
-slice should run the same probe before/after bounded streaming serialization,
-plus the existing compaction failure/atomicity tests. Full issue completion
-still needs shared post-fdatasync group commit, crash trials, and end-to-end
-2k/100k/1M checkpoint memory and replay-hash evidence.
+The probe checks a matching canonical replacement digest and exact entries
+after reopening. It does not emulate crashes, measure end-to-end restoration
+memory, or demonstrate shared post-fdatasync group commit. Retain these
+separate acceptance checks and gather repeated samples before using the
+elapsed times as latency estimates.
 
 ## Execution record (2026-12-11)
 
@@ -113,3 +113,26 @@ digest and reopened-entry equality oracles. Raw rows are in run
 
 - Independent static review agreed with the harness and metric boundaries;
   local `rustfmt` and `git diff --check` passed. No local build/tests ran.
+
+## Fixed-buffer execution record (2026-12-12)
+
+[Exact refreshed-head Fleet run](https://github.com/dezren39/fleet/actions/runs/48980174698/job/150650959701)
+tested `b3468e606ce834ec1a89c4b892ee3d7fc6cb3a47` with 18 focused journal
+tests and four Linux rewrite samples. Each cell passed the digest and
+reopen oracles. The 22,707-byte and 35,688,955-byte replacement encodings
+matched the corresponding sizes in the first run.
+
+| Old entries | Replacement entries | Before additional peak (B) | After additional peak (B) | After absolute peak (B) | After rewrite time (µs) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 64 | 24,576 | 24,576 | 8,704,000 | 98,730 |
+| 2,000 | 100,000 | 35,684,352 | 65,536 | 110,247,936 | 769,515 |
+| 100,000 | 64 | 24,576 | 73,728 | 108,290,048 | 4,666 |
+| 100,000 | 100,000 | 35,635,200 | 65,536 | 209,956,864 | 778,988 |
+
+The 100,000-entry replacements added about 34 MiB in the earlier run
+and 64 KiB in the refreshed run. The largest absolute peak was still
+about 200 MiB, because the probe retained the original and replacement
+inputs. These are single-process results from different hosted runners,
+not a hardware-matched benchmark, proof of bounded whole-process residency,
+or an estimate of production latency. See [#22003](https://github.com/developing-today/code/issues/22003)
+for recovery, crash and group-commit follow-up.

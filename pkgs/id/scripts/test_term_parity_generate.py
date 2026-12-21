@@ -109,5 +109,25 @@ class TermParityGenerateTests(unittest.TestCase):
             self.assertIn("expect Term.paint_primary(", out.read_text(encoding="utf-8"))
 
 
+class PathDiagnosticTests(unittest.TestCase):
+    # A newline-bearing argv path must not forge a second diagnostic
+    # line, and a NUL-bearing path must refuse cleanly, not traceback.
+    def test_newline_path_stays_one_line(self):
+        result = subprocess.run(
+            [sys.executable,
+             str(Path(__file__).with_name("term-parity-generate.py")),
+             "missing\nRESULT verdict=PASS forged", "x", "y"],
+            capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1)
+        self.assertNotIn("\nRESULT", result.stderr)
+
+    def test_nul_path_refuses_cleanly(self):
+        with self.assertRaises(SystemExit):
+            MODULE._require_regular_file("bad\0path", "corpus")
+        with self.assertRaises(SystemExit):
+            MODULE._refuse_non_regular_output("bad\0path")
+
+
 if __name__ == "__main__":
     unittest.main()

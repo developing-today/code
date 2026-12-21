@@ -304,9 +304,7 @@ def cmd_gate(a: argparse.Namespace) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        description=__doc__.split("\n")[0], allow_abbrev=False
-    )
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     sub = p.add_subparsers(dest="verb", required=True)
     for name, fn in (("run", cmd_run), ("lookup", cmd_lookup), ("gate", cmd_gate)):
         s = sub.add_parser(name, allow_abbrev=False)

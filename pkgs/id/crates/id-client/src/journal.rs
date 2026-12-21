@@ -33,11 +33,14 @@
 //! valid journal recoverable and visibly reports unsynchronized work).
 //! A journal opened with [`ClientJournal::open_with_storage_budget`]
 //! refuses a save *before* writing when the journal directory already
-//! holds at least the budgeted bytes, and a measurement that cannot
-//! inspect every path refuses the save the same way instead of
-//! trusting a partial count, so a refused save changes
-//! nothing: every earlier event stays readable, in this process and
-//! after a reopen. [`ClientJournal::unsynchronized`] is the visible
+//! holds at least the budgeted bytes, or when the save's own projected
+//! post-save size — the bytes already held plus the signed event the
+//! save would record, overhead and content counted by
+//! [`LocalEvents::publish_projected_bytes`] — would cross the budget,
+//! and a measurement that cannot inspect every path refuses the save
+//! the same way instead of trusting a partial count, so a refused save
+//! changes nothing: every earlier event stays readable, in this
+//! process and after a reopen. [`ClientJournal::unsynchronized`] is the visible
 //! report: the events this journal authored that no clean session has
 //! confirmed yet, derived from the store itself, so the report is the
 //! same after a reopen as it was before it.
@@ -65,6 +68,33 @@ pub enum SyncState {
     /// A clean session after the save showed the peer's store and this
     /// journal held the same events.
     Synchronized,
+}
+
+/// Volatile counters for outbound range connections on this journal handle.
+///
+/// The dialer samples Iroh's connection-wide UDP payload counters just
+/// before closing each exchange that returned, including errors and clean
+/// probes. This includes handshake and retransmission traffic on those
+/// connections, not failed dials, aborted futures, teardown, IP/UDP headers,
+/// relay overhead, inbound sessions or any separate content transport.
+/// Counters saturate and restart from zero on reopen. They are diagnostics,
+/// never confirmation of delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JournalTraffic {
+    /// Number of sampled connections.
+    pub connections: u64,
+    /// Outgoing bytes observed by the dialer's QUIC stack.
+    pub sent_bytes: u64,
+    /// Incoming bytes observed by the dialer's QUIC stack.
+    pub received_bytes: u64,
+}
+
+impl JournalTraffic {
+    fn record(&mut self, sent: u64, received: u64) {
+        self.connections = self.connections.saturating_add(1);
+        self.sent_bytes = self.sent_bytes.saturating_add(sent);
+        self.received_bytes = self.received_bytes.saturating_add(received);
+    }
 }
 
 /// What one [`ClientJournal::reconnect_sync`] call did.
@@ -119,6 +149,7 @@ pub struct ClientJournal {
     events: Arc<Mutex<LocalEvents>>,
     /// Bumped by every save and every session start.
     clock: Mutex<Confirmations>,
+    traffic: Mutex<JournalTraffic>,
     pub(crate) supervisor: Mutex<()>,
     exchange: Mutex<()>,
     /// The journal's directory, measured against `budget` before a save.
@@ -169,7 +200,24 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::dir_bytes;
+    use super::{JournalTraffic, dir_bytes};
+
+    /// Oracle: direction-specific sums, saturating independently.
+    #[test]
+    fn test_traffic_counts_each_sample_without_wrapping() {
+        let mut total = JournalTraffic::default();
+        total.record(12, 5);
+        total.record(7, 10);
+        assert_eq!(
+            (total.connections, total.sent_bytes, total.received_bytes),
+            (2, 19, 15)
+        );
+        total.record(u64::MAX, 3);
+        assert_eq!(total.sent_bytes, u64::MAX);
+        assert_eq!(total.received_bytes, 18);
+        total.record(1, u64::MAX);
+        assert_eq!(total.received_bytes, u64::MAX);
+    }
 
     #[cfg(unix)]
     #[test]
@@ -255,7 +303,9 @@ impl ClientJournal {
     }
 
     /// Opens (or creates) the journal in `dir`, refusing saves once the
-    /// journal directory holds at least `budget_bytes`.
+    /// journal directory holds at least `budget_bytes`, and refusing
+    /// any single save whose projected post-save size would cross
+    /// `budget_bytes` even while the directory is still below it.
     ///
     /// The budget models the storage the OS makes available to the
     /// app-private journal directory: when it is exhausted, the next
@@ -280,11 +330,18 @@ impl ClientJournal {
         Ok(Self {
             events: Arc::new(Mutex::new(LocalEvents::open(dir, key)?)),
             clock: Mutex::new(Confirmations::default()),
+            traffic: Mutex::new(JournalTraffic::default()),
             supervisor: Mutex::new(()),
             exchange: Mutex::new(()),
             dir: dir.to_path_buf(),
             budget,
         })
+    }
+
+    /// Read a consistent snapshot across all probe and reconnect attempts.
+    /// See [`JournalTraffic`] for scope and exclusions.
+    pub async fn traffic(&self) -> JournalTraffic {
+        *self.traffic.lock().await
     }
 
     /// The journal's store, for the shell's read paths and for serving
@@ -302,7 +359,8 @@ impl ClientJournal {
     ///
     /// Fails if the store refuses the write (for example on a full disk),
     /// or if the journal was opened with a storage budget and the
-    /// journal directory already holds at least the budgeted bytes.
+    /// journal directory already holds at least the budgeted bytes, or
+    /// this save's projected post-save size would cross the budget.
     /// A budget measurement that cannot inspect every path also fails
     /// here, rather than acting on a partial count. Either way the
     /// refusal happens before anything is written, so the journal
@@ -327,6 +385,23 @@ impl ClientJournal {
                 bail!(
                     "the journal storage is full: {used} of {budget} budgeted bytes \
                      are already held by {}; the save was refused before writing, \
+                     and the journal is unchanged",
+                    self.dir.display()
+                );
+            }
+            // The budget binds the post-save size, not just the bytes
+            // already held: a save whose own event would carry the
+            // journal across the budget is refused here, before
+            // anything is written, exactly like a save that arrives
+            // after the budget is exhausted (#23571). The projection
+            // counts the signed event's encoded envelope plus the
+            // content it names, never the content alone.
+            let projected = events.publish_projected_bytes(media_type, content, &[])?;
+            if used.saturating_add(projected) > budget {
+                bail!(
+                    "the journal storage is full: {used} of {budget} budgeted bytes \
+                     are already held by {}; this save would add {projected} bytes \
+                     and cross the budget, so the save was refused before writing, \
                      and the journal is unchanged",
                     self.dir.display()
                 );
@@ -552,7 +627,12 @@ impl ClientJournal {
                 gate,
             )
             .await;
+            let stats = conn.stats();
             conn.close(0_u32.into(), b"done");
+            self.traffic
+                .lock()
+                .await
+                .record(stats.udp_tx.bytes, stats.udp_rx.bytes);
             let outcome = result?;
             report.sessions += 1;
             report.sent += outcome.sent;

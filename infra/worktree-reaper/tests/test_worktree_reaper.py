@@ -378,11 +378,27 @@ class MergeProofTests(unittest.TestCase):
             git(repo.primary, "push", "--quiet", "-u", "origin", "t/parent-b")
 
             git(repo.primary, "switch", "--quiet", "main")
-            git(repo.primary, "merge", "--quiet", "--no-ff", "t/parent-a", "-m", "remote merge a")
-            conflict = git(
-                repo.primary, "merge", "--no-ff", "t/parent-b", "-m", "remote merge b", check=False
+            git(
+                repo.primary,
+                "merge",
+                "--quiet",
+                "--no-ff",
+                "t/parent-a",
+                "-m",
+                "remote merge a",
             )
-            self.assertNotEqual(conflict.returncode, 0, "fixture must create a merge conflict")
+            conflict = git(
+                repo.primary,
+                "merge",
+                "--no-ff",
+                "t/parent-b",
+                "-m",
+                "remote merge b",
+                check=False,
+            )
+            self.assertNotEqual(
+                conflict.returncode, 0, "fixture must create a merge conflict"
+            )
             repo.write(repo.primary, "conflict.txt", "remote resolution\\n")
             git(repo.primary, "add", "conflict.txt")
             git(repo.primary, "commit", "--quiet", "-m", "remote merge resolution")
@@ -395,13 +411,19 @@ class MergeProofTests(unittest.TestCase):
             conflict = git(
                 tree, "merge", "--no-ff", "t/parent-b", "-m", "local merge", check=False
             )
-            self.assertNotEqual(conflict.returncode, 0, "fixture must create a local merge conflict")
+            self.assertNotEqual(
+                conflict.returncode, 0, "fixture must create a local merge conflict"
+            )
             repo.write(tree, "conflict.txt", "local-only resolution\\n")
             git(tree, "add", "conflict.txt")
             git(tree, "commit", "--quiet", "-m", "local merge resolution")
             tip = git(tree, "rev-parse", "HEAD").stdout.strip()
-            merge_line = git(repo.primary, "rev-list", "--parents", "-n", "1", tip).stdout.split()
-            self.assertEqual(len(merge_line), 3, "fixture tip must be a two-parent merge")
+            merge_line = git(
+                repo.primary, "rev-list", "--parents", "-n", "1", tip
+            ).stdout.split()
+            self.assertEqual(
+                len(merge_line), 3, "fixture tip must be a two-parent merge"
+            )
             for parent in merge_line[1:]:
                 self.assertTrue(wr.is_ancestor(repo.primary, parent, "origin/main"))
             self.assertFalse(wr.is_ancestor(repo.primary, tip, "origin/main"))
@@ -412,7 +434,9 @@ class MergeProofTests(unittest.TestCase):
                 f"fixture must reproduce git cherry omitting merge resolution: {cherry}",
             )
             decisions = runner.run()
-            self.assertTrue(os.path.isdir(tree), "unproven merge resolution must be preserved")
+            self.assertTrue(
+                os.path.isdir(tree), "unproven merge resolution must be preserved"
+            )
             self.assertTrue(repo.branch_exists("t/local-merge"))
             self.assertEqual(decisions[tree]["action"], "keep")
             self.assertEqual(decisions[tree]["reason"], "unpushed")

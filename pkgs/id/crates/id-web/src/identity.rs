@@ -453,6 +453,24 @@ impl IdentityStore {
         self.verifying_key.to_bytes()
     }
 
+    /// A stable note-authorization key for a registered web identity.
+    /// Web identities are server-issued opaque IDs, not signing keys;
+    /// domain-separate and hash their 16-byte ID into the 32-byte key
+    /// vocabulary used by note policies and grants.
+    pub fn client_author_key(client_id: &str) -> Option<[u8; 32]> {
+        if client_id.len() != 32 || !client_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut id = [0u8; 16];
+        for (index, byte) in id.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&client_id[index * 2..index * 2 + 2], 16).ok()?;
+        }
+        let mut digest = sha2::Sha256::new();
+        digest.update(b"id-web note author v1\0");
+        digest.update(id);
+        Some(digest.finalize().into())
+    }
+
     /// Signs a changelog entry with this server's key (#14272): the
     /// `session` entry a note session ends with is attributed to the
     /// same key its checkpoints are signed under ([`Self::author_key`]).
@@ -865,11 +883,14 @@ impl IdentityDb {
 /// The signing key for tokens, and the AES-256-GCM key for records, both derived from the secret
 /// key with HKDF-SHA256.
 fn derive_keys(secret_key: &[u8; 32]) -> anyhow::Result<(SigningKey, [u8; 32])> {
+    // hkdf-audit: legacy=constructor paired with the two purpose-specific structured info labels below
     let hk = Hkdf::<Sha256>::new(None, secret_key);
     let mut signing_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-signing
     hk.expand(b"id-identity-signing", &mut signing_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for signing key"))?;
     let mut enc_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-encryption
     hk.expand(b"id-identity-encryption", &mut enc_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for encryption key"))?;
     Ok((SigningKey::from_bytes(&signing_bytes), enc_bytes))

@@ -53,6 +53,21 @@ describe("broker enqueue", () => {
     expect(calls[0].token).toBe("tok-1");
   });
 
+  test("an HTTP 404 from /enqueue preserves its upstream status and response body", async () => {
+    globalThis.fetch = (async (input: unknown) => {
+      expect(String(input)).toBe("http://broker.test/enqueue");
+      return new Response('{"error":"not found"}', { status: 404 });
+    }) as typeof fetch;
+    const client = new QueueClient("http://broker.test", "tok-1");
+
+    const error = await client.enqueue(packet, "developing-today/code").catch((e) => e);
+
+    expect(error).toBeInstanceOf(QueueError);
+    expect((error as QueueError).httpStatus).toBe(404);
+    expect((error as QueueError & { upstreamStatus?: number }).upstreamStatus).toBe(404);
+    expect((error as Error).message).toBe('queue broker /enqueue failed (HTTP 404): {"error":"not found"}');
+  });
+
   test("a broker validation refusal is a QueueError carrying its message", async () => {
     stubBroker(() => ({ ok: false, exit: 2, error: "packet validation failed (1 error(s))" }));
     const client = new QueueClient("http://broker.test", "tok-1");

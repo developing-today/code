@@ -146,6 +146,7 @@ export class LaunchLog {
   private legStartedAt = this.startedAt;
   private readonly legs: string[] = [];
   private failure: string | null = null;
+  private upstreamStatus: number | null = null;
 
   leg(name: string): void {
     const now = performance.now();
@@ -159,6 +160,7 @@ export class LaunchLog {
   fail(e: unknown): void {
     const msg = e instanceof Error ? e.message : String(e);
     this.failure = msg.replace(/\s+/g, " ").trim().slice(0, 200);
+    this.upstreamStatus = e instanceof QueueError ? (e.upstreamStatus ?? null) : null;
   }
 
   done(method: string, path: string, status: number, taskId?: number | null, sessionId?: string | null): void {
@@ -167,6 +169,7 @@ export class LaunchLog {
     console.info(
       `[dispatch-request] ${method} ${path} status=${status} total=${total}ms` +
         (this.legs.length ? ` legs: ${this.legs.join(" ")}` : "") +
+        (this.upstreamStatus !== null ? ` upstream_status=${this.upstreamStatus}` : "") +
         (ids.length ? ` ${ids.join(" ")}` : "") +
         (this.failure ? ` error="${this.failure}"` : ""),
     );
