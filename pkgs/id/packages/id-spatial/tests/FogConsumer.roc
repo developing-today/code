@@ -292,3 +292,27 @@ expect {
         _ => Bool.False
     }
 }
+
+fog_counts : Fog.State -> (U64, U64, U64)
+fog_counts = |state| match Fog.summarize(state) {
+    Ok(counts) => (counts.unseen, counts.explored_only, counts.visible)
+    Err(_) => (4097, 4097, 4097)
+}
+
+expect {
+    fog_blank = Fog.empty(bounds) ?? crash "valid fog shape"
+    fog_seen = Fog.observe(fog_blank, [cell(0, 0), cell(2, 1), cell(2, 1)]) ?? crash "valid observation"
+    fog_moved = Fog.observe(fog_seen, [cell(0, 0), cell(1, 1)]) ?? crash "valid second observation"
+    fog_saved = Fog.history(fog_moved) ?? crash "valid history"
+    fog_loaded = Fog.restore_history(fog_saved) ?? crash "valid restore"
+    fog_counts(fog_blank) == (6, 0, 0) and fog_counts(fog_seen) == (4, 0, 2)
+        and fog_counts(fog_moved) == (3, 1, 2) and fog_counts(fog_loaded) == (3, 3, 0)
+}
+
+expect match (
+    Fog.summarize({ bounds: { columns: 65, rows: 64 }, tiles: [] }),
+    Fog.summarize({ bounds, tiles: [Fog.Tile.Unseen] }),
+) {
+    (Err(Fog.Failure.InvalidBounds), Err(Fog.Failure.InvalidState)) => Bool.True
+    _ => Bool.False
+}

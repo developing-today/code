@@ -71,3 +71,8 @@ already authorized for the same player or team and same map. Imported
 knowledge can only change unseen cells to explored. Existing local sight
 is preserved, and repeating the same history is idempotent. Equal
 dimensions do not identify the map or authorize sharing.
+
+`Fog.summarize(state)` counts unseen, explored-but-not-visible, and
+currently visible cells as three disjoint buckets. Add the last two to
+get total known cells. It validates the supplied shape and returns no
+coordinates or terrain data.
