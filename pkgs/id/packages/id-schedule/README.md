@@ -47,3 +47,8 @@ seconds and reports the completed work-block count and total seconds
 remaining. A block counts as soon as its work interval ends, including
 at the start of a break. Totals stop changing at plan completion,
 without including a break after the final work block.
+
+`Focus.timeline(plan)` describes the entire plan as half-open elapsed
+intervals, with one-based work block numbers. Each break belongs to the
+work block it follows. Zero-duration breaks and the final break are
+omitted. Use it for previews; it reads no clock and schedules no work.
