@@ -5,6 +5,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -23,6 +24,19 @@ final class AppSession {
         this.label = label;
         this.description = description;
         this.signedIn = signedIn;
+    }
+
+    boolean isSettled() {
+        return this != CHECKING;
+    }
+
+    static AppSession fromJson(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 4096) return UNVERIFIED;
+        try {
+            return from(new JSONObject(raw));
+        } catch (Exception invalid) {
+            return UNVERIFIED;
+        }
     }
 
     static AppSession from(JSONObject profile) {
@@ -56,7 +70,7 @@ final class AppSession {
                         if (bytes.size() + n > 4096) return UNVERIFIED;
                         bytes.write(buffer, 0, n);
                     }
-                    return from(new JSONObject(bytes.toString("UTF-8")));
+                    return fromJson(bytes.toString("UTF-8"));
                 }
             } finally {
                 connection.disconnect();
@@ -64,5 +78,16 @@ final class AppSession {
         } catch (Exception unavailable) {
             return UNVERIFIED;
         }
+    }
+
+    @Override public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AppSession)) return false;
+        AppSession that = (AppSession) other;
+        return signedIn == that.signedIn && label.equals(that.label) && description.equals(that.description);
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(label, description, signedIn);
     }
 }
