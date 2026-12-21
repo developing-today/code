@@ -722,6 +722,31 @@ Layout := {}.{
         } }
     })
 
+    FocusDirection := [Forward, Backward].{}
+
+    ## Navigate in resolved slot order, skipping inactive or empty slots.
+    ## Missing focus starts at the first eligible slot in either direction.
+    focus_step : List(ResolvedSlot), Str, FocusDirection -> Try(ResolvedSlot, [NotFound])
+    focus_step = |slots, current_id, direction| {
+        eligible = List.keep_if(slots, |slot| slot.active and slot.rect.width > 0 and slot.rect.height > 0)
+        size = List.len(eligible)
+        if size == 0 { Err(NotFound) }
+        else {
+            indexed = List.map_with_index(eligible, |slot, at| { slot, at })
+            selected = List.fold_until(indexed, size, |_, item|
+                if item.slot.slot_id == current_id { Break(item.at) } else { Continue(size) })
+            next = if selected == size { 0 }
+                else { match direction {
+                    FocusDirection.Forward => if selected + 1 == size { 0 } else { selected + 1 }
+                    FocusDirection.Backward => if selected == 0 { size - 1 } else { selected - 1 }
+                } }
+            match List.get(eligible, next) {
+                Ok(slot) => Ok(slot)
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
     ## Return only the active (visible) slots from a solved layout.
     active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
     active_slots = |slots| List.keep_if(slots, |s| s.active)

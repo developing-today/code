@@ -50,3 +50,11 @@ clips extents at the coordinate ceiling. Use `Layout.clip_active_slots`
 to crop a solved layout to a local viewport without changing slot IDs
 or display order. Inactive and off-viewport slots are omitted. The
 result does not mutate the layout tree or adjust host focus.
+
+`Layout.focus_step(slots, current_id, direction)` finds the next
+eligible slot in solved display order, wrapping in either direction.
+Only active slots with nonzero width and height are eligible. Missing
+or stale focus starts at the first eligible slot, and no eligible
+slot returns `NotFound`. Pass viewport-clipped slots to limit
+navigation to the visible region. This selects a slot only; the host
+owns key handling and moving actual focus.
