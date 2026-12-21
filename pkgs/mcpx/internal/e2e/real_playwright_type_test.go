@@ -40,7 +40,7 @@ const before = await browser.browser_snapshot({});
 const snapshot = typeof before === "string" ? before : JSON.stringify(before);
 const target = snapshot.match(/textbox "Name".*?\[ref=(e\d+)\]/);
 if (!target) throw new Error("Name textbox missing from accessibility snapshot: " + snapshot);
-await browser.browser_type({ element: "Name textbox", ref: target[1], text: "Ada Lovelace", submit: false });
+await browser.browser_type({ element: "Name textbox", target: target[1], text: "Ada Lovelace", submit: false });
 const after = await browser.browser_snapshot({});
 console.log("SNAPSHOT " + JSON.stringify(after));`, page.URL)
 	out, err := e.try("exec", "--session", "browser-type", script)
