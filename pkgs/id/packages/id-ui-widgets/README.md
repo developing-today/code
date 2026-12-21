@@ -75,3 +75,9 @@ standard page containing a visible matching quest. It applies the
 same filtering and pinned ordering as `project` and returns the
 aligned offset with the page. A hidden, filtered-out or absent ID all
 return `NotVisible`. This helps a host restore focus after a list update.
+
+`TurnOrder.upcoming_ready(panel)` previews participants marked Ready
+in projected order starting after the active row and wrapping once.
+It omits the active, Waiting and Out rows. An idle panel keeps its
+existing Ready order. Use this for display only; it does not advance
+the turn or decide who can act.

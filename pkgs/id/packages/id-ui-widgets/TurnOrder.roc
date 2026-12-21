@@ -42,6 +42,19 @@ TurnOrder := {}.{
         })
     }
 
+    ## Ready entries after the active row, followed by Ready rows before it.
+    ## For an idle panel retain display order. This does not advance a turn.
+    upcoming_ready : Panel -> List(Entry)
+    upcoming_ready = |panel| {
+        size = List.len(panel.rows)
+        indexed = List.map_with_index(panel.rows, |row, at| { row, at })
+        active_at = List.fold_until(indexed, size, |_, item|
+            if item.row.active { Break(item.at) } else { Continue(size) })
+        ordered = if active_at == size { panel.rows }
+            else { List.concat(List.drop_first(panel.rows, active_at + 1), List.take_first(panel.rows, active_at)) }
+        List.map(List.keep_if(ordered, |row| !row.active and ready(row.entry)), |row| row.entry)
+    }
+
     ## Number of participants currently waiting for their turn.
     waiting_count : Panel -> U64
     waiting_count = |panel| List.len(List.keep_if(panel.rows, |row| match row.entry.status {

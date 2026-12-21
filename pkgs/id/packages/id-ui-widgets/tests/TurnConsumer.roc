@@ -58,3 +58,21 @@ expect match TurnOrder.project(2, [{ ..third, status: TurnOrder.Status.Out }, se
     Ok(panel) => panel.ready == 0 and List.len(panel.rows) == 2
     Err(_) => Bool.False
 }
+
+expect {
+    preview_roster = List.append(roster, { ..first, id: "last", label: "Last" })
+    match (TurnOrder.project(3, preview_roster, "t"), TurnOrder.project(3, preview_roster, "last"),
+        TurnOrder.project(3, preview_roster, "")) {
+        (Ok(active_mid), Ok(active_end), Ok(idle_preview)) =>
+            List.map(TurnOrder.upcoming_ready(active_mid), |e| e.id) == ["last", "z"]
+            and List.map(TurnOrder.upcoming_ready(active_end), |e| e.id) == ["z", "t"]
+            and List.map(TurnOrder.upcoming_ready(idle_preview), |e| e.id) == ["z", "t", "last"]
+        _ => Bool.False
+    }
+}
+
+expect match (TurnOrder.project(1, [first, second], "z"), TurnOrder.project(1, [], "")) {
+    (Ok(solo), Ok(nobody)) => List.is_empty(TurnOrder.upcoming_ready(solo))
+        and List.is_empty(TurnOrder.upcoming_ready(nobody))
+    _ => Bool.False
+}
