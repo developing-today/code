@@ -38,6 +38,28 @@ pub struct VerifiedRelease {
     pub publisher: String,
 }
 
+impl VerifiedRelease {
+    /// The verified active module's content hash.
+    #[must_use]
+    pub fn module_hash(&self) -> &str {
+        &self.identity.module_hash
+    }
+
+    /// The verified signed manifest SHA-256 identity, if present.
+    #[must_use]
+    pub fn release_identity(&self) -> Option<&str> {
+        self.identity.release_identity.as_deref()
+    }
+
+    /// Whether this verified release matches all three expectations carried in a ticket.
+    #[must_use]
+    pub fn matches_ticket(&self, ticket: &TicketRelease) -> bool {
+        self.identity.module_hash == ticket.module_hash
+            && self.identity.release_identity.as_deref() == Some(ticket.release_identity.as_str())
+            && self.publisher == ticket.publisher
+    }
+}
+
 /// Why the preflight refused to bind a join.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReleaseError {
@@ -59,6 +81,20 @@ impl std::fmt::Display for ReleaseError {
 
 impl std::error::Error for ReleaseError {}
 
+impl ReleaseError {
+    /// Whether preflight failed due to a malformed or refused `module_info` reply.
+    #[must_use]
+    pub const fn is_reply_error(&self) -> bool {
+        matches!(self, Self::Reply(_))
+    }
+
+    /// Whether preflight failed because the active module lacked a verifiable signed release.
+    #[must_use]
+    pub const fn is_unverified(&self) -> bool {
+        matches!(self, Self::Unverified(_))
+    }
+}
+
 /// Verify the connected host before using an invitation to join.
 /// Only a signed release matching all four expectations is admissible.
 /// Return no host payload in the refusal, including any reflected secret.
@@ -79,10 +115,7 @@ pub fn verify_ticket(
         return None;
     }
     let release = verify_module_info(frame).ok()??;
-    (release.identity.module_hash == ticket.module_hash
-        && release.identity.release_identity.as_deref() == Some(ticket.release_identity.as_str())
-        && release.publisher == ticket.publisher)
-        .then_some(release)
+    release.matches_ticket(ticket).then_some(release)
 }
 
 /// Check a host's `module_info` reply and return the release to bind
@@ -148,7 +181,10 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{ReleaseError, verify_module_info};
+    use id::commands::world::TicketRelease;
+
+    use crate::frames::ModuleIdentity;
+    use super::{ReleaseError, VerifiedRelease, verify_module_info};
 
     const HASH: &str = "ab";
 
@@ -264,6 +300,42 @@ mod tests {
             ReleaseError::Unverified("y".to_owned()).to_string(),
             "release unavailable: y"
         );
+        assert!(ReleaseError::Reply("x".to_owned()).is_reply_error());
+        assert!(!ReleaseError::Reply("x".to_owned()).is_unverified());
+        assert!(ReleaseError::Unverified("y".to_owned()).is_unverified());
+        assert!(!ReleaseError::Unverified("y".to_owned()).is_reply_error());
+    }
+
+    #[test]
+    fn verified_release_helpers_match_ticket_expectations() {
+        let release = VerifiedRelease {
+            identity: ModuleIdentity {
+                module_hash: "aa".to_owned(),
+                release_identity: Some("bb".to_owned()),
+            },
+            publisher: "cc".to_owned(),
+        };
+        assert_eq!(release.module_hash(), "aa");
+        assert_eq!(release.release_identity(), Some("bb"));
+
+        let matching = TicketRelease {
+            module_hash: "aa".to_owned(),
+            release_identity: "bb".to_owned(),
+            publisher: "cc".to_owned(),
+        };
+        assert!(release.matches_ticket(&matching));
+
+        let wrong_publisher = TicketRelease {
+            publisher: "dd".to_owned(),
+            ..matching.clone()
+        };
+        assert!(!release.matches_ticket(&wrong_publisher));
+
+        let wrong_hash = TicketRelease {
+            module_hash: "ff".to_owned(),
+            ..matching
+        };
+        assert!(!release.matches_ticket(&wrong_hash));
     }
 
     #[test]
