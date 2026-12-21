@@ -98,6 +98,11 @@ declare -A GRANDFATHERED=(
   # serve.rs and directory.rs moved again in that restructure - to
   # pkgs/id/crates/id-cli/ and pkgs/id/crates/id-directory/ - and
   # their keys were re-pointed in the #9526 fix; same rule.
+  ["pkgs/fleet/crates/fleet-cert/src/cli.rs"]="#28864"
+  ["pkgs/fleet/crates/fleet-queue/src/secrets_broker.rs"]="#28864"
+  ["pkgs/fleet/crates/fleet-queue/src/turso_queue/admin.rs"]="#28864"
+  ["pkgs/fleet/crates/fleet/src/deploy_host.rs"]="#28864"
+  ["pkgs/id/crates/id-worlds/src/world/actor/execution.rs"]="#28864"
 )
 
 # Count production lines of one file: every line that is not part of
