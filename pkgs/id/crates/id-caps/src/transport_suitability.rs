@@ -254,6 +254,8 @@ pub enum TransportWarningKind {
     PollingLatency,
     /// The client polls less often than the app ticks.
     PollSlowerThanTick,
+    /// Server push alone cannot provide simultaneous updates in both directions.
+    AsymmetricCarrier,
     /// The round trip is above what the app finds comfortable.
     RttAboveComfort,
     /// The app lists the client's carrier as degraded.
@@ -324,6 +326,16 @@ pub fn transport_preflight(
                 "Polling every {interval} ms misses updates from an app that ticks {hz} times a \
                  second."
             ),
+            blocking: false,
+        });
+    }
+    if carrier == DeliveryCarrier::Sse
+        && declared.latency_class.needs_push()
+        && !declared.supports_asymmetric
+    {
+        warnings.push(TransportWarning {
+            kind: TransportWarningKind::AsymmetricCarrier,
+            message: "This app needs two-way updates on the same connection. Server-sent events only send updates to the client; use a WebSocket or QUIC client.".to_owned(),
             blocking: false,
         });
     }
@@ -603,6 +615,44 @@ degraded_warning = "Polling makes movement stutter."
                 DeliveryCarrier::Sse
             ]
         );
+    }
+
+    #[test]
+    fn current_sse_warns_only_when_a_live_app_needs_two_way_updates() {
+        let mut declared = realtime();
+        for class in [LatencyClass::Realtime, LatencyClass::Interactive] {
+            declared.latency_class = class;
+            let report = transport_preflight(&declared, &client(DeliveryCarrier::Sse));
+            assert_eq!(
+                kinds(&report),
+                vec![TransportWarningKind::AsymmetricCarrier]
+            );
+            assert_eq!(
+                report.upgrade_hints,
+                vec![DeliveryCarrier::Quic, DeliveryCarrier::WebSocket]
+            );
+            assert!(!report.blocks());
+            assert_eq!(
+                serde_json::to_value(&report.warnings[0]).unwrap()["kind"],
+                "asymmetric_carrier"
+            );
+        }
+
+        declared.preferred_carriers = vec![DeliveryCarrier::WebSocket];
+        let report = transport_preflight(&declared, &client(DeliveryCarrier::Sse));
+        assert_eq!(report.upgrade_hints, vec![DeliveryCarrier::WebSocket]);
+
+        declared.supports_asymmetric = true;
+        let report = transport_preflight(&declared, &client(DeliveryCarrier::Sse));
+        assert_eq!(report, TransportPreflight::default());
+
+        declared.supports_asymmetric = false;
+        declared.target_tick_hz = None;
+        for class in [LatencyClass::TurnBased, LatencyClass::Async] {
+            declared.latency_class = class;
+            let report = transport_preflight(&declared, &client(DeliveryCarrier::Sse));
+            assert_eq!(report, TransportPreflight::default());
+        }
     }
 
     #[test]

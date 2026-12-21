@@ -72,6 +72,7 @@ Every flag in this section requires `--world`, except `--world` itself, which re
 | `--world-name`                    | `NAME`        | `lobby`                                                        | Name of the world this server offers (one world per process). The world's files live in `.id-worlds/<NAME>/`. The name may contain `a-z`, `0-9`, `-` and `_`.                                                                                                                                                                                         |
 | `--world-ssh-port`                | `PORT`        | none                                                           | Serve the world over SSH on this port, bound to `--bind`. Actual SSH serving exists only in `ssh`-feature builds (see Feature gates).                                                                                                                                                                                                                 |
 | `--world-checkpoint-every`        | `N`           | `1000`                                                         | Trim the world's journal behind a program snapshot every N events. `0` never trims.                                                                                                                                                                                                                                                                   |
+| `--world-min-tick-ms`             | `MS`          | `1000`                                                         | Shortest interval in milliseconds for a `time.tick` subscription in any world served by this process. Accepts 40 through 60000 inclusive.                                                                                                                                                                                                             |
 | `--world-max-open`                | `N`           | `256`                                                          | Most worlds open at once; idle durable worlds close to make room.                                                                                                                                                                                                                                                                                     |
 | `--world-max-sessions`            | `N`           | `1024`                                                         | Most world sessions at once, across every world.                                                                                                                                                                                                                                                                                                      |
 | `--world-max-per-account`         | `N`           | `0`                                                            | Most worlds one account may hold at once (#1067 per-account quotas). `0` = no per-account bound: accounts share the hub-wide ceiling under the existing rules alone. Requires `world-state`.                                                                                                                                                          |
@@ -92,6 +93,25 @@ Every flag in this section requires `--world`, except `--world` itself, which re
 | `--world-http-request-secret-dir` | `DIR`         | none                                                           | Private directory of files named by the bindings. Requires a bindings file when bindings are used. On Unix the directory must be owner-only and each secret file must be owner-only (normally 0700 and 0600). Other platforms fail closed.                                                                                                                                                                             |
 | `--roc-bin`                       | `BIN`         | `roc` from PATH; environment fallback `ID_ROC_BIN`             | The Roc binary used to compile sources sent to `id world compile`.                                                                                                                                                                                                                                                                                    |
 | `--roc-platform`                  | `DIR`         | `./examples/roc-world`; environment fallback `ID_ROC_PLATFORM` | The world platform directory used for on-the-fly compilation.                                                                                                                                                                                                                                                                                         |
+
+### Run a live world
+
+For a 20 Hz simulation, set a 50 ms minimum on the serving node and
+request `time.tick:50` in the guest's `wants` document. With
+`ID_WORLD_ADMIN_TOKEN` set, start the host from a build with `sandbox-exec`.
+
+```sh
+id serve --world --world-module game.wasm --world-min-tick-ms 50 \
+  --world-cap time.tick --world-cap players
+```
+
+The floor applies to each subscription across the Iroh and web interfaces.
+A faster request is refused. A slower one keeps its own interval. The floor
+does not grant clock access or override the server's capability ceiling.
+Only grant `players` if the guest consumes presence events. Ticks run while
+participants are present and can arrive late under load. Read-only replicas
+do not drive the clock. Shorter intervals can increase CPU use and journal
+writes, so choose the slowest rate that supports the activity.
 
 ### Host-bound credentials for `http.request`
 

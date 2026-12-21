@@ -1,6 +1,12 @@
 """Versioned, minimal date selections and local Meeting Planner drafts."""
 
+from contextlib import closing
 from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
 from datetime import UTC, date, datetime
 from typing import Mapping, Sequence
 
@@ -55,6 +61,10 @@ class DateSelection:
             raise ValueError("Current time must include a time zone.")
         if current >= expiry:
             raise ValueError("Selection has expired.")
+        try:
+            expiry.astimezone(UTC)
+        except OverflowError as exc:
+            raise ValueError("Selection expiry falls outside the calendar.") from exc
         return cls(chosen_date, expiry)
 
 
@@ -63,6 +73,7 @@ class Handler:
     id: str
     content_types: tuple[str, ...]
     actions: tuple[str, ...]
+    fixed_origin: str | None = None
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isprintable():
@@ -73,6 +84,13 @@ class Handler:
 
 
 MEETING_PLANNER_HANDLER = Handler("meeting-planner", (CONTENT_TYPE,), (ACTION,))
+UTC_PLANNER_HANDLER = Handler("meeting-planner-utc", (CONTENT_TYPE,), (ACTION,), "UTC")
+LOCAL_DATE_DESTINATIONS = {
+    "none": (),
+    "local": (MEETING_PLANNER_HANDLER,),
+    "utc": (UTC_PLANNER_HANDLER,),
+    "both": (MEETING_PLANNER_HANDLER, UTC_PLANNER_HANDLER),
+}
 
 
 @dataclass(frozen=True)
@@ -125,5 +143,94 @@ def create_meeting_draft(value: Mapping[str, object], handlers: Sequence[Handler
     if resolution.status != "ready" or resolution.recipient is None:
         return resolution, None
     # Keep the selected wall-calendar day in the selected zone across DST changes.
-    meeting = plan(f"{selection.selected_date.isoformat()}T09:00", origin, "", "30", "ask", "Team meeting")
+    zone = resolution.recipient.fixed_origin or origin
+    meeting = plan(f"{selection.selected_date.isoformat()}T09:00", zone, "", "30", "ask", "Team meeting")
     return resolution, MeetingDraft(selection.selected_date, resolution.recipient.id, meeting)
+
+
+class Handoffs:
+    """Opt-in local journal. Each ticket can select at most one draft, across restarts."""
+
+    def __init__(self, path):
+        self.path = Path(path).absolute()
+
+    def issue(self, value):
+        DateSelection.parse(value)
+        ticket = secrets.token_hex(16)
+        # Only an explicit offer creates a journal. Normal reviews never start one.
+        try:
+            os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            pass
+        with closing(self.connect()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS date_drafts (
+                ticket TEXT PRIMARY KEY, selection TEXT NOT NULL, recipient TEXT, origin TEXT
+            )""")
+            db.execute("INSERT INTO date_drafts(ticket, selection) VALUES (?, ?)",
+                       (ticket, json.dumps(value)))
+        return ticket
+
+    def connect(self):
+        return sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
+
+    @staticmethod
+    def read(db, ticket):
+        row = db.execute("SELECT selection, recipient, origin FROM date_drafts WHERE ticket = ?",
+                         (ticket,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown or revoked handoff.")
+        value = json.loads(row[0])
+        DateSelection.parse(value)
+        return value, row[1], row[2]
+
+    def open(self, ticket, recipient, origin):
+        with closing(self.connect()) as db:
+            value, saved_recipient, saved_origin = self.read(db, ticket)
+        if saved_recipient is not None:
+            if saved_recipient == UTC_PLANNER_HANDLER.id:
+                origin = "UTC"
+            if recipient not in (None, saved_recipient) or origin not in (None, saved_origin):
+                raise ValueError("This handoff already saved a different draft.")
+            return value, saved_recipient, saved_origin, True
+        return value, recipient, origin or "UTC", False
+
+    def prune_expired(self, *, apply=False):
+        """Count or delete at most 100 expired journal rows, never source files."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
+            cutoff = datetime.now(UTC)
+            earliest = datetime.min.replace(tzinfo=UTC)
+            expired = []
+            for ticket, encoded in db.execute("SELECT ticket, selection FROM date_drafts ORDER BY ticket"):
+                selection = DateSelection.parse(json.loads(encoded), now=earliest)
+                if selection.expires_at <= cutoff:
+                    expired.append((ticket,))
+                    if len(expired) == 100:
+                        break
+            if apply:
+                db.executemany("DELETE FROM date_drafts WHERE ticket = ?", expired)
+            return len(expired)
+
+    def revoke(self, ticket):
+        with closing(self.connect()) as db, db:
+            # A repeat is safe. Revocation cannot roll back an accepted draft.
+            db.execute("DELETE FROM date_drafts WHERE ticket = ? AND recipient IS NULL", (ticket,))
+            if db.execute("SELECT 1 FROM date_drafts WHERE ticket = ?", (ticket,)).fetchone():
+                raise ValueError("This draft has already been saved.")
+
+    def save(self, ticket, handlers, recipient, origin):
+        # Serialize with revoke and competing recipients. Validate after taking the lock.
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            value, saved_recipient, saved_origin = self.read(db, ticket)
+            if recipient == UTC_PLANNER_HANDLER.id:
+                origin = "UTC"
+            if saved_recipient is not None and (recipient, origin) != (saved_recipient, saved_origin):
+                raise ValueError("This handoff already saved a different draft.")
+            resolution, draft = create_meeting_draft(value, handlers, recipient=recipient, origin=origin)
+            if draft is None or recipient is None:
+                raise ValueError("Choose an installed destination before saving.")
+            if saved_recipient is None:
+                db.execute("UPDATE date_drafts SET recipient = ?, origin = ? WHERE ticket = ?",
+                           (draft.recipient, origin, ticket))
+        return value, resolution, draft

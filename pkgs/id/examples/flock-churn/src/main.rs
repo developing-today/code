@@ -6,6 +6,53 @@ use bevy_ecs::prelude::Component;
 
 mod hosts;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueryLifetime {
+    PerCall,
+    Held,
+}
+
+impl QueryLifetime {
+    fn name(self) -> &'static str {
+        match self {
+            Self::PerCall => "per_call",
+            Self::Held => "held",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueryCache {
+    None,
+    Auto,
+    All,
+}
+
+impl QueryCache {
+    fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Auto => "auto",
+            Self::All => "all",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct QueryPlan {
+    lifetime: QueryLifetime,
+    cache: QueryCache,
+}
+
+impl Default for QueryPlan {
+    fn default() -> Self {
+        Self {
+            lifetime: QueryLifetime::PerCall,
+            cache: QueryCache::None,
+        }
+    }
+}
+
 /// A slot is reusable. Only the pair (slot, generation) identifies a bird.
 #[derive(Component, shipyard::Component, Clone, Copy, Debug, PartialEq, Eq)]
 struct Body {
@@ -61,7 +108,7 @@ const GROUPS: usize = 8;
 const TICKS: usize = 120;
 const CHECKPOINT: usize = 20;
 
-fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
+fn tape(n: usize, rate: usize, group_count: usize) -> (Vec<Row>, Vec<Frame>) {
     let mut live = (0..n)
         .map(|i| (i, (Body::seed(i, 0), true)))
         .collect::<BTreeMap<_, _>>();
@@ -85,7 +132,7 @@ fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
             let group = if i % 5 == 0 {
                 current.0.group
             } else {
-                (tick + i) % (GROUPS - 1)
+                (tick + i) % (group_count - 1)
             };
             current.0.group = group;
             current.1 = (tick + i) % 3 != 0;
@@ -96,7 +143,7 @@ fn tape(n: usize, rate: usize) -> (Vec<Row>, Vec<Frame>) {
                 tagged: current.1,
             });
         }
-        let group = tick % GROUPS;
+        let group = tick % group_count;
         for (b, _) in live.values_mut() {
             b.x = b.x.wrapping_add((b.group + 1) as u32);
             b.y = b.y.wrapping_add(b.generation).wrapping_add(b.x >> 25);
@@ -125,6 +172,16 @@ trait Store {
     fn query(&mut self, group: usize) -> Vec<(usize, u32)>;
     fn export(&mut self) -> Vec<Row>;
     fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>>;
+    fn prepare_queries(&mut self) -> u128 {
+        0
+    }
+    fn query_lifecycle_ns(&self) -> (u128, u128) {
+        (0, 0)
+    }
+    fn reset_query_lifecycle(&mut self) {}
+    fn finish_queries(&mut self) -> u128 {
+        0
+    }
 }
 
 /// Write one host row into its stable destination slot, rejecting invalid layouts.
@@ -263,20 +320,35 @@ fn replay_window(
     Ok(())
 }
 
-fn run(name: &str, n: usize, rate: usize) {
-    let (initial, frames) = tape(n, rate);
+fn run(name: &str, n: usize, rate: usize, group_count: usize, query_plan: QueryPlan) {
+    let (initial, frames) = tape(n, rate, group_count);
     let start = Instant::now();
-    let mut host = hosts::open(name, &initial);
+    let mut host = hosts::open(name, &initial, group_count, query_plan);
     let build = start.elapsed().as_nanos();
+    let mut query_setup_ns = host.prepare_queries();
     let mut preflight = host.export();
     preflight.sort_unstable_by_key(|r| r.0.slot);
     assert!(preflight == initial);
-    let mut saturated = host.query(0);
-    saturated.sort_unstable();
-    assert!(saturated.iter().copied().eq((0..n).map(|slot| (slot, 0))));
-    assert!(host.query(GROUPS - 1).is_empty());
+    let mut query_warmup_ns = 0;
+    for group in 0..group_count {
+        let start = Instant::now();
+        let mut hits = host.query(group);
+        query_warmup_ns += start.elapsed().as_nanos();
+        hits.sort_unstable();
+        if group == 0 {
+            assert!(hits.iter().copied().eq((0..n).map(|slot| (slot, 0))));
+        } else {
+            assert!(hits.is_empty(), "initial group {group} should be empty");
+        }
+    }
+    let query_warmup_ns = if query_plan.lifetime == QueryLifetime::Held {
+        query_warmup_ns
+    } else {
+        0
+    };
     drop(preflight);
-    drop(saturated);
+    // Keep startup validation out of the measured query lifetime totals.
+    host.reset_query_lifecycle();
     let mut samples = Vec::new();
     let mut checkpoint = Vec::new();
     for (t, frame) in frames.iter().enumerate() {
@@ -287,6 +359,8 @@ fn run(name: &str, n: usize, rate: usize) {
             assert!(checkpoint == frame.state);
         }
     }
+    let (per_call_create_ns, per_call_destroy_ns) = host.query_lifecycle_ns();
+    let held_destroy_ns = host.finish_queries();
     drop(host);
     let rss = std::fs::read_to_string("/proc/self/status")
         .ok()
@@ -305,27 +379,79 @@ fn run(name: &str, n: usize, rate: usize) {
         "flecs" => "sparse",
         _ => "table",
     };
-    let mut resumed = hosts::open(target, &checkpoint);
+    let mut resumed = hosts::open(target, &checkpoint, group_count, query_plan);
+    resumed.prepare_queries();
     for (tick, frame) in frames.iter().enumerate().skip(CHECKPOINT) {
         advance(&mut *resumed, frame, tick);
     }
+    resumed.finish_queries();
     println!(
-        r#"{{"host":"{name}","reopen":"{target}","accepted":{n},"replace_percent":{rate},"workers":1,"build_ns":{build},"peak_kib":{},"tick_ns":{samples:?}}}"#,
+        r#"{{"host":"{name}","reopen":"{target}","accepted":{n},"replace_percent":{rate},"groups":{group_count},"workers":1,"query_lifetime":"{}","query_cache":"{}","build_ns":{build},"query_setup_ns":{query_setup_ns},"query_warmup_ns":{query_warmup_ns},"query_create_ns":{per_call_create_ns},"query_destroy_ns":{},"peak_kib":{},"tick_ns":{samples:?}}}"#,
+        query_plan.lifetime.name(),
+        query_plan.cache.name(),
+        per_call_destroy_ns + held_destroy_ns,
         rss.map_or("null".into(), |s| s.to_string())
     );
 }
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if let [name, n, rate] = args.as_slice()
-        && matches!(name.as_str(), "table" | "sparse" | "shipyard" | "flecs")
-        && let Ok(n @ (1000 | 10000)) = n.parse()
-        && let Ok(rate @ (0 | 1 | 10)) = rate.parse()
+    let parsed = match args.as_slice() {
+        [name, n, rate] => Some((
+            name.as_str(),
+            n.as_str(),
+            rate.as_str(),
+            "8",
+            QueryPlan::default(),
+        )),
+        [name, n, rate, groups] => Some((
+            name.as_str(),
+            n.as_str(),
+            rate.as_str(),
+            groups.as_str(),
+            QueryPlan::default(),
+        )),
+        [name, n, rate, groups, lifetime, cache] if name == "flecs" => {
+            let lifetime = match lifetime.as_str() {
+                "per-call" => QueryLifetime::PerCall,
+                "held" => QueryLifetime::Held,
+                _ => {
+                    eprintln!("query lifetime must be per-call or held");
+                    return std::process::ExitCode::from(2);
+                }
+            };
+            let cache = match cache.as_str() {
+                "none" => QueryCache::None,
+                "auto" => QueryCache::Auto,
+                "all" => QueryCache::All,
+                _ => {
+                    eprintln!("query cache must be none, auto, or all");
+                    return std::process::ExitCode::from(2);
+                }
+            };
+            Some((
+                name.as_str(),
+                n.as_str(),
+                rate.as_str(),
+                groups.as_str(),
+                QueryPlan { lifetime, cache },
+            ))
+        }
+        _ => None,
+    };
+    if let Some((name, n, rate, groups, query_plan)) = parsed
+        && matches!(name, "table" | "sparse" | "shipyard" | "flecs")
+        && let Ok(n @ (1000 | 10000)) = n.parse::<usize>()
+        && let Ok(rate @ (0 | 1 | 10)) = rate.parse::<usize>()
+        && let Ok(groups @ (2 | 8 | 32)) = groups.parse::<usize>()
+        && (name == "flecs" || query_plan == QueryPlan::default())
     {
-        run(name, n, rate);
+        run(name, n, rate, groups, query_plan);
         return std::process::ExitCode::SUCCESS;
     }
-    eprintln!("usage: id-flock-churn <table|sparse|shipyard|flecs> <1000|10000> <0|1|10>");
+    eprintln!(
+        "usage: id-flock-churn <table|sparse|shipyard|flecs> <1000|10000> <0|1|10> [2|8|32]\n       id-flock-churn flecs <1000|10000> <0|1|10> <2|8|32> <per-call|held> <none|auto|all>"
+    );
     std::process::ExitCode::from(2)
 }
 
@@ -368,7 +494,8 @@ mod tests {
         // both a slot and a group, or an origin row has no tag.
         let initial = vec![(Body::seed(0, 0), true), (Body::seed(1, 0), false)];
         for name in ["table", "sparse", "shipyard", "flecs"] {
-            let mut host = hosts::open(name, &initial);
+            let mut host = hosts::open(name, &initial, GROUPS, QueryPlan::default());
+            host.prepare_queries();
             assert_eq!(host.query(0), vec![(0, 0)]);
             let change = Action::Assign {
                 slot: 0,
@@ -390,7 +517,7 @@ mod tests {
     fn test_oracle_and_resume() {
         for name in ["table", "sparse", "shipyard", "flecs"] {
             for rate in [0, 1, 10] {
-                run(name, 100, rate);
+                run(name, 100, rate, GROUPS, QueryPlan::default());
             }
         }
     }
@@ -399,8 +526,8 @@ mod tests {
     fn test_one_tick_checkpoint_replays_100_ticks_across_stores() {
         // Oracle: each replayed tick must equal the uninterrupted sorted-map tape,
         // including slot identity, generation, tag, group, and both coordinates.
-        let (initial, frames) = tape(100, 10);
-        let mut uninterrupted = hosts::open("table", &initial);
+        let (initial, frames) = tape(100, 10, GROUPS);
+        let mut uninterrupted = hosts::open("table", &initial, GROUPS, QueryPlan::default());
         advance(&mut *uninterrupted, &frames[0], 0);
         let mut checkpoint = uninterrupted.export();
         checkpoint.sort_unstable_by_key(|row| row.0.slot);
@@ -409,7 +536,7 @@ mod tests {
 
         // Restore at tick 1 into a different store, then compare the next 100 ticks.
         let generations = checkpoint.iter().map(|(body, _)| body.generation).collect();
-        let mut restored = hosts::open("shipyard", &checkpoint);
+        let mut restored = hosts::open("shipyard", &checkpoint, GROUPS, QueryPlan::default());
         assert_eq!(
             replay_window(&mut *restored, &frames[1..101], 1, 100, generations),
             Ok(())
@@ -419,9 +546,9 @@ mod tests {
     #[test]
     fn test_replay_rejects_a_missing_tick() {
         // Oracle: the replay sequence must contain every tick after its checkpoint.
-        let (_initial, frames) = tape(100, 10);
+        let (_initial, frames) = tape(100, 10, GROUPS);
         let checkpoint = frames[0].state.clone();
-        let mut host = hosts::open("table", &checkpoint);
+        let mut host = hosts::open("table", &checkpoint, GROUPS, QueryPlan::default());
         let mut missing = frames[1..4]
             .iter()
             .map(|frame| Frame {
@@ -446,8 +573,8 @@ mod tests {
     #[test]
     fn test_replay_rejects_duplicate_generation() {
         // Oracle: a slot replacement must advance its generation exactly once.
-        let (initial, frames) = tape(100, 10);
-        let mut host = hosts::open("table", &initial);
+        let (initial, frames) = tape(100, 10, GROUPS);
+        let mut host = hosts::open("table", &initial, GROUPS, QueryPlan::default());
         let mut duplicate = Frame {
             tick: frames[0].tick,
             ops: frames[0].ops.clone(),
@@ -478,7 +605,7 @@ mod tests {
     }
     #[test]
     fn test_slot_generation_and_empty_group() {
-        let (start, frames) = tape(100, 10);
+        let (start, frames) = tape(100, 10, GROUPS);
         assert!(start.iter().all(|(b, t)| b.group == 0 && *t));
         for (i, frame) in frames.iter().enumerate() {
             assert_eq!(frame.state.len(), 100);
@@ -492,6 +619,21 @@ mod tests {
             );
             if frame.group == GROUPS - 1 {
                 assert!(frame.hits.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn flecs_query_lifetimes_and_cache_modes_match_sorted_map_oracle() {
+        // Oracle: the sorted-map tape's tagged (slot, generation) identities must
+        // match for all supported Flecs cache kinds and query lifetimes.
+        for lifetime in [QueryLifetime::PerCall, QueryLifetime::Held] {
+            for cache in [QueryCache::None, QueryCache::Auto, QueryCache::All] {
+                for rate in [0, 1, 10] {
+                    for groups in [2, 8, 32] {
+                        run("flecs", 100, rate, groups, QueryPlan { lifetime, cache });
+                    }
+                }
             }
         }
     }

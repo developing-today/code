@@ -13,6 +13,18 @@ The first two commands show 2.25 cups flour and 3 eggs. The third resizes everyt
 
 Use whole serving counts from 1 to 1000, up to 32 ingredients, a positive decimal quantity up to 999999.999 and a label up to 60 UTF-8 bytes. Units stay exactly as entered. Approximate amounts round to the nearest thousandth, ties up. Derived quantities never replace your originals.
 
+## Workspace commands
+
+This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history, A/B comparison, undo/redo, and safe exports:
+
+- `preset save <name>` / `preset load <name>` / `preset del <name>` / `presets`
+- `history` (newest-first) / `history clear`
+- `pin a` / `pin b` / `compare`
+- `undo` / `redo`
+- `export csv` / `export md` / `export json` / `export graph`
+
+Plain legacy snapshots (starting with `servings `) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header.
+
 ## Hosts and checks
 
 Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.

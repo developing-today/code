@@ -428,7 +428,29 @@ export function pickSource(): Source {
     : fixtureSource();
 }
 
-export const source = pickSource();
+function failFixtureSourceFacetForTest(source: Source): Source {
+  const facet = process.env.PM_AGG_TEST_FAIL_SOURCE_FACET;
+  if (!facet) return source;
+  if (cfg.source !== "fixtures" || process.env.PM_AGG_DEV !== "1") {
+    throw new Error("PM_AGG_TEST_FAIL_SOURCE_FACET requires fixture source and PM_AGG_DEV=1");
+  }
+  const facets = new Set(["board", "roadmap", "items", "attention", "orchestration", "quota", "usage"]);
+  if (!facets.has(facet)) throw new Error(`unsupported test source facet: ${facet}`);
+  return new Proxy(source, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property === facet && typeof value === "function") {
+        return () => Promise.reject(new Error(`test source failure: ${facet}`));
+      }
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+// Test-only boot seam: a subprocess can make one fixture facet throw to
+// exercise the real HTTP routes' fail-soft context assembly. It adds no
+// route and is rejected outside the fixture-backed dev server.
+export const source = failFixtureSourceFacetForTest(pickSource());
 
 /** Lazy quota refresh (#1171): stale page/API loads ask the deployed
  *  gatherer unit to run again; single-flight + cooldown live in the module. */
@@ -455,7 +477,26 @@ export async function assembleConflicts(): Promise<ConflictInbox> {
   // #1282 slice 3: the Kaneo-vs-GitHub facet reads each Kaneo card's
   // linked GitHub items, the same read the Today view's status note uses.
   const items = await source.items(allRefs(board)).catch(() => new Map<RefKey, GhItem>());
-  return conflictInbox({ pool, orchestration, services: usage.services, rulings, board, items });
+  const additionalInProgressRefs = new Set<RefKey>();
+  for (const card of board) {
+    const openPr = card.links.some((link) => {
+      const item = items.get(link.ref);
+      return item?.kind === "pr" && item.state === "open";
+    });
+    const canonical = card.links.find((link) => items.get(link.ref)?.kind !== "pr") ?? card.links[0];
+    if (canonical && ((card.source === "orchestrator" && card.orchStatus === "in-progress") || openPr)) {
+      additionalInProgressRefs.add(canonical.ref);
+    }
+  }
+  return conflictInbox({
+    pool,
+    orchestration,
+    services: usage.services,
+    rulings,
+    board,
+    items,
+    additionalInProgressRefs,
+  });
 }
 
 /** The identities half of the comment form options, behind a

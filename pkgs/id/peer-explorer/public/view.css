@@ -3,7 +3,7 @@ main { width: min(92%, 46rem); margin: 2.5rem auto; }
 a, summary { color: #096050; font-weight: 650; }
 h1 { font-size: clamp(2.3rem, 7vw, 4rem); line-height: 1; letter-spacing: -.05em; margin: 1.7rem 0 1rem; }
 h2 { margin: 1.6rem 0 0; line-height: 1.2; }
-p { max-width: 60ch; }
+p { max-width: 40rem; }
 fieldset { min-width: 0; border: 0; margin: 1.5rem 0; padding: 0; }
 legend { font-weight: 700; padding: 0; margin-bottom: .6rem; }
 .bar, li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -23,3 +23,14 @@ li strong { display: block; unicode-bidi: isolate; }
 li span { border-radius: .4rem; padding: .2rem .6rem; background: #def2e8; }
 li span.unique { background: #ffebd1; }
 summary { cursor: pointer; }
+
+.bar + .bar { margin-top: .6rem; }
+select { min-width: 0; text-overflow: ellipsis; }
+.transfer { margin: 1.25rem 0; padding: 1rem; border: 1px solid #bad6cd; background: #e7f3ec; border-radius: .9rem; }
+.transfer p { margin: .5rem 0 0; }
+#progress { font-weight: 650; overflow-wrap: anywhere; }
+#progress:empty { display: none; }
+@media (max-width: 34rem) {
+  .bar > *, .transfer button { flex: 1 1 auto; text-align: center; min-height: 44px; }
+  .transfer button { width: 100%; }
+}

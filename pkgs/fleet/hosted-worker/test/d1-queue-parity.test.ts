@@ -377,6 +377,27 @@ test("acceptance 2 race at the seam (d1): a preempted conditional update re-pick
   }
 });
 
+test("a no-result claim leaves its pre-registered lane without a claimed event", async () => {
+  const t = openStore();
+  try {
+    const result = await claim(t.store, hostedEnv(), { lane: "opencode-z" });
+    assert.equal(result["row"], null, "no task is available to claim");
+    assert.deepEqual(await t.store.getLane("opencode-z"), {
+      lane_id: "opencode-z",
+      worker_id: "worker-a",
+      queue: "*",
+      enabled: 1,
+    });
+    assert.equal(
+      (await t.store.allEvents()).filter((event) => event.kind === "claimed").length,
+      0,
+      "finishClaim does not run when claimPickOnce returns no task",
+    );
+  } finally {
+    closeOpened(t);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The binding suite: the production adapter over the D1 API double.
 // ---------------------------------------------------------------------------

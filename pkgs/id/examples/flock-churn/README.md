@@ -18,16 +18,17 @@ x86-64 Linux, with the ID Rust toolchain, a C compiler and Python 3.10+.
 ```sh
 cargo test --release --locked
 cargo build --release --locked
-cargo run --release --locked -- shipyard 1000 10
+cargo run --release --locked -- shipyard 1000 10 8
 python3 -I measure.py > samples.ndjson
 python3 -I summarize.py < samples.ndjson
 ```
 
 The arguments are store (`table`, `sparse`, `shipyard`, `flecs`), population
-(1,000 or 10,000 without punctuation) and replacement percentage (0, 1, 10).
-The sampler pins each process to one available logical CPU. It rotates four
-independent trials per case, so every store runs first once. A failed process
-invalidates the run. Reject a truncated file (one header and 96 samples expected).
+(1,000 or 10,000 without punctuation), replacement percentage (0, 1, 10) and
+group count (2, 8, 32; optional for a single run, default 8). The sampler pins
+each process to one available logical CPU. It rotates four independent trials
+per case, so every store runs first once. A failed process invalidates the run.
+Reject a truncated file (one header and 288 samples expected).
 
 ## What changes
 
@@ -44,6 +45,20 @@ invalidates the run. Reject a truncated file (one header and 96 samples expected
   bodies in tables and differ in marker storage. Shipyard uses sparse sets.
   Flecs maintains group pairs alongside the body group and queries those pairs
   with the tag. Its index stores the previous group for exact pair removal.
+- Group cardinality is varied independently at 2, 8 and 32 groups. The last
+  group remains empty; assignments spread evenly over the others. This makes
+  fragmentation and query selectivity visible without changing the fixed
+  entity count, tags or replacement tape.
+- The Flecs query-lifetime axis compares a query built and dropped for each
+  group lookup with one query per group held for the full run. Each lifetime is
+  tested with the pinned `flecs_ecs` 0.2.2 cache kinds `none`, `auto` and `all`.
+  The sorted-map oracle checks every tagged `(slot, generation)` result on every
+  tick, including empty groups, replacement and replay. Per-call query creation
+  and destruction are inside the query phase; held-query construction,
+  first-iteration warmup and destruction are reported as `query_setup_ns`,
+  `query_warmup_ns` and `query_destroy_ns`. Cache maintenance caused by
+  structural edits remains in `apply_ns`; none of these costs is attributed to
+  relationship storage.
 - Measure construction separately. Per tick, time mutations including index
   writes, movement, a tagged group query returning sorted identities, and two
   canonical exports: collect-then-sort by slot, and collect-then-place into a
@@ -61,10 +76,10 @@ invalidates the run. Reject a truncated file (one header and 96 samples expected
 
 ## Reading the data
 
-The summary gives size, replacement percentage, store, construction, five
-phases in header order (including sorted and dense exports), tick median, tick
-p95, low and high median ticks (all in µs) and peak KiB. Values except the
-range use the median across processes.
+The summary gives size, replacement percentage, group count, store,
+construction, five phases in header order (including sorted and dense exports),
+tick median, tick p95, low and high median ticks (all in µs) and peak KiB.
+Values except the range use the median across processes.
 
 The header identifies the source revision, CPU, affinity and compiler.
 Each process reports accepted entities, replacement percentage, replay target,
@@ -85,10 +100,11 @@ passed its model checks but failed to locate Cargo's shared target directory
 before sampling. The measurements here use the corrected path.
 
 The table below is the original four-phase sorted-export baseline from the
-checked-in `samples.ndjson`; it predates the dense-export comparison in this
-revision. Times are in µs. The range spans the four independent median tick
-times. Tick p95 is the median of four process p95s. The median of phase sums
-and the sum of phase medians can differ.
+checked-in `samples.ndjson` (96 samples, eight groups); it predates the
+dense-export comparison and the three group counts above. Times are in µs. The
+range spans the four independent median tick times. Tick p95 is the median of
+four process p95s. The median of phase sums and the sum of phase medians can
+differ.
 
 | Live | Replaced | Store | Build | Apply | Move | Query | Export | Tick | p95 | Range | Peak KiB |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -128,3 +144,26 @@ At 10% replacement its 9.74 µs query came with 476 µs of edits and 434 µs of
 export. Try batched pair updates and amortized export before using it as the
 default. These tiny synthetic bodies do not predict physics, graphics or
 multi-worker scheduling.
+
+## Flecs query lifetime and cache modes
+
+The query comparison is a separate experiment so it does not change the
+existing four-store baseline. Run the oracle, build and four trials for every
+population, replacement rate, group count, query lifetime and cache kind on a
+Fleet runner. The command publishes raw and summarized output with the Fleet
+artifact:
+
+```sh
+fleet queue dispatch --repo developing-today/code --ref <pushed-ref> \
+  --command 'mkdir -p "$GITHUB_WORKSPACE/target/fleet-output" && cd pkgs/id/examples/flock-churn && cargo test --release --locked flecs_query_lifetimes_and_cache_modes_match_sorted_map_oracle && cargo build --release --locked && python3 -I measure-query.py > "$GITHUB_WORKSPACE/target/fleet-output/query-samples.ndjson" && python3 -I summarize-query.py < "$GITHUB_WORKSPACE/target/fleet-output/query-samples.ndjson" > "$GITHUB_WORKSPACE/target/fleet-output/query-summary.txt"' \
+  --dispatch --json
+```
+
+`query-samples.ndjson` keeps every process result and environment fingerprint;
+`query-summary.txt` is the compact generated view. `query_setup_ns`,
+`query_warmup_ns` and `query_destroy_ns` are outside the per-tick phase totals
+for held queries. For per-call queries, creation and destruction are already
+included in `query` and are also broken out for diagnosis. All cache kinds are
+run for both lifetimes; if a pinned binding or query-shape combination fails,
+keep the error in the raw record and do not substitute a different cache
+policy.

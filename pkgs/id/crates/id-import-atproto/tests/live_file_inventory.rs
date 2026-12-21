@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::process::Command;
 
 use ecdsa::signature::hazmat::PrehashSigner;
@@ -23,6 +24,14 @@ const COLLECTION: &str = "app.bsky.feed.post";
 const REV1: &str = "3jzfcijpj2z2a";
 const REV2: &str = "3jzfcijpj2z2b";
 const REV3: &str = "3jzfcijpj2z2c";
+
+fn importer_bin() -> PathBuf {
+    // When the compiled tests are bundled, the caller specifies the moved
+    // importer. An explicit but invalid path must not use the old checkout.
+    std::env::var_os("CARGO_BIN_EXE_id-import-atproto")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id-import-atproto")))
+}
 
 fn record(text: &str) -> Value {
     Value::Map(vec![
@@ -284,7 +293,7 @@ fn snapshot_live_operations_reopen_show_and_reconcile() {
         // Exercise CLI follow for every action as well as normalized application.
         let frame_path = dir.join("frames.jsonl");
         std::fs::write(&frame_path, &frame).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
+        let output = Command::new(importer_bin())
             .args([
                 "follow",
                 "--store",
@@ -315,7 +324,7 @@ fn snapshot_live_operations_reopen_show_and_reconcile() {
         let mut reopened = FileRecordStore::open(&dir).unwrap();
         assert_eq!(current(&reopened), model, "{action}");
         assert_eq!(reopened.load_manifest(DID).unwrap(), Some(manifest.clone()));
-        let shown = Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
+        let shown = Command::new(importer_bin())
             .args(["show", "--store", dir.to_str().unwrap(), "--did", DID])
             .output()
             .unwrap();
@@ -402,7 +411,7 @@ fn cli_follow_applies_every_operation_of_a_jetstream_commit() {
     }
     let frame_path = dir.join("frames.jsonl");
     std::fs::write(&frame_path, &lines).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
+    let output = Command::new(importer_bin())
         .args([
             "follow",
             "--store",
@@ -450,7 +459,7 @@ fn run_follow(dir: &std::path::Path, frames: &[Vec<u8>]) -> std::process::Output
     }
     let frame_path = dir.join("frames.jsonl");
     std::fs::write(&frame_path, &lines).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
+    Command::new(importer_bin())
         .args([
             "follow",
             "--store",
@@ -534,4 +543,39 @@ fn cli_follow_progress_survives_restart_and_rejects_stale_replay() {
     assert!(!output.status.success());
     assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), expected);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Oracle (#22341): `--key` verifies firehose commits, and Jetstream
+/// events carry no signature to verify, so the CLI refuses `--key`
+/// with `--format jetstream` before touching the store or the frames.
+#[test]
+fn cli_follow_refuses_a_key_for_jetstream() {
+    let dir = std::env::temp_dir().join(format!("atproto-follow-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let sk = p256::ecdsa::SigningKey::from_slice(&[31u8; 32]).unwrap();
+    let compressed = sk.verifying_key().to_sec1_point(true);
+    let mut key_bytes = [0u8; 33];
+    key_bytes.copy_from_slice(compressed.as_bytes());
+    let did_key = AtprotoKey::P256(key_bytes).did_key();
+    let output = Command::new(importer_bin())
+        .args([
+            "follow",
+            "--store",
+            dir.to_str().unwrap(),
+            "--did",
+            DID,
+            "--format",
+            "jetstream",
+            "--frames",
+            dir.join("absent.jsonl").to_str().unwrap(),
+            "--key",
+            &did_key,
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Jetstream"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

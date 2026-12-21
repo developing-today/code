@@ -20,6 +20,8 @@ export interface RegistryBinding {
   bindingId: string;
   bindingStatus: string;
   accountState: string;
+  /** The binding's authoritative Ed25519/Iroh key id from TENANCY_DB. */
+  irohId?: string;
   /** The central tenant row's active jurisdiction, when one has been
    * published. The front door uses this as its routing authority. */
   tenantJurisdiction?: string | null;
@@ -224,6 +226,7 @@ function checkRebindRecordShape(record: SignedRebindRecord): string {
 
 type RegistryRow = Record<string, unknown> & {
   binding_id: string;
+  iroh_id?: string | null;
   binding_status: string;
   account_state: string;
   tenant_state?: string | null;
@@ -250,6 +253,7 @@ type BindingDetailsRow = Record<string, unknown> & {
 
 const LOOKUP_BINDING = `
   SELECT b.binding_id AS binding_id,
+         b.iroh_id AS iroh_id,
          b.status AS binding_status,
          a.state AS account_state,
          t.state AS tenant_state,
@@ -779,8 +783,11 @@ export class TenancyRegistry {
         );
       }
     }
+    const irohId =
+      typeof row.iroh_id === "string" && /^[0-9a-f]{64}$/.test(row.iroh_id) ? row.iroh_id : undefined;
     return {
       bindingId: row.binding_id,
+      ...(irohId !== undefined ? { irohId } : {}),
       bindingStatus: row.binding_status,
       accountState: row.account_state,
       tenantJurisdiction,

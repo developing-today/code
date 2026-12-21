@@ -53,6 +53,9 @@ pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
 
 /// Bound the extra presentation latency while coalescing view-only redraws.
 const VIEW_COALESCE_WINDOW: Duration = Duration::from_millis(5);
+/// Identifies an error response to a paginated records request so clients
+/// can release only that fetch's pending state without disrupting unrelated work.
+const RECORDS_FETCH_FAILED_CODE: &str = "records_fetch_failed";
 
 /// Re-exported so `crate::world_session::MAX_FRAME_BYTES` keeps working: the
 /// limit now lives in [`crate::frames`] so the crate builds without the
@@ -61,6 +64,8 @@ pub use crate::frames::MAX_FRAME_BYTES;
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod fanout_tests;
 mod resume;
 #[cfg(test)]
 mod tests;
@@ -89,8 +94,11 @@ mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
 
+pub mod preflight;
 /// Read-only carrier join wrapper (split from this module, #19013).
 mod read_only;
+/// Records query and explicit selection helpers.
+mod records_query;
 mod session_sends;
 use session_sends::*;
 mod signing;
@@ -98,6 +106,7 @@ mod signing;
 mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use admission::{AdmissionHttpError, admission_http};
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{
@@ -108,6 +117,7 @@ pub(crate) use read_only::ReadOnlyIo;
 pub use tilt::{AngularRateSample, AngularRateSampleError};
 
 use audit::{admin_frame_name, audit_admin_frame};
+use records_query::{records_session, records_ticket_session, selected_records_session};
 pub(crate) use session_core::run_world_session;
 pub(crate) use view::{
     PresenceGuard, ScreenSubscriptionState, ViewRevisionState, Viewport, normalize_paste, send_view,
@@ -163,6 +173,21 @@ struct SendDeadlineIo<'a, I> {
     outbound: std::sync::Arc<crate::world::SessionQueueMetrics>,
 }
 
+impl<I: SessionIo> SendDeadlineIo<'_, I> {
+    async fn timed_send(&mut self, frame: Outbound<'_>) -> bool {
+        if self.closed {
+            return false;
+        }
+        let sent = tokio::time::timeout(self.timeout, frame.write(self.inner))
+            .await
+            .unwrap_or(false);
+        if !sent {
+            self.closed = true;
+        }
+        sent
+    }
+}
+
 impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
         async move {
@@ -180,18 +205,11 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Text(frame))
+    }
+
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.timed_send(Outbound::Shared(frame))
     }
 
     fn supports_bytes(&self) -> bool {
@@ -203,18 +221,7 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send_bytes(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Binary(frame))
     }
 
     fn mark_authorized(&mut self) {
@@ -223,8 +230,19 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
         }
     }
 
+    fn set_revocation_flag(
+        &mut self,
+        revoked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        self.inner.set_revocation_flag(revoked);
+    }
+
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
+    }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
     }
 }
 
@@ -258,6 +276,15 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     // their bytes go to a throwaway meter rather than being attributed
     // to a world that did not send them.
     let unattributed = WorldMetrics::default();
+    // A partitioned host admits a session only when the transport has
+    // resolved the caller's jurisdiction from authoritative server-side
+    // identity. Refuse before reading a world name so foreign, anonymous,
+    // and nonexistent-world requests expose the same result. Unpartitioned
+    // self-hosted hubs keep the capability-only behavior.
+    if !hub.admits_caller_jurisdiction(io.authenticated_caller_jurisdiction()) {
+        let _ = send_error(&unattributed, io, "unknown world").await;
+        return;
+    }
     let first = match tokio::time::timeout(config.join_timeout, io.recv()).await {
         Ok(Inbound::Text(text)) => text,
         Ok(Inbound::Oversized) => {
@@ -683,200 +710,8 @@ pub(crate) fn moderation_authority(
     Ok(Authority::Signed(key))
 }
 
-/// Answer a `records_ticket` query.
-async fn records_ticket_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-) -> Result<(), &'static str> {
-    match service.records_store() {
-        Some(store) => match store.read_ticket().await {
-            Ok(ticket) => {
-                if send_json(
-                    service.frame_meter(),
-                    io,
-                    &ServerFrame::RecordsTicket { ticket },
-                )
-                .await
-                {
-                    Ok(())
-                } else {
-                    Err("connection closed")
-                }
-            }
-            Err(_) => Err("records ticket unavailable"),
-        },
-        None => Err("world keeps no structured records"),
-    }
-}
-
 /// Compatibility alias for the provider manifest's shared records-page bound.
 pub const MAX_RECORDS_PAGE_BYTES: usize = crate::world_caps::MAX_RECORDS_PAGE_BYTES;
-
-/// Serve one bounded explicit selection (`selected_records`): a status for
-/// every requested ID in request order, and values only for IDs the joined
-/// capability authorized within the caller's declared object/byte limits.
-///
-/// An unauthorized request answers `denied` for every requested ID and
-/// carries no values. The frame never contains an ID the request did not
-/// name, and never carries a denial reason or any other metadata.
-async fn selected_records_session<I: SessionIo>(
-    meter: &WorldMetrics,
-    world: &WorldHandle,
-    io: &mut I,
-    token: JoinCapability,
-    ids: &[String],
-    max_objects: usize,
-    max_bytes: usize,
-    request_id: u64,
-) -> Result<(), &'static str> {
-    if ids.is_empty() {
-        return Err("selected records need at least one ID");
-    }
-    if ids.len() > crate::world_caps::MAX_SELECTED_RECORDS {
-        return Err("selected record ID set is too large");
-    }
-    let unique: std::collections::HashSet<&String> = ids.iter().collect();
-    if unique.len() != ids.len()
-        || ids
-            .iter()
-            .any(|id| id.is_empty() || id.len() > crate::world_caps::MAX_SELECTED_RECORD_ID_BYTES)
-    {
-        return Err("selected record IDs must be unique and 1..256 UTF-8 bytes");
-    }
-    if max_objects > crate::world_caps::MAX_SELECTED_RECORDS
-        || max_bytes > MAX_RECORDS_PAGE_BYTES
-        || request_id > 9_007_199_254_740_991
-    {
-        return Err("selected records limits are too large");
-    }
-
-    // Never read the world state or disclose its sequence on denial.
-    let authorized = world.participant_id(token).await.is_ok();
-    let (sequence, records) = if authorized {
-        let (sequence, records) = world.records();
-        (Some(sequence), records)
-    } else {
-        (None, std::sync::Arc::new(crate::world::Records::new()))
-    };
-    let mut selection: Vec<_> = ids
-        .iter()
-        .map(|id| SelectedRecordOutcome {
-            id: id.clone(),
-            status: if authorized {
-                SelectedRecordStatus::OverBudget
-            } else {
-                SelectedRecordStatus::Denied
-            },
-        })
-        .collect();
-    let mut granted = crate::world::Records::new();
-    let mut ready_bytes = 0usize;
-    if authorized {
-        for (index, id) in ids.iter().enumerate() {
-            let Some(value) = records.get(id.as_str()) else {
-                selection[index].status = SelectedRecordStatus::Missing;
-                continue;
-            };
-            // Client budgets count encoded VALUES, identically to both planners.
-            // Independently cap the entire serialized frame, including escaped
-            // IDs, status entries, keys and the response envelope.
-            let size = serde_json::to_vec(value)
-                .map_err(|_| "record encoding failed")?
-                .len();
-            if granted.len() >= max_objects || size > max_bytes.saturating_sub(ready_bytes) {
-                continue;
-            }
-            granted.insert(id.clone(), value.clone());
-            selection[index].status = SelectedRecordStatus::Granted;
-            let encoded = serde_json::to_vec(&ServerFrame::SelectedRecords {
-                request_id,
-                sequence,
-                selection: selection.clone(),
-                records: granted.clone(),
-            })
-            .map_err(|_| "record encoding failed")?;
-            if encoded.len() > MAX_RECORDS_PAGE_BYTES {
-                granted.remove(id.as_str());
-                selection[index].status = SelectedRecordStatus::OverBudget;
-            } else {
-                ready_bytes += size;
-            }
-        }
-    }
-    if !send_json(
-        meter,
-        io,
-        &ServerFrame::SelectedRecords {
-            request_id,
-            sequence,
-            selection,
-            records: granted,
-        },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    Ok(())
-}
-
-async fn records_session<I: SessionIo>(
-    meter: &WorldMetrics,
-    world: &WorldHandle,
-    io: &mut I,
-    token: JoinCapability,
-    prefix: Option<&str>,
-    after: Option<&str>,
-) -> Result<(), &'static str> {
-    if world.participant_id(token).await.is_err() {
-        return Err("join denied");
-    }
-    let (sequence, records) = world.records();
-    let mut page = crate::world::Records::new();
-    let mut used = 0usize;
-    let mut last_included: Option<String> = None;
-    let mut more = false;
-    for (key, value) in records.iter() {
-        if let Some(prefix) = prefix
-            && !key.starts_with(prefix)
-        {
-            continue;
-        }
-        if let Some(after) = after
-            && key.as_str() <= after
-        {
-            continue;
-        }
-        let size = key.len() + serde_json::to_vec(value).map_or(0, |v| v.len()) + 8;
-        if used + size > MAX_RECORDS_PAGE_BYTES {
-            // `next_after` is exclusive on the client, so it must be the
-            // last key *included* here; anything else would skip a record.
-            if page.is_empty() {
-                return Err("a record is too large to serve in one page");
-            }
-            more = true;
-            break;
-        }
-        used += size;
-        last_included = Some(key.clone());
-        page.insert(key.clone(), value.clone());
-    }
-    let next_after = more.then_some(last_included).flatten();
-    if !send_json(
-        meter,
-        io,
-        &ServerFrame::Records {
-            sequence,
-            records: page,
-            next_after,
-        },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    Ok(())
-}
 
 async fn event_history_admin_session<I: SessionIo>(
     service: &WorldService,
@@ -969,6 +804,7 @@ async fn joined<I: SessionIo>(
     token: JoinCapability,
     expected_module_hash: Option<String>,
     expected_release_identity: Option<String>,
+    join_preflight: types::JoinPreflight,
     after: Option<u64>,
     screen_patches: bool,
     screen_msgpack: bool,
@@ -983,7 +819,7 @@ async fn joined<I: SessionIo>(
     let session_id = service.next_session_id();
     // Subscribe before taking the snapshot so no event can fall in the gap;
     // events at or below the cursor are skipped when delivered.
-    let mut events = world.subscribe();
+    let mut events = world.subscribe_live();
     let mut revocations = world.subscribe_revocations();
     let mut provider_requests = world.shared_provider_broker().subscribe_requests();
     let Ok(participant_id) = world
@@ -1008,7 +844,29 @@ async fn joined<I: SessionIo>(
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
+    let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let revocation_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    io.set_revocation_flag(Some(std::sync::Arc::clone(&revoked)));
+    let watcher_revoked = std::sync::Arc::clone(&revoked);
+    let watcher_notify = std::sync::Arc::clone(&revocation_notify);
+    let revocation_watcher = tokio::spawn(async move {
+        loop {
+            match revocations.recv().await {
+                Ok(id) if id == participant_id => {
+                    watcher_revoked.store(true, std::sync::atomic::Ordering::Release);
+                    watcher_notify.notify_one();
+                    break;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
     io.mark_authorized();
+    let Some(ag) = preflight::verify_join_or_send(service, io, world_name, &join_preflight).await
+    else {
+        return;
+    };
     let mut cursor = snapshot.current_sequence;
     let mut viewport = None;
     let mut view_state = ViewRevisionState::default();
@@ -1062,7 +920,10 @@ async fn joined<I: SessionIo>(
                 if !send_json(
                     service.frame_meter(),
                     io,
-                    &ServerFrame::Snapshot { snapshot: &fresh },
+                    &ServerFrame::Snapshot {
+                        snapshot: &fresh,
+                        agreement_digest: ag.as_deref(),
+                    },
                 )
                 .await
                 {
@@ -1101,6 +962,7 @@ async fn joined<I: SessionIo>(
         io,
         &ServerFrame::Snapshot {
             snapshot: &snapshot,
+            agreement_digest: ag.as_deref(),
         },
     )
     .await
@@ -1190,13 +1052,14 @@ async fn joined<I: SessionIo>(
                 Inbound::Closed => break,
             },
             event = events.recv() => match event {
-                Ok(event) => {
+                Ok(live) => {
+                    let event = &live.event;
                     if let crate::world::WorldEventKind::ProgramInstalled { ref module_hash, .. } = event.kind {
                         if event.sequence > cursor {
                             pending_view_deadline = None;
                             let _ = views.borrow_and_update();
                             let Ok(snapshot) = world.snapshot(token.clone()).await else { break };
-                            if !send_json(service.frame_meter(), io, &ServerFrame::Snapshot { snapshot: &snapshot }).await {
+                            if !send_json(service.frame_meter(), io, &ServerFrame::Snapshot { snapshot: &snapshot, agreement_digest: None }).await {
                                 break;
                             }
                             cursor = event.sequence;
@@ -1230,33 +1093,31 @@ async fn joined<I: SessionIo>(
                     // Projecting the event re-validates the capability on every
                     // delivery, which is what disconnects a revoked
                     // participant, and applies what this viewer may see now.
-                    let Ok(projected) = world.project_event(token.clone(), event.clone()).await else {
-                        break;
-                    };
                     // A withheld event still moves the cursor past it.
                     cursor = event.sequence;
+                    let Ok(projected) = world.project_live(token.clone(), live).await else {
+                        break;
+                    };
                     let Some(shown) = projected else {
                         continue;
                     };
-                    if !send_json(service.frame_meter(), io, &ServerFrame::Event { event: &shown }).await {
+                    if !send_live(service.frame_meter(), io, &shown).await {
                         break;
                     }
                     // Agent profile (contract revision 11, #6300 section
                     // 4.2): a subscribed agent session also receives the
                     // event as a semantic diff — what changed in world
                     // terms, scoped to its subscription's event classes.
-                    if let Some((class, change)) = semantic_event_change(&shown) {
-                        if view_state.wants_event_diff(class) {
-                            let diff_frame = ServerFrame::SemanticDiff {
-                                sequence: shown.sequence,
-                                view_revision: view_state.current_revision().unwrap_or(0),
-                                base_view_revision: None,
-                                changes: vec![change],
-                                region: None,
-                            };
-                            if !send_json(service.frame_meter(), io, &diff_frame).await {
-                                break;
-                            }
+                    if let Some(change) = semantic_event_change(&view_state, &shown.live().event) {
+                        let diff_frame = ServerFrame::SemanticDiff {
+                            sequence: shown.live().event.sequence,
+                            view_revision: view_state.current_revision().unwrap_or(0),
+                            base_view_revision: None,
+                            changes: vec![change],
+                            region: None,
+                        };
+                        if !send_json(service.frame_meter(), io, &diff_frame).await {
+                            break;
                         }
                     }
                     pending_view_sequence = cursor;
@@ -1266,7 +1127,7 @@ async fn joined<I: SessionIo>(
                     pending_view_deadline = None;
                     let Ok(snapshot) = world.snapshot(token.clone()).await else { break };
                     let _ = views.borrow_and_update();
-                    if !send_json(service.frame_meter(), io, &ServerFrame::Snapshot { snapshot: &snapshot }).await {
+                    if !send_json(service.frame_meter(), io, &ServerFrame::Snapshot { snapshot: &snapshot, agreement_digest: None }).await {
                         break;
                     }
                     cursor = snapshot.current_sequence;
@@ -1318,16 +1179,23 @@ async fn joined<I: SessionIo>(
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => {}
             },
-            revoked = revocations.recv() => match revoked {
-                Ok(revoked_id) if revoked_id == participant_id => {
-                    let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
-                    break;
+            _ = async {
+                if revoked.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                Err(broadcast::error::RecvError::Closed) => break,
+                revocation_notify.notified().await;
+            } => {
+                // Keep the existing protocol signal for idle revocations. A
+                // send already pending at the transport boundary is canceled
+                // by the same flag and closes without exposing its payload.
+                io.set_revocation_flag(None);
+                let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
+                break;
             }
         }
     }
+    revocation_watcher.abort();
+    io.set_revocation_flag(None);
     // F13.7 step 3: a session that ends takes its provider offers
     // with it, and any request still bound to it completes as
     // disconnected — never re-routed to another client.
@@ -1358,49 +1226,41 @@ pub(crate) fn names_uses(value: &serde_json::Value) -> bool {
     }
 }
 
-/// The semantic reading of one projected world event (contract revision
-/// 11, #6300 section 4.2): its subscribable class and the change object a
-/// `semantic_diff` carries for it. The change describes what happened in
-/// world terms, never the raw payload — an input event's bytes and a
-/// system event's JSON stay out of the diff, and a program install's
-/// seed is not a change field at all.
+/// Build a semantic change only when this session subscribes to its
+/// class (contract revision 11, #6300 section 4.2). Never expose input
+/// bytes, system JSON or a program seed in a semantic diff.
 fn semantic_event_change(
+    view: &ViewRevisionState,
     event: &crate::world::WorldEvent,
-) -> Option<(&'static str, serde_json::Value)> {
+) -> Option<serde_json::Value> {
     use crate::world::WorldEventKind;
-    let participant_id = event.participant_id;
-    match &event.kind {
-        WorldEventKind::Chat(text) => Some((
-            "chat_posted",
-            serde_json::json!({"kind": "chat_posted", "participant_id": participant_id, "text": text}),
-        )),
-        WorldEventKind::Input(_) => Some((
-            "input_applied",
-            serde_json::json!({"kind": "input_applied", "participant_id": participant_id}),
-        )),
-        WorldEventKind::EntityInput { entity_ref, .. } => Some((
-            "object_changed",
-            serde_json::json!({"kind": "object_changed", "participant_id": participant_id, "entity_ref": entity_ref}),
-        )),
-        WorldEventKind::System { .. } => Some((
-            "system_event",
-            serde_json::json!({"kind": "system_event", "participant_id": participant_id}),
-        )),
-        WorldEventKind::ProgramInstalled { module_hash, .. } => Some((
-            "program_changed",
-            serde_json::json!({"kind": "program_changed", "participant_id": participant_id, "module_hash": module_hash}),
-        )),
-        WorldEventKind::Notification { text } => Some((
-            "notification",
-            serde_json::json!({"kind": "notification", "participant_id": participant_id, "text": text}),
-        )),
+    let (class, field) = match &event.kind {
+        WorldEventKind::Chat(text) => ("chat_posted", Some(("text", text))),
+        WorldEventKind::Input(_) => ("input_applied", None),
+        WorldEventKind::EntityInput { entity_ref, .. } => {
+            ("object_changed", Some(("entity_ref", entity_ref)))
+        }
+        WorldEventKind::System { .. } => ("system_event", None),
+        WorldEventKind::ProgramInstalled { module_hash, .. } => {
+            ("program_changed", Some(("module_hash", module_hash)))
+        }
+        WorldEventKind::Notification { text } => ("notification", Some(("text", text))),
+    };
+    if !view.wants_event_diff(class) {
+        return None;
     }
+    let mut change = serde_json::json!({"kind": class, "participant_id": event.participant_id});
+    if let Some((key, value)) = field {
+        change[key] = serde_json::Value::String(value.clone());
+    }
+    Some(change)
 }
 
 /// Required scope for a guest operation that may dispatch user code.
 fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
     match frame {
         ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::BlobPut { .. } => Some(WorldScopes::JOIN),
         ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
             Some(WorldScopes::INPUT)
         }
@@ -1648,6 +1508,35 @@ async fn handle_client_frame<I: SessionIo>(
                 .delegate_to_friend(token.clone(), friend, scopes, bounds, name)
                 .await;
             return send_delegation(service.frame_meter(), io, result).await;
+        }
+        ClientFrame::BlobPut { hash, data_base64 } => {
+            if data_base64.len() > 5464 {
+                return send_error(service.frame_meter(), io, "blob payload exceeds 4096 bytes")
+                    .await;
+            }
+            match world
+                .blob_put_from_session(
+                    token.clone(),
+                    hash,
+                    data_base64,
+                    session_id,
+                    caller_account.map(str::to_owned),
+                )
+                .await
+            {
+                Ok((hash, size)) => {
+                    return send_json(
+                        service.frame_meter(),
+                        io,
+                        &ServerFrame::BlobStored { hash, size },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    return send_error(service.frame_meter(), io, &message).await;
+                }
+            }
         }
         ClientFrame::FormResult {
             form_id,
@@ -1952,7 +1841,13 @@ async fn handle_client_frame<I: SessionIo>(
             )
             .await
             {
-                return send_error(service.frame_meter(), io, message).await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(RECORDS_FETCH_FAILED_CODE),
+                    message,
+                )
+                .await;
             }
             return true;
         }
@@ -2440,7 +2335,8 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::DownloadModuleAdmin { .. }
         | ClientFrame::EventHistoryAdmin { .. }
         | ClientFrame::DiscoverUpdates { .. }
-        | ClientFrame::ApplyUpdate { .. } => {
+        | ClientFrame::ApplyUpdate { .. }
+        | ClientFrame::PreflightQuery { .. } => {
             if frame_admin_token(&frame).is_some() {
                 audit_admin_frame(
                     world_name,

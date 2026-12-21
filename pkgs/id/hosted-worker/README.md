@@ -213,6 +213,48 @@ The R2 adapter uses the Workers [list API](https://developers.cloudflare.com/r2/
 for staging cleanup, passing the same partition prefix on every page
 and continuing on `truncated` even when a page is short.
 
+### Export verified attachment bytes
+
+Use [`exportAttachmentPage`](src/attachment-export.ts) for a trusted
+operator moving live attachments from one resolved D1 or Turso database.
+The function returns a page of binary objects sorted by content ID, the
+partition, total byte count and the next cursor. Each object includes its
+SHA-256 content ID and the index of the verified replica that supplied it.
+No capability or database credential is included.
+
+```ts
+const page = await exportAttachmentPage(source, objectPlane, authorize, {
+  limit: 8,
+  maxBytes: 2 * 1024 * 1024,
+});
+if (page.ok) {
+  const { partition, objects, sizeBytes, next } = page.value;
+  // Verify and commit the complete page in the destination before
+  // recording next. Use { after: next } only if next is non-null.
+}
+```
+
+The caller must already have permission to enumerate this database.
+Supply an `authorize(contentId)` callback that checks the caller's current
+rights, returning a short-lived whole-object grant or null. The R2 adapter
+checks the grant before reading and rejects oversized bodies before
+buffering. A replica with a bad length or digest can fall back to a good
+copy. Every exported object's digest is checked again at the page boundary.
+
+The page ceiling is 20 distinct attachments and 8 MiB of returned bytes.
+The byte ceiling bounds payloads, not total provider traffic across
+replicas. A refusal returns neither data nor a cursor. For `byte_limit`,
+retry from the previous cursor with fewer objects. A single object over
+8 MiB requires a different transfer path. `denied` requires fresh
+authorization, `no_verified_copy` requires checking replicas, and a backend
+outage produces a typed unavailable response. Pages can observe different
+reference states. Freeze the source for consistent migration and preserve
+reference metadata separately. An export alone never authorizes deletion.
+
+This helper does no writes and adds no HTTP route. See
+[`test/attachment-availability.test.ts`](test/attachment-availability.test.ts)
+for page reconstruction, replica fallback, refusal and byte-limit cases.
+
 ## Tenancy control plane (component E, #9083)
 
 `tenancy/` holds the central tenancy DB schema — the control plane

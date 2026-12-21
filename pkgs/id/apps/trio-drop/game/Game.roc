@@ -1,4 +1,5 @@
 import lib.RocJson
+import kit.RunEnvelope
 
 # Trio Drop: a one-player falling-block puzzle with pieces of three squares.
 #
@@ -336,32 +337,21 @@ layout = |model, _width, _height| view(model)
 
 records : Model -> Str
 records = |model| {
-    outcome = if model.phase == "over" { "finished" } else { "in_progress" }
     summary = if model.phase == "over" {
         "Game over: ${model.score.to_str()} points, ${model.lines.to_str()} lines"
     } else {
         "In progress (${model.score.to_str()} points, ${model.lines.to_str()} lines)"
     }
-    encode_or_crash(
-        RocJson.Object([
-            { key: "score", value: RocJson.Number(model.score.to_str()) },
-            { key: "lines", value: RocJson.Number(model.lines.to_str()) },
-            { key: "level", value: RocJson.Number(level(model).to_str()) },
-            { key: "next", value: RocJson.String(model.upcoming) },
-            { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
-            { key: "phase", value: RocJson.String(model.phase) },
-            {
-                key: "app_result",
-                value: RocJson.Object([
-                    { key: "app_id", value: RocJson.String("trio-drop") },
-                    { key: "result_kind", value: RocJson.String("score") },
-                    { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                    { key: "outcome", value: RocJson.String(outcome) },
-                    { key: "summary", value: RocJson.String(summary) },
-                ]),
-            },
-        ]),
-    )
+    run_meta = RunEnvelope.solo_run("trio-drop", model.seed, model.ticks)
+    result = RunEnvelope.solo_points(run_meta, model.score, model.phase == "over", summary)
+    RunEnvelope.encode_run_records(run_meta, result, [
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "lines", value: RocJson.Number(model.lines.to_str()) },
+        { key: "level", value: RocJson.Number(level(model).to_str()) },
+        { key: "next", value: RocJson.String(model.upcoming) },
+        { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+        { key: "phase", value: RocJson.String(model.phase) },
+    ])
 }
 
 ## A snapshot is fixed width: the phase (p or o), the piece, its turn, its
@@ -436,11 +426,6 @@ restore = |text| {
 }
 
 # --- helpers ---------------------------------------------------------------
-
-encode_or_crash = |value| match RocJson.encode(value) {
-    Ok(text) => text
-    Err(_) => crash "trio-drop attempted to encode an invalid or oversized JSON value"
-}
 
 bytes_to_str : List(U8), Str -> Str
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
@@ -611,4 +596,19 @@ expect {
     restored = restore(snapshot(checkpoint))
     finished = List.fold(List.drop_first(game, 80), restored, |m, ev| update(m, 1, ev))
     restored == checkpoint and finished == played and records(finished) == records(played)
+}
+
+## Oracle: seven hard drops from seed 1 produce 84 points before the first clock tick.
+## Rendering, restoring or inspecting the result must not perform any host effects.
+expect {
+    completed = records(over_game)
+    Str.contains(completed, "\"run_schema\":\"id.run/v1\"") and
+        Str.contains(completed, "\"ranked\":true") and
+        Str.contains(completed, "\"score\":84") and
+        Str.contains(completed, "\"leaderboard_eligible\":true") and
+        Str.contains(completed, "\"cohort\":\"default\"") and
+        Str.contains(completed, "\"provenance\":\"self_reported\"") and
+        Str.contains(completed, "\"ticks\":0") and
+        Str.contains(records(played), "\"ranked\":false") and
+        records(restore(snapshot(over_game))) == completed
 }
