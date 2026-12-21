@@ -378,12 +378,7 @@ fn shared_fork_bytes_freeze_the_native_chain() {
         .collect();
     let ids: Vec<String> = events
         .iter()
-        .map(|event| {
-            event["id_hex"]
-                .as_str()
-                .expect("fork event id")
-                .to_owned()
-        })
+        .map(|event| event["id_hex"].as_str().expect("fork event id").to_owned())
         .collect();
     for (raw, id) in bytes.iter().zip(&ids) {
         let decoded = id::chain::decode(raw).expect("fork event decodes natively");
@@ -408,8 +403,8 @@ fn shared_fork_bytes_freeze_the_native_chain() {
     assert_ne!(*seq0[2], second_hex);
 
     let storage = MemStorage::default();
-    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), NOW_MS)
-        .expect("open store");
+    let mut store =
+        EventStore::open_with(&storage, WaitingLimits::default(), NOW_MS).expect("open store");
     let outcomes = store
         .ingest_batch(&[bytes[0].clone(), bytes[1].clone()], NOW_MS)
         .expect("ingest the fork pair");
@@ -435,8 +430,10 @@ fn shared_fork_bytes_freeze_the_native_chain() {
     assert_eq!(chain.next_seq, 0);
     assert_eq!(chain.head, None);
     assert!(chain.frozen, "the chain freezes at the fork point");
-    let (proof_seq, proof_first, proof_second) =
-        canonical.proofs.get(&authors[0]).expect("a fork proof is stored");
+    let (proof_seq, proof_first, proof_second) = canonical
+        .proofs
+        .get(&authors[0])
+        .expect("a fork proof is stored");
     assert_eq!(*proof_seq, 0);
     assert_eq!(hex(proof_first.as_bytes()), first_hex);
     assert_eq!(hex(proof_second.as_bytes()), second_hex);
@@ -514,10 +511,7 @@ fn shared_fork_bytes_freeze_the_native_chain() {
         .ingest_batch(&[bytes[2].clone()], NOW_MS)
         .expect("ingest the third rival");
     assert!(
-        matches!(
-            &third[0],
-            Ingest::Refused(id::event_store::Refusal::Frozen)
-        ),
+        matches!(&third[0], Ingest::Refused(id::event_store::Refusal::Frozen)),
         "third rival is refused as frozen: {:?}",
         third[0]
     );
@@ -598,8 +592,7 @@ fn shared_policy_matrix_matches_native_decisions_and_projections() {
         let steps = cell["steps"].as_array().expect("cell steps");
         let first_now = steps[0]["now_ms"].as_u64().expect("first step clock");
         let storage = MemStorage::default();
-        let mut store =
-            EventStore::open_with(&storage, limits, first_now).expect("open store");
+        let mut store = EventStore::open_with(&storage, limits, first_now).expect("open store");
         let mut delivered: Vec<Vec<u8>> = Vec::new();
         for step in steps {
             let now = step["now_ms"].as_u64().expect("step clock");

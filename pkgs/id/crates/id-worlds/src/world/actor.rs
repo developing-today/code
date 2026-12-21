@@ -265,6 +265,9 @@ pub(crate) struct WorldActor {
     pub(crate) location_fix_received_at: Option<std::time::Instant>,
     /// Armed `loc.watch` intervals to their next fire time.
     pub(crate) loc_watches: BTreeMap<u64, std::time::Instant>,
+    /// Outbound WebSockets the program opened with `ws.connect`
+    /// (#21547). Memory only: a reopened world starts with none.
+    pub(crate) ws_clients: super::ws_client::WsClients,
     /// Request ids the restored program already listed in `wants` when the
     /// world opened. Restart semantics: a reopen is not a fresh world. The
     /// requests may have executed before the restart, and
@@ -399,6 +402,16 @@ impl WorldActor {
                 },
                 _ = self.provider_broker.wait_changed() => {
                     self.drain_provider_completions().await;
+                    continue;
+                },
+                // Inbound WebSocket messages (#21547) wait while earlier
+                // results are queued behind the fuel limit, so a busy
+                // socket slows down instead of piling up.
+                Some(notice) = self.ws_clients.next_notice(),
+                    if self.pending_results.is_empty() =>
+                {
+                    self.deliver_ws_notice(notice).await;
+                    self.after_change().await;
                     continue;
                 },
                 () = Self::sleep_until(deadline) => {
@@ -814,6 +827,23 @@ impl WorldActor {
                     .and_then(|participant| {
                         self.check_admission(participant).map(|()| participant)
                     });
+                let _ = reply.send(result);
+            }
+            WorldCommand::BlobPut {
+                token,
+                hash,
+                data_base64,
+                session_id,
+                caller_account,
+                reply,
+            } => {
+                let result = self.blob_put_from_session(
+                    token,
+                    hash,
+                    data_base64,
+                    session_id,
+                    caller_account,
+                );
                 let _ = reply.send(result);
             }
             WorldCommand::BindAuthorKey {
@@ -3975,8 +4005,6 @@ mod authority_boundary_tests {
             "layout.inspect.page",
             "layout.inspect.pages",
             "layout.inspect.background",
-            "net.connect",
-            "ws.connect",
             "exec.python",
             "ipc.call",
             "layout.integrate",
@@ -4914,6 +4942,7 @@ impl WorldActor {
             location_fix: None,
             location_fix_received_at: None,
             loc_watches: BTreeMap::new(),
+            ws_clients: super::ws_client::WsClients::default(),
             schedule_delivery: None,
             portal_rate: BTreeMap::new(),
             auth: crate::directory_auth::DirectoryAuth::default(),

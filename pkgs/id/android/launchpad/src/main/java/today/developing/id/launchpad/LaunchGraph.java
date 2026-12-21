@@ -53,6 +53,12 @@ final class LaunchGraph {
             this.label = label;
             this.target = target;
         }
+
+        String accessibilityLabel(String visibleTitle) {
+            int count = target.links.size();
+            return label + ", " + target.kind + ", " + visibleTitle + ", " + count
+                    + (count == 1 ? " loaded connection" : " loaded connections");
+        }
     }
 
     private static void pair(Node a, String to, Node b, String from) {
@@ -330,5 +336,51 @@ final class LaunchGraph {
             }
         }
         pack.loaded = true;
+    }
+
+    private static java.io.File pageCacheFile(java.io.File cacheRoot, String key) {
+        if (cacheRoot == null || key == null || key.isEmpty()) return null;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(("launch-graph/v1\n" + key).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(32);
+            for (int i = 0; i < 16; i++) hex.append(String.format(Locale.ROOT, "%02x", digest[i] & 0xff));
+            java.io.File dir = new java.io.File(cacheRoot, "graph_cache");
+            return new java.io.File(dir, hex + ".json");
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            return null;
+        }
+    }
+
+    static void savePageCache(java.io.File cacheRoot, String key, JSONObject page) {
+        if (page == null) return;
+        java.io.File target = pageCacheFile(cacheRoot, key);
+        if (target == null) return;
+        java.io.File dir = target.getParentFile();
+        if (dir != null && !dir.exists() && !dir.mkdirs()) return;
+        java.io.File tmp = new java.io.File(dir, target.getName() + ".tmp");
+        try {
+            byte[] bytes = page.toString().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > (2 << 20)) return;
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(bytes);
+            }
+            if (!tmp.renameTo(target) && target.delete()) {
+                tmp.renameTo(target);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            tmp.delete();
+        }
+    }
+
+    static JSONObject loadPageCache(java.io.File cacheRoot, String key) {
+        java.io.File target = pageCacheFile(cacheRoot, key);
+        if (target == null || !target.isFile() || target.length() > (2 << 20)) return null;
+        try {
+            byte[] bytes = java.nio.file.Files.readAllBytes(target.toPath());
+            return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (IOException | JSONException | RuntimeException invalid) {
+            return null;
+        }
     }
 }
