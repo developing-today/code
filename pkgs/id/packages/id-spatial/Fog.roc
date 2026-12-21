@@ -44,14 +44,26 @@ Fog := {}.{
         bounds = state.bounds
         if !valid(bounds) { Err(Failure.InvalidBounds) }
         else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
-        else {
-            initial : Summary
-            initial = { unseen: 0, explored_only: 0, visible: 0 }
-            Ok(List.fold(state.tiles, initial, |counts, tile| match tile {
-                Tile.Unseen => { ..counts, unseen: counts.unseen + 1 }
-                Tile.Explored => { ..counts, explored_only: counts.explored_only + 1 }
-                Tile.Visible => { ..counts, visible: counts.visible + 1 }
-            }))
+        else { Ok(List.fold(state.tiles, zero_summary, tally)) }
+    }
+
+    Region := { x : U64, y : U64, width : U64, height : U64 }.{}
+    RegionFailure := [State(Failure), InvalidRegion].{}
+
+    ## Count a nonempty, wholly contained half-open viewport.
+    summarize_region : State, Region -> Try(Summary, RegionFailure)
+    summarize_region = |state, region| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(RegionFailure.State(Failure.InvalidBounds)) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows {
+            Err(RegionFailure.State(Failure.InvalidState))
+        } else if region.width == 0 or region.height == 0
+            or region.x >= bounds.columns or region.y >= bounds.rows {
+            Err(RegionFailure.InvalidRegion)
+        } else if region.width > bounds.columns - region.x or region.height > bounds.rows - region.y {
+            Err(RegionFailure.InvalidRegion)
+        } else {
+            Ok(tally_region(state, region, 0, 0, zero_summary))
         }
     }
 
@@ -196,4 +208,25 @@ same_tile = |left, right| match (left, right) {
     (Fog.Tile.Unseen, Fog.Tile.Unseen) | (Fog.Tile.Explored, Fog.Tile.Explored)
         | (Fog.Tile.Visible, Fog.Tile.Visible) => Bool.True
     _ => Bool.False
+}
+
+zero_summary : Fog.Summary
+zero_summary = { unseen: 0, explored_only: 0, visible: 0 }
+
+tally : Fog.Summary, Fog.Tile -> Fog.Summary
+tally = |counts, tile| match tile {
+    Fog.Tile.Unseen => { ..counts, unseen: counts.unseen + 1 }
+    Fog.Tile.Explored => { ..counts, explored_only: counts.explored_only + 1 }
+    Fog.Tile.Visible => { ..counts, visible: counts.visible + 1 }
+}
+
+tally_region : Fog.State, Fog.Region, U64, U64, Fog.Summary -> Fog.Summary
+tally_region = |state, region, row, column, counts| {
+    if row == region.height { counts }
+    else {
+        index = (region.y + row) * state.bounds.columns + region.x + column
+        next = tally(counts, List.get(state.tiles, index) ?? Fog.Tile.Unseen)
+        if column + 1 == region.width { tally_region(state, region, row + 1, 0, next) }
+        else { tally_region(state, region, row, column + 1, next) }
+    }
 }

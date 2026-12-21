@@ -316,3 +316,34 @@ expect match (
     (Err(Fog.Failure.InvalidBounds), Err(Fog.Failure.InvalidState)) => Bool.True
     _ => Bool.False
 }
+
+region_example : Fog.State
+region_example = { bounds: { columns: 3, rows: 2 }, tiles: [
+    Fog.Tile.Unseen, Fog.Tile.Explored, Fog.Tile.Visible,
+    Fog.Tile.Visible, Fog.Tile.Explored, Fog.Tile.Unseen,
+] }
+
+expect match (
+    Fog.summarize_region(region_example, { x: 1, y: 0, width: 2, height: 2 }),
+    Fog.summarize_region(region_example, { x: 2, y: 1, width: 1, height: 1 }),
+    Fog.summarize_region(region_example, { x: 0, y: 0, width: 3, height: 2 }),
+    Fog.summarize(region_example),
+) {
+    (Ok(cropped), Ok(corner), Ok(full), Ok(total)) =>
+        cropped.unseen == 1 and cropped.explored_only == 2 and cropped.visible == 1
+        and corner.unseen == 1 and corner.explored_only == 0 and corner.visible == 0
+        and full.unseen == total.unseen and full.explored_only == total.explored_only
+        and full.visible == total.visible
+    _ => Bool.False
+}
+
+expect match (
+    Fog.summarize_region(region_example, { x: 1, y: 0, width: 0, height: 1 }),
+    Fog.summarize_region(region_example, { x: 2, y: 0, width: 2, height: 1 }),
+    Fog.summarize_region(region_example, { x: 1, y: 0, width: 18446744073709551615, height: 1 }),
+    Fog.summarize_region({ ..region_example, tiles: [] }, { x: 0, y: 0, width: 1, height: 1 }),
+) {
+    (Err(Fog.RegionFailure.InvalidRegion), Err(Fog.RegionFailure.InvalidRegion),
+     Err(Fog.RegionFailure.InvalidRegion), Err(Fog.RegionFailure.State(Fog.Failure.InvalidState))) => Bool.True
+    _ => Bool.False
+}
