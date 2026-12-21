@@ -1,4 +1,5 @@
 import cal.Anniversary
+import cal.DateSet
 import cal.Recurrence
 import cal.Yearly
 
@@ -176,3 +177,33 @@ expect mar1_until_corpus([
     { year: 2104, month: 2, day: 29 },
     { year: 2107, month: 3, day: 1 },
 ])
+
+## RFC 5545 §§3.3.10 and 3.8.5.3: invalid instances do not consume
+## COUNT; explicit additions are deduplicated and exclusions take precedence.
+expect {
+    leap_rule : Yearly.Rule
+    leap_rule = { start: anchor, interval: 1, feb29: Anniversary.Feb29Policy.LeapDayOnly,
+        ending: Yearly.Ending.Count(3), excluded: [] }
+    year_end = { year: 2112, month: 12, day: 31 }
+    match Yearly.preview(leap_rule, anchor, year_end, 12) {
+        Err(_) => Bool.False
+        Ok(generated) => {
+            adds = [
+                { year: 2100, month: 3, day: 1 },
+                { year: 2100, month: 2, day: 28 },
+                { year: 2104, month: 2, day: 29 },
+                { year: 2108, month: 2, day: 29 },
+            ]
+            excludes = [
+                { year: 2100, month: 3, day: 1 },
+                { year: 2104, month: 2, day: 29 },
+            ]
+            List.map(generated.dates, key) == [20960229, 21040229, 21080229]
+                and !generated.truncated
+                and match DateSet.compose(generated.dates, adds, excludes) {
+                    Ok(final_dates) => List.map(final_dates, key) == [20960229, 21000228, 21080229]
+                    Err(_) => Bool.False
+                }
+        }
+    }
+}
