@@ -1297,6 +1297,19 @@ body:has(#game-dialog[open]) {
   margin: 0.3rem auto 0.6rem;
   image-rendering: auto;
 }
+@media (max-height: 700px) and (min-width: 600px) {
+  main {
+    padding-block: 8px;
+  }
+  #midway {
+    padding-block: 2px 6px;
+    margin-bottom: 6px;
+  }
+  #surface .atlas-art {
+    max-width: min(100%, 62dvh);
+    margin: 0.2rem auto 0.35rem;
+  }
+}
 [data-midway] #surface:has(.atlas-art) {
   display: block;
   max-width: 100%;

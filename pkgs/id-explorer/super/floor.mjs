@@ -162,7 +162,8 @@ export function floor(api) {
     const t=y-h/2,b=y+h/2,l=x-w/2,r=x+w/2,gateKey='rails'+i
     function span(x1,y1,x2,y2,side='') {
       const key=side?'gate'+i+side:gateKey
-      const o=place(side?'gate':'rail',(x1+x2)/2,(y1+y2)/2,Math.abs(x1-x2)||10,Math.abs(y1-y2)||10,side?'Gate':'',{key,gateKey})
+      const gateLabel=side==='w'?'West gate':side==='s'?'South gate':side==='e'?'East gate':'Gate'
+      const o=place(side?'gate':'rail',(x1+x2)/2,(y1+y2)/2,Math.abs(x1-x2)||10,Math.abs(y1-y2)||10,side?gateLabel:'',{key,gateKey})
       dynamic(o,()=>api.read(gateKey,true)&&(!side||api.read(key,true)))
     }
     for(const edge of [l,r]) {
@@ -316,7 +317,14 @@ export function floor(api) {
       case 'rail': case 'gate': case 'shutter': {
         const e=kind==='shutter'?75:26, hue=kind==='gate'?p.gold:kind==='shutter'?p.rose:p.neon
         if(!o.solid){
-          if(kind==='shutter'&&h>w)break
+          if(kind==='shutter'&&h>w){
+            rect(a-2,b,w+4,h,'#100d2455')
+            rect(a-2,b,w+4,4,p.metal)
+            rect(a-2,b+h-4,w+4,4,p.metal)
+            rect(a+2,b+6,3,h-12,'#ffd99966')
+            rect(a+w-5,b+6,3,h-12,'#ffd99966')
+            break
+          }
           rect(a,b,w,h,'#100d246a')
           if(h>w)rect(a,b,3,h,hue)
           else rect(a,b,w,3,hue)

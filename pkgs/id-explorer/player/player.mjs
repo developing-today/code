@@ -214,8 +214,12 @@ async function persistLocalRun(finalized = false) {
   void replayPanel?.refreshCacheMeter?.();
 }
 
+function verifiedRunSyncOwner() {
+  return !device && recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
+}
+
 function flushRunToServer({ keepalive = false } = {}) {
-  if (!runSync || !runSession || pair?.live || !isRunHosted()) return Promise.resolve();
+  if (!runSync || !runSession || pair?.live || !isRunHosted() || device) return Promise.resolve();
   const consent = activeRunConsent();
   if (!consent.privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
@@ -299,7 +303,7 @@ function archiveDetachedSession(prevSession, reason) {
       void replayPanel?.refreshCacheMeter?.();
     }).catch(() => null);
   }
-  if (runSync && isRunHosted() && bundle.frames.length) {
+  if (runSync && isRunHosted() && !device && bundle.frames.length) {
     const consent = activeRunConsent();
     if (consent.privateArchive) {
       runSyncPromise = runSyncPromise.then(async () => {
@@ -2443,7 +2447,7 @@ async function start() {
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
-    ownerId: () => (recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null),
+    ownerId: () => verifiedRunSyncOwner(),
   });
   replayPanel = mountReplayPanel({
     doc: document,
@@ -2457,7 +2461,7 @@ async function start() {
     syncClient: runSync,
     consentPrefix: manualPrefix,
     hosted: isRunHosted(),
-    canSync: () => isRunHosted() && Boolean(recoveryOwner && /^u-[a-f0-9]{64}$/.test(recoveryOwner)),
+    canSync: () => isRunHosted() && Boolean(verifiedRunSyncOwner()),
     getActiveBundle: () => runSession?.exportBundle() ?? null,
     getCreateGuest: (header) => (currentWasmBytes && header?.appId === id ? (s) => WebWasmApp.instantiate(currentWasmBytes, s) : null),
     getWasmBytes: (header) => header?.appId === id ? currentWasmBytes : null,

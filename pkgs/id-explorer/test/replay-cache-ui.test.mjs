@@ -1034,3 +1034,37 @@ test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYS
   assert.match(playerSrc, /archiveDetachedSession\(prevSession, "notebook_replace"\);[\s\S]{0,220}payload: \{ restoredFromSnapshot: true, notebookReplace: true \}/);
 });
 
+test("signed-out device owner oracle • listRuns omits mine=1 when canSync is false and player.mjs gates all run sync paths on !device", async () => {
+  const seenUrls = [];
+  const syncClient = createRunSyncClient({
+    origin: "https://example.test",
+    enabled: () => true,
+    ownerId: () => null,
+    fetchFn: async (url) => {
+      seenUrls.push(String(url));
+      return { ok: true, status: 200, async json() { return { items: [], nextCursor: null }; } };
+    },
+  });
+  await syncClient.listRuns({ appId: "comet-rally", mine: false, limit: 20 });
+  assert.equal(seenUrls.length, 1);
+  const anonUrl = new URL(seenUrls[0]);
+  assert.equal(anonUrl.pathname, "/try/runs");
+  assert.equal(anonUrl.searchParams.get("appId"), "comet-rally");
+  assert.equal(anonUrl.searchParams.get("mine"), null, "signed-out listRuns must omit mine=1 to avoid HTTP 401");
+  assert.equal(anonUrl.searchParams.get("limit"), "20");
+
+  await syncClient.listRuns({ appId: "comet-rally", mine: true, limit: 20 });
+  assert.equal(new URL(seenUrls[1]).searchParams.get("mine"), "1");
+
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(playerSrc, /function verifiedRunSyncOwner\(\) \{\s*return !device && recoveryOwner && \/\^u-\[a-f0-9\]\{64\}\$\/\.test\(recoveryOwner\) \? recoveryOwner : null;\s*\}/);
+  assert.match(playerSrc, /function flushRunToServer[\s\S]{0,180}\|\| device\) return Promise\.resolve\(\);/);
+  assert.match(playerSrc, /if \(runSync && isRunHosted\(\) && !device && bundle\.frames\.length\)/);
+  assert.match(playerSrc, /ownerId: \(\) => verifiedRunSyncOwner\(\)/);
+  assert.match(playerSrc, /canSync: \(\) => isRunHosted\(\) && Boolean\(verifiedRunSyncOwner\(\)\)/);
+
+  const storeCss = readFileSync(new URL("../store/store.css", import.meta.url), "utf8");
+  assert.match(storeCss, /#player\[open\]\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?height:\s*min\(94dvh,\s*920px\);/);
+  const playerCss = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
+  assert.match(playerCss, /@media \(max-height: 700px\) and \(min-width: 600px\)[\s\S]*?max-width:\s*min\(100%,\s*62dvh\);/);
+});
