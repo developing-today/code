@@ -301,6 +301,28 @@ class AppRosterTests(unittest.TestCase):
                 load_receipts(path)
 
 
+    def test_large_receipt_history_preserves_order_and_rejects_only_exact_duplicates(self):
+        path = self.apps / "receipts.toml"
+        ids = list(range(4096, 0, -1))
+        rows = [
+            f'[[receipt]]\napp="alpha"\nsurface="host:web"\ntask="read"\n'
+            f'revision="{"a" * 40}"\nrun="https://github.com/org/repo/actions/runs/{run}"\n'
+            for run in ids
+        ]
+        # Same app, task and run may legitimately describe another surface.
+        separate = rows[0].replace("host:web", "interface:web")
+        path.write_text("".join(rows) + separate, encoding="utf-8")
+        entries = load_receipts(path)
+        self.assertEqual(
+            [int(row["run"].rsplit("/", 1)[1]) for row in entries[("alpha", "host:web")]],
+            ids,
+        )
+        self.assertEqual(len(entries[("alpha", "interface:web")]), 1)
+        path.write_text("".join(rows) + separate + rows[-1], encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, r"duplicate receipt 4098$"):
+            load_receipts(path)
+
+
     def test_path_arguments_accept_strings_and_refuse_malformed(self):
         # Oracle (#23460): string paths work like Path paths; malformed
         # path arguments raise RosterError, never AttributeError/TypeError.

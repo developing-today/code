@@ -16,7 +16,13 @@ let source, draft, table, result, page = 0, revision = 0;
 
 // Store the original text once with the view controls. Imported files
 // never enter this record without an explicit save for that specific file.
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const storageKey = "id.tables.workspace.v1";
+if (globalThis.idSaveStorage) {
+  document.querySelector(".intro").textContent =
+    "Pasted text and filters autosave locally with private cloud backup on by default. Files stay in this tab until you choose to save them.";
+  $("keep-file").textContent = "Save entire file";
+}
 const storageLimit = 256 * 1024;
 const utf8 = new TextEncoder();
 let previous = null, blocked = false;
@@ -32,7 +38,7 @@ function unavailable() {
 function unchanged() {
   if (blocked) return false;
   try {
-    if (localStorage.getItem(storageKey) === previous) return true;
+    if (saveStorage().getItem(storageKey) === previous) return true;
     blocked = true;
     status("The saved workspace changed in another tab. This tab’s changes are unsaved.", true);
   } catch { unavailable(); }
@@ -64,14 +70,14 @@ function remember() {
   });
   if (utf8.encode(next).length > storageLimit) return tooLarge();
   try {
-    if (previous !== next) localStorage.setItem(storageKey,next);
+    if (previous !== next) saveStorage().setItem(storageKey,next);
     previous = next;
     status(editing ? "Draft saved in this browser." : "Table and filters saved in this browser.");
   } catch { unavailable(); }
 }
 function restore() {
   let raw;
-  try { raw = localStorage.getItem(storageKey); }
+  try { raw = saveStorage().getItem(storageKey); }
   catch { unavailable(); return; }
   previous = raw;
   blocked = false;
@@ -173,8 +179,8 @@ $("cancel").onclick = () => {
   show(null);
   if (undo && unchanged()) {
     try {
-      if (beforeEdit === null) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey,beforeEdit);
+      if (beforeEdit === null) saveStorage().removeItem(storageKey);
+      else saveStorage().setItem(storageKey,beforeEdit);
       previous = beforeEdit;
     } catch { unavailable(); return; }
   }
@@ -182,7 +188,9 @@ $("cancel").onclick = () => {
   else remember();
 };
 $("keep-file").onclick = () => {
-  if (!source || !unchanged() || !confirm("Save this entire file, including hidden columns, in this browser profile? This replaces any previous workspace.")) return;
+  if (!source || !unchanged() || !confirm(globalThis.idSaveStorage
+    ? "Save the entire file, including hidden columns? This replaces your saved workspace and syncs privately when backup is on."
+    : "Save this entire file, including hidden columns, in this browser profile? This replaces any previous workspace.")) return;
   source.keep = true;
   remember();
 };
@@ -190,10 +198,12 @@ $("resume").onclick = () => {
   if (confirm("Close this table and open the latest saved workspace?")) restore();
 };
 $("clear").onclick = () => {
-  if (!confirm("Remove this browser’s saved table, draft and filters and clear this tab?")) return;
+  if (!confirm(globalThis.idSaveStorage
+    ? "Remove your saved table, draft and filters and clear this tab? Removal syncs when backup is on."
+    : "Remove this browser’s saved table, draft and filters and clear this tab?")) return;
   try {
-    if (localStorage.getItem(storageKey) !== previous) { unchanged(); return; }
-    localStorage.removeItem(storageKey);
+    if (saveStorage().getItem(storageKey) !== previous) { unchanged(); return; }
+    saveStorage().removeItem(storageKey);
     blocked = false;
     previous = null;
   } catch { clearView(); unavailable(); return; }
@@ -303,6 +313,6 @@ $("csv").onclick = () => download(csv(result), "text/csv;charset=utf-8", "csv");
 $("json").onclick = () => download(json(result), "application/json", "json");
 $("text").oninput = $("separator").onchange = $("headings").onchange = remember;
 window.addEventListener("storage", event=>{
-  if (event.key === null || event.key === storageKey) unchanged();
+  if (event.key === null || event.key === (globalThis.idSaveStorage?.keyFor(storageKey) ?? storageKey)) unchanged();
 });
 restore();

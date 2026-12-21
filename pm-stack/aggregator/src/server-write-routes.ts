@@ -1051,6 +1051,33 @@ export async function handleWriteRoutes(
         }
         try {
           const { action, created } = await actionsStore.add(parsed.value);
+          if (
+            created &&
+            action.kind === "preference" &&
+            (action.verb === "save-view" ||
+              action.verb === "rename-view" ||
+              action.verb === "delete-view" ||
+              action.verb === "set-default-view")
+          ) {
+            try {
+              const note = await applyViewAction(action);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "applied",
+                byRun: "aggregator-views",
+                note,
+              });
+              results.push({ index, objectRef, ok: true, action: updated ?? action });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "rejected",
+                byRun: "aggregator-views",
+                note: message,
+              });
+              results.push({ index, objectRef, ok: false, action: updated ?? action, error: message });
+            }
+            continue;
+          }
           results.push({ index, objectRef, ok: true, action, ...(created ? {} : { deduped: true }) });
         } catch (err) {
           results.push({

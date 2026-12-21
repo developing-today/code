@@ -165,9 +165,96 @@ export async function checkRetro(page,base) {
   await tap("a");
   assert.equal((await records()).ship_x,x-1);
 
+  // Oracle: the actual guest climbs diagonally in fractional cells and
+  // starts its own clock, independent of the browser's click synthesis.
   await open("pacifism");
-  await tap("d");
-  assert.equal((await records()).px,1100);
+  const fingers=await page.context().newCDPSession(page);
+  const dispatch=(type,...touchPoints)=>fingers.send("Input.dispatchTouchEvent",{type,touchPoints});
+  const center=async(selector,id)=>{
+    const b=await page.locator(selector).boundingBox();
+    return {x:b.x+b.width/2,y:b.y+b.height/2,id};
+  };
+  const settle=async()=>{
+    const a=await records();
+    await page.waitForTimeout(130);
+    const b=await records();
+    assert.deepEqual([a.px,a.py],[b.px,b.py],"no movement after releasing the last input");
+  };
+  try {
+    const left=await center('#keys [data-key="a"]',1);
+    const up=await center('#keys [data-key="w"]',2);
+    await dispatch("touchStart",left);
+    await dispatch("touchStart",left,up);
+    await page.waitForFunction(()=>{
+      const s=JSON.parse(document.querySelector("#records").textContent);
+      return s.px<950 && s.py<975 && document.querySelectorAll(".direction-pad [data-held]").length===2;
+    });
+    await dispatch("touchCancel");
+    await settle();
+    assert.ok((await records()).ticks>0,"the first movement starts the clock");
+    assert.equal(await page.locator("#keys [data-held]").count(),0);
+    await tap("restart");
+
+    // A real drag crosses the first golden gate. Returning the stick to
+    // center must stop motion even while the finger stays on the glass.
+    const origin=await center(".thumbstick",3);
+    await dispatch("touchStart",origin);
+    await dispatch("touchMove",{...origin,x:origin.x+66});
+    await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).kills>=4);
+    await dispatch("touchMove",origin);
+    await settle();
+    const crossed=await records();
+    assert.ok(crossed.px>=1440 && crossed.score>0 && crossed.phase==="playing");
+    await dispatch("touchMove",{...origin,x:origin.x-45,y:origin.y+45});
+    await page.waitForFunction(x=>{
+      const s=JSON.parse(document.querySelector("#records").textContent);
+      return s.px<x && s.py>1000;
+    },crossed.px);
+    await dispatch("touchEnd");
+    await settle();
+    assert.equal(await page.locator(".thumbstick[data-held]").count(),0);
+    await tap("restart");
+
+    // A keyboard release on another element, a blur, or a pause must not
+    // leave a control running. Independent keys survive a single release.
+    await page.focus("#surface");
+    await page.keyboard.down("ArrowLeft");
+    await page.keyboard.down("s");
+    await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).py>1050);
+    await page.keyboard.up("s");
+    const released=await records();
+    await page.waitForFunction(x=>JSON.parse(document.querySelector("#records").textContent).px<x,released.px);
+    assert.equal((await records()).py,released.py);
+    await page.tap("#pause");
+    await page.keyboard.up("ArrowLeft");
+    assert.equal(await page.locator(".direction-pad [data-held]").count(),0);
+    await settle();
+    const saved=await records();
+    await page.tap("#save-local");
+    await page.waitForFunction(()=>!document.querySelector("#load-local").disabled);
+    await tap("restart");
+    await page.tap("#load-local");
+    await page.waitForFunction(()=>document.querySelector("#progress-note").textContent.includes("restored"));
+    assert.deepEqual(await records(),saved,"the checkpoint kept the exact sub-cell position");
+    await page.tap("#pause");
+    await page.focus("#surface");
+    await page.keyboard.down("ArrowRight");
+    await page.waitForFunction(x=>JSON.parse(document.querySelector("#records").textContent).px>x,saved.px);
+    await page.keyboard.up("ArrowRight");
+    await page.tap("#pause");
+    await page.setViewportSize({width:760,height:296});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.waitForFunction(()=>innerHeight===296);
+    for (const el of [art,page.locator(".thumbstick"),...await page.locator(".direction-pad button").all()]) {
+      const box=await el.boundingBox();
+      assert.ok(box && box.height>=44 && box.x>=0 && box.y>=0 &&
+        box.x+box.width<=761 && box.y+box.height<=297,"Flight controls fit "+JSON.stringify(box));
+    }
+  } finally {
+    await fingers.detach();
+    await page.setViewportSize(originalSize);
+  }
+  console.log("Verified Pacifism analog drag, gate score, diagonals, release, pause and rotation");
 
   await open("cloud-cobbler",false);
   for (const key of ["stitch","east","east","east"]) await tap(key);

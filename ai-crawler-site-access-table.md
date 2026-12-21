@@ -526,6 +526,7 @@ github.com, news.ycombinator.com, substack.com, tumblr.com, bsky.app, joinmastod
 
 - Findings:
   - 2026-12-10: `https://crates.io/api/v1/crates/<crate>` and `/dependencies` returned HTTP 403 to a default `curl` request. The documented Chrome 131 browser User-Agent returned HTTP 200 JSON for public crate metadata. This fallback was used only to retrieve package metadata; it does not establish ordinary-client access.
+  - Reverified 2026-12-16: the same default-`curl` 403 and Chrome-131 JSON success held for `/api/v1/crates/iroh-docs`, `/iroh-blobs`, and `/iroh-docs/0.101.0/dependencies`.
 
 ## General retrieval tips
 

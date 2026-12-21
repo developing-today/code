@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { captureReplay, continueReplay, verifyReplay, replayCursor } from "../reach/surf-replay.mjs";
 import { createSurf, stepSurf, upgradeSurf, storeSurf, restoreSurf } from "../reach/surf-world.mjs";
 
 if(process.argv.length!==2) throw new Error("Usage: node test/surf-pilot.mjs");
@@ -185,13 +186,43 @@ for(let seed=1;seed<6;seed++) voyage(seed,0);
 // Replay the exact same grouped controls against a new WebAssembly instance.
 const fresh=await WebWasmApp.instantiate(bytes);
 const replica=createSurf(fresh,{seed:first.seed,level:first.level});
+let prefix=[],file;
 for(const [i,commands] of first.stages.entries()) {
   for(const [x,y,dash,n] of commands)
     for(let t=0;t<n;t++) tick(replica,{x,y,dash});
-  if(i<2) upgradeSurf(replica,first.upgrades[i]);
+  file=JSON.parse(JSON.stringify(captureReplay(replica,prefix)));
+  // Oracle: the live host's exact score, frame count and terminal WR1
+  // snapshot at every bay, independently replayed in a second guest.
+  const split={stage:i+1,lap:0,level:0,practice:false,finished:true,
+    score:replica.score-replica.startScore,frames:replica.frame};
+  const result=verifyReplay(guest,file,split);
+  assert.equal(result.score,replica.score);
+  assert.equal(result.status,replica.status);
+  assert.throws(()=>verifyReplay(guest,file,{...split,score:split.score+1}),/does not match/);
+  if(i<2) {
+    prefix=continueReplay(file,first.upgrades[i]);
+    upgradeSurf(replica,first.upgrades[i]);
+  }
 }
 assert.deepEqual([replica.status,replica.total,replica.score],["won",9,first.score]);
+const cursor=replayCursor(guest,file);
+while(cursor.step())assert.equal(cursor.frames<=cursor.total,true);
+assert.deepEqual(cursor.s.boat,replica.boat);
+const row={stage:0,level:0,lap:0,practice:false,finished:true,score:first.score,frames:cursor.total};
+assert.equal(verifyReplay(guest,file,row).status,"won");
+for(const invalid of [{practice:true},{score:first.score+1},{frames:1},{lap:1},{level:1}])
+  assert.throws(()=>verifyReplay(guest,file,{...row,...invalid}),/does not match/);
+for(const invalid of [{build:"0".repeat(64)},{rules:"future"},{end:file.end+"!"},{score:9000},
+  {bays:file.bays.slice(1)},{bays:Array(13).fill(file.bays[0])}])
+  assert.throws(()=>verifyReplay(guest,{...file,...invalid}));
+for(const controls of ["2?", "3241"+file.bays[0].controls.at(-1),file.bays[0].controls+"?", "1"+file.bays[0].controls.at(-1)]) {
+  const invalid=structuredClone(file);
+  invalid.bays[0].controls=controls;
+  assert.throws(()=>verifyReplay(guest,invalid));
+}
+console.log("Surf verified full run and three splits",cursor.total,"frames",Buffer.byteLength(JSON.stringify(file)),"bytes");
 console.log("Surf pilot",frames,"ticks,",Math.round(frames*1000/(performance.now()-start)),
   "ticks/s including planning and assertions, guest memory",startPages,"to",pages(),"64 KiB pages");
 await mkdir("../../fleet-output",{recursive:true});
 await writeFile("../../fleet-output/surf-route.json",JSON.stringify(first));
+await writeFile("../../fleet-output/surf-proof.json",JSON.stringify({file,row}));

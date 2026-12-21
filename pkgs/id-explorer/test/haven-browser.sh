@@ -2,7 +2,10 @@
 # Usage: bash test/haven-browser.sh, from the Explorer Fleet browser shell
 # with the normal npm dependencies and playwright-core installed.
 set -euo pipefail
-if (($#)); then echo 'Usage: bash test/haven-browser.sh' >&2; exit 2; fi
+if (($#)); then
+  echo 'Usage: bash test/haven-browser.sh' >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 stage="$(mktemp -d ./starter-stage.XXXXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT

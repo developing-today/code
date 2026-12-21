@@ -1,3 +1,4 @@
+import "./surf-records.mjs";
 import {sprint,hz,sprintTarget,ghost,countLights,nextGate,steerTo} from "./sprint.mjs";
 import {mountSurf} from "./surf.mjs";
 import {mountRescue} from "./rescue.mjs";
@@ -13,6 +14,7 @@ const sea=$("sea"), chart=$("chart"), ctx=chart.getContext("2d");
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 // Populated only when packaging a local HTML file.
 const guest=import.meta.reachGuest;
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const saveKey="id.reach.v1";
 let game,r,water,color=0,camera,destination,held,again,courseAt=0,ticket="",visited=false;
 let ledgers=new Map(),others=[],lastChart=-1000,lastFrame=-1000;
@@ -40,7 +42,7 @@ function showRun(file) {
 }
 function replayControls() {
   try {
-    const saved=localStorage.getItem(raceKey);
+    const saved=saveStorage().getItem(raceKey);
     if(saved && saved.length<=180000) {
       const file=JSON.parse(saved);
       showRun(file);
@@ -99,7 +101,7 @@ function finishSprint() {
   showRun(lastRun);
   $("saveRace").disabled=false;
   let saved=true;
-  try { localStorage.setItem(raceKey,JSON.stringify(lastRun));persist(); }
+  try { saveStorage().setItem(raceKey,JSON.stringify(lastRun));persist(); }
   catch { saved=false; }
   tell((lane.state.mask===65535?"All 16 lights! ":"Sprint complete. ")+describeRun(lastRun)+
     (clock.dropped?" · "+clock.dropped+" delayed ticks skipped.":"")+
@@ -138,12 +140,12 @@ function sailSprint(time) {
 
 function persist() {
   try {
-    localStorage.setItem(saveKey,JSON.stringify({save:game.snapshot(),color,visited,lights:[...localLights]}));
+    saveStorage().setItem(saveKey,JSON.stringify({save:game.snapshot(),color,visited,lights:[...localLights]}));
   } catch { tell("Storage unavailable. This voyage is only in this tab."); }
 }
 function restore() {
   try {
-    const raw=localStorage.getItem(saveKey);
+    const raw=saveStorage().getItem(saveKey);
     if(!raw || raw.length>76000) return;
     const data=JSON.parse(raw);
     if(typeof data.save!=="string" || data.save.length>128) return;
@@ -412,6 +414,11 @@ const deepLink = new URLSearchParams(location.hash.slice(1));
 const ocean = location.hash==="#free" || meeting(location.hash) || validTicket(deepLink.get("invite"));
 const tactical=location.hash==="#rescue";
 const live=!tactical&&!ocean;
+if (new URLSearchParams(location.search).get("cabinet")==="1") {
+  document.body.dataset.cabinet="1";
+  const saves=$("id-save-status");
+  if (live && saves) $("surf").append(saves);
+}
 $("surf").hidden=!live;
 $("rescue").hidden=!tactical;
 $("sailing").hidden=!ocean;
@@ -419,8 +426,16 @@ document.body.classList.toggle("campaign",tactical);
 document.body.classList.toggle("surfing",live);
 addEventListener("hashchange",()=>location.reload());
 try {
-  game=guest ? await WebWasmApp.instantiate(Uint8Array.from(atob(guest),c=>c.charCodeAt(0))) :
-    await WebWasmApp.load("../player/apps/aurora-reach-web.wasm");
+  // Retain the installed bytes for isolated Wake Rush playback. Replays
+  // cannot provide a URL or cause a second network request.
+  let bytes=guest ? Uint8Array.from(atob(guest),c=>c.charCodeAt(0)) : null;
+  const url="../player/apps/aurora-reach-web.wasm";
+  if(live && !bytes) {
+    const response=await fetch(url);
+    if(!response.ok)throw Error("Unable to load Wake Rush.");
+    bytes=await response.arrayBuffer();
+  }
+  game=bytes ? await WebWasmApp.instantiate(bytes) : await WebWasmApp.load(url);
   if(ocean) {
     document.title="Free sail · Aurora Reach";
     restore();
@@ -432,7 +447,7 @@ try {
   } else if(tactical) {
     document.title="Last Rescue · Aurora Reach";
     mountRescue(game);
-  } else mountSurf(game);
+  } else mountSurf(game,()=>WebWasmApp.instantiate(bytes));
 } catch (error) {
   text("surfMessage","Couldn’t load Wake Rush. Reload the game to try again.");
   text("dispatch","Unable to load the rescue boat. Reload to try again.");

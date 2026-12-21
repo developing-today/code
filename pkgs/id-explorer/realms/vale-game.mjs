@@ -8,6 +8,7 @@ import { level, nextXP, vitality, stamina, materials, shortfall, costOf, price, 
   daily, intent, beasts, friends, districts, names, routeCode, runes, canEnter, resource, itemName,
   createVale, projectVale, validateVale, actVale } from "./vale-rules.mjs";
 
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const keys = Object.keys;
 const esc = text => String(text).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const action = (cmd,label,disabled=false,cls="") => '<button class="'+cls+'" data-cmd="'+esc(cmd)+'"'+
@@ -111,7 +112,7 @@ function town(v,seat,item,mode,tracking) {
 function people(v,seat,item,mode) {
   const {neighbors:list,player:p}=v;
   let h=heading(mode==="solo"?"Gather your party":"Fellow explorers");
-  if(mode==="solo")h+=note("Your solo save lives on this device. Host from Realms to start a shared town with up to three friends. Sign in and claim a public hall to join that realm’s town.");
+  if(mode==="solo")h+=note((globalThis.idSaveStorage ? "Launchpad can back up your solo town privately. " : "Your solo save lives on this device. ")+"Host from Realms to start a shared town with up to three friends. Sign in and claim a public hall to join that realm’s town.");
   else if(!list.length)h+=note("A player appears after their first saved action in this town. Ask a friend to meet Mira.");
   else {
     const n=list.find(a=>a.id===seat)??list[0];
@@ -421,7 +422,7 @@ export function enterVale({root,world,mode,party,exit}) {
     if(p.battle)reveal(object);
   }
   function openSolo(){
-    saved=localStorage.getItem(local);
+    saved=saveStorage().getItem(local);
     solo=saved===null?createVale(world):JSON.parse(saved);
     if(!validateVale(solo,world,1))throw Error("Solo save could not be read. It was kept.");
     show(projectVale(solo,1));
@@ -469,14 +470,14 @@ export function enterVale({root,world,mode,party,exit}) {
         if(!party.playVale(command))show(null,"The host is unavailable. Rejoin from Realms.");
         return;
       }
-      if(localStorage.getItem(local)!==saved){
+      if(saveStorage().getItem(local)!==saved){
         openSolo();
         tell("Another tab changed the town. Review your supplies and try again.",true);
         return;
       }
       const result=actVale(solo,1,command);
       const raw=JSON.stringify(result.state);
-      localStorage.setItem(local,raw);
+      saveStorage().setItem(local,raw);
       saved=raw;
       solo=result.state;
       show(projectVale(solo,1),result.message);

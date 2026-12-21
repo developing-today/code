@@ -5,7 +5,7 @@ const legacy=namespace+'.saved.v1';
 let opening;
 function database(){
   if(!opening)opening=new Promise((resolve,reject)=>{
-    const req=indexedDB.open(namespace,1);
+    const req=indexedDB.open(namespace+(globalThis.idSaveSuffix||''),1);
     req.onupgradeneeded=()=>req.result.createObjectStore('drawings',{keyPath:'name'});
     req.onsuccess=()=>resolve(req.result);
     req.onerror=()=>reject(req.error);
@@ -24,6 +24,7 @@ async function run(write,operation){
 }
 export async function readShelf(){
   const rows=await run(false,store=>store.getAll());
+  if (globalThis.idSaveSuffix) return rows;
   let old;
   try { old=JSON.parse(localStorage.getItem(legacy)||'[]'); }catch{ return rows; }
   if(Array.isArray(old)){
@@ -32,6 +33,7 @@ export async function readShelf(){
       const row={name:artwork.name,artwork};
       await run(true,store=>store.add(row));
       rows.push(row);
+      globalThis.idSaveChanged?.('sprite',row.name);
     }
     if(old.length)localStorage.removeItem(legacy);
   }
@@ -44,5 +46,9 @@ export async function keepDrawing(artwork,parent){
     if(error.name==='ConstraintError')throw Error('This name is already taken. Choose another name.');
     throw Error('Device storage unavailable or full. Export a file to keep this drawing.');
   }
+  globalThis.idSaveChanged?.('sprite',row.name);
 }
-export const deleteDrawing=name=>run(true,store=>store.delete(name));
+export async function deleteDrawing(name) {
+  await run(true,store=>store.delete(name));
+  globalThis.idSaveChanged?.('sprite',name,true);
+}

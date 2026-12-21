@@ -28,6 +28,29 @@ For an app room, use `feed=room&room=checkers`. Launchpad also accepts
 Explorer forwards only validated, anonymous feed filters, never an Access
 identity, account selector, cookie, target URL or destination override.
 
+### My activity on a specific object
+
+On Launchpad, sign in and request
+`GET /try/graph/api?feed=mine&target=id%3Aapp%2Fcheckers&limit=25`.
+Omit the target for all your public activity. The authenticated session
+chooses the publisher. The filter uses the same normalized target as a
+discussion. It matches the recorded public event, including replies that
+inherited its target. An incidental reference or quote alone does not match.
+The server never fetches the supplied address. Account identifiers and
+tenant selectors are rejected. Explorer does not forward this filter.
+
+Keep using the same target and direction until `next` is null, even when
+a page has no items. In each public database window this query considers
+up to 256 of your events plus one lookahead key. It may return a scan
+boundary instead of the last displayed event. Reuse `next` exactly.
+Up to four windows are visited, and only matched cards are hydrated.
+The standard limit of 50 applies. Authenticated reads receive no CORS grant.
+
+This route requires the existing event_actor index and the normal public
+graph schema, including any configured mirrors. It performs no migration
+or index rebuild. Missing prerequisites return a storage error. No
+additional bindings or storage grants are required.
+
 ## Large public histories
 
 Before switching a large existing primary to this version, schedule index
@@ -60,8 +83,8 @@ Set the optional `GRAPH_HISTORY` variable to a JSON **string** containing
 
 ```json
 [
-  {"binding":"GRAPH_LOG_01","through":1000000,"format":"preview-v1"},
-  {"binding":"GRAPH_LOG_02","through":2000000,"format":"preview-v1"}
+  { "binding": "GRAPH_LOG_01", "through": 1000000, "format": "preview-v1" },
+  { "binding": "GRAPH_LOG_02", "through": 2000000, "format": "preview-v1" }
 ]
 ```
 

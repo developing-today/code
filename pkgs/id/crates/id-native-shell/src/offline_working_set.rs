@@ -3,6 +3,8 @@
 //! Results contain selected IDs and status codes only. They never carry
 //! record values, denial reasons, or metadata from unselected records.
 
+use std::io::{self, Write};
+
 use serde::{Deserialize, Serialize};
 
 /// One app-declared bounded request. ID order also determines budget order.
@@ -74,17 +76,7 @@ pub fn observations_from_selected_response(
     live_records: &std::collections::BTreeMap<String, serde_json::Value>,
     locally_saved: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<Observation>, String> {
-    if request.ids.is_empty()
-        || request.ids.len() > 64
-        || request.ids.iter().any(|id| id.is_empty() || id.len() > 256)
-        || request
-            .ids
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            != request.ids.len()
-        || request.max_objects > 64
-        || request.max_bytes > 786_432
+    if !valid_selected_request(request)
         || selection.len() != request.ids.len()
         || selection
             .iter()
@@ -117,9 +109,11 @@ pub fn observations_from_selected_response(
                 SelectedStatus::OverBudget => Authorization::OverBudget,
             };
             let bytes = match live_records.get(&item.id) {
-                Some(value) => serde_json::to_vec(value)
-                    .map_err(|error| error.to_string())?
-                    .len(),
+                Some(value) => {
+                    let mut count = EncodedByteCount::default();
+                    serde_json::to_writer(&mut count, value).map_err(|error| error.to_string())?;
+                    count.0
+                }
                 None => 0,
             };
             Ok(Observation {
@@ -132,6 +126,72 @@ pub fn observations_from_selected_response(
             })
         })
         .collect()
+}
+
+// Preserve serde_json's exact compact encoding without storing its output.
+#[derive(Default)]
+struct EncodedByteCount(usize);
+
+impl Write for EncodedByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len())
+            .ok_or_else(|| io::Error::other("encoded JSON byte count overflow"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn valid_selected_request(request: &Request) -> bool {
+    !request.ids.is_empty()
+        && request.ids.len() <= 64
+        && request
+            .ids
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= 256)
+        && request
+            .ids
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == request.ids.len()
+        && request.max_objects <= 64
+        && request.max_bytes <= 786_432
+}
+
+/// Plan a saved selection using only the IDs found in its local readback.
+///
+/// This entry point cannot reuse a prior grant or inspect stored record
+/// values. Present IDs are offline-unverified and consume no ready budget.
+/// Callers should pass readback IDs scoped to this request, not a global cache.
+///
+/// # Errors
+/// Returns an error for an invalid portable selection, a duplicate readback
+/// ID, or a readback ID outside the request.
+pub fn plan_offline_presence(request: &Request, saved_ids: &[String]) -> Result<Plan, String> {
+    if !valid_selected_request(request) {
+        return Err("invalid portable working set selection".to_string());
+    }
+    let requested: std::collections::BTreeSet<_> = request.ids.iter().map(String::as_str).collect();
+    if saved_ids.len() > request.ids.len()
+        || saved_ids.iter().any(|id| !requested.contains(id.as_str()))
+    {
+        return Err("offline readback does not match requested IDs".to_string());
+    }
+    let facts: Vec<_> = saved_ids
+        .iter()
+        .map(|id| Observation {
+            id: id.clone(),
+            authorization: Authorization::Unverified,
+            locally_available: true,
+            bytes: 0,
+        })
+        .collect();
+    plan(request, &facts, true)
 }
 
 /// The status shown for a selected record.
@@ -256,4 +316,37 @@ pub fn plan(
         max_objects: request.max_objects,
         max_bytes: request.max_bytes,
     })
+}
+
+#[cfg(test)]
+mod offline_presence_tests {
+    use super::{Request, Status, plan_offline_presence};
+
+    fn selected() -> Request {
+        Request {
+            ids: vec!["map".to_string(), "note".to_string()],
+            max_objects: 2,
+            max_bytes: 64,
+        }
+    }
+
+    #[test]
+    fn offline_presence_never_claims_ready_from_a_saved_id() -> Result<(), String> {
+        let actual = plan_offline_presence(&selected(), &["note".to_string()])?;
+        assert_eq!(actual.items[0].status, Status::Missing);
+        assert_eq!(actual.items[1].status, Status::OfflineUnverified);
+        assert_eq!((actual.ready_objects, actual.ready_bytes), (0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn offline_presence_requires_bounded_request_and_scoped_unique_readback() {
+        assert!(plan_offline_presence(&selected(), &["other".to_string()]).is_err());
+        assert!(
+            plan_offline_presence(&selected(), &["note".to_string(), "note".to_string()]).is_err()
+        );
+        let mut unsupported = selected();
+        unsupported.max_objects = 65;
+        assert!(plan_offline_presence(&unsupported, &[]).is_err());
+    }
 }

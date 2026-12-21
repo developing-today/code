@@ -18,4 +18,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/obsidian-web.wasm"
 purity = "impure"
-permissions = ["notes", "graph.read", "layout.self"]
+permissions = ["notes", "graph", "graph.read", "layout.self"]

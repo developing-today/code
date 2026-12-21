@@ -39,6 +39,15 @@ for (let i = 0; i < keys.length; i++) {
   }
 }
 
+send("end");
+check(keys[keys.length - 1]);
+send("home");
+check(keys[0]);
+send("G");
+check(keys[keys.length - 1]);
+send("g");
+check(keys[0]);
+
 const saved = app.snapshot();
 send("clear");
 check("");

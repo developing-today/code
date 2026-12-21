@@ -71,6 +71,31 @@ class CompareCountsTests(unittest.TestCase):
                     else "turso-ahead",
                 )
 
+
+class CompareTaskIdsTests(unittest.TestCase):
+    def test_primary_key_set_overlap_explains_count_delta(self):
+        result = parity.compare_task_ids([1, 2, 3, 4], [1, 2, 3])
+        self.assertEqual(
+            result,
+            {
+                "d1_rows": 4,
+                "turso_rows": 3,
+                "common_ids": 3,
+                "d1_only_ids": 1,
+                "turso_only_ids": 0,
+            },
+        )
+        self.assertEqual(
+            result["d1_rows"] - result["turso_rows"],
+            result["d1_only_ids"] - result["turso_only_ids"],
+        )
+
+    def test_duplicate_or_non_integer_primary_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_task_ids([1, 1], [1])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_task_ids([1, "2"], [1])
+
     def test_count_sql_is_select_only_and_rejects_untrusted_identifiers(self):
         queries = parity.count_queries(["tasks", "repo_task_lane_ledger"])
         self.assertEqual(len(queries), 1)
@@ -189,6 +214,27 @@ class MainTests(unittest.TestCase):
                         }
                     ]
                 }
+            if sql == "SELECT id FROM tasks ORDER BY id":
+                if url == parity.D1_QUERY_URL:
+                    return {
+                        "success": True,
+                        "result": [{"results": [{"id": 1}, {"id": 2}]}],
+                    }
+                return {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "rows": [
+                                        [{"type": "integer", "value": "1"}],
+                                        [{"type": "integer", "value": "3"}],
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
             if url == parity.D1_QUERY_URL:
                 return {
                     "success": True,
@@ -238,15 +284,36 @@ class MainTests(unittest.TestCase):
         self.assertEqual(
             report["summary"], {"d1-ahead": 1, "turso-ahead": 1, "turso-only": 1}
         )
+        self.assertEqual(
+            report["task_identity"],
+            {
+                "d1_rows": 2,
+                "turso_rows": 2,
+                "common_ids": 1,
+                "d1_only_ids": 1,
+                "turso_only_ids": 1,
+            },
+        )
+        self.assertEqual(calls[-2][2]["sql"], "SELECT id FROM tasks ORDER BY id")
+        self.assertEqual(
+            calls[-1][2]["requests"][0]["stmt"]["sql"],
+            "SELECT id FROM tasks ORDER BY id",
+        )
         self.assertTrue(all(c[1] in secrets.values() for c in calls))
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 6)
 
 
 class ClassificationReceiptTests(unittest.TestCase):
     def test_receipt_classifies_every_measured_table_without_claiming_cause(self):
-        receipt = (SCRIPT.parents[2] / "doc/evidence/2026-12-13_fleet-queue-d1-turso-classification.md").read_text()
+        receipt = (
+            SCRIPT.parents[2]
+            / "doc/evidence/2026-12-13_fleet-queue-d1-turso-classification.md"
+        ).read_text()
         measured = __import__("json").loads(
-            (SCRIPT.parents[2] / "doc/evidence/2026-12-13_fleet-queue-d1-turso-counts.json").read_text()
+            (
+                SCRIPT.parents[2]
+                / "doc/evidence/2026-12-13_fleet-queue-d1-turso-counts.json"
+            ).read_text()
         )
         rows = [line for line in receipt.splitlines() if line.startswith("| `")]
         classified = {line.split("|", 2)[1].strip(" `") for line in rows}
@@ -268,6 +335,33 @@ class ClassificationReceiptTests(unittest.TestCase):
             self.assertIn(expected["status"], cells[2].lower())
         self.assertIn("Count-delta cause remains unresolved", receipt)
         self.assertIn("does **not** explain any numeric delta", receipt)
+
+    def test_task_identity_receipt_matches_the_measured_count_delta(self):
+        root = SCRIPT.parents[2]
+        snapshot = __import__("json").loads(
+            (
+                root
+                / "doc/evidence/2026-12-13_fleet-queue-d1-turso-key-snapshot.json"
+            ).read_text()
+        )
+        receipt = (
+            root / "doc/evidence/2026-12-13_fleet-queue-task-id-cutover.md"
+        ).read_text()
+        task_counts = next(
+            row for row in snapshot["comparison"] if row["table"] == "tasks"
+        )
+        identity = snapshot["task_identity"]
+        self.assertEqual(snapshot["checked_at"], "2026-12-13T06:29:28.682784Z")
+        self.assertEqual(identity["d1_rows"], task_counts["d1_count"])
+        self.assertEqual(identity["turso_rows"], task_counts["turso_count"])
+        self.assertEqual(
+            identity["d1_rows"] - identity["turso_rows"],
+            identity["d1_only_ids"] - identity["turso_only_ids"],
+        )
+        self.assertEqual(identity["common_ids"], 21183)
+        self.assertEqual(identity["d1_only_ids"], 4467)
+        self.assertEqual(identity["turso_only_ids"], 0)
+        self.assertIn("not row-content parity", receipt)
 
 
 if __name__ == "__main__":

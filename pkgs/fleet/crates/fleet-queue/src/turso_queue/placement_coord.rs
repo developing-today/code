@@ -864,6 +864,82 @@ pub(crate) fn coord_minutes_between(start: &str, end: &str) -> Option<f64> {
     Some(1.0f64.max((secs as f64 / 60.0).ceil()))
 }
 
+/// Bound the diagnostic sample so coordinator observability cannot
+/// make a sweep proportional to an unbounded historical claims table.
+const MAX_COORDINATOR_CLAIM_AGE_SAMPLE: i64 = 10_000;
+
+/// Count a bounded sample of claims by lifecycle state and creation
+/// age. Buckets are `<5m`, `5m-30m`, `30m-2h`, `>=2h`, and `unknown`
+/// (malformed timestamps). At most the first 10,000 rows are read;
+/// `truncated` warns when one additional row proves the sample incomplete.
+fn coordinator_claim_state_age_counts(t: &TursoBackend, now: &str) -> Result<Value, TErr> {
+    let mut rows = t.query_objs(
+        "SELECT state, created_at FROM placement_claims LIMIT ?",
+        &[Arg::Int(MAX_COORDINATOR_CLAIM_AGE_SAMPLE + 1)],
+        &[],
+    )?;
+    let truncated = rows.len() as i64 > MAX_COORDINATOR_CLAIM_AGE_SAMPLE;
+    rows.truncate(MAX_COORDINATOR_CLAIM_AGE_SAMPLE as usize);
+    let states = [
+        "claimed",
+        "queued",
+        "granted",
+        "confirmed",
+        "released",
+        "expired",
+        "settled",
+        "other",
+    ];
+    let buckets = ["lt_5m", "5m_to_30m", "30m_to_2h", "gte_2h", "unknown"];
+    let mut counts = serde_json::Map::new();
+    for state in states {
+        let mut by_age = serde_json::Map::new();
+        for bucket in buckets {
+            by_age.insert(bucket.to_string(), json!(0));
+        }
+        counts.insert(state.to_string(), Value::Object(by_age));
+    }
+    let now_epoch = coord_parse_iso(now);
+    for row in &rows {
+        let raw_state = row.get("state").and_then(Value::as_str).unwrap_or("other");
+        let state = if counts.contains_key(raw_state) {
+            raw_state
+        } else {
+            "other"
+        };
+        let age_bucket = match (
+            now_epoch,
+            row.get("created_at")
+                .and_then(Value::as_str)
+                .and_then(coord_parse_iso),
+        ) {
+            (Some(now), Some(created)) => {
+                let age = (now - created).max(0);
+                if age < 5 * 60 {
+                    "lt_5m"
+                } else if age < 30 * 60 {
+                    "5m_to_30m"
+                } else if age < 2 * 60 * 60 {
+                    "30m_to_2h"
+                } else {
+                    "gte_2h"
+                }
+            }
+            _ => "unknown",
+        };
+        let n = counts[state][age_bucket].as_i64().unwrap_or(0) + 1;
+        counts[state][age_bucket] = json!(n);
+    }
+    Ok(json!({
+        "as_of": now,
+        "bucket_boundaries_seconds": {"lt_5m": [0, 299], "5m_to_30m": [300, 1799], "30m_to_2h": [1800, 7199], "gte_2h": [7200, null]},
+        "sample_limit": MAX_COORDINATOR_CLAIM_AGE_SAMPLE,
+        "sampled_claims": rows.len(),
+        "truncated": truncated,
+        "counts": counts,
+    }))
+}
+
 /// The sweep: refresh the true load view, expire stale holds,
 /// settle finished Blacksmith runs, recompute the counters from
 /// the claims table (self-healing), and grant the waitlist FIFO
@@ -1400,6 +1476,13 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             }
         }
     }
+    let claim_state_age_counts = match coordinator_claim_state_age_counts(t, now) {
+        Ok(counts) => counts,
+        Err(e) => {
+            errors.push(json!(format!("claim state/age counts: {e}")));
+            Value::Null
+        }
+    };
     json!({
         "ok": true,
         "refreshed": refreshed,
@@ -1407,6 +1490,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         "settled": settled,
         "github_released": github_released,
         "granted": granted,
+        "claim_state_age_counts": claim_state_age_counts,
         "errors": errors,
     })
 }
@@ -2176,40 +2260,94 @@ mod placement_coord_tests {
     }
 
     #[test]
-    fn coordinator_sweep_confirmed_github_live_list_membership_wins_over_stale_terminal_detail() {
+    fn coordinator_sweep_confirmed_github_run_lifecycle_releases_once_and_grants_fifo() {
         let t = fake_backend();
         let run_id = 7300;
         seed_confirmed_github_with_waiter(&t, run_id);
         let registry = coord_registry().unwrap();
         let repo = coord_surface_repo(&registry, "fleet-org");
         let mut gh = FakeGh {
-            // The complete live snapshot carries one running job; it replaces
-            // the confirmed reservation in occupancy rather than freeing it.
-            loads: HashMap::from([(repo.clone(), (1, 0))]),
+            // A complete live snapshot plus (running=0, queued=1) models the
+            // queued observation after the client has stopped polling.
+            loads: HashMap::from([(repo.clone(), (0, 1))]),
             live: HashMap::from([(repo.clone(), vec![run_id])]),
             live_errors: HashMap::new(),
-            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Live)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
             run_calls: Mutex::new(Vec::new()),
         };
 
-        let summary = coordinator_sweep(&t, &gh, &now_iso());
-        assert_eq!(summary["github_released"], 0, "{summary}");
+        let queued = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(queued["github_released"], 0, "{queued}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // The next complete snapshot observes the same run executing. The
+        // coordinator still trusts live-list membership and does not poll a
+        // client or ask for terminal detail.
+        gh.loads.insert(repo.clone(), (1, 0));
+        let running = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(running["github_released"], 0, "{running}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
         assert!(gh.run_calls.lock().unwrap().is_empty());
 
-        // Oracle: the same client never polls; the next complete snapshot
-        // moves live -> successful terminal and admits only the oldest waiter.
-        gh.loads.clear();
+        // After the run leaves the complete live snapshot, successful
+        // terminal detail releases exactly once and advances the oldest
+        // waiter, leaving the younger waiter queued.
+        gh.loads.insert(repo.clone(), (0, 0));
         gh.live.clear();
+        gh.run_states
+            .insert((repo.clone(), run_id), CoordRunState::Succeeded);
         let terminal = coordinator_sweep(&t, &gh, &now_iso());
         assert_eq!(terminal["github_released"], 1, "{terminal}");
         assert_eq!(terminal["granted"], 1, "{terminal}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
         assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+
+        let repeated = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(repeated["github_released"], 0, "{repeated}");
+        assert_eq!(repeated["granted"], 0, "{repeated}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+    }
+
+    /// The fixed-clock oracle pins every inclusive lower bucket edge,
+    /// malformed timestamp handling, and zero-filled state/age cells.
+    #[test]
+    fn coordinator_claim_state_age_counts() {
+        let t = fake_backend();
+        for (handle, state, created_at) in [
+            ("age-fresh", "claimed", "2026-12-13T00:55:01Z"),
+            ("age-5m", "queued", "2026-12-13T00:55:00Z"),
+            ("age-30m", "granted", "2026-12-13T00:30:00Z"),
+            ("age-2h", "confirmed", "2026-12-12T23:00:00Z"),
+            ("age-invalid", "released", "not-a-timestamp"),
+        ] {
+            let sql = format!(
+                "INSERT INTO placement_claims (handle, owner, surface, kind, seat, state, est_minutes, created_at, updated_at) VALUES ('{handle}', 'developing-today', 'fleet-org', 'github-actions', 'test-seat', '{state}', 1, '{created_at}', '2026-12-13T01:00:00Z')"
+            );
+            t.exec(&sql, &[]).unwrap();
+        }
+
+        let counts = super::coordinator_claim_state_age_counts(&t, "2026-12-13T01:00:00Z").unwrap();
+        assert_eq!(counts["sampled_claims"], 5, "{counts}");
+        assert_eq!(counts["truncated"], false, "{counts}");
+        assert_eq!(counts["counts"]["claimed"]["lt_5m"], 1, "{counts}");
+        assert_eq!(counts["counts"]["queued"]["5m_to_30m"], 1, "{counts}");
+        assert_eq!(counts["counts"]["granted"]["30m_to_2h"], 1, "{counts}");
+        assert_eq!(counts["counts"]["confirmed"]["gte_2h"], 1, "{counts}");
+        assert_eq!(counts["counts"]["released"]["unknown"], 1, "{counts}");
+        assert_eq!(counts["counts"]["claimed"]["gte_2h"], 0, "{counts}");
+        assert_eq!(counts["counts"]["settled"]["lt_5m"], 0, "{counts}");
+        assert_eq!(counts["bucket_boundaries_seconds"]["5m_to_30m"][0], 300);
+        assert_eq!(counts["bucket_boundaries_seconds"]["30m_to_2h"][0], 1800);
     }
 
     /// Test 4: saturation queues, and the sweep grants FIFO as
@@ -2247,6 +2385,10 @@ mod placement_coord_tests {
         assert_eq!(sum["expired"], 0, "{sum}");
         assert_eq!(sum["settled"], 0, "{sum}");
         assert_eq!(sum["granted"], 1, "{sum}");
+        assert!(
+            sum["claim_state_age_counts"]["counts"]["claimed"].is_object(),
+            "{sum}"
+        );
         assert!(sum["errors"].as_array().unwrap().is_empty(), "{sum}");
         // Exactly the older waiter holds the grant; the younger
         // still waits. The grant resolves cross-seat (the status

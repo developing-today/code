@@ -1766,7 +1766,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1868,7 +1868,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2084,7 +2084,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -5058,10 +5058,77 @@ mod tests {
                 event: presence_event(1, "ann", false),
             }
         );
+        assert_eq!(restored.recovery_events, vec![last.clone()]);
 
         let closed =
             WorldCore::restore("presence", WorldLimits::default(), entries[..4].to_vec()).unwrap();
         assert_eq!(closed.replay.len(), 2, "a closed join needs no extra leave");
+        assert!(closed.recovery_events.is_empty());
+    }
+
+    // Oracle: appending the reported recovery leaves makes writer and replica
+    // replay identical, with no further recovery on the next writer restart,
+    // for every generated set of participants present at process death.
+    #[test]
+    fn journaled_presence_recovery_is_idempotent_and_replica_equivalent() {
+        use proptest::prelude::*;
+
+        proptest!(|(present in proptest::collection::vec(any::<bool>(), 0..16))| {
+            let mut core = WorldCore::new("presence-property", WorldLimits::default()).unwrap();
+            let mut entries = Vec::new();
+            for (index, is_present) in present.iter().enumerate() {
+                let name = format!("participant-{index}");
+                let (participant, _) = core
+                    .issue_capability(&name, WorldScopes::GUEST, CapabilityBounds::default())
+                    .unwrap();
+                entries.push(core.issued_entry(participant.id).unwrap());
+                for joined in std::iter::once(true).chain((!is_present).then_some(false)) {
+                    entries.push(JournalEntry::System {
+                        event: WorldEvent {
+                            sequence: 0,
+                            participant_id: 0,
+                            kind: WorldEventKind::System {
+                                event: presence_event(participant.id, &name, joined),
+                            },
+                        },
+                    });
+                }
+            }
+            // The header names the version the entries require, as the
+            // store's append path leaves it: live-minted `Issued` entries
+            // carry `issued_at`, which requires the join-times version
+            // (#11960), so a version-1 header over them is a journal no
+            // writer produces and restore rightly refuses it.
+            let version = entries
+                .iter()
+                .map(journal_version_required_by)
+                .max()
+                .unwrap_or(JOURNAL_VERSION);
+            entries.insert(
+                0,
+                JournalEntry::Created {
+                    world_id: "presence-property".to_owned(),
+                    version,
+                },
+            );
+            let restored = WorldCore::restore(
+                "presence-property", WorldLimits::default(), entries.clone(),
+            ).unwrap();
+            prop_assert_eq!(restored.recovery_events.len(), present.iter().filter(|p| **p).count());
+            let expected_replay = restored.replay;
+            entries.extend(restored.recovery_events.into_iter().map(|event| JournalEntry::System { event }));
+            let reopened = WorldCore::restore(
+                "presence-property", WorldLimits::default(), entries.clone(),
+            ).unwrap();
+            let replica = WorldCore::restore_replica(
+                "presence-property", WorldLimits::default(), entries,
+            ).unwrap();
+            prop_assert!(reopened.recovery_events.is_empty());
+            prop_assert!(replica.recovery_events.is_empty());
+            prop_assert!(replica.presence.is_empty());
+            prop_assert_eq!(&reopened.replay, &expected_replay);
+            prop_assert_eq!(reopened.replay, replica.replay);
+        });
     }
 
     #[test]
@@ -5637,6 +5704,119 @@ mod tests {
         assert_eq!(
             restored.core.admin_history_ledger.effective_bytes(),
             rescanned
+        );
+    }
+
+    #[test]
+    fn restore_trims_admin_history_to_the_current_retention_limit() {
+        let source_limits = WorldLimits {
+            retained_events: 8,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new("lower-retention-restore", source_limits).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        for sequence in 1..=5 {
+            core.commit_prepared(WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::Chat(format!("event-{sequence}")),
+            })
+            .unwrap();
+        }
+        let checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+
+        let restored = WorldCore::restore(
+            "lower-retention-restore",
+            WorldLimits {
+                retained_events: 2,
+                ..WorldLimits::default()
+            },
+            checkpoint.clone(),
+        )
+        .expect("a lower runtime retention limit should trim valid checkpoint history");
+        assert_eq!(
+            restored
+                .core
+                .admin_history
+                .iter()
+                .map(|event| event.sequence)
+                .collect::<Vec<_>>(),
+            [4, 5]
+        );
+        assert!(!restored.core.admin_history_complete);
+
+        let restored_without_trimming = WorldCore::restore(
+            "lower-retention-restore",
+            WorldLimits {
+                retained_events: 8,
+                ..WorldLimits::default()
+            },
+            checkpoint,
+        )
+        .unwrap();
+        assert_eq!(restored_without_trimming.core.admin_history.len(), 5);
+        assert!(restored_without_trimming.core.admin_history_complete);
+    }
+
+    #[test]
+    fn restore_rejects_admin_history_over_the_stable_event_bound() {
+        let mut core = WorldCore::new("admin-history-event-bound", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+        if let Some(JournalEntry::Checkpoint { admin_history, .. }) = checkpoint.last_mut() {
+            *admin_history = Some(JournalAdminHistory {
+                events: (0..=MAX_ADMIN_HISTORY_EVENTS)
+                    .map(|_| WorldEvent {
+                        sequence: 0,
+                        participant_id: 0,
+                        kind: WorldEventKind::System {
+                            event: "event".to_owned(),
+                        },
+                    })
+                    .collect(),
+                complete: false,
+            });
+        } else {
+            panic!("checkpoint entry missing");
+        }
+
+        assert!(
+            WorldCore::restore(
+                "admin-history-event-bound",
+                WorldLimits::default(),
+                checkpoint
+            )
+            .is_err(),
+            "a checkpoint exceeding the stable admin history bound must be refused"
+        );
+    }
+
+    #[test]
+    fn restore_rejects_out_of_order_admin_history() {
+        let mut core = WorldCore::new("admin-history-order", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        for sequence in 1..=2 {
+            core.commit_prepared(WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::Chat(format!("event-{sequence}")),
+            })
+            .unwrap();
+        }
+        let mut checkpoint = core.checkpoint_entries("snapshot".to_owned()).unwrap();
+        if let Some(JournalEntry::Checkpoint {
+            admin_history: Some(history),
+            ..
+        }) = checkpoint.last_mut()
+        {
+            history.events.reverse();
+        } else {
+            panic!("checkpoint admin history missing");
+        }
+
+        assert!(
+            WorldCore::restore("admin-history-order", WorldLimits::default(), checkpoint).is_err(),
+            "out-of-order admin history must be refused"
         );
     }
 
@@ -7334,7 +7514,7 @@ mod tests {
         );
         // Version 25 (#18853, safety reports and operator blocks)
         // has since landed and is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -14095,6 +14275,103 @@ mod schedule_tests {
         );
     }
 
+    #[tokio::test]
+    async fn blob_put_from_session_verifies_content_and_reuses_the_put_path() {
+        let (mut actor, _clock, token, journal) =
+            scheduling_actor("blob-session-put", &["blob.put", "blob.get"], false);
+        let bytes = b"session blob".to_vec();
+        let hash = blob_id(&bytes);
+        let encoded = blob_encode(&bytes);
+
+        let (stored, size) = actor
+            .blob_put_from_session(
+                token.clone(),
+                hash.clone(),
+                encoded.clone(),
+                SessionId::new(9),
+                None,
+            )
+            .expect("the joined session stores the blob");
+        assert_eq!(stored, hash);
+        assert_eq!(size, bytes.len());
+        assert_eq!(actor.core.blobs[&hash], bytes);
+
+        let before = journal.entries().len();
+        let (stored_again, _) = actor
+            .blob_put_from_session(
+                token.clone(),
+                hash.clone(),
+                encoded.clone(),
+                SessionId::new(9),
+                None,
+            )
+            .expect("a duplicate address is idempotent");
+        assert_eq!(stored_again, hash);
+        assert_eq!(
+            journal.entries().len(),
+            before,
+            "a duplicate address journals nothing"
+        );
+        assert_eq!(
+            journal
+                .entries()
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::BlobStored { .. }))
+                .count(),
+            1
+        );
+
+        let wrong = blob_id(b"other content");
+        let error = actor
+            .blob_put_from_session(
+                token.clone(),
+                wrong,
+                encoded.clone(),
+                SessionId::new(9),
+                None,
+            )
+            .expect_err("a claimed address that does not match the bytes is refused");
+        assert!(
+            format!("{error:#}").contains("hash does not match"),
+            "{error:#}"
+        );
+
+        // The stored bytes are reachable through the existing world read.
+        ask(
+            &mut actor,
+            &token,
+            serde_json::json!({"requests": [
+                {"id": "g", "cap": "blob.get", "args": {"hash": hash}},
+            ]}),
+        )
+        .await;
+        assert_eq!(
+            schedule_result(&actor, "g").unwrap()["value"]["data"],
+            encoded
+        );
+    }
+
+    #[tokio::test]
+    async fn blob_put_from_session_refuses_without_the_blob_put_grant() {
+        let (mut actor, _clock, token, journal) =
+            scheduling_actor("blob-session-denied", &["blob.get"], false);
+        let bytes = b"denied content".to_vec();
+        let hash = blob_id(&bytes);
+        let before = journal.entries().len();
+        let error = actor
+            .blob_put_from_session(
+                token,
+                hash.clone(),
+                blob_encode(&bytes),
+                SessionId::new(3),
+                None,
+            )
+            .expect_err("a session without blob.put stores nothing");
+        assert!(!error.to_string().is_empty());
+        assert!(!actor.core.blobs.contains_key(&hash));
+        assert_eq!(journal.entries().len(), before, "nothing is journaled");
+    }
+
     struct DenyBlobGate;
 
     impl id_directory::directory::BoundaryGate for DenyBlobGate {
@@ -15356,7 +15633,7 @@ mod schedule_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
     }
 
     #[tokio::test]
@@ -18191,7 +18468,7 @@ mod template_roles_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
     }
 
     #[test]
@@ -18343,7 +18620,7 @@ mod http_fetch_sources_journal_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
     }
 
     #[test]
@@ -18731,7 +19008,7 @@ mod safety_records_journal_tests {
     #[test]
     fn safety_record_entries_require_version_25_and_it_is_the_newest() {
         assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
         let report = report_entry();
         assert_eq!(
             journal_version_required_by(&report),

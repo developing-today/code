@@ -7,20 +7,20 @@ viewers also queried memberships by member through a namespace-first index.
 
 ## Invariants
 
-* Keep one catalog per storage object in memory and one serialized public
+- Keep one catalog per storage object in memory and one serialized public
   projection per SQL handle. A fresh instance serves a cold read. The weak
   keys let an evicted object and its catalog be collected.
-* Use the current actor, memberships, follows, pins and upload limit on
+- Use the current actor, memberships, follows, pins and upload limit on
   each request. Administrators bypass the public projection. Responses
   remain private and browser caching remains disabled.
-* The read is synchronous. Invalidate before changing listing metadata,
+- The read is synchronous. Invalidate before changing listing metadata,
   visible aliases, suspension, publication, downloads or occupancy. A
   rollback then costs a cold read. The final R2 publish follows the same
   path. Catalog writers must use these mutation methods.
-* Recompute at the earliest live lease expiry, including the exact boundary,
+- Recompute at the earliest live lease expiry, including the exact boundary,
   or on a backwards clock. A monotonic same-shard renewal only extends a
   live lease. Keeping the earlier expiry remains correct.
-* The API still returns the whole listing set. Wire bytes, client JSON
+- The API still returns the whole listing set. Wire bytes, client JSON
   parsing and a first read after a public change still scale with catalog
   size. This change does not alter lease admission or publication limits.
 

@@ -3,6 +3,7 @@ import { drawMine, targetAt, oreIcon } from "./mine-art.mjs";
 import { drawTown, lots, people, portrait } from "./town-art.mjs";
 import { showPanel } from "./town-panel.mjs";
 import { createSaves } from "./hollow-saves.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = id => document.getElementById(id);
 const all = sel => document.querySelectorAll(sel);
@@ -83,9 +84,12 @@ function tone(hz, length=.12, later=0, kind="sine") {
 function reward() { [523,659,784,1047].forEach((hz,i)=>tone(hz,.34,i*.07)); }
 $("sound").onclick = async () => {
   try {
-    audio ??= new AudioContext();
+    const shared = getSharedAudio();
+    audio = shared.unlock() ?? audio ?? new AudioContext();
     if (audio.state === "suspended") await audio.resume();
     sound = !sound;
+    if (sound) shared.startMusic("cavern", { stage: 1, intensity: 0.22, force: true });
+    else shared.stopMusic();
     $("sound").setAttribute("aria-pressed",String(sound));
     $("sound").textContent = sound ? "Sound on" : "Sound off";
     tone(660);
@@ -650,7 +654,8 @@ document.addEventListener("visibilitychange",()=>{ if(document.hidden) away(); }
 window.addEventListener("blur",away);
 window.addEventListener("pagehide",away);
 window.addEventListener("storage",event=>{
-  if (event.key==="id.loomdeep.hollow.v1."+slot) {
+  const name="id.loomdeep.hollow.v1."+slot;
+  if (event.key===null || event.key===(globalThis.idSaveStorage?.keyFor(name) ?? name)) {
     away();
     message("warning","Another tab changed this town. Download a backup or reopen the slot.");
     unsaved = true;
@@ -661,7 +666,7 @@ try {
   const response = await fetch("./hollow.wasm");
   if (!response.ok) throw Error("Town rules unavailable");
   module = await WebAssembly.compile(await response.arrayBuffer());
-  try { store=localStorage; } catch { store=null; }
+  try { store=globalThis.idSaveStorage ?? localStorage; } catch { store=null; }
   saves = createSaves(store,module);
   for (const canvas of all("[data-icon]")) icon(canvas,Number(canvas.dataset.icon));
   let selected=0;

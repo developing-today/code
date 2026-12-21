@@ -192,7 +192,76 @@ async function editPhoto(reader,sender,src) {
   console.log("Verified tap to open, zoom, pan, fit, download, crop, markup, undo and explicit repost");
 }
 
+// Oracle: an unreachable room never gains a composer, even with a valid
+// session. A real read can override a false network hint only in the hosted
+// Android room. Reconnecting never sends a message or publishes a draft.
+async function androidRoom() {
+  const context = await browser.newContext({
+    userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",
+    ignoreHTTPSErrors:true, serviceWorkers:"block", isMobile:true, hasTouch:true,
+    viewport:{width:360,height:760},
+  });
+  try {
+    await context.addInitScript(()=>Object.defineProperty(navigator,"onLine",{value:false}));
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    page.on("pageerror",e=>errors.push(e.message));
+    let blocked=true, reads=0, writes=0;
+    await page.route(/\/try\/graph\/api(?:\?|$)/,route=>{
+      const request=route.request();
+      if (request.method()==="POST") writes++;
+      else reads++;
+      return blocked ? route.abort("internetdisconnected") : route.continue();
+    });
+    const panel=page.locator("[data-public-room][data-primary]");
+    const input=panel.locator(".public-composer textarea:enabled");
+    const refresh=panel.getByRole("button",{name:"Refresh",exact:true});
+    await page.goto(player+"irc&room=android");
+    await panel.getByText(/Check your connection and tap Refresh/).waitFor();
+    assert.equal(await input.isVisible(),false);
+    assert.equal(reads,1);
+    blocked=false;
+    await refresh.tap();
+    const link=panel.locator(".login");
+    await link.waitFor();
+    assert.match(await link.innerText(),/Sign in to this app to post/);
+    assert.equal(await link.getAttribute("href"),"/try/store/?signin=1");
+    assert.equal(await link.getAttribute("target"),"_self");
+    assert.equal(await input.isVisible(),false);
+    const {cookie}=await signIn(mf);
+    const i=cookie.indexOf("=");
+    await context.addCookies([{name:cookie.slice(0,i),value:cookie.slice(i+1),
+      url:origin+"/",secure:true,httpOnly:true,sameSite:"Strict"}]);
+    await refresh.tap();
+    await input.waitFor();
+    await panel.locator(".chat-connection[data-state=live]").waitFor();
+    assert.equal(await page.evaluate(()=>navigator.onLine),false);
+    assert.equal(writes,0);
+    await input.fill("From the Android room");
+    await panel.getByRole("button",{name:"Send",exact:true}).tap();
+    await panel.locator("li[data-seq]").filter({hasText:"From the Android room"}).waitFor();
+    assert.equal(writes,1);
+    await page.reload();
+    await input.waitFor();
+    await panel.locator("li[data-seq]").filter({hasText:"From the Android room"}).waitFor();
+    assert.equal(writes,1);
+    await page.goto(player+"forums&room=android");
+    await input.waitFor();
+    const before=reads;
+    for (const query of ["offline=1","peer=other"]) {
+      await page.goto(player+"chat&"+query);
+      assert.equal(await panel.count(),0);
+      assert.equal(reads,before);
+      assert.equal(writes,1);
+    }
+    console.log("Verified Android room retry, sign-in, one explicit post, reload and private target isolation");
+  } finally {
+    await context.close();
+  }
+}
+
 async function exercise() {
+  await androidRoom();
   const sender = await client("chat");
   const reader = await client("chat");
   const other = await client("chat&room=elsewhere");
@@ -301,6 +370,8 @@ async function exercise() {
   await emit(0);
   const archive=await client("chat&room=scroll");
   await archive.rows.nth(0).waitFor();
+  await archive.input.fill("Still drafting");
+  const first=await archive.rows.first().elementHandle();
   const ctx=archive.page.context();
   await ctx.setOffline(true);
   await archive.panel.locator(".chat-connection[data-state=paused]").waitFor();
@@ -308,6 +379,10 @@ async function exercise() {
   await ctx.setOffline(false);
   await archive.ready();
   await archive.rows.nth(26).waitFor();
+  assert.ok(await first.evaluate(el=>el.isConnected),"reconnect preserves the original row");
+  assert.equal(await archive.input.inputValue(),"Still drafting");
+  assert.deepEqual(archive.writes,[]);
+  await archive.input.fill("");
   assert.deepEqual(await archive.rows.locator("p").allTextContents(),
     Array.from({length:27},(_,n)=>"Update "+n));
   const log=archive.panel.getByRole("log");

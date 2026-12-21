@@ -110,6 +110,15 @@ pub trait SessionIo: Send {
         None
     }
 
+    /// The authenticated caller's home jurisdiction, resolved by the
+    /// server-side transport from its authoritative account record. This is
+    /// a partition boundary only; it never grants world authority and must
+    /// not be derived from a client frame, query parameter, or header.
+    /// Capability-only transports leave it unset.
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        None
+    }
+
     /// Identity-free outbound send counters for this connection, when the
     /// session runner provides them.
     fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
@@ -253,6 +262,13 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
     "program_changed",
 ];
 
+/// Pre-flight agreement confirmation fields carried on `ClientFrame::Join`.
+#[derive(Debug, Default)]
+pub(crate) struct JoinPreflight {
+    pub(crate) expected_agreement_digest: Option<String>,
+    pub(crate) preflight_surface: Option<String>,
+}
+
 // Install frames are only produced/consumed with the `sandbox` feature.
 #[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
@@ -269,6 +285,15 @@ pub(crate) enum ClientFrame {
         /// the capability declaration and publisher to the same preflight.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_release_identity: Option<String>,
+        /// Expected BLAKE3 `agreement_hash` synthesized during pre-flight
+        /// (`IDEA-0536` / `IDEA-0579`). Checked fail-closed before snapshot or
+        /// suffix replay when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agreement_digest: Option<String>,
+        /// Surface identifier used when synthesizing `expected_agreement_digest`
+        /// (e.g. `cli_terminal`, `web_wasm`, `world_session`, `roc-world`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preflight_surface: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
@@ -307,8 +332,23 @@ pub(crate) enum ClientFrame {
         #[serde(default)]
         device_input: Option<serde_json::Value>,
     },
+    /// Store a bounded content-addressed blob in the joined world. The
+    /// session's join capability authorizes the existing `blob.put` effect;
+    /// the host recomputes `hash` before writing the journal.
+    BlobPut {
+        hash: String,
+        data_base64: String,
+    },
     Info {
         capability: String,
+    },
+    /// Read-only pre-connect capability pre-flight query (`IDEA-0579`):
+    /// returns the canonical `WorldPreflightManifest` without writing to the
+    /// journal or closing the stream so the client may immediately `join`.
+    PreflightQuery {
+        capability: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<String>,
     },
     /// Read the world's host metrics (F11.7): the same snapshot
     /// `id world stats` prints under `metrics`.
@@ -810,6 +850,20 @@ pub(crate) struct SelectedRecordOutcome {
 pub(crate) enum ServerFrame<'a> {
     Snapshot {
         snapshot: &'a WorldSnapshot,
+        /// Confirmed BLAKE3 `agreement_hash` echoed back when the client
+        /// joined with `expected_agreement_digest` (omitted when `None`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agreement_digest: Option<&'a str>,
+    },
+    /// Read-only pre-flight manifest reply (`IDEA-0579`).
+    PreflightManifest {
+        manifest: serde_json::Value,
+        manifest_digest: String,
+        etag: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agreement_digest: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parity_card: Option<String>,
     },
     Event {
         event: &'a WorldEvent,
@@ -950,6 +1004,12 @@ pub(crate) enum ServerFrame<'a> {
         name: String,
         size: u64,
         text: String,
+    },
+    /// A world-local blob was stored; the host-derived address is safe to
+    /// use with this world's existing `blob.get` capability.
+    BlobStored {
+        hash: String,
+        size: usize,
     },
     ModuleBegin {
         module_hash: String,
@@ -1105,9 +1165,9 @@ pub(crate) enum ServerFrame<'a> {
     },
     Error {
         message: &'a str,
-        /// Stable denial code for joined role/capability refusals
-        /// (`actor_denied`, design #835 §5). Omitted for every existing
-        /// error, so their serialized shape is unchanged.
+        /// Stable error code for role/capability refusals (`actor_denied`,
+        /// design #835 §5) and scoped request failures (`records_fetch_failed`).
+        /// Omitted when an error has no code, preserving its wire shape.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
         /// Whether the caller may retry this refusal after capacity recovers.
