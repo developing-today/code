@@ -46,14 +46,20 @@ pub fn lint_job(job: &JobSpec) -> Vec<JobFinding> {
         Some(d) if d > 0 => {}
         other => out.push(JobFinding {
             rule: JobRule::MissingOrInvalidDeadline,
-            detail: format!("{}: activeDeadlineSeconds is {other:?}; a Job needs a positive deadline", job.name),
+            detail: format!(
+                "{}: activeDeadlineSeconds is {other:?}; a Job needs a positive deadline",
+                job.name
+            ),
         }),
     }
     match job.ttl_seconds_after_finished {
         Some(t) if t >= 0 => {}
         other => out.push(JobFinding {
             rule: JobRule::MissingOrInvalidTtl,
-            detail: format!("{}: ttlSecondsAfterFinished is {other:?}; finished Jobs need a TTL", job.name),
+            detail: format!(
+                "{}: ttlSecondsAfterFinished is {other:?}; finished Jobs need a TTL",
+                job.name
+            ),
         }),
     }
     for code in &job.non_retryable_exit_codes {

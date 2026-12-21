@@ -20,8 +20,6 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageButton;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -56,15 +54,17 @@ public final class LaunchpadActivity extends Activity {
     private TextView summary, message;
     private Button refresh;
     private AccountBadge badge;
+    private LaunchpadAudio audio;
     private AppUpdates updates;
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
-    private int restorePosition;
+    private int restorePosition, restoreOffset;
     private boolean loaded;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        audio = new LaunchpadAudio(this);
         LinearLayout root = stack();
         root.setBackgroundColor(NIGHT);
         root.setPadding(dp(16), dp(8), dp(16), dp(8));
@@ -77,30 +77,38 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawablesWithIntrinsicBounds(R.drawable.launchpad, 0, 0, 0);
         // Keep the icon at toolbar size independent of launcher asset density.
         android.graphics.drawable.Drawable mark = title.getCompoundDrawables()[0];
-        mark.setBounds(0, 0, dp(34), dp(34));
-        title.setCompoundDrawables(mark, null, null, null);
+        if (mark != null) {
+            mark.setBounds(0, 0, dp(34), dp(34));
+            title.setCompoundDrawables(mark, null, null, null);
+        }
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
-        Button account = button("Sign in", () -> hosted(HostedActivity.ACCOUNT), true);
+        Button sound = button("♪", () -> {
+            if (audio != null) audio.playCue("click", 0.7);
+            ViewerControls.showAudioDialog(this, bar, null, audio, null);
+        }, false);
+        sound.setContentDescription("Sound & music");
+        sound.setTextSize(20);
+        sound.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams audioBtn = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
+        audioBtn.setMarginEnd(dp(4));
+        bar.addView(sound, audioBtn);
+        Button appearance = button("⚙", () -> hosted(HostedLinks.APPEARANCE), false);
+        appearance.setContentDescription("Appearance");
+        appearance.setTextSize(21);
+        appearance.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
+        gear.setMarginEnd(dp(4));
+        bar.addView(appearance, gear);
+        Button account = button("Sign in", () -> badge.openAccount(), true);
         bar.addView(account);
         root.addView(bar);
-        // Google's unmodified Android + Web light button, 3x.
-        ImageButton google = new ImageButton(this);
-        badge = new AccountBadge(this, account, google);
-        google.setContentDescription("Sign in with Google");
-        google.setImageResource(R.drawable.google_sign_in);
-        google.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        google.setBackgroundResource(android.R.drawable.list_selector_background);
-        google.setPadding(0, 0, 0, 0);
-        google.setOnClickListener(v -> HostedActivity.google(this));
-        LinearLayout.LayoutParams googleRow = new LinearLayout.LayoutParams(MATCH_PARENT, dp(48));
-        googleRow.topMargin = dp(6);
-        root.addView(google, googleRow);
+        badge = new AccountBadge(this, account);
 
         query = new EditText(this);
         query.setSingleLine(true);
         query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        query.setHint("Search apps, platforms, capabilities");
+        query.setHint("Search Launchpad");
         query.setTextSize(15);
         query.setHintTextColor(MUTED);
         query.setFilters(new InputFilter[]{new InputFilter.LengthFilter(160)});
@@ -112,6 +120,7 @@ public final class LaunchpadActivity extends Activity {
             query.setText(state.getString("query", ""));
             filter = state.getString("filter", "All");
             restorePosition = state.getInt("position");
+            restoreOffset = state.getInt("offset");
             pending = state.getString("target");
         } else if (Intent.ACTION_SEND.equals(getIntent().getAction())) {
             CharSequence text = getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -128,8 +137,9 @@ public final class LaunchpadActivity extends Activity {
         HorizontalScrollView tabs = new HorizontalScrollView(this);
         tabs.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = row();
-        for (String key : new String[]{"All", "Featured", "Apps", "Platforms", "Community"}) {
+        for (String key : new String[]{"All", "Featured", "Games", "Apps", "Platforms", "Community"}) {
             Button tab = button(key, () -> {
+                if (audio != null) audio.playCue("tap", 0.6);
                 filter = key;
                 filter();
                 results.setSelection(0);
@@ -162,14 +172,17 @@ public final class LaunchpadActivity extends Activity {
         results.setDividerHeight(dp(8));
         results.setAdapter(rows);
         results.setEmptyView(message);
-        results.setOnItemClickListener((parent, view, index, id) -> details(visible.get(index), null));
+        results.setOnItemClickListener((parent, view, index, id) -> {
+            if (index >= 0 && index < visible.size()) details(visible.get(index), null);
+        });
         root.addView(results, fill());
 
         LinearLayout nav = row();
-        nav.addView(button("Graph", () -> graph(null), false), flex());
-        nav.addView(button("Chat", () -> app("irc"), false), flex());
-        nav.addView(button("Forums", () -> app("phpbb"), false), flex());
-        nav.addView(button("Store", () -> hosted(Catalog.STORE), false), flex());
+        ViewerControls.action(nav, "Graph", 1, () -> graph(null));
+        ViewerControls.action(nav, "Chat", 1, () -> app("irc"));
+        ViewerControls.action(nav, "Forums", 1.15f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Pages", 1, () -> hosted(HostedLinks.PAGES));
+        ViewerControls.action(nav, "Store", 1, () -> hosted(Catalog.STORE));
         root.addView(nav, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -181,6 +194,7 @@ public final class LaunchpadActivity extends Activity {
         });
         filter();
         load(true);
+        NativeAppearance.apply(this);
     }
 
     private void load(boolean first) {
@@ -205,7 +219,12 @@ public final class LaunchpadActivity extends Activity {
         if (data != null) {
             entries.clear();
             JSONArray list = data.optJSONArray("listings");
-            for (int i = 0; i < list.length(); i++) entries.add(list.optJSONObject(i));
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item != null) entries.add(item);
+                }
+            }
             entries.sort(Comparator.comparing((JSONObject x) -> !x.optBoolean("featured"))
                     .thenComparing(x -> x.optString("title"), String.CASE_INSENSITIVE_ORDER));
             status = live ? "Live" : data.optLong("updated") > 0 ? "Last saved" : "Bundled";
@@ -229,9 +248,15 @@ public final class LaunchpadActivity extends Activity {
             }
         }
         filter();
-        if (restorePosition > 0 && restorePosition < visible.size()) {
-            results.setSelection(restorePosition);
+        // Restore the saved scroll index AND its pixel offset, clamped to
+        // whatever the (possibly filtered) catalog now shows; the old code
+        // dropped the offset and skipped out-of-range positions entirely.
+        int restore = new Catalog.ViewState(query.getText().toString(), filter,
+                restorePosition, restoreOffset).restorePosition(visible.size());
+        if (restore >= 0 && (restorePosition > 0 || restoreOffset != 0)) {
+            results.setSelectionFromTop(restore, restoreOffset);
             restorePosition = 0;
+            restoreOffset = 0;
         }
     }
 
@@ -244,6 +269,7 @@ public final class LaunchpadActivity extends Activity {
             tab.setSelected(on);
             tab.setTextColor(on ? MINT : MUTED);
             tab.setBackground(card(on ? LIGHT : NIGHT));
+            NativeAppearance.applyRow(this, tab);
         }
         summary.setText(visible.size() + " of " + entries.size() + "  ·  " + status);
         message.setText(entries.isEmpty()
@@ -253,6 +279,7 @@ public final class LaunchpadActivity extends Activity {
     }
 
     private JSONObject find(String id) {
+        if (id == null) return null;
         for (JSONObject x : entries) if (id.equals(x.optString("id"))) return x;
         return null;
     }
@@ -278,13 +305,19 @@ public final class LaunchpadActivity extends Activity {
 
     // The directory and graph must offer the same destinations in the same order.
     static Catalog.LaunchOptions options(Context context, JSONObject item, String room) {
-        return new Catalog.LaunchOptions(item, room, PlayerActivity.available(context, item.optString("id")));
+        return new Catalog.LaunchOptions(item, room,
+                item != null && PlayerActivity.available(context, item.optString("id")));
     }
 
     private void share(String url) {
+        if (url == null || url.isEmpty()) return;
         Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, url);
-        startActivity(Intent.createChooser(intent, "Share Launchpad link"));
+        try {
+            startActivity(Intent.createChooser(intent, "Share Launchpad link"));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            notice("No app could share this link.");
+        }
     }
 
     private void notice(String text) {
@@ -298,25 +331,37 @@ public final class LaunchpadActivity extends Activity {
         out.putString("filter", filter);
         out.putString("query", query.getText().toString());
         out.putInt("position", results.getFirstVisiblePosition());
+        View first = results.getChildAt(0);
+        out.putInt("offset", first == null ? 0 : first.getTop() - results.getListPaddingTop());
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (audio != null) audio.resume();
         badge.resume();
         updates.resume();
+        NativeAppearance.apply(this);
+        if (dialog != null && dialog.isShowing()) {
+            NativeAppearance.applyRow(this, dialog.findViewById(android.R.id.content));
+        }
     }
 
     @Override protected void onPause() {
+        if (audio != null) audio.pause();
         updates.pause();
         badge.pause();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        if (audio != null) audio.release();
         updates.close();
         badge.close();
         io.shutdownNow();
-        if (dialog != null) dialog.dismiss();
+        if (dialog != null) {
+            dialog.dismiss();
+            dialog = null;
+        }
         super.onDestroy();
     }
 
@@ -347,6 +392,7 @@ public final class LaunchpadActivity extends Activity {
             heading.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             ((TextView) view.getChildAt(1)).setText(x.optString("title"));
             ((TextView) view.getChildAt(2)).setText(x.optString("description"));
+            NativeAppearance.applyRow(LaunchpadActivity.this, view);
             return view;
         }
     }
@@ -358,10 +404,12 @@ public final class LaunchpadActivity extends Activity {
 
     private void details(JSONObject x, String room) {
         if (x == null) return;
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+        InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(query.getWindowToken(), 0);
         String id = x.optString("id");
         Catalog.Target target = new Catalog.Target(id, room);
         selected = target;
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
         dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
         dialog.setOnDismissListener(ignored -> selected = null);
         ScrollView scroll = new ScrollView(this);
@@ -428,6 +476,7 @@ public final class LaunchpadActivity extends Activity {
             if (x.optInt("recommendedFps") > 0) specs.add("recommended " + x.optInt("recommendedFps") + " FPS");
             group(body, "Session", String.join("   ·   ", specs));
         }
+        NativeAppearance.applyRow(this, scroll);
         dialog.show();
     }
 

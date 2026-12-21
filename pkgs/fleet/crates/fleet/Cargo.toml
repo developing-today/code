@@ -64,6 +64,12 @@ fleet-orgs = { workspace = true, optional = true }
 # The kv domain (code#13314): identity-scoped local key/value bytes over
 # the fleet-kv crate; a working-seat client, so full only.
 fleet-kv = { workspace = true, optional = true }
+# The deploy domain: versioned deployable-unit registry, planner, and coverage check (full only).
+fleet-units = { workspace = true, optional = true }
+# The release engine (doc/2026-12-15T12-07-22Z_design_version-algebra/spec.md):
+# pure version algebra, attestation, ledger, and atomic release engine. Full only;
+# never in serve or connect (2 MiB gate).
+fleet-release = { workspace = true, optional = true }
 serde_json = { workspace = true }
 # The OpenCode session liveness probe (session_state.rs) only;
 # optional so the connect variant stays under the D7 size gate.
@@ -96,7 +102,7 @@ unicode-segmentation = { version = "1.13", optional = true }
 # The relay-aware ID proxy and Fleet's native identity adapter use iroh
 # 1.6.0. Keep the exact version here: SecretKey serialization/signatures are
 # the interoperability contract for both surfaces.
-iroh = { version = "=1.6.0", optional = true }
+iroh = { version = "=1.7.0", optional = true }
 # Slice 3 (#15435, design §4.4): postcard-native framing for the
 # mode-3 initiator. Same major version as id-sync; `alloc` only, no
 # std-dependent features beyond what fleet already links.
@@ -120,7 +126,7 @@ tokio = { version = "1", features = [
 url = { version = "2", optional = true }
 # The gh domain's Metadata store (code#9073): #9074's pm_metadata
 # schema over SQLite. Same pin as fleet-queue.
-rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 # Direct dep for the SIGPIPE disposition reset in main (#5569);
 # already in the workspace lockfile as a transitive dependency.
 [target.'cfg(unix)'.dependencies]
@@ -156,6 +162,8 @@ full = [
   "actions",
   "orgs",
   "kv",
+  "deploy",
+  "release",
   "id",
   "tools",
   "mcp-serve",
@@ -249,6 +257,8 @@ agent = ["dep:fleet-agent"]
 cert = ["dep:fleet-cert"]
 orgs = ["dep:fleet-orgs"]
 kv = ["dep:fleet-kv"]
+deploy = ["dep:fleet-units"]
+release = ["dep:fleet-release"]
 # The mcp domain (design #10405 D1, slice S1): fleet itself as a stdio
 # MCP server. Full only, never in connect (2 MiB gate). serde_json is
 # already an unconditional dependency, so the feature adds no crates.
@@ -300,4 +310,4 @@ tools = ["dep:ureq", "dep:base64"]
 # doctrine), the same proptest version the other fleet crates use.
 proptest = "1.12"
 # Local relay fixture used by the mode-2 CONNECT-proxy integration test.
-iroh = { version = "=1.6.0", features = ["test-utils"] }
+iroh = { version = "=1.7.0", features = ["test-utils"] }

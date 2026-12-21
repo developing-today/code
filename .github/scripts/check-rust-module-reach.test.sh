@@ -414,4 +414,34 @@ ln -s "$TMP/real/.github/scripts/check-rust-module-reach.sh" "$TMP/decoy/.github
 bash "$TMP/decoy/.github/scripts/check-rust-module-reach.sh" >/dev/null
 echo "pass: symlinked invocation scans the script tree, not the decoy tree"
 
+# Partial ID recovery snapshots are data even if their stored hierarchy
+# contains Cargo.toml. Check an equally named subtree outside that exception.
+T="$TMP/id-preservation"
+put "$T/pkgs/id/real/Cargo.toml" <<<'[package]'
+put "$T/pkgs/id/real/src/lib.rs" <<<'pub fn linked() {}'
+put "$T/pkgs/id/preservation/fixtures/copy/Cargo.toml" <<<'[package]'
+put "$T/pkgs/id/preservation/fixtures/copy/src/recovered.rs" <<<'// Partial snapshot, no lib.rs'
+bash "$SCRIPT" "$T" pkgs/id >"$TMP/id-preservation.out" || {
+  echo "FAIL: partial ID preservation snapshot was scanned as a crate"
+  cat "$TMP/id-preservation.out"
+  exit 1
+}
+grep -Fq "OK (1 files in 1 crates" "$TMP/id-preservation.out" || {
+  echo "FAIL: real ID crate was not scanned exactly once"
+  cat "$TMP/id-preservation.out"
+  exit 1
+}
+put "$T/pkgs/id/other/preservation/fixtures/broken/Cargo.toml" <<<'[package]'
+put "$T/pkgs/id/other/preservation/fixtures/broken/src/unlinked.rs" <<<'// This subtree is still in scope'
+set +e
+bash "$SCRIPT" "$T" pkgs/id >"$TMP/id-other-fixture.out" 2>&1
+rc=$?
+set -e
+if [ "$rc" -ne 1 ] || ! grep -Fq "NOROOT pkgs/id/other/preservation/fixtures/broken" "$TMP/id-other-fixture.out"; then
+  echo "FAIL: unrelated rootless crate was not reported"
+  cat "$TMP/id-other-fixture.out"
+  exit 1
+fi
+echo "pass: only the exact ID preservation snapshots are excluded"
+
 echo "check-rust-module-reach: all contract tests passed"

@@ -72,7 +72,8 @@ async fn measure(members: usize, rate: usize, independent_clock: bool) -> Result
             for i in 0..inputs {
                 let due = start + interval * u32::try_from(i)?;
                 std::thread::sleep(due.saturating_duration_since(Instant::now()));
-                sender.try_send((i, Instant::now()))
+                sender
+                    .try_send((i, Instant::now()))
                     .map_err(|err| anyhow::anyhow!("slot {i} could not be offered: {err}"))?;
             }
             Ok(())
@@ -87,7 +88,10 @@ async fn measure(members: usize, rate: usize, independent_clock: bool) -> Result
         // including driver jitter, not a reading of the actor's mailbox.
         let due = start + interval * u32::try_from(i)?;
         let offered = if let Some(receiver) = offers.as_mut() {
-            let (slot, at) = receiver.recv().await.context("clock stopped before the last offer")?;
+            let (slot, at) = receiver
+                .recv()
+                .await
+                .context("clock stopped before the last offer")?;
             ensure!(slot == i, "clock skipped or reordered a slot");
             at
         } else {
@@ -130,10 +134,16 @@ async fn measure(members: usize, rate: usize, independent_clock: bool) -> Result
         }
     }
     if let Some(receiver) = offers.as_mut() {
-        let joined = clock.take().context("missing clock thread")?.join()
+        let joined = clock
+            .take()
+            .context("missing clock thread")?
+            .join()
             .map_err(|_| anyhow::anyhow!("clock thread panicked"))?;
         joined?;
-        ensure!(receiver.recv().await.is_none(), "unexpected extra clock offer");
+        ensure!(
+            receiver.recv().await.is_none(),
+            "unexpected extra clock offer"
+        );
     }
     ensure!(late_before_send == late_at_clock + late_awaiting_submit);
     let elapsed = start.elapsed();

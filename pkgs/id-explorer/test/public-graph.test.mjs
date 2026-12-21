@@ -427,6 +427,29 @@ test("public comments, quotes and pictures preserve source and object across app
   };
   assert.deepEqual(await mine(alice),[photoReply,linkPost,other,id,packPost,target]);
   assert.deepEqual(await mine(bob),[quote,replyId,quotedId,repost,packId]);
+  // The verified cookie selects the publisher. Neither an exported
+  // descriptor's first uploader nor an extra header changes that scope.
+  const own=async(account,key,page={})=>{
+    const query=new URLSearchParams({feed:"mine",target:key,...page});
+    const response=await ok(mf.dispatchFetch(api+"?"+query,{headers:{
+      cookie:account.cookie,"x-id-viewer":bob.actor,"x-explorer-curator":bob.actor,
+    }}));
+    assert.equal(response.headers.has("access-control-allow-origin"),false);
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    const result=await response.json();
+    assert.ok(result.items.every(item=>item.actor===account.actor));
+    return result;
+  };
+  const scoped=await own(alice,target,{limit:1});
+  assert.deepEqual(scoped.items.map(item=>item.id),[other]);
+  assert.equal(scoped.next,scoped.items[0].seq);
+  const older=await own(alice,target,{before:scoped.next});
+  assert.deepEqual(older.items.map(item=>item.id),[id]);
+  assert.equal(older.next,null);
+  assert.deepEqual((await own(alice,target,{after:older.items[0].seq})).items,scoped.items);
+  assert.deepEqual((await own(bob,target)).items.map(item=>item.id),[replyId]);
+  assert.deepEqual((await own(alice,"https://EXAMPLE.invalid:443/article?x=1#part")).items.map(i=>i.id),[linkPost]);
+  assert.deepEqual(await own(bob,url),{items:[],next:null});
   const recent=await get({feed:"recent",limit:2});
   assert.deepEqual(recent.items.map(i=>i.id),[photoReply,quote]);
   assert.equal(recent.next,recent.items[1].seq);
@@ -466,6 +489,9 @@ test("public comments, quotes and pictures preserve source and object across app
   assert.deepEqual((await get({feed:"target",target})).items.map(i=>i.id),[custom,replyId,other,id]);
 
   for (const headers of [{},{"x-explorer-curator":alice.actor},{cookie:alice.cookie.split("=")[0]+"="+alice.actor}]) {
+    const scopedDenied=await mf.dispatchFetch(api+"?feed=mine&target=id:weekly",{headers});
+    assert.equal(scopedDenied.status,401);
+    assert.equal(scopedDenied.headers.has("access-control-allow-origin"),false);
     const response=await mf.dispatchFetch(api+"?feed=mine",{headers});
     assert.equal(response.status,401);
     assert.equal(response.headers.has("access-control-allow-origin"),false);
@@ -473,6 +499,9 @@ test("public comments, quotes and pictures preserve source and object across app
   for (const params of [
     "feed=chat&feed=forum","feed=recent&limit=1&limit=2","feed=recent&after=1&before=3",
     "feed=recent&limit=51","feed=recent&after=0","feed=recent&before=9007199254740992",
+    "feed=mine&target=id:weekly&actor="+bob.actor,"feed=mine&target=id:weekly&viewer="+bob.actor,
+    "feed=mine&target=id:weekly&tenant=x","feed=mine&target=id:weekly&target=id:weekly",
+    "feed=mine&target=","feed=mine&target=javascript:alert(1)","feed=mine&target=id:weekly&room=links",
     "feed=mine&actor="+bob.actor,"feed=mine&viewer="+bob.actor,"feed=recent&actor="+alice.actor,
     "feed=room","feed=room&room=bad!","feed=room&room=chat&room=chat","feed=chat&room=forum",
     "feed=target","feed=target&target=javascript:alert(1)","feed=links&target=id:app/maps",

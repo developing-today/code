@@ -34,6 +34,7 @@ pub mod world_host;
 
 use std::sync::Arc;
 
+use app::RemoteFeed;
 use bevy::input::ButtonInput;
 use bevy::prelude::{App, Entity, Gamepad, GamepadButton, KeyCode, MinimalPlugins};
 use id_bevy_bridge::{
@@ -51,7 +52,7 @@ pub use focus::{
 };
 pub use journal_store::{JournalStore, StoreError};
 pub use provider::{Surface, SurfaceGrants, device_manifest};
-pub use remote::{HostedWorld, Listener, RemoteError, RemoteWorld, connect_tcp, listen};
+pub use remote::{HostedWorld, Listener, RemoteError, RemoteFeedStatus, RemoteWorld, connect_tcp, listen};
 pub use world_host::{EmbeddedHost, HostSettings, WorldRules};
 
 /// Render surface size the app declares, in pixels.
@@ -94,6 +95,8 @@ pub fn join(app: &mut App, link: &Arc<RemoteWorld>) -> Result<SurfaceGrants, Rem
         grants.clone(),
         LagBudget::new(PRESENTER_LAG_BUDGET),
     );
+    app.world_mut()
+        .insert_resource(RemoteFeed::new(Arc::clone(link)));
     Ok(grants)
 }
 

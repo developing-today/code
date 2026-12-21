@@ -10,6 +10,7 @@ import { graphId, readContext, conversationURL, normalizeTarget } from "./discus
 export { conversationURL };
 import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
+import { getSharedAudio } from "./audio.mjs";
 
 // Standalone discussion embeds may ship only the community modules.
 // Only the hosted Launchpad opts into the shared player profile layer.
@@ -62,7 +63,7 @@ function short(id) {
 }
 
 
-async function roomRequest(guard, signal, room, filters, post) {
+export async function roomRequest(guard, signal, room, filters, post) {
   if (!guard()) {
     throw new Error("Public room disconnected.");
   }
@@ -75,6 +76,7 @@ async function roomRequest(guard, signal, room, filters, post) {
   signal.throwIfAborted();
   if (!response.ok) {
     const error = new Error(data.error || "Unable to reach the public room.");
+    error.status = response.status;
     error.retryAfterMs = retryAfter(response);
     error.accountChanged = post && (response.status===401 || response.status===409);
     throw error;
@@ -105,6 +107,87 @@ export async function readMessage(item, send = fetch) {
 export function postText(room, title, body, replyTo) {
   if (room !== "forum" || replyTo || !title.trim() || !body.trim()) return body;
   return title.trim()+"\n\n"+body;
+}
+
+// Chronological ordering inside Conversation: root topic first, then direct
+// replies oldest-first so a conversation reads naturally top-to-bottom.
+export function orderThreadItems(items, parent = null, isThread = false) {
+  const list = Array.isArray(items) ? [...items] : [];
+  if (!isThread) return parent ? [parent, ...list] : list;
+  const parentId = parent?.id ?? null;
+  const filtered = parentId ? list.filter(item => item && item.id !== parentId) : list.filter(Boolean);
+  filtered.sort((a, b) => {
+    const timeA = Number(a.created ?? 0);
+    const timeB = Number(b.created ?? 0);
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) return timeA - timeB;
+    const seqA = Number(a.seq ?? 0);
+    const seqB = Number(b.seq ?? 0);
+    if (Number.isFinite(seqA) && Number.isFinite(seqB) && seqA !== seqB) return seqA - seqB;
+    return String(a.id ?? "").localeCompare(String(b.id ?? ""));
+  });
+  return parent ? [parent, ...filtered] : filtered;
+}
+
+// Flatten a reply graph with depth metadata while preventing infinite recursion
+// on cyclic replyTo references via a load-once seenIds set.
+export function collectNestedReplies(items, rootId = null, seenIds = new Set(), maxDepth = 4) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const byParent = new Map();
+  const byId = new Map();
+  for (const item of list) {
+    byId.set(item.id, item);
+    const key = item.replyTo ?? null;
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(item);
+  }
+  for (const group of byParent.values()) {
+    group.sort((a, b) => (Number(a.created ?? 0) - Number(b.created ?? 0)) || (Number(a.seq ?? 0) - Number(b.seq ?? 0)));
+  }
+  const out = [];
+  function walk(parentId, depth, path) {
+    const children = byParent.get(parentId) ?? [];
+    for (const child of children) {
+      if (path.has(child.id) || seenIds.has(child.id)) {
+        out.push({ item: child, depth: Math.min(depth, maxDepth), cycle: true, refId: child.id });
+        continue;
+      }
+      seenIds.add(child.id);
+      out.push({ item: child, depth: Math.min(depth, maxDepth), cycle: false, refId: null });
+      const nextPath = new Set(path);
+      nextPath.add(child.id);
+      walk(child.id, depth + 1, nextPath);
+    }
+  }
+  if (rootId != null) {
+    seenIds.add(rootId);
+    walk(rootId, 1, new Set([rootId]));
+  }
+  for (const item of list) {
+    if (!seenIds.has(item.id)) {
+      if (item.replyTo && byId.has(item.replyTo) && item.replyTo !== rootId) continue;
+      seenIds.add(item.id);
+      out.push({ item, depth: rootId != null ? 1 : 0, cycle: false, refId: null });
+      walk(item.id, (rootId != null ? 2 : 1), new Set([item.id]));
+    }
+  }
+  // Break any disconnected replyTo cycles safely so every item renders once.
+  for (const item of list) {
+    if (!seenIds.has(item.id)) {
+      seenIds.add(item.id);
+      out.push({ item, depth: rootId != null ? 1 : 0, cycle: false, refId: null });
+      walk(item.id, (rootId != null ? 2 : 1), new Set([item.id]));
+    }
+  }
+  return out;
+}
+
+export function formatReplyPreviewText(text, maxLen = 120) {
+  if (typeof text !== "string") return "";
+  const split = text.indexOf("\n\n");
+  const body = split > 0 && split <= 120 && !text.slice(0, split).includes("\n") ? text.slice(split + 2) : text;
+  const compact = body.replace(/\s+/g, " ").trim();
+  const chars = Array.from(compact);
+  return chars.length > maxLen ? chars.slice(0, maxLen).join("") + "…" : compact;
 }
 
 // Only exact, standalone starting deals may become playable. Reconstruct
@@ -365,6 +448,104 @@ function mount(room,embed) {
     if (subject) heading.before(subject);
     tools.hidden=true;
   }
+  // The standalone public reader keeps its own scrolling region. Embedded
+  // discussions and offline workspaces retain their host's document flow.
+  const reader=primary && room!=="connections";
+  let peopleButton, closeOptions;
+  if (reader) {
+    panel.classList.add("room-reader");
+    const destinations=panel.querySelector(".destinations");
+    const change=destinations.querySelector("button");
+    change.textContent="Room";
+    change.setAttribute("aria-label","Change room");
+    const nav=element("nav",null,{class:"room-nav","aria-label":"Room controls"});
+    const options=element("section",null,{class:"room-options",id:"room-options","aria-label":"Room tools"});
+    const toggle=button("Tools",()=>showOptions(options.hidden));
+    toggle.setAttribute("aria-controls",options.id);
+    function showOptions(open) {
+      options.hidden=!open;
+      toggle.setAttribute("aria-expanded",String(open));
+    }
+    closeOptions=()=>showOptions(false);
+    closeOptions();
+    options.addEventListener("keydown",event=>{
+      if (event.key==="Escape") {
+        closeOptions();
+        toggle.focus();
+      }
+    });
+    peopleButton=button("People",()=>{
+      if (viewer && peopleEnabled()) people.inspectPerson(viewer,viewer,null,true);
+    });
+    peopleButton.title="Friends and messages";
+    peopleButton.setAttribute("aria-label","People, friends and messages");
+    peopleButton.hidden=true;
+    const feed=chat ? panel.querySelector(".chat-window") : element("div",null,{class:"topic-window"});
+    if (!chat) {
+      list.tabIndex=0;
+      feed.append(list);
+      destinations.append(tools.querySelector("a"));
+    }
+    const routes=panel.querySelector(".chat-routes") || destinations;
+    const linkBox=panel.querySelector(":scope > .link-tools");
+    nav.append(home,...(forum ? [activity] : []),change,refresh,toggle);
+    if (chat) nav.prepend(peopleButton);
+    else nav.append(peopleButton);
+    options.append(routes,filter.box,saved,guidance);
+    if (linkBox && linkBox!==filter.box) options.prepend(linkBox);
+    const body=element("div",null,{class:"room-body"});
+    const page=element("div",null,{class:"room-feed"});
+    if (subject) page.append(subject);
+    page.append(heading,feed,older);
+    if (chat) page.prepend(older);
+    const footer=element("div",null,{class:"room-footer"});
+    footer.append(status,login,composer);
+    body.append(nav,options,page,footer);
+    panel.replaceChildren(summary,body);
+    input.rows=1;
+    extra.box.classList.add("reader-attachment");
+    discard.className="reader-discard";
+    const response=element("div",null,{class:"reader-response"});
+    response.append(reply,cancel);
+    const line=element("div",null,{class:"reader-line"});
+    line.append(extra.box,input,row);
+    composer.prepend(quotation,response,title,line);
+    composer.append(discard);
+    // The Android keyboard can resize only the visual viewport. Keep the
+    // focused draft visible without dragging the page back to its header.
+    const viewport=window.visualViewport;
+    let frame=0;
+    function fit() {
+      if (frame) return;
+      frame=requestAnimationFrame(()=>{
+        frame=0;
+        const top=panel.getBoundingClientRect().top;
+        const offset=viewport?.offsetTop || 0;
+        const visible=viewport?.height || innerHeight;
+        // Ignore upward document scrolling so local groups and workspace
+        // beneath the reader remain reachable.
+        const space=visible-Math.max(0,top+scrollY)-6;
+        panel.style.setProperty("--reader-height",Math.floor(space)+"px");
+        panel.classList.toggle("short-room",space<440);
+        if (root.activeElement===input && !document.hidden && panel.open) {
+          const bottom=input.getBoundingClientRect().bottom;
+          if (bottom>offset+visible) input.scrollIntoView({block:"nearest"});
+        }
+      });
+    }
+    const resize=new ResizeObserver(fit);
+    resize.observe(summary);
+    const parent=host.parentElement;
+    for (const node of parent?.children ?? []) {
+      if (node===host) break;
+      resize.observe(node);
+    }
+    window.addEventListener("resize",fit,{signal});
+    viewport?.addEventListener("resize",fit,{signal});
+    input.addEventListener("focus",fit,{signal});
+    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
+    fit();
+  }
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
   const byline = id => /^u-[0-9a-f]{64}$/.test(id) && peopleEnabled() ? people.personBadge(id,viewer) : null;
   const nameHint = element("span"," Tap a name to inspect the ID or set a private nickname.");
@@ -425,10 +606,21 @@ function mount(room,embed) {
     }
     home.hidden = !forum && thread === null;
     activity.hidden = !forum;
-    home.setAttribute("aria-pressed",String(!thread && topics));
-    activity.setAttribute("aria-pressed",String(!thread && !topics));
+    const topicsActive = !thread && topics;
+    const activityActive = !thread && !topics;
+    home.setAttribute("aria-pressed",String(topicsActive));
+    activity.setAttribute("aria-pressed",String(activityActive));
+    if (topicsActive) home.setAttribute("aria-current","true");
+    else home.removeAttribute("aria-current");
+    if (activityActive) activity.setAttribute("aria-current","true");
+    else activity.removeAttribute("aria-current");
+    const roomBtn = root.querySelector('.room-nav button[aria-label="Change room"]');
+    if (roomBtn) {
+      if (thread !== null) roomBtn.removeAttribute("aria-current");
+      else if (!forum) roomBtn.setAttribute("aria-current","true");
+    }
     heading.textContent = thread !== null ? "Conversation" : "";
-    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
+    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and replies, oldest first" : topics ? "Newest topics first" : "Newest posts first");
     older.textContent = chat ? "Earlier messages" : thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
   }
   describeView();
@@ -438,6 +630,8 @@ function mount(room,embed) {
   function describeDraft(note) {
     const text = draftText(replyTo);
     const bytes = new TextEncoder().encode(text).length;
+    // A collapsed attachment must still identify what will go public.
+    if (reader) extra.box.classList.toggle("has-fields",extra.dirty || needsImage);
     discard.hidden = !title.value && !input.value && !extra.dirty && !needsImage;
     if (needsImage) note = "Image missing. Reattach it or choose Remove image before posting.";
     else if (extra.snapshot().file) note += " · Images must be reattached after reload.";
@@ -521,12 +715,19 @@ function mount(room,embed) {
     quotation.hidden = !!item;
     cancel.hidden = !item;
     title.hidden = !forum || !!item;
-    input.rows=chat ? 1 : forum && !item ? 3 : 2;
+    input.rows=reader || chat ? 1 : forum && !item ? 3 : 2;
     input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
     send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : chat ? "Send" : "Post publicly";
     reply.replaceChildren();
     if (item) reply.append("Replying to ", byline(item.actor) ?? short(item.actor), " · " + item.id.slice(-9));
-    if (item && focus) input.focus();
+    if (item && focus) {
+      closeOptions?.();
+      input.focus({preventScroll:reader});
+      if (reader) {
+        const node=root.getElementById(item.id);
+        if (node) node.scrollIntoView({block:"nearest"});
+      }
+    }
   }
 
   function forgetAccount() {
@@ -541,6 +742,7 @@ function mount(room,embed) {
 
   function changeView(target, showTopics = topics) {
     if (busy) return;
+    closeOptions?.();
     thread = target;
     topics = showTopics;
     describeView();
@@ -574,6 +776,27 @@ function mount(room,embed) {
   // An incremental read may change the viewer without returning any rows.
   // Retain expanded messages and scroll position when updating existing cards.
   const syncViewer = new WeakMap();
+  const messagesForRow = new WeakMap();
+  const replyLinkForRow = new WeakMap();
+  const parentFallback = "Go to original message";
+
+  function refreshReplyLinks() {
+    const loaded = new Map(Array.from(list.children, row => [row.id, messagesForRow.get(row)]));
+    for (const row of list.children) {
+      const link = replyLinkForRow.get(row);
+      if (!link) continue;
+      const source = loaded.get(messagesForRow.get(row).replyTo);
+      const label = source ? parentFallback + " by " + (source.actor === viewer ? "you" : short(source.actor)) : parentFallback;
+      const start = typeof source?.text === "string" ? source.text.slice(0, 240) : "";
+      const excerpt = Array.from(start.replace(/[\s\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim());
+      const preview = excerpt.slice(0, 48).join("") + (excerpt.length > 48 ? "…" : "");
+      const visible = preview ? label + ": " + preview : label;
+      if (link.textContent !== visible) {
+        if (preview) link.replaceChildren(label + ": ", element("bdi", preview, {dir:"auto"}));
+        else link.textContent = label;
+      }
+    }
+  }
   function refreshViewer() {
     for (const row of list.children) syncViewer.get(row)();
     // Quoted posts can survive an account change, too. Release any
@@ -584,6 +807,7 @@ function mount(room,embed) {
   }
   function card(item) {
     const row = element("li",null,{id:item.id,"data-seq":item.seq});
+    messagesForRow.set(row, item);
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
     const author = element("strong", null, {title:item.actor});
@@ -591,7 +815,7 @@ function mount(room,embed) {
       element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
     if (item.replyTo) {
-      const parent = button("↳ " + item.replyTo.slice(-9), () => {
+      const parent = button(parentFallback, () => {
         const target = root.getElementById(item.replyTo);
         if (target) {
           target.tabIndex = -1;
@@ -599,7 +823,8 @@ function mount(room,embed) {
           target.scrollIntoView({block:"nearest"});
         } else changeView(item.replyTo);
       });
-      parent.title = "Go to original message";
+      parent.title = parentFallback;
+      replyLinkForRow.set(row, parent);
       stamp.append(parent);
     }
     row.append(stamp);
@@ -653,20 +878,57 @@ function mount(room,embed) {
       const actions = element("div",null,{class:"tools actions"});
       respond = button("Reply", () => setReply(item));
       actions.append(respond);
-      if (thread !== item.id && (forum || item.hasReplies)) {
+      const inCurrentThread = thread !== null && (thread === item.id || !item.hasReplies);
+      if (!inCurrentThread && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
       actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
       row.append(actions);
     }
+    if (forum && thread === null && item.hasReplies) {
+      const previewBox = element("details", null, {class:"thread-preview"});
+      const previewList = element("ol", null, {class:"thread-preview-list"});
+      const previewNote = element("small", "", {role:"status"});
+      let previewLoaded = false, previewLoading = false;
+      previewBox.append(element("summary", "Preview replies"), previewNote, previewList);
+      previewBox.ontoggle = async () => {
+        if (!previewBox.open || previewLoaded || previewLoading) return;
+        previewLoading = true;
+        previewNote.textContent = "Loading replies…";
+        try {
+          const replyPage = await request(room, {thread: item.id, limit: 12});
+          const seenIds = new Set([item.id]);
+          const nested = collectNestedReplies(replyPage.items, item.id, seenIds, 3);
+          const nodes = nested.map(({item: child, depth, cycle, refId}) => {
+            const li = element("li", null, {class:"thread-preview-item"});
+            li.style.setProperty("--depth", String(depth));
+            if (cycle) {
+              li.append(element("span", "↩ Already shown above (" + short(refId) + ")", {class:"cycle-anchor"}));
+            } else {
+              const snippet = formatReplyPreviewText(child.text || "");
+              li.append(element("strong", child.actor === viewer ? "You" : short(child.actor)), " · ", snippet || "(attachment)");
+            }
+            return li;
+          });
+          previewList.replaceChildren(...nodes);
+          previewNote.textContent = nodes.length ? "" : "No replies yet.";
+          previewLoaded = true;
+        } catch (err) {
+          previewNote.textContent = err.message;
+        } finally {
+          previewLoading = false;
+        }
+      };
+      row.append(previewBox);
+    }
     const related = element("div",null,{class:"tools related"});
     addLinks(related,item.id);
     const objects=objectTools(item,{guard,signal});
-    if (chat) {
+    if (reader) {
       const actions=row.querySelector(".actions");
       const more=element("details",null,{class:"chat-more"});
       const bar=element("div",null,{class:"tools"});
-      bar.append(...Array.from(actions.children).filter(el=>el!==respond));
+      bar.append(...Array.from(actions.children).filter(el=>el!==respond && (chat || el.tagName==="A")));
       more.append(element("summary","More"),bar,related,objects);
       actions.append(more);
     } else row.append(related,objects);
@@ -753,7 +1015,35 @@ function mount(room,embed) {
         pending = postDraft(room, text, replyTo, pending, fields);
         status.textContent = "Publishing…";
         persist();
-        await request(room, null, pending);
+        const queueKey = "id.launchpad.outbox.v1";
+        const readQueue = () => {
+          try {
+            const raw = JSON.parse(localStorage.getItem(queueKey) || "[]");
+            return Array.isArray(raw) ? raw : [];
+          } catch { return []; }
+        };
+        const writeQueue = (list) => {
+          try { localStorage.setItem(queueKey, JSON.stringify(list.slice(-20))); } catch {}
+        };
+        try {
+          await request(room, null, pending);
+        } catch (sendError) {
+          if (!sendError?.status && !pending.imageData && !pending.image) {
+            const items = readQueue().filter(x => !(x?.kind === "public" && x.room === room && x.payload?.nonce === pending.nonce));
+            items.push({ kind: "public", room, viewer: pending.viewer ?? null, payload: pending, queuedAt: Date.now() });
+            writeQueue(items);
+            pending = undefined;
+            drafts?.select();
+            input.value = title.value = "";
+            extra.restore();
+            needsImage = false;
+            imageHash = undefined;
+            persist();
+            status.textContent = "Offline — queued post to retry automatically when online.";
+            return;
+          }
+          throw sendError;
+        }
         if (chat && !Object.keys(filter.values).length && (!thread || replyTo===thread))
           cursor=list.lastElementChild?.dataset.seq;
         filter.clear();
@@ -777,6 +1067,32 @@ function mount(room,embed) {
         describeView();
         setReply(null,false);
         posted = true;
+      }
+      if (viewer && (typeof navigator !== "object" || navigator.onLine !== false)) {
+        try {
+          const allQueued = JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]");
+          if (Array.isArray(allQueued)) {
+            const matching = allQueued.filter(x => x?.kind === "public" && x.room === room && x.viewer === viewer);
+            if (matching.length) {
+              const dropped = new Set();
+              for (const entry of matching) {
+                try {
+                  await request(room, null, entry.payload);
+                  dropped.add(entry);
+                  posted = true;
+                } catch (flushErr) {
+                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500 && flushErr.status !== 401 && flushErr.status !== 408 && flushErr.status !== 429 && !flushErr?.accountChanged) dropped.add(entry);
+                  else break;
+                }
+              }
+              if (dropped.size) {
+                localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
+                  allQueued.filter(x => !dropped.has(x)).slice(-20),
+                ));
+              }
+            }
+          }
+        } catch {}
       }
       if (!incremental) status.textContent = chat ? "Loading messages…" : "Reading posts…";
       const filters = thread ? {thread} : topics ? {topics:1} : {};
@@ -811,6 +1127,7 @@ function mount(room,embed) {
       }
       if (changed) refreshViewer();
       nameHint.hidden = !viewer || !peopleEnabled();
+      if (peopleButton) peopleButton.hidden=nameHint.hidden;
       // An alias can change without a new message. Revalidate active
       // labels without replacing posts, expanding drafts or moving focus.
       if ((changed || incremental) && peopleEnabled()) people.refreshPeople();
@@ -820,6 +1137,8 @@ function mount(room,embed) {
       if (chat) {
         if (cursor && !page.items.length && !changed && !posted) return;
         const rows=page.items.map(card);
+        if (posted) getSharedAudio().play("send");
+        else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
         if (cursor) {
           const pruned=timeline.append(rows,thread,posted);
           if (pruned) next=pruned;
@@ -830,7 +1149,7 @@ function mount(room,embed) {
           if (before!=null) timeline.previous(rows,thread);
           else {
             timeline.install(rows,page.parent && card(page.parent));
-            if (page.parent && !replyTo) setReply(page.parent,false);
+            if (page.parent && !replyTo && !posted) setReply(page.parent,false);
           }
           next=page.next;
         }
@@ -839,7 +1158,43 @@ function mount(room,embed) {
           list.childElementCount ? "" : viewer ? "Send the first message." : "No messages yet.");
         return;
       }
-      const rows = page.items.map(card);
+      const inThread = thread !== null;
+      const ordered = inThread
+        ? orderThreadItems(page.items, before == null ? page.parent : null, true)
+        : page.items;
+      let rows;
+      if (inThread) {
+        const rootId = page.parent?.id ?? thread;
+        const seenIds = new Set();
+        const nested = collectNestedReplies(
+          before == null && page.parent ? ordered.slice(1) : ordered,
+          rootId,
+          seenIds,
+          4,
+        );
+        rows = [];
+        if (before == null && page.parent) {
+          rows.push(card(page.parent));
+          if (!replyTo && !posted) setReply(page.parent,false);
+        }
+        for (const {item: entry, depth, cycle, refId} of nested) {
+          if (cycle) {
+            const anchor = element("li", null, {class:"thread-reply-nested"});
+            anchor.style.setProperty("--depth", String(depth));
+            anchor.append(element("span", "↩ Already shown above (" + short(refId) + ")", {class:"cycle-anchor"}));
+            rows.push(anchor);
+          } else {
+            const node = card(entry);
+            node.classList.add("thread-reply-nested");
+            node.style.setProperty("--depth", String(depth));
+            rows.push(node);
+          }
+        }
+      } else {
+        rows = ordered.map(card);
+      }
+      if (posted) getSharedAudio().play("send");
+      else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
       if (cursor) {
         if (!rows.length && !changed) return;
         // Include no gaps if more than a page arrived while away. The
@@ -848,23 +1203,32 @@ function mount(room,embed) {
           status.textContent = [notice, "New messages available. Refresh to see the latest."].filter(Boolean).join(" ");
           return;
         }
-        list.prepend(...rows.reverse());
-        while (list.childElementCount > 25) {
-          list.lastElementChild.remove();
-          next = Number(list.lastElementChild.dataset.seq);
+        if (inThread) {
+          list.append(...rows);
+        } else {
+          list.prepend(...rows.reverse());
+          while (list.childElementCount > 25) {
+            list.lastElementChild.remove();
+            next = Number(list.lastElementChild.dataset.seq);
+          }
+          list.scrollTop = 0;
         }
         older.hidden = next == null;
-        list.scrollTop = 0;
         status.textContent = notice;
         return;
       }
       if (before == null) {
-        if (page.parent) {
+        if (!inThread && page.parent) {
           rows.unshift(card(page.parent));
-          if (!replyTo) setReply(page.parent,false);
+          if (!replyTo && !posted) setReply(page.parent,false);
         }
         list.replaceChildren(...rows);
         list.scrollTop = 0;
+      } else if (inThread) {
+        const anchor = list.firstElementChild?.id === (page.parent?.id ?? thread)
+          ? list.firstElementChild : null;
+        if (anchor) anchor.after(...rows);
+        else list.prepend(...rows);
       } else list.append(...rows);
       browsingHistory = before != null;
       next = page.next;
@@ -877,6 +1241,7 @@ function mount(room,embed) {
         forgetAccount();
         viewer=null;
         nameHint.hidden=true;
+        if (peopleButton) peopleButton.hidden=true;
         login.hidden=false;
         composer.hidden=true;
         refreshViewer();
@@ -884,6 +1249,7 @@ function mount(room,embed) {
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") +
         (publish && !posted ? error.message : readFailure(error));
     } finally {
+      refreshReplyLinks();
       if (!automatic) {
         lock(false);
         if (refocus && !composer.hidden) input.focus({preventScroll:true});
@@ -918,6 +1284,14 @@ function mount(room,embed) {
     }
   }
   window.addEventListener("focus",resume,{signal});
+  window.addEventListener("online",()=>{
+    if (!panel.open) return;
+    // A foreground reload replaces the log with only the newest page.
+    // Resume from the last visible sequence instead, including when a
+    // foreground request is still holding the reader lock.
+    if (chat && contextLoaded) invalidate();
+    else if (!busy) load();
+  },{signal});
   document.addEventListener("visibilitychange",resume,{signal});
   // Recheck the publisher when coming back to an unfinished message.
   // A page restored by the browser must not flash the previous user's text.

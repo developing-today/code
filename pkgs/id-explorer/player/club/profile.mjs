@@ -1,6 +1,6 @@
 // A guest's game name is local. A signed-in player can explicitly publish
 // a profile. Never copy an old local alias into the public record on sign-in.
-import {colorCSS,colorPolicy,defaultAlias,personID,pickedColor,policyKey,shortID,trueColor,validHue,validName} from "./identity.mjs";
+import {colorCSS,colorPolicy,defaultAlias,drawAvatar,personID,pickedColor,policyKey,shortID,trueColor,validHue,validName} from "./identity.mjs";
 export {validName};
 const hues=[160,32,204,335,266,48];
 const storageKey="id-player/v1/";
@@ -30,14 +30,22 @@ export function identity(host,id) {
   title.append(badge);
   card.append(title,who,form,notice,latest);
   host.append(card);
-  let profileKey="guest",entry,previous,people,active=true,epoch=0;
+  let profileKey="guest",avatar,entry,previous,people,active=true,epoch=0;
   const hosted=document.body.hasAttribute("data-launchpad");
   const remote=()=>hosted && document.body.hasAttribute("data-people");
   function paint(){
     const policy=colorPolicy(),account=profileKey!=="guest";
     const color=account ? pickedColor(profileKey,entry.hue,policy.strict) : entry.hue??entry.code%360;
-    badge.style.color=colorCSS(color,policy.palette);
-    badge.textContent="✦ "+entry.name+(account?" · #"+profileKey.slice(-8):" · Local");
+    if(account && remote()){
+      const icon=el("i");
+      icon.className="id-swatch";
+      drawAvatar(icon,profileKey,avatar,color,policy.palette);
+      badge.style.color="inherit";
+      badge.replaceChildren(icon," "+entry.name+" · #"+profileKey.slice(-8));
+    }else{
+      badge.style.color=colorCSS(color,policy.palette);
+      badge.textContent="✦ "+entry.name+(account?" · #"+profileKey.slice(-8):" · Local");
+    }
   }
   function show(){
     alias.value=entry.name;
@@ -49,6 +57,7 @@ export function identity(host,id) {
   }
   function use(account,row){
     profileKey=account??"guest";
+    avatar=row?.avatar;
     const candidate=read(profileKey);
     const code=account ? trueColor(account)
       : Number.isInteger(candidate?.code)?candidate.code:Math.floor(Math.random()*0x1000000);
@@ -69,7 +78,7 @@ export function identity(host,id) {
     notice.textContent=account&&remote()?"Your public name and color follow this ID.":"Local name and color. Invited players can see your name.";
     if(hosted){
       const link=el("a",account?"Profile and colors":"Sign in with Launchpad");
-      link.href=account?"/try/store/?profile=1":"/try/store/?signin=1";
+      link.href=account?"/try/community/?id="+account:"/try/store/?signin=1";
       link.target="_blank";link.rel="noopener";
       if(account&&remote())link.onclick=async e=>{
         e.preventDefault();

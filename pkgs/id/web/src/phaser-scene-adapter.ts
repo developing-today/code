@@ -23,10 +23,17 @@ export interface IdWorldSessionBinding<Frame, Intent> {
   sendIntent(intent: Intent): void;
 }
 
+/** A native button owned by one scene; its label and keyboard activation stay native. */
+export interface PhaserSemanticControl<Intent> {
+  button: HTMLButtonElement;
+  toIntent(): Intent | null;
+}
+
 export interface PhaserSceneAdapterOptions<Frame, Intent> {
   scene: PhaserSceneLike;
   session: IdWorldSessionBinding<Frame, Intent>;
   pointerToIntent(pointer: PhaserPointerLike): Intent;
+  semanticControls?: readonly PhaserSemanticControl<Intent>[];
   onFrame?(frame: Frame): void;
 }
 
@@ -38,51 +45,97 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
   options: PhaserSceneAdapterOptions<Frame, Intent>,
 ): { destroy(): void } {
   const { scene, session, pointerToIntent, onFrame } = options;
-  let active = false;
-  let destroyed = false;
-  let unsubscribe: (() => void) | null = null;
+  const controls = [...(options.semanticControls ?? [])];
+  if (new Set(controls.map(({ button }) => button)).size !== controls.length) {
+    throw new Error("A semantic button may be bound only once per scene");
+  }
 
-  const handlePointer = (...args: unknown[]): void => {
-    if (!active || destroyed) return;
-    const pointer = args[0] as PhaserPointerLike | undefined;
-    if (pointer) session.sendIntent(pointerToIntent(pointer));
+  type Activation = {
+    handlePointer: (...args: unknown[]) => void;
+    unsubscribe: (() => void) | null;
+    buttons: Array<{ button: HTMLButtonElement; handleClick: (event: MouseEvent) => void }>;
   };
-  const handleFrame = (frame: Frame): void => {
-    if (active && !destroyed) onFrame?.(frame);
+  let current: Activation | null = null;
+  let destroyed = false;
+
+  const handleShutdown = (): void => {
+    const activation = current;
+    if (!activation) return;
+    // Invalidate this activation before releasing callbacks: a queued callback
+    // may arrive after the next start, and must not act on behalf of that scene.
+    current = null;
+    try {
+      for (const { button, handleClick } of activation.buttons) {
+        button.removeEventListener("click", handleClick);
+      }
+      scene.input.off("pointerdown", activation.handlePointer);
+    } finally {
+      activation.unsubscribe?.();
+    }
   };
   const handleStart = (): void => {
-    if (active || destroyed) return;
-    active = true;
-    scene.input.on("pointerdown", handlePointer);
+    if (current || destroyed) return;
+    const activation: Activation = {
+      unsubscribe: null,
+      buttons: [],
+      handlePointer: (...args: unknown[]) => {
+        if (current !== activation) return;
+        const pointer = args[0] as PhaserPointerLike | undefined;
+        if (!pointer) return;
+        const intent = pointerToIntent(pointer);
+        if (current === activation) session.sendIntent(intent);
+      },
+    };
+    activation.buttons = controls.map(({ button, toIntent }) => ({
+      button,
+      handleClick: (event) => {
+        if (current !== activation || button.disabled || event.defaultPrevented) return;
+        const intent = toIntent();
+        if (intent !== null && current === activation) {
+          event.preventDefault();
+          session.sendIntent(intent);
+        }
+      },
+    }));
+    current = activation;
     try {
-      unsubscribe = session.subscribe(handleFrame);
+      scene.input.on("pointerdown", activation.handlePointer);
+      for (const { button, handleClick } of activation.buttons) {
+        button.addEventListener("click", handleClick);
+      }
+      const release = session.subscribe((frame) => {
+        if (current === activation) onFrame?.(frame);
+      });
+      // A session is allowed to send its current frame synchronously. Handling
+      // that frame can shut down or destroy the scene before subscribe returns.
+      if (current === activation) activation.unsubscribe = release;
+      else release();
     } catch (error) {
-      active = false;
-      scene.input.off("pointerdown", handlePointer);
+      if (current === activation) handleShutdown();
       throw error;
     }
   };
-  const handleShutdown = (): void => {
-    if (!active) return;
-    active = false;
-    scene.input.off("pointerdown", handlePointer);
-    const release = unsubscribe;
-    unsubscribe = null;
-    release?.();
-  };
   const handleDestroy = (): void => {
     if (destroyed) return;
-    handleShutdown();
     destroyed = true;
-    scene.events.off("start", handleStart);
-    scene.events.off("shutdown", handleShutdown);
-    scene.events.off("destroy", handleDestroy);
+    try {
+      handleShutdown();
+    } finally {
+      scene.events.off("start", handleStart);
+      scene.events.off("shutdown", handleShutdown);
+      scene.events.off("destroy", handleDestroy);
+    }
   };
 
   scene.events.on("start", handleStart);
   scene.events.on("shutdown", handleShutdown);
   scene.events.on("destroy", handleDestroy);
-  handleStart();
+  try {
+    handleStart();
+  } catch (error) {
+    handleDestroy();
+    throw error;
+  }
 
   return {
     destroy: handleDestroy,

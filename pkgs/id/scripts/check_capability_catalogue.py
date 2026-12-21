@@ -142,6 +142,19 @@ REGISTRY_FORMAT = "id.provider-catalogue.structure.v1"
 MAX_REGISTRY_BYTES = 1024 * 1024
 
 
+def _unique_registry_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate registry JSON member {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_registry_constant(literal: str) -> object:
+    raise ValueError(f"registry export contains non-JSON numeric literal {literal}")
+
+
 def compare_registry(catalogue: Path, exported: Path) -> dict:
     """Compare known summary fields only, never copy per-target dispositions."""
     validate_catalogue(catalogue)
@@ -175,19 +188,24 @@ def compare_registry(catalogue: Path, exported: Path) -> dict:
         raw = stream.read(MAX_REGISTRY_BYTES + 1)
     if len(raw) > MAX_REGISTRY_BYTES:
         raise ValueError("registry export exceeds 1 MiB")
-    document = json.loads(raw)
+    document = json.loads(
+        raw, object_pairs_hook=_unique_registry_members, parse_constant=_reject_registry_constant
+    )
     if not isinstance(document, dict) or document.get("format") != REGISTRY_FORMAT:
         raise ValueError("unknown registry export format")
     providers = document.get("providers")
     if not isinstance(providers, list) or not providers:
         raise ValueError("registry export has no providers")
     current = {}
+    seen_names: set[str] = set()
     for row in providers:
         name = row.get("name") if isinstance(row, dict) else None
         if not isinstance(name, str) or not PROVIDER_NAME.fullmatch(name):
             raise ValueError("registry export contains an invalid provider name")
-        if name in current:
+        # Mirror the historical catalogue's case-variant uniqueness rule.
+        if name.casefold() in seen_names:
             raise ValueError(f"duplicate registry provider {name}")
+        seen_names.add(name.casefold())
         version = row.get("version")
         if type(version) is not int or not 0 < version <= 0xFFFFFFFF:
             raise ValueError(f"invalid registry version for {name}")
@@ -195,7 +213,7 @@ def compare_registry(catalogue: Path, exported: Path) -> dict:
             value = row.get(field)
             if not isinstance(value, str) or value not in values:
                 raise ValueError(f"invalid registry {field} for {name}")
-        if not isinstance(row.get("class"), str) or not row["class"]:
+        if not isinstance(row.get("class"), str) or not row["class"].strip():
             raise ValueError(f"missing registry class for {name}")
         current[name] = {field: row[field] for field in SUMMARY_FIELDS}
 

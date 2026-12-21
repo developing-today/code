@@ -1,0 +1,131 @@
+import routes.GridPath
+
+MultiFlowConsumer := {}.{}
+
+bounds : GridPath.Bounds
+bounds = { columns: 3, rows: 1 }
+
+c : U64 -> GridPath.Cell
+c = |x| { x, y: 0 }
+
+summary : List(GridPath.Flow) -> List((U64, U64, U64))
+summary = |rows| List.map(rows, |row| {
+    next = match row.step {
+        GridPath.Direction.AtGoal => row.cell.x
+        GridPath.Direction.Toward(p) => p.x
+    }
+    (row.cell.x, row.cost, next)
+})
+
+expect match (GridPath.flow_to_any(bounds, [c(2), c(0), c(2)], 3, [1, 1, 1]),
+    GridPath.flow_to_any(bounds, [c(0), c(2)], 3, [1, 1, 1])) {
+    (Ok(reverse), Ok(forward)) =>
+        summary(reverse) == [(0, 0, 0), (2, 0, 2), (1, 1, 0)] and summary(reverse) == summary(forward)
+    _ => Bool.False
+}
+
+expect match GridPath.flow_to_any(bounds, [c(0), c(2)], 3, [9, 1, 2]) {
+    Ok(result) => summary(result) == [(0, 0, 0), (2, 0, 2), (1, 2, 2)]
+    _ => Bool.False
+}
+
+expect match (GridPath.flow_to_any(bounds, [c(2)], 3, [2, 4, 1]),
+    GridPath.flow_to(bounds, c(2), 3, [2, 4, 1])) {
+    (Ok(multi), Ok(single)) => summary(multi) == summary(single)
+    _ => Bool.False
+}
+
+expect match (GridPath.flow_to_any(bounds, [], 3, [1, 1, 1]),
+    GridPath.flow_to_any(bounds, List.repeat(c(0), 257), 3, [1, 1, 1]),
+    GridPath.flow_to_any(bounds, [c(0), c(3)], 3, [1, 1, 1]),
+    GridPath.flow_to_any(bounds, [c(0), c(2)], 3, [1, 1, 0]),
+    GridPath.flow_to_any(bounds, [c(0), c(2)], 2, [1, 1, 1])) {
+    (Err(GridPath.MultiFailure.InvalidGoalCount), Err(GridPath.MultiFailure.InvalidGoalCount),
+        Err(GridPath.MultiFailure.Search(GridPath.WeightedFailure.Outside)),
+        Err(GridPath.MultiFailure.Search(GridPath.WeightedFailure.BlockedEndpoint)),
+        Err(GridPath.MultiFailure.Search(GridPath.WeightedFailure.SearchLimit))) => Bool.True
+    _ => Bool.False
+}
+
+expect match GridPath.flow_to_any(bounds, [c(0), c(2)], 3, [9, 1, 2]) {
+    Ok(field) => match (GridPath.route_from_flow(bounds, c(1), 2, field),
+        GridPath.route_from_flow(bounds, c(0), 1, field),
+        GridPath.route_from_flow(bounds, c(1), 1, field)) {
+        (Ok(route), Ok(already), Err(GridPath.FlowRouteFailure.SearchLimit)) =>
+            List.map(route.cells, |cell| cell.x) == [1, 2] and route.cost == 2
+            and List.map(already.cells, |cell| cell.x) == [0] and already.cost == 0
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match GridPath.flow_to(bounds, c(2), 3, [1, 0, 1]) {
+    Ok(field) => match (GridPath.route_from_flow(bounds, c(0), 3, field),
+        GridPath.route_from_flow(bounds, c(3), 3, field)) {
+        (Err(GridPath.FlowRouteFailure.Unreachable), Err(GridPath.FlowRouteFailure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    start : GridPath.Flow
+    start = { cell: c(0), cost: 2, step: GridPath.Direction.Toward(c(1)) }
+    end : GridPath.Flow
+    end = { cell: c(1), cost: 0, step: GridPath.Direction.AtGoal }
+    match (GridPath.route_from_flow(bounds, c(0), 3, [start, start]),
+        GridPath.route_from_flow(bounds, c(0), 3, [start]),
+        GridPath.route_from_flow(bounds, c(0), 3, [start, { ..end, cost: 2 }]),
+        GridPath.route_from_flow(bounds, c(0), 3, [{ ..start, step: GridPath.Direction.Toward(c(2)) }, end]),
+        GridPath.route_from_flow(bounds, c(1), 3, [{ ..end, cost: 1 }])) {
+        (Err(GridPath.FlowRouteFailure.InvalidField), Err(GridPath.FlowRouteFailure.InvalidField),
+         Err(GridPath.FlowRouteFailure.InvalidField), Err(GridPath.FlowRouteFailure.InvalidField),
+         Err(GridPath.FlowRouteFailure.InvalidField)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+entered_cost : GridPath.WeightedPath, List(U64) -> U64
+entered_cost = |route, costs|
+    List.fold(List.drop_first(route.cells, 1), 0.U64, |sum, cell|
+        sum + (List.get(costs, cell.y * 3 + cell.x) ?? 0))
+
+expect {
+    square : GridPath.Bounds
+    square = { columns: 3, rows: 3 }
+    east : GridPath.Cell
+    east = { x: 2, y: 0 }
+    south : GridPath.Cell
+    south = { x: 0, y: 2 }
+    keys = List.map_with_index(List.repeat(Bool.True, 9), |_, i| i)
+    maps = List.map_with_index(List.repeat(Bool.True, 64), |_, sample|
+        List.map(keys, |i| {
+            weight = ((sample / ((i % 4) + 1)) + i * 11) % 7
+            if i == 2 or i == 6 { weight + 1 } else { weight }
+        }))
+    List.all(maps, |costs| match GridPath.flow_to_any(square, [east, south], 9, costs) {
+        Err(_) => Bool.False
+        Ok(field) => List.all(keys, |i| {
+            start : GridPath.Cell
+            start = { x: i % 3, y: i / 3 }
+            route = GridPath.route_from_flow(square, start, 9, field)
+            one = GridPath.cheapest(square, start, east, 9, costs)
+            two = GridPath.cheapest(square, start, south, 9, costs)
+            match (route, one, two) {
+                (Ok(saved), Ok(a), Ok(b)) => {
+                    least = if a.cost <= b.cost { a.cost } else { b.cost }
+                    saved.cost == least and entered_cost(saved, costs) == least
+                }
+                (Ok(saved), Ok(a), Err(GridPath.WeightedFailure.Unreachable)) =>
+                    saved.cost == a.cost and entered_cost(saved, costs) == a.cost
+                (Ok(saved), Err(GridPath.WeightedFailure.Unreachable), Ok(b)) =>
+                    saved.cost == b.cost and entered_cost(saved, costs) == b.cost
+                (Err(GridPath.FlowRouteFailure.Unreachable),
+                    Err(GridPath.WeightedFailure.Unreachable), Err(GridPath.WeightedFailure.Unreachable)) => Bool.True
+                (Err(GridPath.FlowRouteFailure.Unreachable),
+                    Err(GridPath.WeightedFailure.BlockedEndpoint), Err(GridPath.WeightedFailure.BlockedEndpoint)) => Bool.True
+                _ => Bool.False
+            }
+        })
+    })
+}

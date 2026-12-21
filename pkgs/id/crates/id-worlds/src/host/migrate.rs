@@ -116,8 +116,102 @@ impl HostLifecycle {
         pinned_source: [u8; 32],
         target_world_id: &str,
     ) -> anyhow::Result<PreparedMigrationCandidate> {
-        let _ = (export_path, pinned_source, target_world_id);
-        anyhow::bail!("verified new-ID migration candidates are not implemented")
+        if target_world_id.is_empty()
+            || target_world_id.contains(['/', '\\', '\0'])
+            || target_world_id == "."
+            || target_world_id == ".."
+            || target_world_id.trim() != target_world_id
+        {
+            bail!("invalid target world ID {target_world_id:?}");
+        }
+        if self.snapshot().worlds.contains_key(target_world_id)
+            || self.root.join(target_world_id).exists()
+        {
+            bail!("target world ID {target_world_id:?} already exists on this host");
+        }
+        let export_bytes = std::fs::read(export_path)
+            .with_context(|| format!("read export {}", export_path.display()))?;
+        let source_export_digest = blake3::hash(&export_bytes).to_hex().to_string();
+        let source_public_key = {
+            let mut out = String::with_capacity(64);
+            for byte in pinned_source {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{byte:02x}");
+            }
+            out
+        };
+        let stage_root = self.root.join(MIGRATION_STAGING_DIR).join(target_world_id);
+        let world_dir = stage_root.join("world");
+        let receipt_path = stage_root.join("candidate.json");
+        if receipt_path.is_file() {
+            let existing: MigrationCandidateRecord = serde_json::from_slice(
+                &std::fs::read(&receipt_path)
+                    .with_context(|| format!("read {}", receipt_path.display()))?,
+            )
+            .with_context(|| format!("parse {}", receipt_path.display()))?;
+            let actual_journal = std::fs::read(world_dir.join(JOURNAL_FILE))
+                .with_context(|| format!("read staged journal in {}", world_dir.display()))?;
+            let actual_digest = blake3::hash(&actual_journal).to_hex().to_string();
+            anyhow::ensure!(
+                existing.target_world_id == target_world_id
+                    && existing.source_public_key == source_public_key
+                    && existing.source_export_digest == source_export_digest
+                    && existing.target_journal_digest == actual_digest,
+                "existing staged candidate {target_world_id:?} does not match this export"
+            );
+            return Ok(PreparedMigrationCandidate {
+                record: existing,
+                world_dir,
+            });
+        }
+        std::fs::create_dir_all(&stage_root)
+            .with_context(|| format!("create {}", stage_root.display()))?;
+        let tmp_import = stage_root.join("source-import");
+        if tmp_import.exists() {
+            std::fs::remove_dir_all(&tmp_import)
+                .with_context(|| format!("remove stale {}", tmp_import.display()))?;
+        }
+        let manifest = crate::world_export::import_world_from_file(
+            export_path,
+            &tmp_import,
+            pinned_source,
+        )
+        .await?;
+        if manifest.world == target_world_id {
+            let _ = std::fs::remove_dir_all(&tmp_import);
+            bail!("target world ID must differ from source world ID {:?}", manifest.world);
+        }
+        if world_dir.exists() {
+            let _ = std::fs::remove_dir_all(&world_dir);
+        }
+        let fork_res = crate::world_store::fork_world(
+            &tmp_import,
+            &world_dir,
+            &crate::world_store::ForkSpec {
+                from_world_id: manifest.world.clone(),
+                to_world_id: target_world_id.to_owned(),
+                template: false,
+            },
+        );
+        let _ = std::fs::remove_dir_all(&tmp_import);
+        fork_res?;
+        let target_journal = std::fs::read(world_dir.join(JOURNAL_FILE))
+            .with_context(|| format!("read staged journal in {}", world_dir.display()))?;
+        let target_journal_digest = blake3::hash(&target_journal).to_hex().to_string();
+        let record = MigrationCandidateRecord {
+            format: "id.migration-candidate.v1".to_owned(),
+            source_world_id: manifest.world,
+            target_world_id: target_world_id.to_owned(),
+            source_public_key,
+            source_export_digest,
+            source_journal_digest: manifest.journal_digest,
+            source_entries: manifest.entries,
+            target_journal_digest,
+            membership_reissue_required: true,
+        };
+        std::fs::write(&receipt_path, serde_json::to_vec_pretty(&record)?)
+            .with_context(|| format!("write {}", receipt_path.display()))?;
+        Ok(PreparedMigrationCandidate { record, world_dir })
     }
 }
 
