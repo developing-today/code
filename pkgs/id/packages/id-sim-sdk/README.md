@@ -76,3 +76,8 @@ by the supplied predicate are intentionally left untouched.
 then duration, before allocating any zero-acceleration control list.
 Oversized calls are refused with `OverBudget` even if the duration
 would also be refused.
+
+`MotionBatch.replay_budget(frames, max_frames, max_controls)` reports
+aggregate usage and headroom using the same limits as replay. It does
+not step a world or check per-frame durations, control IDs, or step limits.
+A successful budget report is not a guarantee that replay succeeds.
