@@ -477,9 +477,7 @@ class RecentlyClosedPaginationTests(unittest.TestCase):
         # hour, so there is exactly one chunk.
         now = datetime.now(timezone.utc)
         since = now - timedelta(hours=1)
-        updated = (since + timedelta(minutes=30)).isoformat().replace(
-            "+00:00", "Z"
-        )
+        updated = (since + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
         captured = {}
 
         class Stdout:
@@ -500,10 +498,7 @@ class RecentlyClosedPaginationTests(unittest.TestCase):
                     )
                 else:
                     body = json.dumps(
-                        [
-                            {"number": i, "updated_at": updated}
-                            for i in range(100, 102)
-                        ]
+                        [{"number": i, "updated_at": updated} for i in range(100, 102)]
                     )
                     out = "HTTP/2.0 200 OK\n\n" + body
                 return Stdout(out)
@@ -523,9 +518,7 @@ class RecentlyClosedPaginationTests(unittest.TestCase):
         # The follow-up follows GitHub's Link URL verbatim — a
         # cursor URL served by GitHub, not a `page` parameter we
         # constructed (#23224).
-        self.assertEqual(
-            captured["args"][1][-1], "https://api.github.com/next-page"
-        )
+        self.assertEqual(captured["args"][1][-1], "https://api.github.com/next-page")
         self.assertEqual([i["number"] for i in issues], list(range(102)))
 
 
@@ -580,9 +573,7 @@ class RecentlyClosedIssuesUrlTests(unittest.TestCase):
                 captured["path"] = path
                 return [], None
 
-        CapturingGh().recently_closed_issues(
-            "developing-today/code", since.isoformat()
-        )
+        CapturingGh().recently_closed_issues("developing-today/code", since.isoformat())
         query = captured["path"].split("?", 1)[1]
         params = urllib.parse.parse_qs(query)
         self.assertEqual(params["since"], [since.isoformat()])
@@ -623,27 +614,19 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
             def api_page(self, path):
                 self.paths.append(path)
                 if path.startswith("next:"):
-                    rest = path[len("next:"):]
+                    rest = path[len("next:") :]
                     since, idx = rest.rsplit(":", 1)
                     idx = int(idx)
                 else:
-                    since = urllib.parse.parse_qs(path.split("?", 1)[1])[
-                        "since"
-                    ][0]
+                    since = urllib.parse.parse_qs(path.split("?", 1)[1])["since"][0]
                     idx = 0
                 key = (since, idx)
                 if self._fail.get(key, 0):
                     self._fail[key] -= 1
-                    raise RuntimeError(
-                        "gh api repos/x/issues timed out after 30s"
-                    )
+                    raise RuntimeError("gh api repos/x/issues timed out after 30s")
                 pages = self._chunks[since]
                 items = pages[idx]
-                nxt = (
-                    f"next:{since}:{idx + 1}"
-                    if idx + 1 < len(pages)
-                    else None
-                )
+                nxt = f"next:{since}:{idx + 1}" if idx + 1 < len(pages) else None
                 return items, nxt
 
         return ChunkingGh(chunks, fail)
@@ -667,9 +650,7 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
         chunks = {}
         expected = []
         for k, start in enumerate(starts):
-            at = (start + timedelta(minutes=30)).isoformat().replace(
-                "+00:00", "Z"
-            )
+            at = (start + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
             page = [
                 self._issue(100 + k * 10 + 1, at),
                 self._issue(100 + k * 10 + 2, at),
@@ -699,20 +680,15 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
 
         gh = self._chunking_gh(chunks)
         issues = gh.recently_closed_issues(REPO, since_dt.isoformat())
-        self.assertEqual(
-            sorted(i["number"] for i in issues), sorted(expected)
-        )
-        self.assertEqual(
-            [i["number"] for i in issues].count(999), 1, "boundary dup"
-        )
+        self.assertEqual(sorted(i["number"] for i in issues), sorted(expected))
+        self.assertEqual([i["number"] for i in issues].count(999), 1, "boundary dup")
         self.assertNotIn(555, [i["number"] for i in issues])
         # One initial request per chunk, stepping exactly one day,
         # each with a percent-encoded since and no `page` param.
         initial = [p for p in gh.paths if not p.startswith("next:")]
         self.assertEqual(len(initial), len(starts))
         sinces = [
-            urllib.parse.parse_qs(p.split("?", 1)[1])["since"][0]
-            for p in initial
+            urllib.parse.parse_qs(p.split("?", 1)[1])["since"][0] for p in initial
         ]
         self.assertEqual(sinces, [s.isoformat() for s in starts])
         for p in initial:
@@ -723,9 +699,7 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
     def test_page_timeout_is_retried_once(self):
         now = datetime.now(timezone.utc)
         since_dt = now - timedelta(hours=1)
-        at = (since_dt + timedelta(minutes=30)).isoformat().replace(
-            "+00:00", "Z"
-        )
+        at = (since_dt + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
         gh = self._chunking_gh(
             {since_dt.isoformat(): [[self._issue(9106, at)]]},
             fail={(since_dt.isoformat(), 0): 1},
@@ -739,9 +713,7 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
     def test_persistent_page_failure_skips_repo(self):
         now = datetime.now(timezone.utc)
         since_dt = now - timedelta(hours=1)
-        gh = self._chunking_gh(
-            {}, fail={(since_dt.isoformat(), 0): 2}
-        )
+        gh = self._chunking_gh({}, fail={(since_dt.isoformat(), 0): 2})
         with self.assertRaises(RuntimeError):
             gh.recently_closed_issues(REPO, since_dt.isoformat())
         # ...and process_repo turns that into a skip with the
@@ -758,12 +730,8 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
     def test_fetch_stops_at_chunk_end(self):
         now = datetime.now(timezone.utc)
         since_dt = now - timedelta(hours=1)
-        inside = (since_dt + timedelta(minutes=30)).isoformat().replace(
-            "+00:00", "Z"
-        )
-        past = (now + timedelta(hours=1)).isoformat().replace(
-            "+00:00", "Z"
-        )
+        inside = (since_dt + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
+        past = (now + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
         gh = self._chunking_gh(
             {
                 since_dt.isoformat(): [
@@ -783,13 +751,184 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
     def test_page_cap_fails_loudly(self):
         now = datetime.now(timezone.utc)
         since_dt = now - timedelta(hours=1)
-        at = (since_dt + timedelta(minutes=30)).isoformat().replace(
-            "+00:00", "Z"
-        )
+        at = (since_dt + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
         pages = [[self._issue(i, at)] for i in range(wd.LIST_MAX_PAGES_PER_CHUNK + 1)]
         gh = self._chunking_gh({since_dt.isoformat(): pages})
         with self.assertRaises(RuntimeError):
             gh.recently_closed_issues(REPO, since_dt.isoformat())
+
+
+class RecentlyClosedAdaptiveChunkingTests(unittest.TestCase):
+    """Adaptive subdivision (this fix): a chunk whose page walk
+    hits the cap splits in half and walks each half instead of
+    failing. The 2026-12-12 sweep checkpointed the code watermark
+    to 19:07Z; the shifted grid put >5,000 updated closes inside
+    the next 1-day chunk, the chunk exceeded 50 pages, and every
+    rerun rebuilt the identical grid and skipped the repo at the
+    identical chunk — the watermark could never advance.
+
+    Oracle: an oversized chunk returns the full merged set with
+    the boundary close deduped; subdivision recurses until every
+    window fits and terminates (bounded page calls); a window at
+    the minimum width that still overflows raises, so
+    process_repo skips the repo with its watermark untouched."""
+
+    def _gh(self, chunks):
+        class AdaptiveGh(wd.GhClient):
+            """GhClient whose page layer is canned, in the shape
+            of RecentlyClosedChunkingTests' fake: chunks maps a
+            window's `since` value to its pages; follow-ups arrive
+            as "next:<since>:<idx>". Windows created by
+            subdivision are keyed by their own `since`, except a
+            first half, which shares its parent's `since` and so
+            re-walks the same stream, stopping at its own end."""
+
+            def __init__(self, chunks):
+                self._chunks = chunks
+                self.paths = []
+
+            def api_page(self, path):
+                self.paths.append(path)
+                if path.startswith("next:"):
+                    rest = path[len("next:") :]
+                    since, idx = rest.rsplit(":", 1)
+                    idx = int(idx)
+                else:
+                    since = urllib.parse.parse_qs(path.split("?", 1)[1])["since"][0]
+                    idx = 0
+                pages = self._chunks[since]
+                items = pages[idx]
+                nxt = f"next:{since}:{idx + 1}" if idx + 1 < len(pages) else None
+                return items, nxt
+
+        return AdaptiveGh(chunks)
+
+    def _issue(self, number, at):
+        return {"number": number, "updated_at": at}
+
+    def _initial_sinces(self, gh):
+        return [
+            urllib.parse.parse_qs(p.split("?", 1)[1])["since"][0]
+            for p in gh.paths
+            if not p.startswith("next:")
+        ]
+
+    def test_oversized_chunk_subdivides_and_merges(self):
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(hours=25)
+        mid = start + timedelta(hours=12)
+        day2 = start + timedelta(hours=24)
+        first = (start + timedelta(hours=1)).isoformat()
+        second = (start + timedelta(hours=13)).isoformat()
+        # One stream for the day chunk (and its first half, which
+        # shares the chunk's `since`): 60 one-item pages. The full
+        # walk hits the 50-page cap; the first-half walk stops at
+        # the first item past mid.
+        stream = [[self._issue(n, first)] for n in range(1, 31)]
+        stream.append([self._issue(999, mid.isoformat())])
+        stream += [[self._issue(n, second)] for n in range(31, 60)]
+        chunks = {
+            start.isoformat(): stream,
+            mid.isoformat(): [[self._issue(999, mid.isoformat())]]
+            + [[self._issue(n, second)] for n in range(31, 60)],
+            day2.isoformat(): [[self._issue(777, day2.isoformat())]],
+        }
+        gh = self._gh(chunks)
+        issues = gh.recently_closed_issues(REPO, start.isoformat())
+        numbers = [i["number"] for i in issues]
+        self.assertEqual(sorted(numbers), sorted(list(range(1, 60)) + [999, 777]))
+        # The boundary-exact close at mid is offered by both
+        # halves; it is returned once.
+        self.assertEqual(numbers.count(999), 1, "boundary dup")
+        # The second half was walked as its own window.
+        self.assertIn(mid.isoformat(), self._initial_sinces(gh))
+
+    def test_subdivision_recurses_and_terminates(self):
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(hours=25)
+        half = start + timedelta(hours=12)
+        quarter = start + timedelta(hours=6)
+        day2 = start + timedelta(hours=24)
+        # Q1 + Q2 = 60 pages under the first half's `since`: the
+        # day walk and the half walk both overflow, so subdivision
+        # must recurse to quarters before any window fits.
+        stream = [
+            [self._issue(n, (start + timedelta(hours=1)).isoformat())]
+            for n in range(101, 131)
+        ] + [
+            [self._issue(n, (start + timedelta(hours=7)).isoformat())]
+            for n in range(131, 161)
+        ]
+        chunks = {
+            start.isoformat(): stream,
+            quarter.isoformat(): [
+                [self._issue(n, (start + timedelta(hours=7)).isoformat())]
+                for n in range(131, 161)
+            ]
+            + [[self._issue(555, (start + timedelta(hours=13)).isoformat())]],
+            half.isoformat(): [
+                [self._issue(n, (start + timedelta(hours=13)).isoformat())]
+                for n in range(161, 181)
+            ]
+            + [
+                [self._issue(n, (start + timedelta(hours=19)).isoformat())]
+                for n in range(181, 201)
+            ],
+            day2.isoformat(): [[self._issue(888, day2.isoformat())]],
+        }
+        gh = self._gh(chunks)
+        issues = gh.recently_closed_issues(REPO, start.isoformat())
+        self.assertEqual(
+            sorted(i["number"] for i in issues),
+            sorted(list(range(101, 201)) + [888]),
+        )
+        # Both subdivision levels were walked as their own
+        # windows, and the total page-call count stayed bounded:
+        # subdivision terminated instead of splitting forever.
+        sinces = self._initial_sinces(gh)
+        self.assertIn(quarter.isoformat(), sinces)
+        self.assertIn(half.isoformat(), sinces)
+        self.assertLess(len(gh.paths), 250)
+
+    def test_minimum_window_overflow_still_skips_repo(self):
+        class AlwaysNextGh(wd.GhClient):
+            """A wedged Link cycle: every page claims a next page,
+            so every window overflows the cap no matter how far it
+            subdivides. Items sit one minute after the window's
+            `since`, so no walk ever stops early at a window end."""
+
+            def __init__(self):
+                self.paths = []
+
+            def api_page(self, path):
+                self.paths.append(path)
+                if path.startswith("next:"):
+                    since, idx = path[len("next:") :].rsplit(":", 1)
+                    idx = int(idx)
+                else:
+                    since = urllib.parse.parse_qs(path.split("?", 1)[1])["since"][0]
+                    idx = 0
+                at = (wd.parse_iso(since) + timedelta(minutes=1)).isoformat()
+                return (
+                    [{"number": 1, "updated_at": at}],
+                    f"next:{since}:{idx + 1}",
+                )
+
+        now = datetime.now(timezone.utc)
+        # A single 30-minute window is already at the minimum
+        # width: overflow raises instead of subdividing.
+        since_dt = now - timedelta(minutes=30)
+        gh = AlwaysNextGh()
+        with self.assertRaises(RuntimeError) as ctx:
+            gh.recently_closed_issues(REPO, since_dt.isoformat())
+        self.assertIn("exceeded", str(ctx.exception))
+        # ...and through process_repo the repo skips cleanly with
+        # its watermark untouched (the #18190 skip guard), even
+        # though the 2-hour scan window subdivides once first.
+        watermark = (now - timedelta(hours=1)).isoformat()
+        actions, new_watermark = wd.process_repo(AlwaysNextGh(), REPO, watermark)
+        self.assertEqual(actions, [])
+        self.assertEqual(new_watermark, watermark)
 
 
 class PartialRepairTests(unittest.TestCase):
@@ -1017,9 +1156,7 @@ class TimelinePaginationTests(unittest.TestCase):
                 # Simulate gh --paginate concatenating two pages:
                 # 100 filler events, then the close event.
                 payload = [dict(filler) for _ in range(100)]
-                payload.append(
-                    close_event(BOT, "2026-11-13T03:04:00Z")
-                )
+                payload.append(close_event(BOT, "2026-11-13T03:04:00Z"))
                 return Stdout(json.dumps(payload))
 
         events = PagingGh().timeline(REPO, 9106)
@@ -1113,9 +1250,7 @@ class CheckpointTests(unittest.TestCase):
                     wd.main(["--state", state_path, "--repo", REPO])
                 # Issues 1 and 2 were reopened, and the state file
                 # holds the checkpoint at issue 2's close.
-                self.assertEqual(
-                    [c[2] for c in gh.calls if c[0] == "reopen"], [1, 2]
-                )
+                self.assertEqual([c[2] for c in gh.calls if c[0] == "reopen"], [1, 2])
                 self.assertEqual(wd.load_state(state_path).get(REPO), t2)
 
                 # Second run from the checkpointed state: issues 1
@@ -1124,13 +1259,9 @@ class CheckpointTests(unittest.TestCase):
                 gh.kill_on = set()
                 gh.calls = []
                 gh.timeline_calls = []
-                self.assertEqual(
-                    wd.main(["--state", state_path, "--repo", REPO]), 0
-                )
+                self.assertEqual(wd.main(["--state", state_path, "--repo", REPO]), 0)
                 self.assertEqual(gh.timeline_calls.count(3), 1)
-                self.assertEqual(
-                    [c[2] for c in gh.calls if c[0] == "reopen"], [3]
-                )
+                self.assertEqual([c[2] for c in gh.calls if c[0] == "reopen"], [3])
                 self.assertEqual(wd.load_state(state_path).get(REPO), t3)
         finally:
             wd.GhClient = real_client
@@ -1179,9 +1310,7 @@ class CheckpointTests(unittest.TestCase):
             closed_ats={1: t_new, 2: t_old},
         )
         seen = []
-        _, new_watermark = wd.process_repo(
-            gh, REPO, watermark, on_progress=seen.append
-        )
+        _, new_watermark = wd.process_repo(gh, REPO, watermark, on_progress=seen.append)
         self.assertEqual(new_watermark, t_new)
         self.assertTrue(seen)
         self.assertTrue(all(cp == t_new for cp in seen))

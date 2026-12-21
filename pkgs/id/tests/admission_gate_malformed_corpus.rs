@@ -62,7 +62,12 @@ fn base_body(signer: &str, k: &SigningKey, payload: &[u8]) -> Body {
 
 fn base_envelope() -> Envelope {
     let alice = key(11);
-    Envelope::sign(base_body("alice", &alice, PAYLOAD), PAYLOAD.to_vec(), &alice).unwrap()
+    Envelope::sign(
+        base_body("alice", &alice, PAYLOAD),
+        PAYLOAD.to_vec(),
+        &alice,
+    )
+    .unwrap()
 }
 
 fn gate() -> AdmissionGate {
@@ -381,7 +386,9 @@ fn corpus() -> Vec<CorpusEntry> {
     let alice = key(11);
     let mut lying_body = base_body("alice", &alice, PAYLOAD);
     lying_body.payload_length = PAYLOAD.len() as u64 + 5;
-    let signature = alice.sign(&signature_preimage(&lying_body).unwrap()).to_bytes();
+    let signature = alice
+        .sign(&signature_preimage(&lying_body).unwrap())
+        .to_bytes();
     let lying = Envelope {
         body: lying_body,
         payload: PAYLOAD.to_vec(),
@@ -497,8 +504,12 @@ fn corpus() -> Vec<CorpusEntry> {
     ));
     // signer_id rewritten to an unregistered signer and the body
     // re-signed with the body key: stages 1-2 pass, stage 3 refuses.
-    let carol = Envelope::sign(base_body("carol", &alice, PAYLOAD), PAYLOAD.to_vec(), &alice)
-        .unwrap();
+    let carol = Envelope::sign(
+        base_body("carol", &alice, PAYLOAD),
+        PAYLOAD.to_vec(),
+        &alice,
+    )
+    .unwrap();
     entries.push(entry(
         "unregistered-signer-resigned",
         "combination",

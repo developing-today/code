@@ -18,7 +18,10 @@ fn registry_json_round_trip_and_lookup() {
     );
     assert!(!reg.is_empty());
     assert_eq!(reg.account_for("world-alpha"), Some("acct-alpha"));
-    assert_eq!(reg.config_for("world-alpha").unwrap().mode, ChargeMode::Creator);
+    assert_eq!(
+        reg.config_for("world-alpha").unwrap().mode,
+        ChargeMode::Creator
+    );
 
     let json = serde_json::to_string(&reg).unwrap();
     let parsed = WorldAccountRegistry::from_json_str(&json).unwrap();
@@ -66,7 +69,8 @@ fn storage_quota_and_principal_resolution() {
         account: None,
         mode: ChargeMode::Creator,
     };
-    let resolved = resolve_charge_account("w1", &cfg, Some("creator-key"), Some("caller-key")).unwrap();
+    let resolved =
+        resolve_charge_account("w1", &cfg, Some("creator-key"), Some("caller-key")).unwrap();
     assert_eq!(resolved, "creator-key");
 
     let missing_creator = resolve_charge_account("w1", &cfg, None, Some("caller-key")).unwrap_err();

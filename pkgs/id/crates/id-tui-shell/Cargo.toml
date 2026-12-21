@@ -27,6 +27,7 @@ world-mux = [
 
 [dependencies]
 anyhow = { version = "1", optional = true }
+base64 = "0.23"
 id = { path = "../..", default-features = false, features = ["world"] }
 id-caps = { path = "../id-caps", default-features = false, optional = true }
 id-core = { path = "../id-core", default-features = false, features = ["world"], optional = true }
@@ -38,6 +39,7 @@ iroh-blobs = { version = "0.103", optional = true }
 ratatui = { version = "0.30.2", default-features = false, features = ["std", "crossterm"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"], optional = true }
+unicode-segmentation = "1.13"
 
 [dev-dependencies]
 # The behavioral completion tests (tests/behavioral.rs, #12818 slice 2
@@ -72,10 +74,13 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 multiple_crate_versions = "allow"
 cargo_common_metadata = "allow"
 # Mirrors pkgs/id/Cargo.toml:384 (Clippy 1.99 nursery false positives on `WorldLease` holders).

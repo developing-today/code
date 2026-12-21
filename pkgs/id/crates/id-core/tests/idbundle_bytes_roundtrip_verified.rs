@@ -18,8 +18,16 @@ fn empty_and_populated_bundles_round_trip_verbatim() {
         "pop-1",
         "bob",
         vec![
-            (String::from("meta/info.json"), String::from("application/json"), b"{}".to_vec()),
-            (String::from("blobs/raw.bin"), String::from("application/octet-stream"), vec![0, 255, 42]),
+            (
+                String::from("meta/info.json"),
+                String::from("application/json"),
+                b"{}".to_vec(),
+            ),
+            (
+                String::from("blobs/raw.bin"),
+                String::from("application/octet-stream"),
+                vec![0, 255, 42],
+            ),
         ],
     )
     .expect("pack populated");

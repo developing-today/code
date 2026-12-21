@@ -84,7 +84,11 @@ pub struct RemovalVisibility {
 impl RemovalVisibility {
     /// A record for concurrent content under the default policy:
     /// kept, membership as given, no hide flag.
-    pub fn kept(content_id: impl Into<String>, kind: ContentKind, membership: MembershipState) -> Self {
+    pub fn kept(
+        content_id: impl Into<String>,
+        kind: ContentKind,
+        membership: MembershipState,
+    ) -> Self {
         Self {
             content_id: content_id.into(),
             kind,
@@ -159,7 +163,8 @@ mod tests {
     /// two axes cannot be conflated in either direction.
     #[test]
     fn explicit_flag_hides_even_with_active_membership() {
-        let mut record = RemovalVisibility::kept("c4", ContentKind::Document, MembershipState::Active);
+        let mut record =
+            RemovalVisibility::kept("c4", ContentKind::Document, MembershipState::Active);
         record.hide = Some(directive());
         assert_eq!(record.visibility(), Visibility::Hidden);
     }

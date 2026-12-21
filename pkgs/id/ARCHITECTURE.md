@@ -248,11 +248,11 @@ design (`doc/2026-11-13T03-40-00Z_design_id-atlas-summit/crosscut/versioned-desi
 event log, world store, object bucket, message stream, and transport are
 distinct ports — and a single "store abstraction" does not merge them:
 existing blob, event, world, and sync authorities remain separately
-owned, while the record capability declaration seam is mapped below. The
-record seam declares semantics only; it does not implement record IO. An
-adapter either satisfies a port's declared capabilities or returns a structured unsupported result; it
-must not silently emulate weaker semantics, and an adapter-specific API
-stays behind its own port boundary.
+owned. The native Rust record seam declares capabilities only; the
+browser `IndexedDbStore` is the concrete record-IO adapter mapped below.
+An adapter either satisfies a port's declared capabilities or returns a
+structured unsupported result; it must not silently emulate weaker
+semantics, and an adapter-specific API stays behind its own port boundary.
 
 ### Seam-map classification
 
@@ -262,13 +262,25 @@ stays behind its own port boundary.
 | event | `id-events` — `crates/id-events/src/event_store/mod.rs`                               | `EventStore`, behind the `Storage` / `FileStorage` file seam                         | one separate redb file per store directory                                                                          | signed event log: chains, heads, fork proofs, waiting pool |
 | world | `id-worlds` — `crates/id-worlds/src/world_store.rs`                                   | `FileJournal`, `ModuleDir`                                                           | fsynced `journal.jsonl` plus content-addressed `modules/<blake3>.wasm`                                              | durable world state: journal replay and installed modules  |
 | sync  | `id-sync` — `crates/id-sync/src/envelope_outbox.rs`, `crates/id-sync/src/log_sync.rs` | `Outbox`, `SyncProtocol`                                                             | append-only outbox journal file, replayed on open                                                                   | pending envelope delivery only; no stored-data authority   |
-| record | `id-store` — `crates/id-store/src/port_adapter.rs`                                     | `StoreProfile` (`redb_profile()`, `turso_profile()`)                                  | capability declaration; this seam does not implement record IO                                                      | record-store capability declarations: transaction scope, commit ambiguity, retry rules |
+| record | `id-store` — `crates/id-store/src/port_adapter.rs`; browser adapter — `browser/src/indexeddb_store.ts` | `StoreProfile` (`redb_profile()`, `turso_profile()`); `IndexedDbStore` | Rust capability declarations; browser IndexedDB namespace object stores and operation-ID metadata | record-store transaction/retry declarations; browser namespace-scoped keyed records |
+| message-stream | `id-transport-nats` — `crates/id-transport-nats/src/lib.rs` | `NatsStream` | in-memory NATS JetStream-shaped contract model | ordered message delivery and per-consumer acknowledgement |
+| transport | `id-sync` — `crates/id-sync/src/protocol.rs` | `MetaProtocol` | authenticated Iroh meta request handler, exercised independently of QUIC | request dispatch and request-scoped failures; no storage ownership |
+
+The Iroh meta request handler (`id-sync::protocol::MetaProtocol`) is the
+concrete request/response seam: it owns authenticated request dispatch and
+scoped failures, not blob/tag, event, or world data. Its handler can be
+exercised independently of QUIC, so this mapping makes no claim that it owns
+the network endpoint.
 
 Non-authority is part of the boundary: the event store decides nothing
 about blob bytes, the world journal decides nothing about event-log
 heads, and sync owns no stored data at all — it moves envelopes and log
 entries between the other ports and records only what is still pending
-delivery. Treating any row's backing storage (redb, journal files) as
+delivery. The message-stream model owns ordered delivery and per-consumer
+acknowledgement only; it is not blob range-read, atomic outbox, or request
+transport authority, and its in-memory NATS-shaped implementation makes no
+hosted-service or deployment durability claim. Treating any row's backing
+storage (redb, journal files) as
 the identity of the port is the flattening error this map exists to
 prevent: the blob and event ports both use redb today and remain
 different ports with different authorities.
@@ -291,6 +303,13 @@ confined to one port:
   advertises record-store capabilities and transaction/commit/retry
   semantics for `redb_profile()` and `turso_profile()`. It is not a
   record IO implementation and owns none of the other ports' authority.
+- **Record (browser IO):** `browser/src/indexeddb_store.ts::IndexedDbStore` implements the
+  v2 record operations `get`, key-ordered `scan`, and atomic
+  `commitBatch` over the configured namespaces. Its IndexedDB transaction
+  owns those records and its operation-ID dedupe entries within one
+  database; it does not claim blob, event, or world authority. The shared
+  operation vectors run against this adapter in
+  `browser/test/indexeddb_conformance.test.ts`.
 - **Blob:** `StoreType::as_store()` is the compatibility adapter over
   iroh-blobs `FsStore`/`MemStore`, yielding one iroh-blobs `Store`
   handle. It unifies two backends of the _same_ blob port only.
@@ -304,6 +323,14 @@ confined to one port:
 - **Sync:** `Outbox::open` replays its journal to rebuild pending
   delivery state, adapting an append-only file to the delivery queue
   other sync code consumes.
+
+The in-memory `id-transport-nats::NatsStream` models a distinct
+`MessageStreamPort`: stream ordering and per-consumer acknowledgement are
+not blob range reads, atomic outbox commits, or request transport. Its
+descriptor advertises ordered streaming and refuses unsupported blob and
+atomic-outbox capabilities rather than treating them as equivalent.
+This is contract evidence only: it opens no socket, uses no NATS service,
+and its modeled restart is not a deployment durability claim.
 
 A new adapter must declare the single port it serves. A trait or type
 that claims two rows of the classification table — one kind owning two

@@ -2,8 +2,8 @@ import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
 
 export component StudyWindow inherits Window {
     title: "ID Study Cards - Slint";
-    width: 640px;
-    height: 700px;
+    preferred-width: 640px;
+    preferred-height: 700px;
     min-width: 480px;
     min-height: 520px;
     background: #f6f3ea;
@@ -22,13 +22,13 @@ export component StudyWindow inherits Window {
     in-out property <bool> can_advance_day: false;
     in-out property <bool> stopped: false;
 
-    callback next_due(int revision);
-    callback reveal(int revision);
-    callback miss(int revision);
-    callback remember(int revision);
-    callback advance_day(int revision);
-    callback copy_deck(int revision);
-    callback copy_progress(int revision);
+    callback next_due(revision: int);
+    callback reveal(revision: int);
+    callback miss(revision: int);
+    callback remember(revision: int);
+    callback advance_day(revision: int);
+    callback copy_deck(revision: int);
+    callback copy_progress(revision: int);
 
     shortcuts := FocusScope {
         KeyBinding { keys: @keys(N); activated => { root.next_due(root.view_revision); } }

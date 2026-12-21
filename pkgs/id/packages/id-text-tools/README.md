@@ -1,0 +1,39 @@
+# ID text tools
+
+`AsciiWords.split(text, max_bytes)` returns lowercase ASCII words;
+`AsciiWords.slug(text, max_bytes)` joins them with hyphens. Split on
+non-ASCII-alphanumeric bytes and before case changes such as
+`helloWorld` or `HTTPServer2Mode` (which becomes `http-server2-mode`).
+Repeated separators never create empty words. All separators yield an
+empty slug.
+
+The input budget counts UTF-8 bytes, including ignored characters, and is
+capped at 4,096 bytes. Non-ASCII letters are not transliterated or preserved;
+use a different tokenizer for multilingual identifiers. This helper does
+not ensure uniqueness, check reserved names, or escape URL path syntax for a
+host. Existing app behavior is unchanged until migration.
+
+`EditSpan.between(old, new)` identifies a single replacement by returning
+a shared start byte and exclusive ends in each input. The unchanged
+prefix and suffix meet UTF-8 scalar boundaries. For identical strings
+all three offsets are at the end. This is useful for previews and
+single-span edits, not a shortest edit script or grapheme-aware cursor
+operation. Each input is limited to 4,096 UTF-8 bytes.
+
+AsciiWords.convert(text, max_bytes, style) supports Kebab, Snake, Dot,
+Camel, Pascal, Title and Constant. All styles share the same tokenizer
+and byte budget. HTTPServer2Mode becomes httpServer2Mode in Camel and
+HTTP_SERVER2_MODE in Constant. Empty input yields empty output. Digits
+remain in their existing words without adding identifier prefixes.
+
+`EditSpan.prefix_boundary(text, budget)` returns the exclusive UTF-8 byte
+offset of the longest prefix that fits the budget without splitting a
+Unicode scalar. It clips budgets above the input length, accepts zero,
+and rejects inputs bigger than 4,096 bytes. Combining marks and joined
+emoji can still span several scalars; this is not grapheme-aware.
+
+`EditSpan.suffix_boundary(text, budget)` returns the inclusive byte
+offset of the longest complete-scalar suffix, for previews that keep the
+latest text. A zero budget returns the input length; a budget at least
+as large as the input returns zero. The 4,096-byte input cap and
+scalar-not-grapheme semantics match `prefix_boundary`.

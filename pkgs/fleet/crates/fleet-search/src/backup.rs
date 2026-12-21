@@ -791,7 +791,7 @@ fn gzip_and_hash(snap: &Path, gz_path: &Path) -> Result<(String, String, u64), S
     // GzEncoder's default header already carries mtime 0 and no
     // filename (flate2 builds the header from its builder defaults
     // only via GzBuilder; the plain encoder writes mtime 0).
-    let mut buf = [0u8; 1 << 20];
+    let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = fin
             .read(&mut buf)
@@ -817,7 +817,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn sha256_file(path: &Path) -> Option<String> {
     let mut file = fs::File::open(path).ok()?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 1 << 20];
+    let mut buffer = vec![0_u8; 1 << 20];
     loop {
         let count = file.read(&mut buffer).ok()?;
         if count == 0 {
@@ -1355,7 +1355,7 @@ fn rclone_sha256(
         .take()
         .ok_or_else(|| "rclone stdout unavailable".to_string())?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 1 << 20];
+    let mut buffer = vec![0_u8; 1 << 20];
     loop {
         let count = match stdout.read(&mut buffer) {
             Ok(count) => count,
