@@ -2540,6 +2540,37 @@
     ],
     "title": "Delta Works"
   },
+  "diff-patch-view": {
+    "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
+    "category": "simulation",
+    "era": "1990s-pc",
+    "genres": [
+      "simulation",
+      "sandbox"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "diff-patch-view",
+    "mechanics": [
+      "emergent-simulation",
+      "tick-clock"
+    ],
+    "playStyle": "sandbox",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/diff-patch-view.png",
+    "tags": [
+      "cli",
+      "sandbox",
+      "semantic-ui",
+      "simulation",
+      "wasm",
+      "world"
+    ],
+    "title": "Diff & Patch Hunk Viewer"
+  },
   "dipole-antenna": {
     "cabinetIcon": "/try/store/cabinet-icons/dipole-antenna.svg",
     "category": "utility",

@@ -3569,6 +3569,48 @@
     "screenshot": "/try/store/screenshots/delta-works.png"
   },
   {
+    "id": "diff-patch-view",
+    "title": "Diff & Patch Hunk Viewer",
+    "version": "0.1.0",
+    "description": "Paste a unified diff and read it per file and per hunk: added and removed line counts, hunk navigation and a side-by-side view.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "simulation",
+    "genres": [
+      "simulation",
+      "sandbox"
+    ],
+    "tags": [
+      "cli",
+      "sandbox",
+      "semantic-ui",
+      "simulation",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "sandbox",
+    "era": "1990s-pc",
+    "players": "1",
+    "mechanics": [
+      "emergent-simulation",
+      "tick-clock"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
+    "screenshot": "/try/store/screenshots/diff-patch-view.png"
+  },
+  {
     "id": "dipole-antenna",
     "title": "Dipole and Antenna Lengths",
     "version": "0.1.0",
