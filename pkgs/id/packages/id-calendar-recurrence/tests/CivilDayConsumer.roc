@@ -77,3 +77,26 @@ expect {
         }
     }))
 }
+
+expect match (
+    CivilDay.shift_months({ year: 2000, month: 1, day: 31 }, 1, CivilDay.MissingDay.LastDay),
+    CivilDay.shift_months({ year: 1900, month: 3, day: 31 }, -1, CivilDay.MissingDay.LastDay),
+    CivilDay.shift_months({ year: 2026, month: 1, day: 31 }, 1, CivilDay.MissingDay.Reject),
+    CivilDay.shift_months({ year: 2026, month: 12, day: 15 }, 1, CivilDay.MissingDay.Reject),
+) {
+    (Ok(leap), Ok(common), Err(MissingTargetDay), Ok(next_year)) =>
+        leap.month == 2 and leap.day == 29 and common.month == 2 and common.day == 28
+        and next_year.year == 2027 and next_year.month == 1 and next_year.day == 15
+    _ => Bool.False
+}
+
+expect match (
+    CivilDay.shift_months({ year: 1, month: 1, day: 1 }, 119987, CivilDay.MissingDay.Reject),
+    CivilDay.shift_months({ year: 1, month: 1, day: 1 }, -9223372036854775808, CivilDay.MissingDay.LastDay),
+    CivilDay.shift_months({ year: 9999, month: 12, day: 31 }, 9223372036854775807, CivilDay.MissingDay.LastDay),
+    CivilDay.shift_months({ year: 2026, month: 0, day: 1 }, 0, CivilDay.MissingDay.LastDay),
+) {
+    (Ok(ceiling), Err(Outside), Err(Outside), Err(InvalidDate)) =>
+        ceiling.year == 9999 and ceiling.month == 12 and ceiling.day == 1
+    _ => Bool.False
+}
