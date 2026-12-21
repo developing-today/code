@@ -71,3 +71,8 @@ a row-major replacement patch for `set_cells` between matching shapes.
 An over-budget diff is refused rather than truncated; the 256-edit
 absolute limit matches the apply operation. Cells considered equal
 by the supplied predicate are intentionally left untouched.
+
+`MotionBatch.step_idle` checks its per-call and SDK control limits,
+then duration, before allocating any zero-acceleration control list.
+Oversized calls are refused with `OverBudget` even if the duration
+would also be refused.

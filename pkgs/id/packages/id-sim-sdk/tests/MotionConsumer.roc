@@ -157,3 +157,20 @@ replay_budget_precedes_frame_validation = |controls_per_frame, exact_budget| {
 }
 
 expect replay_budget_precedes_frame_validation(4096, 16384)
+
+expect {
+    idle_fixture = fresh_body_id(motion_world())
+    idle_seeded = place_body(idle_fixture.world, idle_fixture.handle, resting_body(3, 4))
+    match (
+        MotionBatch.step_idle(idle_seeded, [idle_fixture.handle], Fixed.from_raw(-1), 0),
+        MotionBatch.step_idle(idle_seeded, [], Fixed.from_raw(-1), 0),
+        MotionBatch.step_idle(idle_seeded, List.repeat(idle_fixture.handle, MotionBatch.max_step_controls + 1),
+            Fixed.from_raw(0), MotionBatch.max_step_controls + 1),
+        MotionBatch.step_idle(idle_seeded, [idle_fixture.handle], Fixed.from_raw(0), 1),
+    ) {
+        (Err(MotionBatch.Failure.OverBudget), Err(MotionBatch.Failure.NegativeDuration),
+         Err(MotionBatch.Failure.OverBudget), Ok(unchanged_idle)) =>
+            position_is(unchanged_idle, idle_fixture.handle, 3, 4)
+        _ => Bool.False
+    }
+}

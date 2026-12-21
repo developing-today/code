@@ -20,15 +20,21 @@ MotionBatch := {}.{
         MissingBody(U64), Overflow(U64), UnexpectedCapacity(U64),
     ].{}
 
+    step_budget : U64, Fixed, U64 -> Try({}, Failure)
+    step_budget = |count, duration, max_controls| {
+        limit = if max_controls < max_step_controls { max_controls } else { max_step_controls }
+        if count > limit { Err(Failure.OverBudget) }
+        else if Fixed.to_raw(duration) < 0 { Err(Failure.NegativeDuration) }
+        else { Ok({}) }
+    }
+
     ## Apply one control per entity, in input order. Leave unselected
     ## bodies alone. On the first error do not expose a partial successor.
     ## Both the caller's limit and the SDK cap of 4,096 controls apply.
     step : ComponentWorld(Kinematics.Body), List(Control), Fixed, U64 -> Try(ComponentWorld(Kinematics.Body), Failure)
-    step = |world, controls, duration, max_controls| {
-        limit = if max_controls < max_step_controls { max_controls } else { max_step_controls }
-        if List.len(controls) > limit { Err(Failure.OverBudget) }
-        else if Fixed.to_raw(duration) < 0 { Err(Failure.NegativeDuration) }
-        else {
+    step = |world, controls, duration, max_controls| match step_budget(List.len(controls), duration, max_controls) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
             result = List.fold_until(controls, Ok({ world: world, seen: Set.empty() }), |progress, control| match progress {
                 Err(reason) => Break(Err(reason))
                 Ok(frame) => {
@@ -92,10 +98,13 @@ MotionBatch := {}.{
 
     ## Advance caller-selected bodies under zero acceleration.
     step_idle : ComponentWorld(Kinematics.Body), List(Entities.Handle), Fixed, U64 -> Try(ComponentWorld(Kinematics.Body), Failure)
-    step_idle = |world, handles, duration, max_controls| {
-        zero = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
-        controls = List.map(handles, |handle| { handle, acceleration: zero })
-        step(world, controls, duration, max_controls)
+    step_idle = |world, handles, duration, max_controls| match step_budget(List.len(handles), duration, max_controls) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            zero = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
+            controls = List.map(handles, |handle| { handle, acceleration: zero })
+            step(world, controls, duration, max_controls)
+        }
     }
 
     ## Count total control entries across all frames in a replay tape.
