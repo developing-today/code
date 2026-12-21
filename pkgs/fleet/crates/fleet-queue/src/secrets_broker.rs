@@ -105,6 +105,9 @@
 //!      on the next persist; override must be absolute),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
 //!      at startup, #5860),
+//!      FLEET_BINARY_TRANSITION_LOCK_FILE (default
+//!      ~/tools/.muse-binary-transition.lock; shared with the Muse
+//!      binary keeper to exclude refresh during its gate/swap/health interval),
 //!      SECRETS_BROKER_PUT (1/true enables POST /put, #18693; off
 //!      by default — the operator enables it on the dual-store
 //!      broker seat as the rollout step).
@@ -670,6 +673,62 @@ fn refresh_with_upstream(
     state: &Arc<State>,
     upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
 ) -> Result<usize, String> {
+    let lock_path = shared_transition_lock_path()?;
+    refresh_with_upstream_at_lock(state, upstream_refresh, &lock_path)
+}
+
+fn shared_transition_lock_path() -> Result<std::path::PathBuf, String> {
+    if let Some(path) = std::env::var_os("FLEET_BINARY_TRANSITION_LOCK_FILE") {
+        return Ok(std::path::PathBuf::from(path));
+    }
+    let home = crate::home::from_env().map_err(|error| error.to_string())?;
+    Ok(std::path::PathBuf::from(home).join("tools/.muse-binary-transition.lock"))
+}
+
+#[cfg(unix)]
+fn try_shared_transition_lock(path: &std::path::Path) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create transition-lock directory: {error}"))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
+        .map_err(|error| format!("open transition lock: {error}"))?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::EWOULDBLOCK)
+            || error.raw_os_error() == Some(libc::EAGAIN)
+        {
+            return Err("shared transition lock busy".into());
+        }
+        return Err(format!("acquire transition lock: {error}"));
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn try_shared_transition_lock(_path: &std::path::Path) -> Result<std::fs::File, String> {
+    Err("shared transition locking requires Unix flock".into())
+}
+
+fn refresh_with_upstream_at_lock(
+    state: &Arc<State>,
+    upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
+    lock_path: &std::path::Path,
+) -> Result<usize, String> {
+    // Do not advertise a refresh until its shared admission lock is held.
+    // A keeper holding the same lock may then trust refreshing=false and
+    // complete its gate/swap/health interval without a refresh entering.
+    let _transition_lock = try_shared_transition_lock(lock_path)?;
     {
         let mut r = state.refreshing.write().unwrap();
         if *r {
@@ -2484,8 +2543,9 @@ mod tests {
         keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, open_cache_payload,
         parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
         parse_ttl_s, persist_watermark, pre_body_refusal, read_cache_snapshot_file,
-        refresh_with_upstream, resolve_list_id, restore_cache_snapshot, seal_cache_payload,
-        secrets_list_prefix, secrets_list_project, url_decode, write_cache_snapshot_file,
+        refresh_with_upstream, refresh_with_upstream_at_lock, resolve_list_id,
+        restore_cache_snapshot, seal_cache_payload, secrets_list_prefix, secrets_list_project,
+        try_shared_transition_lock, url_decode, write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
     use std::sync::Mutex as StdMutex;
@@ -3259,9 +3319,11 @@ mod tests {
         let before_memory = cache_snapshot(&state);
         let before_disk = std::fs::read(&path).unwrap();
 
-        let result = refresh_with_upstream(&state, |_| {
-            Err("bws secret list failed: timed out after 60s".to_string())
-        });
+        let result = refresh_with_upstream_at_lock(
+            &state,
+            |_| Err("bws secret list failed: timed out after 60s".to_string()),
+            &directory.join("transition.lock"),
+        );
 
         assert!(result.unwrap_err().contains("timed out"));
         assert_eq!(cache_snapshot(&state), before_memory);
@@ -3295,19 +3357,66 @@ mod tests {
             {"id": "id-beta", "key": "beta"}
         ]);
 
-        let result = refresh_with_upstream(&state, |state| {
-            do_refresh_from_list(
-                state,
-                std::time::Instant::now(),
-                400,
-                Some(300),
-                Ok(partial.to_string()),
-            )
-        });
+        let result = refresh_with_upstream_at_lock(
+            &state,
+            |state| {
+                do_refresh_from_list(
+                    state,
+                    std::time::Instant::now(),
+                    400,
+                    Some(300),
+                    Ok(partial.to_string()),
+                )
+            },
+            &directory.join("transition.lock"),
+        );
 
         assert!(result.is_err(), "a partial list must be refused");
         assert_eq!(cache_snapshot(&state), before_memory);
         assert_eq!(std::fs::read(&path).unwrap(), before_disk);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn shared_transition_lock_excludes_refresh_and_keeper_swap_interval() {
+        // Oracle: when the keeper owns the shared lock, refresh admission
+        // refuses before setting refreshing or invoking upstream. Conversely,
+        // an admitted refresh holds the same OS lock until its operation ends.
+        let directory = private_cache_test_dir("transition-lock");
+        let lock_path = directory.join("transition.lock");
+        let state = empty_state();
+        let keeper_lock = try_shared_transition_lock(&lock_path).unwrap();
+        let mut upstream_called = false;
+        let refused = refresh_with_upstream_at_lock(
+            &state,
+            |_| {
+                upstream_called = true;
+                Ok(1)
+            },
+            &lock_path,
+        );
+        assert!(refused.unwrap_err().contains("transition lock busy"));
+        assert!(
+            !upstream_called,
+            "a refresh must not enter while keeper holds the lock"
+        );
+        assert!(!*state.refreshing.read().unwrap());
+        drop(keeper_lock);
+
+        let in_refresh = refresh_with_upstream_at_lock(
+            &state,
+            |_| {
+                assert!(
+                    try_shared_transition_lock(&lock_path).is_err(),
+                    "a keeper must not enter while refresh admission owns the lock"
+                );
+                Err("fixture refresh complete".into())
+            },
+            &lock_path,
+        );
+        assert_eq!(in_refresh.unwrap_err(), "fixture refresh complete");
+        assert!(!*state.refreshing.read().unwrap());
+        assert!(try_shared_transition_lock(&lock_path).is_ok());
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -3465,6 +3574,8 @@ mod tests {
         let root_dir = tmp.join("roots");
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org A LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],
@@ -3679,6 +3790,8 @@ mod tests {
         let root_dir = tmp.join("roots");
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org A LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],

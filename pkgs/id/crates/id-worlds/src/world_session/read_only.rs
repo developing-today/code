@@ -107,6 +107,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
         self.inner.authenticated_caller_account()
     }
 
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
+    }
+
     fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
         self.inner.outbound_metrics()
     }

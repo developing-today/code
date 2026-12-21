@@ -8,12 +8,53 @@ Use the [18 priorities](#december-12-2026-priorities) below with these newer res
 
 | Priority | Why now | Smallest check that changes the decision |
 | --- | --- | --- |
-| P0 · Keep one release together | [#24498](https://github.com/developing-today/code/issues/24498) records a newer Explorer image tag overwritten by an older push. A running container using the old image was not observed. | After [the publication check](https://github.com/developing-today/code/pull/24499), finish two fixture builds in both orders. The newest successful automatic release must keep its image identity, Worker SHA and catalog after the late publish. A docs-only push must leave a legitimate release eligible. |
-| P0 · Reopen the world immediately | The [first native probe](https://github.com/dezren39/fleet/actions/runs/49037189170/job/150834764333) reached the end of its first 64-seat workload but the journal was still locked after shutdown. | [#24487](https://github.com/developing-today/code/pull/24487) exercises immediate reopen after holding a destructor open. Next reopen in a second process, compare sequence and event suffix, and repeat the 128-member case that finished 102 inputs late. |
-| P1 · Keep a crowded map responsive | [#24490](https://github.com/developing-today/code/pull/24490) separates 256-hall frontiers from the original 128-seat geography and order versions. | Under [#24502](https://github.com/developing-today/code/issues/24502), compare one busy world with three quiet ones. Repeat [the tested 63, 64 and 65 day boundaries](https://github.com/dezren39/fleet/actions/runs/49038853798/job/150840185071) with simultaneous orders. Disconnect between passes. Check the last hall’s order, another viewer’s map and each idle world’s write count. |
+| P0 · Keep one release together | [#24498](https://github.com/developing-today/code/issues/24498) records an overwritten Explorer image tag, not an observed old running container. [#25260](https://github.com/developing-today/code/pull/25260) ran the checked-in gate against real local Git ancestry for both build orders and a docs-only tip. It rejected mixed evidence from modeled image, Worker and catalog observations. | Read the actual running container’s digest, Worker revision and public catalog together. Compare them with the release’s expected immutable image and catalog before treating a changed mutable tag as a deployment rollback. The fixture did not deploy or prove that production is pinned. |
+| P0 · Reopen the world immediately | [#24487](https://github.com/developing-today/code/pull/24487) made shutdown wait for journal teardown. [#25261](https://github.com/developing-today/code/pull/25261) confirmed the sequence and eight retained events in a second process. The [128-seat repeat](#native-128-seat-repeat) showed variable deadline misses despite complete delivery. | Separate delays before sending from delays in the actor or receiver on two controlled runners. Keep the 256-seat cap unchanged; these tests cover graceful shutdown and local delivery, not crash recovery or live capacity. |
+| P1 · Keep a crowded map responsive | [#25248](https://github.com/developing-today/code/pull/25248) replaced the busy world’s Node worker and reopened its SQLite checkpoint. [#25259](https://github.com/developing-today/code/pull/25259) covered 63, 64 and 65 days: 17, 17 and 18 active writes including 16 accepted orders, hall 256 accepted, and zero quiet-world writes. | Under [#24502](https://github.com/developing-today/code/issues/24502), compare overlapping orders and another viewer’s map under real transport. Separate local MessagePort evidence from Cloudflare Worker scheduling, browser latency and physical-device behavior. |
 | P1 · Recover a real edit after an upgrade | [#24494](https://github.com/developing-today/code/pull/24494) exercised two player builds with the same Checklist module. A version incompatibility was simulated. | Use two different released guest schemas when available. Recover a stored copy the newer guest cannot read. Open it on a clean compatible host. A changed slot and the current edit must both survive a cancelled replacement. |
 | P1 · Turn a selected date into one draft | [#24495](https://github.com/developing-today/code/pull/24495) exports only the chosen date from Atlas Notes. A copied file cannot be recalled. | Test a live, revocable offer separately from file import. Revoke between preview and confirmation, then retry a lost confirmation. Require a refusal before import or one durable draft. Never copy the surrounding note. |
 | P2 · Fill missing app checks | [#24489](https://github.com/developing-today/code/pull/24489) raised historical app and host coverage from 157 to 196 of 858. A compiled guest can still have a broken mobile interface. | Partition the remaining 662 pairs by host. Run actual user tasks on each candidate, checking a visible result, refusal, reset and return to the directory. Keep historical receipts separate from the release verdict under [#24400](https://github.com/developing-today/code/issues/24400). |
+
+### Native 128-seat repeat
+
+The [first repeat](https://github.com/dezren39/fleet/actions/runs/49175010252/job/151274402268) and the [deadline-stage repeat](https://github.com/dezren39/fleet/actions/runs/49177579282/job/151282571704) each ran the same 128 seats at 512 inputs/s three times. Each pass committed and recovered 5,120 inputs and verified 655,360 in-process deliveries.
+
+| Pass | Late inputs | Already late at send | Became late after send | Peak overdue slots | Slot-to-last-receiver p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First 1 | 189 | Not measured | Not measured | 145 | 194 ms |
+| First 2 | 566 | Not measured | Not measured | 254 | 440 ms |
+| First 3 | 165 | Not measured | Not measured | 148 | 200 ms |
+| Staged 1 | 11 | 8 | 3 | 6 | 0.918 ms |
+| Staged 2 | 1 | 0 | 1 | 0 | 0.889 ms |
+| Staged 3 | 0 | 0 | 0 | 0 | 0.790 ms |
+
+The later counters cannot retrospectively classify the first run. A late send may reflect spillover from earlier work as well as wake-up scheduling. The next measurement should hold the guest, runner class, journal mode, and offered rate fixed, record dispatch, append and send-to-receiver timing, and repeat on a second runner before interpreting differences. Report complete delivery and deadline misses separately. This does not support raising the seat cap.
+
+### Acknowledgment and receiver timing
+
+Two separate GitHub-hosted jobs ran the [same instrumented commit](https://github.com/developing-today/code/pull/25374) on the same Ubuntu runner image. Each used 128 seats, 512 offered inputs/s, and the same journal mode. Per pass, all 5,120 inputs were recovered and all 655,360 in-process deliveries were verified.
+
+| Pass | Late before send | Late at acknowledgment | Late during receiver drain | Slot-to-last-receiver p99 |
+| --- | ---: | ---: | ---: | ---: |
+| [First run](https://github.com/dezren39/fleet/actions/runs/49204231724/job/151368671361) 1 | 644 | 13 | 0 | 386.763 ms |
+| First 2 | 139 | 3 | 0 | 118.929 ms |
+| First 3 | 369 | 7 | 0 | 396.079 ms |
+| [Matched repeat](https://github.com/dezren39/fleet/actions/runs/49205821081/job/151373858288) 1 | 324 | 3 | 0 | 246.942 ms |
+| Repeat 2 | 36 | 4 | 1 | 1.216 ms |
+| Repeat 3 | 288 | 2 | 1 | 405.003 ms |
+
+In these six passes, 1,800 of 1,834 misses were already late before send. That does not identify the cause: the sequential driver can inherit delays from past acknowledgments, receiver work, or host scheduling. Separate the open-loop clock from submission and observe queue wait, acknowledgment, and drain on the same event timeline before diagnosing the actor. Keep the 256-seat cap; these are not network or production capacity measurements.
+
+### Independent slot clock
+
+A [paired test](https://github.com/developing-today/code/pull/25391) compared the existing sequential driver with a dedicated slot clock and a bounded queue. Both modes used 128 seats and 512 offered inputs/s. Each pass recovered all 5,120 inputs and verified 655,360 deliveries.
+
+| Exact-head Fleet pair | Sequential misses | Independent misses | Slot-to-last-receiver p99, sequential / independent |
+| --- | ---: | ---: | ---: |
+| [First](https://github.com/dezren39/fleet/actions/runs/49208180213/job/151381435674) | 446 | 19 | 379.549 / 1.038 ms |
+| [Repeat](https://github.com/dezren39/fleet/actions/runs/49210378541/job/151388497343) | 0 | 0 | 0.945 / 0.983 ms |
+
+In the first independent pass, 17 misses arose before submission, despite no offer being late at the independent clock; two more were late at acknowledgment. In the repeat neither mode missed a deadline. The new instrument can separate clock drift from time waiting to submit, but the apparent improvement did not repeat. Compare both modes again with alternating run order and recorded runner contention, without raising the seat cap.
 
 ### Continuing cross-host work
 
@@ -22,8 +63,25 @@ Use the [18 priorities](#december-12-2026-priorities) below with these newer res
 | 1 | Reopen a graded card without revealing a revoked answer | [#24395](https://github.com/developing-today/code/pull/24395) transfers a quotation. [#24436](https://github.com/developing-today/code/pull/24436) adds reader-scoped review and progress. Use the [orchard fixture](five-year-roadmap.md#one-fixture-for-the-first-month) in a native window under [#24341](https://github.com/developing-today/code/issues/24341). Compare the grade before and after revocation, replacing the source with identical text, then going offline. No background plaintext copy. |
 | 2 | Carry just the date into a meeting | [#24435](https://github.com/developing-today/code/pull/24435) distinguishes local time and UTC. [#24442](https://github.com/developing-today/code/pull/24442) covers editable drafts and local receipts. Under [#22595](https://github.com/developing-today/code/issues/22595), extend the [date file](https://github.com/developing-today/code/pull/24495) to a live offer and withdraw it while the destination is open. Require one saved draft or an explicit refusal and keep the original note intact. |
 | 3 | Trust the app shown on a phone | Start with the [release census](https://github.com/developing-today/code/pull/24411), then exercise the [portable apps](https://github.com/developing-today/code/pull/24443). Repeat [the Checklist upgrade check](https://github.com/developing-today/code/pull/24494) across different guest releases. Compare the next action with the old guest. Under [#24370](https://github.com/developing-today/code/issues/24370), repeat [interrupted replies](https://github.com/developing-today/code/pull/24392) and [quiet account changes](https://github.com/developing-today/code/pull/24440) on physical Android and iOS. Keep production reads separate from isolated writes. |
-| 4 | Resume when the receiving process dies | [#24383](https://github.com/developing-today/code/pull/24383) covers a reopened Chromium form. Compare [the host journal test](https://github.com/developing-today/code/pull/24404) with the same attempt over the browser transport. Kill the receiver before replying, deliver twice and require one durable receipt. Build on [Toolroom's loan preview](https://github.com/developing-today/code/pull/24476). Use the same interruption for a competing checkout under [#22588](https://github.com/developing-today/code/issues/22588). |
+| 4 | Resume when the receiving process dies | [#28634](https://github.com/developing-today/code/pull/28634) connects Chromium and WebKit to an abruptly replaced receiving fixture. They retried the same attempt and the restored journal contained one durable receipt. The fixture uses a loopback mailbox, not the production browser transport. Exercise the production-equivalent adapter in an isolated environment next. Compare Toolroom's competing checkout under [#22588](https://github.com/developing-today/code/issues/22588) separately. |
 | 5 | Resume a duel and identify the first limit | [#24438](https://github.com/developing-today/code/pull/24438) adds a durable test host after [#24391](https://github.com/developing-today/code/pull/24391). Start with [#24475](https://github.com/developing-today/code/pull/24475), which targets process replacement with 2 and 8 WorldService participants. Keep the command tape fixed as the number of rooms increases. Under [#24399](https://github.com/developing-today/code/issues/24399), measure one hot room beside quiet rooms and a reader that reaches transport backpressure. Compare direct and relay paths under [#22088](https://github.com/developing-today/code/issues/22088). |
+
+#### Reproduce the form-receiver check
+
+Dispatch `bash pkgs/id/e2e/form-receiver-check.sh` through Fleet Actions
+against the exact candidate ref, using a disposable Linux runner. By default,
+it runs Chromium and WebKit and requires a named success marker for each.
+Pass one browser name for a focused rerun; that is not a two-browser receipt.
+The script uses the lockfile and installs Playwright's browser system
+dependencies on the runner. It is intentionally not an automatic check.
+
+The browser creates a real reply frame for a host-issued form and saves its
+pending attempt. The fixture kills only its own receiving test process after
+one result is durable, reopens the browser profile, and sends that same attempt
+to a fresh process. The restored journal must retain exactly one result;
+reusing the attempt with different values must be refused. The isolated
+loopback bridge does not prove the production transport, offline service
+worker scheduling, device-specific behavior, or durability across power loss.
 
 **Before starting from a Drive issue**, use the [source review](proposal-review.md) to identify its actual proposal. In particular, 64 concurrent two-seat duels and one room with 128 participants require different storage and fan-out measurements. Treat [#22839](https://github.com/developing-today/code/issues/22839) and [#22840](https://github.com/developing-today/code/issues/22840) as one measurement. Both transcribe item 11 of the same proposal, IDEA-0517. Reuse [one test](https://github.com/developing-today/code/pull/24487) and leave the native participant cap at 256 until sustained network results justify a change.
 
@@ -43,7 +101,7 @@ The [twelve-week plan](five-year-roadmap.md#first-twelve-weeks) runs through Mar
 | 6 | Send a date to a calendar [#22595](https://github.com/developing-today/code/issues/22595) | [#24316](https://github.com/developing-today/code/pull/24316) | Test zero, one and two handlers. Transfer only the chosen date. Preserve the source draft, offer a portable file and commit at most once. |
 | 7 | Explain a search result [#22290](https://github.com/developing-today/code/issues/22290) | [#24320](https://github.com/developing-today/code/pull/24320), [#24365](https://github.com/developing-today/code/pull/24365) and local shelf paging [#24368](https://github.com/developing-today/code/pull/24368) | Follow a link about the card’s source by ID and by ranked hit. Empty hits must stay empty. Revoke after selection. Refuse stale explanations and unauthorized content retrieval. |
 | 8 | Keep a save across an offline update [#22280](https://github.com/developing-today/code/issues/22280) | [#24286](https://github.com/developing-today/code/pull/24286), [#24321](https://github.com/developing-today/code/pull/24321) and [#24331](https://github.com/developing-today/code/pull/24331) | Start with the 11 local Save & move apps. Distinguish a bookmarked release from saved progress. Move a checkpoint to a second host and reject incompatible state before replacing anything. |
-| 9 | Submit a field form once [#22589](https://github.com/developing-today/code/issues/22589) | [#23290](https://github.com/developing-today/code/pull/23290) | After [the Chromium restart](https://github.com/developing-today/code/pull/24383), restart the receiving service independently. Recover the attempt, reject changed input and verify one accepted response on Chromium and WebKit. |
+| 9 | Submit a field form once [#22589](https://github.com/developing-today/code/issues/22589) | [Browser-to-receiver proof](https://github.com/developing-today/fleet/actions/runs/50684851311) | Run the opt-in oracle below for Chromium and WebKit. Use a production-equivalent transport in isolation before claiming hosted recovery. |
 | 10 | Revoke warm search access [#20637](https://github.com/developing-today/code/issues/20637) | [#24329](https://github.com/developing-today/code/pull/24329) | Publish grant and epoch together. Bind the source, cover both Worker callers, inspection and purge, and test rollback without epoch reuse. |
 | 11 | Reconcile hosted writes [#22087](https://github.com/developing-today/code/issues/22087) | [#24335](https://github.com/developing-today/code/pull/24335) | Repeat both uncertain commit outcomes on disposable hosted Turso. Match native state and receipts, measure rows written and show zero idle writes. |
 | 12 | Recover the archived calculator [#22587](https://github.com/developing-today/code/issues/22587) | [#24328](https://github.com/developing-today/code/pull/24328) | Reopen on a clean offline host and an independent second host. Compare the tape, memory and next result. Preserve the original bytes. |
@@ -879,7 +937,9 @@ Classify conflicts first, then open blockers, parks or holds, trackers, review s
 
 64 issues.
 
-Under [#24373](https://github.com/developing-today/code/issues/24373), compare the proposal in the body with the candidate source for the GitHub title. Source columns show the batch suffix in SUGGESTED_ISSUES and the item number or ordinal. A match only identifies text to review. For example, [#23042](https://github.com/developing-today/code/issues/23042) names a simulation SDK while its text matches the storage proposal in [#23041](https://github.com/developing-today/code/issues/23041). Compare [#22899](https://github.com/developing-today/code/issues/22899) with the signed workload work in [#21853](https://github.com/developing-today/code/issues/21853) before assigning the ECS part.
+The December 12 rows are a historical snapshot. The December 13 seed dispositions are recorded in [proposal-review.md](proposal-review.md) and [the row-by-row reconciliation](evidence/proposal-reconciliation-2026-12-13.csv): one body correction, four duplicate closures, and three title pairs reconciled; 56 mismatched filings remain.
+
+Under [#24373](https://github.com/developing-today/code/issues/24373), compare the proposal in the body with the candidate source for the GitHub title. Source columns show the batch suffix in SUGGESTED_ISSUES and the item number or ordinal. A match only identifies text to review. At the December 12 census, [#23042](https://github.com/developing-today/code/issues/23042) named a simulation SDK while its text matched the storage proposal in [#23041](https://github.com/developing-today/code/issues/23041). [#22899](https://github.com/developing-today/code/issues/22899) named ECS workload classes while its body described clock drift. The December 13 dispositions are linked above.
 
 The comparison used the title field or leading proposal heading before a topic suffix, ignoring case, punctuation and spacing. Of 60 differing headings, 52 also repeat the matched issue’s proposal text before the metadata footer. The other eight need direct source checks because the linked issue itself can have a different body. Three pairs repeat a GitHub title. Two members of those pairs also have heading conflicts, giving 64 distinct rows. No title match alone is a reason to close or overwrite an issue.
 

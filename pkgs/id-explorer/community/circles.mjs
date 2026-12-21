@@ -76,7 +76,7 @@ async function renderImage(image, signal) {
   } finally { bitmap.close(); }
 }
 
-export function groupPanel() {
+export function groupPanel(peopleEnabled = () => false, people) {
   const panel = el("details", null, {class:"circles"});
   const status = el("p", "", {role:"status"});
   const body = el("fieldset",null,{"aria-label":"Group conversations"});
@@ -93,6 +93,10 @@ export function groupPanel() {
   }
 
   let viewer, controller, poll, page, view = {};
+  // Only pass the actor and current viewer. Circle IDs, private messages
+  // and group membership are never part of a public profile.
+  const byline = id => viewer && /^u-[0-9a-f]{64}$/.test(id) && peopleEnabled()
+    ? people.personBadge(id,viewer) : el("bdi",short(id),{title:id});
   const drafts = new Map();
   function reset() {
     controller?.abort();
@@ -180,6 +184,7 @@ export function groupPanel() {
         if (command.op === "remove" && command.member === viewer) drafts.clear();
       }
       const data = await request(signal, next.circle ? {op:"read",...next} : null);
+      if (background && peopleEnabled()) people.refreshPeople();
       if (background && (!idle() ||
           (page.items[0]?.id === data.items[0]?.id && page.members.join() === data.members.join()))) return;
       viewer = data.viewer;
@@ -194,7 +199,7 @@ export function groupPanel() {
 
   function directory() {
     const account = el("details");
-    account.append(el("summary","My Launchpad ID"),el("code",viewer),
+    account.append(el("summary","My Launchpad ID"),byline(viewer),el("code",viewer),
       button("Copy ID", async () => {
         const id = viewer;
         try { await navigator.clipboard.writeText(id); }
@@ -221,14 +226,25 @@ export function groupPanel() {
     const owner = circle.owner === viewer;
     const box = el("details");
     box.append(el("summary","Members ("+members.length+")"));
+    if (peopleEnabled()) box.append(el("p","Tap a name to check the ID or set a private nickname."));
     if (owner) {
       const id = field("Member’s Launchpad ID",160,true);
       box.append(el("p","Ask them to sign in, open Groups and copy their Launchpad ID."),
         form("Add member",()=>load(view,{op:"add",circle:circle.id,member:id.value.trim()},"Member added."),id));
     }
+    // Keep closed rosters out of profile lookups during message refreshes.
+    const labels = new Map();
+    box.ontoggle = () => {
+      if (!box.open || !box.isConnected || !peopleEnabled()) return;
+      for (const [id, identity] of labels) identity.prepend(byline(id));
+      labels.clear();
+    };
     for (const member of members) {
       const row = el("div",null,{class:"roster"});
-      row.append(el("code",(member === viewer ? "You · " : "") + (member===circle.owner ? "Owner · " : "") + member));
+      const identity = el("div",null,{class:"member-id"});
+      identity.append(el("code",(member === viewer ? "You · " : "") + (member===circle.owner ? "Owner · " : "") + member));
+      labels.set(member,identity);
+      row.append(identity);
       if (member !== circle.owner && (owner || member === viewer)) {
         const leave = member === viewer;
         const action = button(leave ? "Leave group" : "Remove",()=>{
@@ -282,7 +298,7 @@ export function groupPanel() {
     function update() {
       citation.hidden = !draft.quote;
       citation.replaceChildren();
-      if (draft.quote) citation.append(el("strong","Quoting " + short(draft.quote.actor)),
+      if (draft.quote) citation.append(el("strong","Quoting")," ",byline(draft.quote.actor),
         el("p",draft.quote.text,{dir:"auto"}),button("Remove quote",()=>{ draft.quote = undefined; update(); }));
       selected.replaceChildren();
       clearImage.hidden = !draft.image;
@@ -385,7 +401,7 @@ export function groupPanel() {
         const {object,edges,next} = await request(signal,{op:"object",circle,id,before});
         if (object.id !== id) throw new Error("Unexpected group object.");
         const post = object.kind === "post";
-        box.replaceChildren(el("strong",(post ? "Message" : "Image")+" · "+short(object.actor)),
+        box.replaceChildren(el("strong",post ? "Message" : "Image")," ",byline(object.actor),
           el("code",object.id));
         if (post) {
           if (object.target) box.append(el("p",object.target,{dir:"auto"}));
@@ -415,7 +431,8 @@ export function groupPanel() {
     const message = el("li");
     const stamp = el("div",null,{class:"stamp"});
     const {circle} = view;
-    stamp.append(el("strong",item.actor === viewer ? "You" : short(item.actor),{title:item.actor}),
+    if (item.actor === viewer) stamp.append(el("strong","You",{title:item.actor}));
+    stamp.append(byline(item.actor),
       el("time",new Date(item.created).toLocaleString()),el("small",item.id.slice(-8)));
     if (item.replyTo) stamp.append(button("↳ "+item.replyTo.slice(-8),()=>load({circle,thread:item.replyTo})));
     message.append(stamp);

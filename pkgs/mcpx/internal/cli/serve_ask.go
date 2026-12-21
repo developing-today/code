@@ -241,8 +241,9 @@ type askPollReply struct {
 	Questions []mcpserver.Question       `json:"questions"`
 	Result    map[string]json.RawMessage `json:"result"`
 	// Notifications are what the call relayed since the last poll.
-	Notifications []mcpserver.Notification `json:"notifications"`
-	Upstream      *daemon.UpstreamError    `json:"upstream"`
+	Notifications   []mcpserver.Notification `json:"notifications"`
+	Upstream        *daemon.UpstreamError    `json:"upstream"`
+	ClientFaultCode int                      `json:"clientFaultCode"`
 }
 
 func (d daemonAsker) Poll(ctx context.Context, callID string, wait time.Duration) (mcpserver.Outcome, error) {
@@ -290,6 +291,8 @@ func (d daemonAsker) Poll(ctx context.Context, callID string, wait time.Duration
 		// argument for a prompt.
 		failed := errors.New(reply.Error)
 		switch {
+		case reply.ClientFaultCode == -32602:
+			out.Err = fmt.Errorf("%w: %v", mcpserver.ErrInvalidParams, failed)
 		case reply.Upstream != nil && reply.Upstream.Code == codeMissingCapability:
 			// Only -32021 here: the ask path also runs mcpx_call, whose
 			// upstream errors are tool results, and Poll cannot tell which.

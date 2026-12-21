@@ -13,55 +13,26 @@
 //! altered and undecodable rows and an unknown schema must be reported,
 //! and a rebuild from the signed records must restore matching scans.
 //!
-//! The graph modules are not exported yet (slice 9110-09), so this test
-//! includes them, and `src/graph_index.rs`, by path.
+//! Tests `id_store::graph_index` directly against `id_core` signed records.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
-
-#[path = "../../id-core/src/canonical_cbor.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod canonical_cbor;
-
-#[path = "../../id-core/src/id_shape.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod id_shape;
-
-#[path = "../../id-core/src/hash_profile.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod hash_profile;
-
-#[path = "../../id-core/src/signed_envelope.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod signed_envelope;
-
-#[path = "../../id-core/src/graph/term.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod term;
-
-#[path = "../../id-core/src/graph/record.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod record;
-
-#[path = "../src/graph_index.rs"]
-#[allow(dead_code, unreachable_pub)]
-mod graph_index;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::SigningKey;
-use graph_index::{
-    AssertionKey, Continuation, GraphIndex, IndexError, IndexedTriple, Order, Pattern, ROW_CEILING,
-    decode_row, plan, row_key,
-};
-use hash_profile::ProfileDispatch;
+use id_core::graph::record::{GraphRecord, open};
+use id_core::graph::term::{ObjectRef, Term, Triple};
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Envelope, EnvelopeId, LogicalGraphId};
 use id_core::tuple::{TupleEncoder, TupleValue, decode as decode_tuple};
-use id_shape::{ContentId, HashProfile};
+use id_store::graph_index::{
+    AssertionKey, Continuation, GraphIndex, INDEX_SCHEMA, IndexError, IndexedTriple, Order,
+    Pattern, ROW_CEILING, decode_row, plan, row_key,
+};
 use proptest::prelude::*;
-use record::{GraphRecord, open};
 use redb::{Database, TableDefinition};
-use signed_envelope::{Envelope, EnvelopeId, LogicalGraphId};
-use term::{ObjectRef, Term, Triple};
 
 const SPO: TableDefinition<'static, &'static [u8], ()> = TableDefinition::new("graph_spo");
 const POS: TableDefinition<'static, &'static [u8], ()> = TableDefinition::new("graph_pos");
@@ -700,11 +671,21 @@ fn corruption_is_reported_and_rebuild_from_signed_records_recovers() {
             "index_corrupt",
         ),
         (
-            "schema row",
+            "future schema row",
             Box::new(|t: &redb::WriteTransaction| {
                 t.open_table(META)
                     .unwrap()
-                    .insert("schema", 2_u64.to_be_bytes().as_slice())
+                    .insert("schema", (INDEX_SCHEMA + 1).to_be_bytes().as_slice())
+                    .unwrap();
+            }),
+            "unsupported_schema",
+        ),
+        (
+            "legacy v1 schema row",
+            Box::new(|t: &redb::WriteTransaction| {
+                t.open_table(META)
+                    .unwrap()
+                    .insert("schema", 1_u64.to_be_bytes().as_slice())
                     .unwrap();
             }),
             "unsupported_schema",
@@ -742,14 +723,27 @@ fn corruption_is_reported_and_rebuild_from_signed_records_recovers() {
     tamper(&path, |t| {
         t.open_table(META)
             .unwrap()
-            .insert("schema", 2_u64.to_be_bytes().as_slice())
+            .insert("schema", (INDEX_SCHEMA + 1).to_be_bytes().as_slice())
             .unwrap();
     });
     let index = GraphIndex::open(&path).unwrap();
     assert_eq!(
         index.scan(&graph, None, 5),
-        Err(IndexError::UnsupportedSchema(2))
+        Err(IndexError::UnsupportedSchema(INDEX_SCHEMA + 1))
     );
+    drop(index);
+    tamper(&path, |t| {
+        t.open_table(META)
+            .unwrap()
+            .insert("schema", 1_u64.to_be_bytes().as_slice())
+            .unwrap();
+    });
+    let index = GraphIndex::open(&path).unwrap();
+    assert_eq!(
+        index.scan(&graph, None, 5),
+        Err(IndexError::UnsupportedSchema(1))
+    );
+    assert_eq!(index.verify(), Err(IndexError::UnsupportedSchema(1)));
 }
 
 #[test]

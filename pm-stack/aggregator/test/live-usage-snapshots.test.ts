@@ -3,7 +3,7 @@
 // records idempotently. (Moved here from the retired Supabase-export
 // suite when the export overlay was removed; the behaviour is generic.)
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";

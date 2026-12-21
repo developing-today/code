@@ -310,6 +310,23 @@ pub fn base32_decode(text: &str) -> Result<Vec<u8>> {
             out.push(((acc >> bits) & 0xff) as u8);
         }
     }
+    // Canonical unpadded base32: the residual bit count left after the
+    // last whole byte must be one an encoder can produce (0..=4). A
+    // residual of 5..=7 means the length itself cannot encode whole
+    // bytes (e.g. a symbol appended to a complete encoding), and any
+    // residual bits an encoder did leave are zero padding — nonzero
+    // residual bits are a distinct malformed spelling of the same bytes
+    // and are rejected, never normalized away.
+    if bits >= 5 {
+        return Err(Error::InvalidCid(format!(
+            "base32 length leaves {bits} residual bits, which cannot encode whole bytes"
+        )));
+    }
+    if bits > 0 && (acc & ((1 << bits) - 1)) != 0 {
+        return Err(Error::InvalidCid(
+            "base32 has nonzero unused tail bits (noncanonical encoding)".to_string(),
+        ));
+    }
     Ok(out)
 }
 
@@ -424,5 +441,33 @@ mod tests {
         assert_eq!(base32_decode("mzxw6ytboi").unwrap(), b"foobar");
         let all: Vec<u8> = (0u8..=255).collect();
         assert_eq!(base32_decode(&base32_encode(&all)).unwrap(), all);
+    }
+
+    /// Oracle: issue #25419 — canonical base32 (RFC 4648 §3.5: pad bits
+    /// MUST be zero and are checked) — a spelling whose length leaves
+    /// residual bits that cannot encode whole bytes, or whose unused
+    /// tail bits are nonzero, is malformed even when it would decode to
+    /// the same bytes as a canonical CID.
+    #[test]
+    fn base32_rejects_noncanonical_tails() {
+        // Lengths that leave 5..=7 residual bits cannot encode bytes.
+        assert!(base32_decode("m").is_err());
+        assert!(base32_decode("mzx").is_err());
+        assert!(base32_decode("mzxw6y").is_err());
+        // "my" is the canonical encoding of b"f"; "mz" sets an unused
+        // tail bit while decoding to the same byte.
+        assert_eq!(base32_decode("my").unwrap(), b"f");
+        assert!(base32_decode("mz").is_err());
+        // The spec example CID with an appended symbol, and with its
+        // last symbol's unused tail bits set, are both rejected; the
+        // canonical spelling still parses and round-trips.
+        // The multibase `b` prefix is added by each probe below.
+        let canonical = "afkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4";
+        assert!(Cid::parse(&format!("b{canonical}a")).is_err());
+        let mut nonzero_tail = canonical.to_string();
+        nonzero_tail.replace_range(nonzero_tail.len() - 1.., "7");
+        assert!(Cid::parse(&format!("b{nonzero_tail}")).is_err());
+        let cid = Cid::parse(&format!("b{canonical}")).unwrap();
+        assert_eq!(cid.to_string(), format!("b{canonical}"));
     }
 }

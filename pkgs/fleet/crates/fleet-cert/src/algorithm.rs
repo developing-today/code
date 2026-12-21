@@ -7,10 +7,15 @@
 //! else in the crate hardcodes an algorithm fact.
 //!
 //! Support reality (verified 2026-11-23 against rcgen 0.14.10 +
-//! aws-lc-rs on OpenSSL 3.5.9 as the independent validator): all five
-//! registered algorithms generate, sign, and cross-sign for real —
-//! ML-DSA-44 included, with the standardized RFC 9881 identifiers.
-//! There is no stubbed algorithm in this registry.
+//! aws-lc-rs on OpenSSL 3.5.9 as the independent validator): the
+//! original five registered algorithms generate, sign, and cross-sign
+//! for real — ML-DSA-44 included, with the standardized RFC 9881
+//! identifiers. The 2026-12-14 sugar slice added P-384, ML-DSA-65 and
+//! ML-DSA-87 as fully supported rows on the same machinery, plus
+//! RSA-8192 as an explicit non-default row marked UNSUPPORTED (rcgen
+//! generates at most 4096-bit RSA keys in this build). There is no
+//! stubbed algorithm in this registry: a row that claims Supported
+//! generates and signs for real, and a row that cannot says so.
 
 use crate::error::{CertError, Result};
 use serde::{Deserialize, Serialize};
@@ -21,9 +26,13 @@ use serde::{Deserialize, Serialize};
 pub enum AlgorithmId {
     Ed25519,
     P256,
+    P384,
     Rsa4096,
     Rsa2048,
+    Rsa8192,
     MlDsa44,
+    MlDsa65,
+    MlDsa87,
 }
 
 /// Whether the engine in this build can generate keys and sign.
@@ -92,6 +101,19 @@ impl AlgorithmId {
                 post_quantum: false,
                 notes: "ECDSA P-256 with SHA-256 (RFC 5758).",
             },
+            AlgorithmId::P384 => AlgorithmInfo {
+                id: self,
+                name: "p384",
+                display_name: "P-384",
+                spki_oid: "1.2.840.10045.2.1",
+                signature_oid: "1.2.840.10045.4.3.3",
+                support: SupportStatus::Supported,
+                policy: PolicyClass::Supported,
+                post_quantum: false,
+                notes: "ECDSA P-384 with SHA-384 (RFC 5758); the IdP root \
+                        CA's curve. Registered 2026-12-14 (sugar slice): \
+                        supported by the engine, never a default.",
+            },
             AlgorithmId::Rsa4096 => AlgorithmInfo {
                 id: self,
                 name: "rsa-4096",
@@ -116,6 +138,22 @@ impl AlgorithmId {
                         classical security. CA/root use requires \
                         --allow-legacy-root-strength; leaf use is allowed policy.",
             },
+            AlgorithmId::Rsa8192 => AlgorithmInfo {
+                id: self,
+                name: "rsa-8192",
+                display_name: "RSA-8192",
+                spki_oid: "1.2.840.113549.1.1.1",
+                signature_oid: "1.2.840.113549.1.1.11",
+                support: SupportStatus::Unsupported,
+                policy: PolicyClass::Supported,
+                post_quantum: false,
+                notes: "Explicit non-default registry row (sugar slice, \
+                        2026-12-14): named and inventoried so sets can \
+                        reference it, but rcgen's RSA generator tops out \
+                        at 4096 bits in this build, so the engine cannot \
+                        generate or sign with it — UNSUPPORTED here, \
+                        never a stub that pretends otherwise.",
+            },
             AlgorithmId::MlDsa44 => AlgorithmInfo {
                 id: self,
                 name: "ml-dsa-44",
@@ -128,6 +166,35 @@ impl AlgorithmId {
                 notes: "FIPS 204 ML-DSA-44 with the standardized RFC 9881 \
                         identifiers — not the pre-standard Dilithium2 scheme \
                         (spec §3.1). NIST security category 2.",
+            },
+            AlgorithmId::MlDsa65 => AlgorithmInfo {
+                id: self,
+                name: "ml-dsa-65",
+                display_name: "ML-DSA-65",
+                spki_oid: "2.16.840.1.101.3.4.3.18",
+                signature_oid: "2.16.840.1.101.3.4.3.18",
+                support: SupportStatus::Supported,
+                policy: PolicyClass::Supported,
+                post_quantum: true,
+                notes: "FIPS 204 ML-DSA-65 with the standardized RFC 9881 \
+                        identifiers. NIST security category 3; the adopted \
+                        intermediate tier of the ML-DSA hierarchy \
+                        (87 root / 65 intermediate / 44 leaf, 2026-12-14).",
+            },
+            AlgorithmId::MlDsa87 => AlgorithmInfo {
+                id: self,
+                name: "ml-dsa-87",
+                display_name: "ML-DSA-87",
+                spki_oid: "2.16.840.1.101.3.4.3.19",
+                signature_oid: "2.16.840.1.101.3.4.3.19",
+                support: SupportStatus::Supported,
+                policy: PolicyClass::Supported,
+                post_quantum: true,
+                notes: "FIPS 204 ML-DSA-87 with the standardized RFC 9881 \
+                        identifiers. NIST security category 5 (CNSA 2.0 \
+                        class); the adopted root tier of the ML-DSA \
+                        hierarchy (87 root / 65 intermediate / 44 leaf, \
+                        2026-12-14).",
             },
         }
     }
@@ -164,24 +231,43 @@ impl AlgorithmId {
             "p256" | "p-256" | "secp256r1" | "ecc" | "ecdsa" | "ec" => {
                 Ok((AlgorithmId::P256, None))
             }
+            "p384" | "p-384" | "secp384r1" => Ok((AlgorithmId::P384, None)),
             "rsa-4096" | "rsa4096" | "rsa" => Ok((AlgorithmId::Rsa4096, None)),
             "rsa-2048" | "rsa2048" => Ok((AlgorithmId::Rsa2048, None)),
-            "ml-dsa-44" | "ml-dsa" | "mldsa" | "mldsa44" | "ml-dsa44" => {
+            "rsa-8192" | "rsa8192" => Ok((AlgorithmId::Rsa8192, None)),
+            "ml-dsa-44" | "ml-dsa" | "mldsa" | "mldsa44" | "ml-dsa44" | "ml44" => {
                 Ok((AlgorithmId::MlDsa44, None))
             }
+            "ml-dsa-65" | "mldsa65" | "ml-dsa65" | "ml65" => Ok((AlgorithmId::MlDsa65, None)),
+            "ml-dsa-87" | "mldsa87" | "ml-dsa87" | "ml87" => Ok((AlgorithmId::MlDsa87, None)),
             "dilithium2" => warn(
                 AlgorithmId::MlDsa44,
                 "alias 'dilithium2' is deprecated: it maps to standardized \
                  ML-DSA-44 (RFC 9881); pre-standard Dilithium2 keys are NOT \
                  byte-compatible and are never silently equated (spec §6.3)",
             ),
+            "dilithium3" => warn(
+                AlgorithmId::MlDsa65,
+                "alias 'dilithium3' is deprecated: it maps to standardized \
+                 ML-DSA-65 (RFC 9881); pre-standard Dilithium3 keys are NOT \
+                 byte-compatible and are never silently equated (spec §6.3)",
+            ),
+            "dilithium5" => warn(
+                AlgorithmId::MlDsa87,
+                "alias 'dilithium5' is deprecated: it maps to standardized \
+                 ML-DSA-87 (RFC 9881); pre-standard Dilithium5 keys are NOT \
+                 byte-compatible and are never silently equated (spec §6.3)",
+            ),
             "dsa" => Err(CertError::usage(
                 "'dsa' is ambiguous and is rejected (spec §6.3): did you mean \
-                 'ml-dsa-44' (post-quantum) or 'ecdsa'/'p256'?",
+                 'ml-dsa-44'/'ml-dsa-65'/'ml-dsa-87' (post-quantum) or \
+                 'ecdsa'/'p256'?",
             )),
             other => Err(CertError::usage(format!(
                 "unknown algorithm '{other}': known algorithms are \
-                 ed25519, p256, rsa-4096, rsa-2048 (legacy), ml-dsa-44"
+                 ed25519, p256, p384, rsa-4096, rsa-2048 (legacy), \
+                 rsa-8192 (unsupported in this build), ml-dsa-44, \
+                 ml-dsa-65, ml-dsa-87"
             ))),
         }
     }
@@ -192,9 +278,13 @@ pub fn registry() -> Vec<AlgorithmInfo> {
     [
         AlgorithmId::Ed25519,
         AlgorithmId::P256,
+        AlgorithmId::P384,
         AlgorithmId::Rsa4096,
         AlgorithmId::Rsa2048,
+        AlgorithmId::Rsa8192,
         AlgorithmId::MlDsa44,
+        AlgorithmId::MlDsa65,
+        AlgorithmId::MlDsa87,
     ]
     .iter()
     .map(|a| a.info())
@@ -272,13 +362,23 @@ mod tests {
     #[test]
     fn registry_covers_the_spec_root_set() {
         let reg = registry();
-        assert_eq!(reg.len(), 5);
+        assert_eq!(reg.len(), 9);
         let defaults: Vec<&str> = DEFAULT_ALGORITHMS.iter().map(|a| a.name()).collect();
         assert_eq!(defaults, ["ed25519", "p256", "rsa-4096", "ml-dsa-44"]);
-        // Exactly one PQ algorithm, and it carries the RFC 9881 OID.
+        // Three PQ algorithms (the ML-DSA tiers), each carrying its
+        // RFC 9881 OID in registry order 44 < 65 < 87.
         let pq: Vec<&AlgorithmInfo> = reg.iter().filter(|i| i.post_quantum).collect();
-        assert_eq!(pq.len(), 1);
+        assert_eq!(pq.len(), 3);
         assert_eq!(pq[0].signature_oid, "2.16.840.1.101.3.4.3.17");
+        assert_eq!(pq[1].signature_oid, "2.16.840.1.101.3.4.3.18");
+        assert_eq!(pq[2].signature_oid, "2.16.840.1.101.3.4.3.19");
+        // RSA-8192 is the one explicitly unsupported row.
+        let unsupported: Vec<&AlgorithmInfo> = reg
+            .iter()
+            .filter(|i| matches!(i.support, SupportStatus::Unsupported))
+            .collect();
+        assert_eq!(unsupported.len(), 1);
+        assert_eq!(unsupported[0].id, AlgorithmId::Rsa8192);
     }
 
     #[test]
@@ -290,7 +390,32 @@ mod tests {
         assert_eq!(a, AlgorithmId::MlDsa44);
         assert!(w.is_some(), "dilithium2 alias must carry the warning");
         assert!(AlgorithmId::parse("dsa").is_err());
-        assert!(AlgorithmId::parse("rsa-8192").is_err());
+        // Sugar-slice aliases (single parse table, spec §6.3).
+        assert_eq!(AlgorithmId::parse("p384").unwrap().0, AlgorithmId::P384);
+        assert_eq!(AlgorithmId::parse("P-384").unwrap().0, AlgorithmId::P384);
+        assert_eq!(
+            AlgorithmId::parse("secp384r1").unwrap().0,
+            AlgorithmId::P384
+        );
+        assert_eq!(AlgorithmId::parse("ml65").unwrap().0, AlgorithmId::MlDsa65);
+        assert_eq!(AlgorithmId::parse("ml87").unwrap().0, AlgorithmId::MlDsa87);
+        assert_eq!(AlgorithmId::parse("ml44").unwrap().0, AlgorithmId::MlDsa44);
+        assert_eq!(
+            AlgorithmId::parse("ML-DSA-65").unwrap().0,
+            AlgorithmId::MlDsa65
+        );
+        assert_eq!(
+            AlgorithmId::parse("rsa-8192").unwrap().0,
+            AlgorithmId::Rsa8192
+        );
+        let (a, w) = AlgorithmId::parse("dilithium3").unwrap();
+        assert_eq!(a, AlgorithmId::MlDsa65);
+        assert!(w.is_some(), "dilithium3 alias must carry the warning");
+        let (a, w) = AlgorithmId::parse("dilithium5").unwrap();
+        assert_eq!(a, AlgorithmId::MlDsa87);
+        assert!(w.is_some(), "dilithium5 alias must carry the warning");
+        // The unsupported row is still gated out of CA use by policy.
+        assert!(check_ca_policy(&[AlgorithmId::Rsa8192], true).is_err());
     }
 
     #[test]

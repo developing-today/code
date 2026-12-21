@@ -28,6 +28,7 @@
 - [Gallery, match-audit and walk](reference/cli-gallery-walk.md)
 - [Groups, documents, claims and keys](reference/cli-groups-identity.md)
 - [Host mode and graph navigation: `id host` and `id nav`](reference/cli-host-nav.md)
+- [The graph family: portable graph collections](reference/cli-graph.md)
 - [The interactive REPL](reference/repl.md)
 - [id-native-shell](reference/native-shell.md)
 - [The web UI: pages and HTTP API](reference/web-ui.md)
@@ -42,6 +43,7 @@
 
 - [The crates](library/crates.md)
 - [The id facade crate](library/facade.md)
+- [The embedder compatibility boundary](library/embedder-boundary.md)
 - [Worlds and capabilities as a library](library/worlds-and-caps.md)
 - [The data crates](library/data-crates.md)
 - [Current packaged app roster](reference/app-roster.md)
@@ -74,6 +76,9 @@
 - [Design: signed platform performance evidence](design/platform-performance-class.md)
 - [Roadmap, issue map and the design-record index](design/roadmap-and-issue-map.md)
 - [High-level roadmap](design/high-level-roadmap.md)
+- [Project plans and execution status](plans/index.md)
+  - [Launchpad web, Android and audio architecture](plans/launchpad-platform.md)
+  - [Flagship apps, game engines and roster quality](plans/flagship-apps-and-games.md)
 
 - [Repository layout](development/layout.md)
 - [Building and testing](development/building.md)

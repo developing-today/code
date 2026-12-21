@@ -14,7 +14,7 @@ export async function checkPair(page,base) {
   await context.route("**/*",async route=>{
     try {
       const url=route.request().url();
-      assert.ok(url.startsWith(base) || url===new URL("../community/target.mjs",base).href,url);
+      assert.ok(url.startsWith(base) || ["target","portraits","audio"].some(name=>url===new URL("../community/"+name+".mjs",base).href),url);
       assert.ok(!url.includes("iroh"),"No relay for a local table");
       const reply=await starterResponse(new Request(url),{
         fetch:async req=>{
@@ -42,9 +42,9 @@ export async function checkPair(page,base) {
       await host.waitForSelector("body[data-state=library]");
       await host.tap(".shelf-invites");
       const ids=await host.locator(".shelf-card:visible").evaluateAll(nodes=>nodes.map(n=>n.dataset.game));
-      assert.equal(new Set(ids).size,54);
+      assert.equal(new Set(ids).size,55);
       titles.push(...ids.filter(id=>!titles.includes(id)));
-      assert.equal(titles.length,54);
+      assert.equal(titles.length,55);
     }
     for (const id of titles) {
       await host.goto(base+"?app="+id+"&seed=10");

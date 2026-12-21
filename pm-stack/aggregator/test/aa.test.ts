@@ -31,7 +31,28 @@ import { toggleCompareSelection } from "../src/assets/aa-explorer-computations.j
 import { PAGES } from "../src/pages.ts";
 import { renderAa } from "../src/render.ts";
 import { FIXTURE_AA, fixtureSource } from "../src/sources/fixtures.ts";
+import { aaCollectionOutcome, aaLastGoodFallback } from "../scripts/collect-fleet-feed.ts";
 import type { AaCaiRow, AaPrice, AaRanking, AaSection, AaTestRun, Provenance, ProvenanceDetail } from "../src/model.ts";
+
+describe("AA collector stale outcome (#24722)", () => {
+  test("keeps last-good payload, marks stale, and sanitizes the failed refresh reason", () => {
+    const fallback = aaLastGoodFallback(FIXTURE_AA, "Turso refresh failed token=secret-value", "2026-12-12T12:00:00Z");
+    expect(fallback).toEqual({
+      ...FIXTURE_AA,
+      stale: true,
+      staleReason: "Turso refresh failed token=[redacted]",
+    });
+    expect(aaCollectionOutcome(fallback)).toEqual({ status: "error", error: "Turso refresh failed token=[redacted]" });
+  });
+
+  test("fresh and absent sections keep their collection outcomes", () => {
+    expect(aaCollectionOutcome(FIXTURE_AA)).toEqual({ status: "ok" });
+    expect(aaCollectionOutcome(aaLastGoodFallback(null, "refresh failed", "2026-12-12T12:00:00Z"))).toEqual({
+      status: "error",
+      error: "refresh failed",
+    });
+  });
+});
 
 const PROV: Provenance = {
   board: "x",
