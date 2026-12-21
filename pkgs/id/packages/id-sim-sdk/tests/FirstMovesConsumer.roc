@@ -81,3 +81,36 @@ expect {
     BitBoard.to_mask(diagonal) == BitBoard.to_mask(bits([1, 8, 9, 54, 55, 62]))
         and BitBoard.to_mask(BitBoard.neighbors(bits([0, 63]))) == BitBoard.to_mask(bits([1, 8, 55, 62]))
 }
+
+expect match (
+    BitBoard.shortest_path(9, bits([18]), open_board, 3),
+    BitBoard.shortest_path(9, bits([25]), bits([9, 8, 16, 24, 25]), 5),
+    BitBoard.shortest_path(9, bits([10, 17]), open_board, 2),
+    BitBoard.shortest_path(9, bits([9]), open_board, 1),
+) {
+    (Ok(tied), Ok(detour), Ok(target_tie), Ok(already)) =>
+        tied == [9, 10, 18] and detour == [9, 8, 16, 24, 25] and target_tie == [9, 10] and already == [9]
+    _ => Bool.False
+}
+
+expect match (
+    BitBoard.shortest_path(9, bits([18]), open_board, 2),
+    BitBoard.shortest_path(7, bits([8]), bits([7, 8]), 64),
+    BitBoard.shortest_path(9, bits([10]), bits([10]), 64),
+    BitBoard.shortest_path(64, bits([0]), open_board, 64),
+    BitBoard.shortest_path(9, bits([9]), open_board, 0),
+) {
+    (Err(BitBoard.PathFailure.OverBudget), Err(BitBoard.PathFailure.Unreachable), Err(BitBoard.PathFailure.Unreachable),
+        Err(BitBoard.PathFailure.Outside), Err(BitBoard.PathFailure.OverBudget)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    all_starts = List.map_with_index(List.repeat(Bool.True, 64), |_, slot_id| slot_id)
+    List.all(all_starts, |source| match BitBoard.shortest_path(source, bits([63]), open_board, 15) {
+        Ok(path) => List.len(path) == (7 - source % 8) + (7 - source / 8) + 1
+            and (List.get(path, 0) ?? 64) == source
+            and (List.get(path, List.len(path) - 1) ?? 64) == 63
+        _ => Bool.False
+    })
+}
