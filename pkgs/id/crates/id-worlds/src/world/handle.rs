@@ -2,6 +2,8 @@
 /// one actor task, which defines the authoritative event order.
 #[derive(Clone, Debug)]
 pub struct WorldHandle {
+    /// Immutable identity captured from the actor core, not its hub alias.
+    world_id: Arc<str>,
     commands: mpsc::Sender<WorldCommand>,
     events: fanout::EventFanout,
     revocations: broadcast::Sender<u64>,
@@ -397,6 +399,7 @@ impl WorldHandle {
             .as_ref()
             .and_then(|journal| journal.host_private_state_dir())
             .map(std::path::Path::to_path_buf);
+        let world_id = Arc::from(core.world_id());
         let actor = WorldActor {
             core,
             program,
@@ -441,6 +444,7 @@ impl WorldHandle {
             location_fix: None,
             location_fix_received_at: None,
             loc_watches: BTreeMap::new(),
+            ws_clients: super::ws_client::WsClients::default(),
             schedule_delivery: None,
             portal_rate: BTreeMap::new(),
             auth: crate::directory_auth::DirectoryAuth::default(),
@@ -448,6 +452,7 @@ impl WorldHandle {
         };
         tokio::spawn(actor.run(receiver, restored));
         Self {
+            world_id,
             commands,
             events,
             revocations,
@@ -1358,6 +1363,11 @@ impl WorldHandle {
             .context("world actor dropped caps response")?
     }
 
+    /// Immutable actor identity. This is not itself proof of authorization.
+    pub(crate) fn world_id(&self) -> &str {
+        &self.world_id
+    }
+
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
         self.participant_id_inner(token, None, None, false).await
@@ -1492,6 +1502,34 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped authorization response")?
+    }
+
+    /// Store a bounded blob from a joined shell session. The actor verifies
+    /// that the supplied hash matches the bytes and rechecks the participant's
+    /// `blob.put` scope and world grant at the storage effect boundary.
+    pub(crate) async fn blob_put_from_session(
+        &self,
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+    ) -> Result<(String, usize)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::BlobPut {
+                token,
+                hash,
+                data_base64,
+                session_id,
+                caller_account,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped blob-put response")?
     }
 
     /// Issue a scoped participant capability.

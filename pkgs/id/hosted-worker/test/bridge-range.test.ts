@@ -149,3 +149,22 @@ test("key bytes are author || seq_be64 || id", () => {
   assert.equal(bytes[32 + 7], 0x02);
   assert.equal(bytesToHex(bytes.subarray(40)), "bb".repeat(32));
 });
+
+test("large >128KiB frames round-trip without spread-argument stack overflow", () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 5000; i++) {
+    ids.push(i.toString(16).padStart(64, "0"));
+  }
+  const flight = [{ upper: null, mode: { t: "ids" as const, ids, reply: true } }];
+  const frames = frameFlight(flight, DEFAULT_RANGE_PARAMS.frameBudget);
+  assert.equal(frames.length, 1);
+  assert.ok(frames[0].length > 160_000);
+  const decoded = decodeFlight(frames);
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0].mode.t, "ids");
+  if (decoded[0].mode.t === "ids") {
+    assert.equal(decoded[0].mode.ids.length, 5000);
+    assert.equal(decoded[0].mode.ids[0], ids[0]);
+    assert.equal(decoded[0].mode.ids[4999], ids[4999]);
+  }
+});

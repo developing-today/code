@@ -116,6 +116,7 @@ use std::sync::Arc;
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
 };
+use id_core::id_shape::ContentId;
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_store::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
@@ -247,6 +248,28 @@ impl EventsAdmission {
                 None => store.ingest(payload, now_ms),
             };
             result.map_err(|err| format!("event store ingest failed: {err}"))
+        })
+    }
+
+    /// Admits a talk-post event with its commitment-keyed body material. The
+    /// event and sidecar are committed by one EventStore transaction after
+    /// the same carrier, pipeline and reauthorization gates as
+    /// [`Self::admit_with_body`].
+    pub fn admit_with_talk_body_material(
+        &self,
+        store: &mut EventStore,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        body: &[u8],
+        commitment: &ContentId,
+        material: &[u8],
+        context: &AdmissionContext,
+        now_ms: u64,
+    ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
+        self.admit_with_commit(operation_id, envelope, context, |payload| {
+            store
+                .ingest_with_talk_body_material(payload, body, commitment, material, now_ms)
+                .map_err(|err| format!("event store ingest failed: {err}"))
         })
     }
 

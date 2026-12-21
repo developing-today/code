@@ -54,13 +54,6 @@ fn legacy_allowlist() -> HashMap<(&'static str, &'static str), usize> {
         (
             (
                 "pkgs/id/crates/id-core/src/recovery_codes.rs",
-                "// hkdf-audit: legacy=constructor paired with the slot-specific structured info below",
-            ),
-            1,
-        ),
-        (
-            (
-                "pkgs/id/crates/id-core/src/recovery_codes.rs",
                 "// hkdf-audit: legacy=RFC 5869 extract-only test oracle pins salt and IKM ordering",
             ),
             1,

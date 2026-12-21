@@ -328,7 +328,11 @@ async fn run(interactive: bool, restart: bool) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(35);
     while client.read(note).await?.heads.len() != 2
         || replica.read(note).await?.heads.len() != 2
-        || !client.journal.unsynchronized_for(peer.id()).await?.is_empty()
+        || !client
+            .journal
+            .unsynchronized_for(peer.id())
+            .await?
+            .is_empty()
     {
         ensure!(Instant::now() < until, "edits did not converge");
         handoff = confirmed(&mut session.rx, 3, peer.id(), handoff.timer_wakes + 1).await?;
@@ -386,9 +390,13 @@ async fn run(interactive: bool, restart: bool) -> Result<()> {
     ensure!(totals.connections >= 3 && totals.sent_bytes > 0 && totals.received_bytes > 0);
     println!(
         "Dialer sampled {} QUIC connections. UDP payload bytes sent {}, received {}.",
-        before_restart.connections.saturating_add(totals.connections),
+        before_restart
+            .connections
+            .saturating_add(totals.connections),
         before_restart.sent_bytes.saturating_add(totals.sent_bytes),
-        before_restart.received_bytes.saturating_add(totals.received_bytes)
+        before_restart
+            .received_bytes
+            .saturating_add(totals.received_bytes)
     );
     println!("Repeated sync transferred zero events. Demo files are temporary.");
     restored_router.shutdown().await?;

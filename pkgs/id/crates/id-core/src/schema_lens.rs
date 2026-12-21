@@ -1,4 +1,4 @@
-//! Pure v1 schema lenses for reversible top-level JSON field renames.
+//! Pure v1 schema lenses for reversible top-level JSON field renames and wraps.
 //! This does not select a schema, verify signatures, or write graph records.
 
 use serde_json::Value;
@@ -38,7 +38,10 @@ impl RenameLens {
         if old == new {
             return Err(RenameError::IdenticalFields);
         }
-        Ok(Self { old: old.to_owned(), new: new.to_owned() })
+        Ok(Self {
+            old: old.to_owned(),
+            new: new.to_owned(),
+        })
     }
 
     /// Ordered BLAKE3 identity of the declaration, not its input.
@@ -72,6 +75,130 @@ impl RenameLens {
 
 fn valid_field(field: &str) -> bool {
     !field.is_empty() && field.len() <= MAX_FIELD_BYTES && !field.chars().any(char::is_control)
+}
+
+const WRAP_DOMAIN: &[u8] = b"id.schema-lens.wrap.v1\0";
+
+/// Refusal from wrapping or unwrapping one root field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrapError {
+    /// Field and wrapper must be different valid names.
+    InvalidDeclaration,
+    /// A root JSON object is required.
+    NotAnObject,
+    /// The field or wrapper for this direction is absent.
+    MissingSource,
+    /// The destination already exists.
+    DestinationExists,
+    /// The wrapper is not an object containing exactly the declared field.
+    InvalidWrapper,
+}
+
+/// Move a root field into a new single-member object and back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrapLens {
+    field: String,
+    wrapper: String,
+}
+
+impl WrapLens {
+    /// # Errors
+    /// Refuses identical names, empty names, controls and overlong UTF-8 names.
+    pub fn new(field: &str, wrapper: &str) -> Result<Self, WrapError> {
+        if field == wrapper || !valid_field(field) || !valid_field(wrapper) {
+            return Err(WrapError::InvalidDeclaration);
+        }
+        Ok(Self {
+            field: field.to_owned(),
+            wrapper: wrapper.to_owned(),
+        })
+    }
+
+    /// Ordered content identity, domain-separated from renames.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(WRAP_DOMAIN);
+        for name in [&self.field, &self.wrapper] {
+            hasher.update(&(name.len() as u64).to_be_bytes());
+            hasher.update(name.as_bytes());
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Wrap a field without changing the input.
+    ///
+    /// # Errors
+    /// Refuses missing fields, collisions and non-object inputs.
+    pub fn project(&self, input: &Value) -> Result<Value, WrapError> {
+        let fields = input.as_object().ok_or(WrapError::NotAnObject)?;
+        self.validate_wrap_fields(fields)?;
+        let mut output = fields.clone();
+        self.wrap_fields(&mut output)?;
+        Ok(Value::Object(output))
+    }
+
+    /// Unwrap the projected payload, including edits inside the named field.
+    ///
+    /// # Errors
+    /// Refuses missing or malformed wrappers and collisions. In particular,
+    /// extra wrapper members cannot be dropped by the inverse.
+    pub fn reverse(&self, input: &Value) -> Result<Value, WrapError> {
+        let fields = input.as_object().ok_or(WrapError::NotAnObject)?;
+        self.validate_unwrap_fields(fields)?;
+        let mut output = fields.clone();
+        self.unwrap_fields(&mut output)?;
+        Ok(Value::Object(output))
+    }
+
+    fn validate_wrap_fields(
+        &self,
+        fields: &serde_json::Map<String, Value>,
+    ) -> Result<(), WrapError> {
+        if !fields.contains_key(&self.field) {
+            return Err(WrapError::MissingSource);
+        }
+        if fields.contains_key(&self.wrapper) {
+            return Err(WrapError::DestinationExists);
+        }
+        Ok(())
+    }
+
+    fn wrap_fields(&self, fields: &mut serde_json::Map<String, Value>) -> Result<(), WrapError> {
+        self.validate_wrap_fields(fields)?;
+        let payload = fields.remove(&self.field).ok_or(WrapError::MissingSource)?;
+        let mut wrapper = serde_json::Map::new();
+        wrapper.insert(self.field.clone(), payload);
+        fields.insert(self.wrapper.clone(), Value::Object(wrapper));
+        Ok(())
+    }
+
+    fn validate_unwrap_fields(
+        &self,
+        fields: &serde_json::Map<String, Value>,
+    ) -> Result<(), WrapError> {
+        let wrapper = fields.get(&self.wrapper).ok_or(WrapError::MissingSource)?;
+        if fields.contains_key(&self.field) {
+            return Err(WrapError::DestinationExists);
+        }
+        let wrapper = wrapper.as_object().ok_or(WrapError::InvalidWrapper)?;
+        if wrapper.len() != 1 || !wrapper.contains_key(&self.field) {
+            return Err(WrapError::InvalidWrapper);
+        }
+        Ok(())
+    }
+
+    fn unwrap_fields(&self, fields: &mut serde_json::Map<String, Value>) -> Result<(), WrapError> {
+        self.validate_unwrap_fields(fields)?;
+        let Some(Value::Object(mut wrapper)) = fields.remove(&self.wrapper) else {
+            return Err(WrapError::InvalidWrapper);
+        };
+        let payload = wrapper
+            .remove(&self.field)
+            .ok_or(WrapError::InvalidWrapper)?;
+        fields.insert(self.field.clone(), payload);
+        Ok(())
+    }
 }
 
 const MAX_RENAME_STEPS: usize = 32;
@@ -139,9 +266,16 @@ fn apply_chain<'a>(
     reverse: bool,
 ) -> Result<Value, RenameChainError> {
     // Clone once. A failure drops only this intermediate view.
-    let mut output = input.as_object().ok_or(RenameChainError::NotAnObject)?.clone();
+    let mut output = input
+        .as_object()
+        .ok_or(RenameChainError::NotAnObject)?
+        .clone();
     for (index, lens) in steps {
-        let (from, to) = if reverse { (&lens.new, &lens.old) } else { (&lens.old, &lens.new) };
+        let (from, to) = if reverse {
+            (&lens.new, &lens.old)
+        } else {
+            (&lens.old, &lens.new)
+        };
         rename_fields(&mut output, from, to)
             .map_err(|reason| RenameChainError::Step { index, reason })?;
     }
@@ -177,6 +311,221 @@ fn rename_fields(
     Ok(())
 }
 
+const PLAN_DOMAIN: &[u8] = b"id.schema-lens.plan.v1\0";
+
+/// One reversible operation in a schema projection plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaStep {
+    /// Rename one root field.
+    Rename(RenameLens),
+    /// Move one root field into a new single-member object.
+    Wrap(WrapLens),
+}
+
+/// The operation-specific cause of a step refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaStepError {
+    /// The rename could not be applied.
+    Rename(RenameError),
+    /// The wrap could not be applied.
+    Wrap(WrapError),
+}
+
+/// Why a mixed schema lens plan could not be constructed or run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaPlanError {
+    /// The plan must contain between one and 32 operations.
+    InvalidLength,
+    /// A root JSON object is required.
+    NotAnObject,
+    /// The refusing operation's index in the declared forward order.
+    Step {
+        index: usize,
+        reason: SchemaStepError,
+    },
+}
+
+/// Bounded composition of root field renaming and wrapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaPlan {
+    steps: Vec<SchemaStep>,
+}
+
+impl SchemaPlan {
+    /// # Errors
+    /// Refuses empty plans and plans with more than 32 steps.
+    pub fn new(steps: Vec<SchemaStep>) -> Result<Self, SchemaPlanError> {
+        if steps.is_empty() || steps.len() > MAX_RENAME_STEPS {
+            return Err(SchemaPlanError::InvalidLength);
+        }
+        Ok(Self { steps })
+    }
+
+    /// Content identity of the exact ordered plan.
+    #[must_use]
+    pub fn plan_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(PLAN_DOMAIN);
+        hasher.update(&(self.steps.len() as u64).to_be_bytes());
+        for step in &self.steps {
+            hasher.update(&match step {
+                SchemaStep::Rename(lens) => lens.lens_hash(),
+                SchemaStep::Wrap(lens) => lens.lens_hash(),
+            });
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Apply the declared order without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects and returns the first step failure.
+    pub fn project(&self, input: &Value) -> Result<Value, SchemaPlanError> {
+        apply_plan(input, self.steps.iter().enumerate(), false)
+    }
+
+    /// Apply each inverse in reverse order without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects and returns the first step failure.
+    pub fn reverse(&self, input: &Value) -> Result<Value, SchemaPlanError> {
+        apply_plan(input, self.steps.iter().enumerate().rev(), true)
+    }
+}
+
+fn apply_plan<'a>(
+    input: &Value,
+    steps: impl Iterator<Item = (usize, &'a SchemaStep)>,
+    reverse: bool,
+) -> Result<Value, SchemaPlanError> {
+    let mut fields = input
+        .as_object()
+        .ok_or(SchemaPlanError::NotAnObject)?
+        .clone();
+    for (index, step) in steps {
+        let result = match step {
+            SchemaStep::Rename(lens) => {
+                let (from, to) = if reverse {
+                    (&lens.new, &lens.old)
+                } else {
+                    (&lens.old, &lens.new)
+                };
+                rename_fields(&mut fields, from, to).map_err(SchemaStepError::Rename)
+            }
+            SchemaStep::Wrap(lens) if reverse => lens
+                .unwrap_fields(&mut fields)
+                .map_err(SchemaStepError::Wrap),
+            SchemaStep::Wrap(lens) => lens.wrap_fields(&mut fields).map_err(SchemaStepError::Wrap),
+        };
+        result.map_err(|reason| SchemaPlanError::Step { index, reason })?;
+    }
+    Ok(Value::Object(fields))
+}
+
+const PLAN_WIRE_FORMAT: &str = "id.schema-lens.plan.v1";
+const MAX_PLAN_WIRE_BYTES: usize = 32 * 1024;
+
+/// Why a portable schema plan could not be read or written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanWireError {
+    /// The declaration is larger than the format's byte budget.
+    TooLarge,
+    /// The declaration is not strict version-one JSON.
+    InvalidJson,
+    /// The declaration names an unsupported format.
+    UnsupportedFormat,
+    /// The declared number of operations is not between one and 32.
+    InvalidLength,
+    /// A named operation could not be constructed.
+    InvalidStep {
+        index: usize,
+        reason: SchemaStepError,
+    },
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlanWire {
+    format: String,
+    steps: Vec<WireStep>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum WireStep {
+    Rename { from: String, to: String },
+    Wrap { field: String, wrapper: String },
+}
+
+impl SchemaPlan {
+    /// Decode a bounded declarative plan. The caller still selects and
+    /// authenticates any applicable plan; successful parsing grants nothing.
+    ///
+    /// # Errors
+    /// Refuses oversized, malformed, unsupported or invalid declarations.
+    pub fn from_json(bytes: &[u8]) -> Result<Self, PlanWireError> {
+        if bytes.len() > MAX_PLAN_WIRE_BYTES {
+            return Err(PlanWireError::TooLarge);
+        }
+        let wire: PlanWire =
+            serde_json::from_slice(bytes).map_err(|_| PlanWireError::InvalidJson)?;
+        if wire.format != PLAN_WIRE_FORMAT {
+            return Err(PlanWireError::UnsupportedFormat);
+        }
+        if wire.steps.is_empty() || wire.steps.len() > MAX_RENAME_STEPS {
+            return Err(PlanWireError::InvalidLength);
+        }
+        let steps = wire
+            .steps
+            .into_iter()
+            .enumerate()
+            .map(|(index, step)| {
+                let result = match step {
+                    WireStep::Rename { from, to } => RenameLens::new(&from, &to)
+                        .map(SchemaStep::Rename)
+                        .map_err(SchemaStepError::Rename),
+                    WireStep::Wrap { field, wrapper } => WrapLens::new(&field, &wrapper)
+                        .map(SchemaStep::Wrap)
+                        .map_err(SchemaStepError::Wrap),
+                };
+                result.map_err(|reason| PlanWireError::InvalidStep { index, reason })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { steps })
+    }
+
+    /// Encode an ordered plan. Its `plan_hash` is the semantic identity,
+    /// independent of optional whitespace in an input JSON declaration.
+    ///
+    /// # Errors
+    /// Refuses serialization failure or bytes beyond the format's budget.
+    pub fn to_json(&self) -> Result<Vec<u8>, PlanWireError> {
+        let steps = self
+            .steps
+            .iter()
+            .map(|step| match step {
+                SchemaStep::Rename(lens) => WireStep::Rename {
+                    from: lens.old.clone(),
+                    to: lens.new.clone(),
+                },
+                SchemaStep::Wrap(lens) => WireStep::Wrap {
+                    field: lens.field.clone(),
+                    wrapper: lens.wrapper.clone(),
+                },
+            })
+            .collect();
+        let bytes = serde_json::to_vec(&PlanWire {
+            format: PLAN_WIRE_FORMAT.to_owned(),
+            steps,
+        })
+        .map_err(|_| PlanWireError::InvalidJson)?;
+        if bytes.len() > MAX_PLAN_WIRE_BYTES {
+            return Err(PlanWireError::TooLarge);
+        }
+        Ok(bytes)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -185,11 +534,15 @@ mod tests {
 
     #[test]
     fn projections_round_trip_opaque_fields_and_keep_source_bytes() {
-        let wire = br#"{ "title": [null, {"x":true}], "revision": 7, "unknown": {"title":"nested"} }"#;
+        let wire =
+            br#"{ "title": [null, {"x":true}], "revision": 7, "unknown": {"title":"nested"} }"#;
         let original: Value = serde_json::from_slice(wire).unwrap();
         let lens = RenameLens::new("title", "heading").unwrap();
         let projected = lens.project(&original).unwrap();
-        assert_eq!(projected, json!({"heading":[null, {"x":true}], "revision":7, "unknown":{"title":"nested"}}));
+        assert_eq!(
+            projected,
+            json!({"heading":[null, {"x":true}], "revision":7, "unknown":{"title":"nested"}})
+        );
         assert_eq!(lens.reverse(&projected), Ok(original.clone()));
         assert_eq!(original, serde_json::from_slice::<Value>(wire).unwrap());
         assert!(original.get("heading").is_none());
@@ -201,7 +554,10 @@ mod tests {
         let original = json!({"名前":"Old text","local":{"unrelated":true}});
         let mut view = lens.project(&original).unwrap();
         view["title"] = json!("Edited text");
-        assert_eq!(lens.reverse(&view), Ok(json!({"名前":"Edited text","local":{"unrelated":true}})));
+        assert_eq!(
+            lens.reverse(&view),
+            Ok(json!({"名前":"Edited text","local":{"unrelated":true}}))
+        );
         assert_eq!(original["名前"], "Old text");
     }
 
@@ -212,8 +568,14 @@ mod tests {
         assert_eq!(lens.project(&both), Err(RenameError::DestinationExists));
         assert_eq!(lens.reverse(&both), Err(RenameError::DestinationExists));
         assert_eq!(both, json!({"old":null, "new":null}));
-        assert_eq!(lens.project(&json!({"other":1})), Err(RenameError::MissingSource));
-        assert_eq!(lens.reverse(&json!({"old":1})), Err(RenameError::MissingSource));
+        assert_eq!(
+            lens.project(&json!({"other":1})),
+            Err(RenameError::MissingSource)
+        );
+        assert_eq!(
+            lens.reverse(&json!({"old":1})),
+            Err(RenameError::MissingSource)
+        );
         assert_eq!(lens.project(&json!([])), Err(RenameError::NotAnObject));
     }
 
@@ -228,9 +590,15 @@ mod tests {
     #[test]
     fn field_length_is_a_utf8_byte_budget() {
         assert!(RenameLens::new(&"é".repeat(64), "x").is_ok());
-        assert_eq!(RenameLens::new(&"é".repeat(65), "x"), Err(RenameError::InvalidField));
+        assert_eq!(
+            RenameLens::new(&"é".repeat(65), "x"),
+            Err(RenameError::InvalidField)
+        );
         assert_eq!(RenameLens::new("", "x"), Err(RenameError::InvalidField));
-        assert_eq!(RenameLens::new("line\nbreak", "x"), Err(RenameError::InvalidField));
+        assert_eq!(
+            RenameLens::new("line\nbreak", "x"),
+            Err(RenameError::InvalidField)
+        );
         assert_eq!(RenameLens::new("x", "x"), Err(RenameError::IdenticalFields));
     }
 
@@ -238,7 +606,8 @@ mod tests {
         RenameChain::new(vec![
             RenameLens::new("a", "b").unwrap(),
             RenameLens::new("b", "c").unwrap(),
-        ]).unwrap()
+        ])
+        .unwrap()
     }
 
     #[test]
@@ -249,7 +618,10 @@ mod tests {
         assert_eq!(projected, json!({"c":1, "unknown":{"a":2}}));
         assert_eq!(chain.reverse(&projected), Ok(original.clone()));
         projected["c"] = json!(3);
-        assert_eq!(chain.reverse(&projected), Ok(json!({"a":3, "unknown":{"a":2}})));
+        assert_eq!(
+            chain.reverse(&projected),
+            Ok(json!({"a":3, "unknown":{"a":2}}))
+        );
         assert_eq!(original["a"], 1);
     }
 
@@ -257,13 +629,24 @@ mod tests {
     fn chain_refusals_identify_the_declared_step_without_mutating_input() {
         let chain = sample_chain();
         let original = json!({"a":1, "c":2});
-        assert_eq!(chain.project(&original), Err(RenameChainError::Step {
-            index: 1, reason: RenameError::DestinationExists,
-        }));
-        assert_eq!(chain.reverse(&original), Err(RenameChainError::Step {
-            index: 0, reason: RenameError::DestinationExists,
-        }));
-        assert_eq!(chain.project(&json!([])), Err(RenameChainError::NotAnObject));
+        assert_eq!(
+            chain.project(&original),
+            Err(RenameChainError::Step {
+                index: 1,
+                reason: RenameError::DestinationExists,
+            })
+        );
+        assert_eq!(
+            chain.reverse(&original),
+            Err(RenameChainError::Step {
+                index: 0,
+                reason: RenameError::DestinationExists,
+            })
+        );
+        assert_eq!(
+            chain.project(&json!([])),
+            Err(RenameChainError::NotAnObject)
+        );
         assert_eq!(original, json!({"a":1, "c":2}));
     }
 
@@ -273,15 +656,210 @@ mod tests {
         let b = RenameLens::new("b", "c").unwrap();
         let chain = sample_chain();
         assert_eq!(chain.chain_hash(), sample_chain().chain_hash());
-        assert_ne!(chain.chain_hash(), RenameChain::new(vec![b, a.clone()]).unwrap().chain_hash());
-        assert_ne!(a.lens_hash(), RenameChain::new(vec![a]).unwrap().chain_hash());
+        assert_ne!(
+            chain.chain_hash(),
+            RenameChain::new(vec![b, a.clone()]).unwrap().chain_hash()
+        );
+        assert_ne!(
+            a.lens_hash(),
+            RenameChain::new(vec![a]).unwrap().chain_hash()
+        );
     }
 
     #[test]
     fn chain_length_is_bounded() {
         let lens = RenameLens::new("a", "b").unwrap();
-        assert_eq!(RenameChain::new(Vec::new()), Err(RenameChainError::InvalidLength));
+        assert_eq!(
+            RenameChain::new(Vec::new()),
+            Err(RenameChainError::InvalidLength)
+        );
         assert!(RenameChain::new(vec![lens.clone(); 32]).is_ok());
-        assert_eq!(RenameChain::new(vec![lens; 33]), Err(RenameChainError::InvalidLength));
+        assert_eq!(
+            RenameChain::new(vec![lens; 33]),
+            Err(RenameChainError::InvalidLength)
+        );
+    }
+
+    #[test]
+    fn wrap_round_trips_nested_edits_and_keeps_other_fields() {
+        let lens = WrapLens::new("body", "note").unwrap();
+        let source = json!({"body":{"tags":[1, 2]}, "unknown":null});
+        let mut view = lens.project(&source).unwrap();
+        assert_eq!(
+            view,
+            json!({"note":{"body":{"tags":[1, 2]}}, "unknown":null})
+        );
+        assert_eq!(lens.reverse(&view), Ok(source.clone()));
+        view["note"]["body"]["tags"] = json!([3]);
+        assert_eq!(
+            lens.reverse(&view),
+            Ok(json!({"body":{"tags":[3]}, "unknown":null}))
+        );
+        assert_eq!(source["body"]["tags"], json!([1, 2]));
+    }
+
+    #[test]
+    fn wrap_refuses_collisions_and_nonreversible_wrapper_edits() {
+        let lens = WrapLens::new("body", "note").unwrap();
+        assert_eq!(
+            lens.project(&json!({"body":1,"note":2})),
+            Err(WrapError::DestinationExists)
+        );
+        assert_eq!(
+            lens.reverse(&json!({"body":1,"note":{"body":2}})),
+            Err(WrapError::DestinationExists)
+        );
+        assert_eq!(
+            lens.reverse(&json!({"note":{"body":1,"extra":2}})),
+            Err(WrapError::InvalidWrapper)
+        );
+        assert_eq!(
+            lens.reverse(&json!({"note":{"different":1}})),
+            Err(WrapError::InvalidWrapper)
+        );
+        assert_eq!(
+            lens.reverse(&json!({"note":null})),
+            Err(WrapError::InvalidWrapper)
+        );
+        assert_eq!(lens.reverse(&json!({})), Err(WrapError::MissingSource));
+    }
+
+    #[test]
+    fn wrap_identity_is_ordered_and_distinct_from_rename() {
+        let lens = WrapLens::new("body", "note").unwrap();
+        assert_eq!(
+            lens.lens_hash(),
+            WrapLens::new("body", "note").unwrap().lens_hash()
+        );
+        assert_ne!(
+            lens.lens_hash(),
+            WrapLens::new("note", "body").unwrap().lens_hash()
+        );
+        assert_ne!(
+            lens.lens_hash(),
+            RenameLens::new("body", "note").unwrap().lens_hash()
+        );
+        assert_eq!(WrapLens::new("x", "x"), Err(WrapError::InvalidDeclaration));
+        assert_eq!(
+            WrapLens::new("x\n", "y"),
+            Err(WrapError::InvalidDeclaration)
+        );
+    }
+
+    fn mixed_plan() -> SchemaPlan {
+        SchemaPlan::new(vec![
+            SchemaStep::Rename(RenameLens::new("message", "body").unwrap()),
+            SchemaStep::Wrap(WrapLens::new("body", "note").unwrap()),
+            SchemaStep::Rename(RenameLens::new("note", "card").unwrap()),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn mixed_plan_round_trips_edited_values_and_unknown_fields() {
+        let plan = mixed_plan();
+        let original = json!({"message":{"text":"old"},"metadata":[1]});
+        let mut view = plan.project(&original).unwrap();
+        assert_eq!(view, json!({"card":{"body":{"text":"old"}},"metadata":[1]}));
+        assert_eq!(plan.reverse(&view), Ok(original.clone()));
+        view["card"]["body"]["text"] = json!("new");
+        assert_eq!(
+            plan.reverse(&view),
+            Ok(json!({"message":{"text":"new"},"metadata":[1]}))
+        );
+        assert_eq!(original["message"]["text"], "old");
+    }
+
+    #[test]
+    fn mixed_plan_failure_names_original_step_and_leaves_the_input() {
+        let plan = mixed_plan();
+        let view = json!({"card":{"body":1,"extra":2}});
+        assert_eq!(
+            plan.reverse(&view),
+            Err(SchemaPlanError::Step {
+                index: 1,
+                reason: SchemaStepError::Wrap(WrapError::InvalidWrapper),
+            })
+        );
+        assert_eq!(view, json!({"card":{"body":1,"extra":2}}));
+        let source = json!({"message":1,"card":2});
+        assert_eq!(
+            plan.project(&source),
+            Err(SchemaPlanError::Step {
+                index: 2,
+                reason: SchemaStepError::Rename(RenameError::DestinationExists),
+            })
+        );
+        assert_eq!(source, json!({"message":1,"card":2}));
+    }
+
+    #[test]
+    fn mixed_plan_identity_commits_to_kind_and_order() {
+        let rename = SchemaStep::Rename(RenameLens::new("body", "note").unwrap());
+        let wrap = SchemaStep::Wrap(WrapLens::new("body", "note").unwrap());
+        let ordered = SchemaPlan::new(vec![rename.clone(), wrap.clone()]).unwrap();
+        assert_ne!(
+            ordered.plan_hash(),
+            SchemaPlan::new(vec![wrap.clone(), rename.clone()])
+                .unwrap()
+                .plan_hash()
+        );
+        assert_ne!(
+            ordered.plan_hash(),
+            SchemaPlan::new(vec![rename.clone(), rename.clone()])
+                .unwrap()
+                .plan_hash()
+        );
+        assert_eq!(SchemaPlan::new(vec![]), Err(SchemaPlanError::InvalidLength));
+        assert_eq!(
+            SchemaPlan::new(vec![wrap; 33]),
+            Err(SchemaPlanError::InvalidLength)
+        );
+    }
+
+    #[test]
+    fn portable_plan_round_trip_keeps_ordered_identity_and_projection() {
+        let plan = mixed_plan();
+        let bytes = plan.to_json().unwrap();
+        let read = SchemaPlan::from_json(&bytes).unwrap();
+        assert_eq!(read, plan);
+        assert_eq!(read.plan_hash(), plan.plan_hash());
+        assert_eq!(read.to_json(), Ok(bytes));
+        assert_eq!(
+            read.project(&json!({"message":1})),
+            Ok(json!({"card":{"body":1}}))
+        );
+    }
+
+    #[test]
+    fn portable_plan_refuses_unsupported_formats_and_unknown_fields() {
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v2","steps":[]}"#),
+            Err(PlanWireError::UnsupportedFormat)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"rename","from":"a","to":"b","extra":false}]}"#),
+            Err(PlanWireError::InvalidJson)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"rename","from":"a","from":"x","to":"b"}]}"#),
+            Err(PlanWireError::InvalidJson)
+        );
+    }
+
+    #[test]
+    fn portable_plan_limits_bytes_and_reports_invalid_step_index() {
+        assert_eq!(
+            SchemaPlan::from_json(&vec![b' '; MAX_PLAN_WIRE_BYTES + 1]),
+            Err(PlanWireError::TooLarge)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[]}"#),
+            Err(PlanWireError::InvalidLength)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"wrap","field":"a","wrapper":"box"},{"op":"rename","from":"x","to":"x"}]}"#),
+            Err(PlanWireError::InvalidStep { index: 1, reason: SchemaStepError::Rename(RenameError::IdenticalFields) })
+        );
     }
 }

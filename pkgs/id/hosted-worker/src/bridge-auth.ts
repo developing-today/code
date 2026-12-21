@@ -26,11 +26,39 @@ import type { BridgeStore } from "./bridge-store.ts";
 
 export const NONCE_TTL_MS = 5 * 60 * 1000;
 export const RESUME_TOKEN_TTL_MS = 24 * 3600 * 1000;
+export const VERIFIED_PEER_TTL_MS = 24 * 3600 * 1000;
+export const MAX_META_SESSIONS_PER_PREFIX = 32;
 
 /** The leg a proof authorizes. `b02-snapshot` is the tenant root
  * key publishing B02 revocation policy (#19800): a distinct context,
  * so an ordinary Bridge batch proof can never be replayed as policy. */
 export type AuthContext = "push" | "pull" | "heads" | "ws" | "export" | "b02-snapshot";
+
+const TEXT_ENCODER = new TextEncoder();
+let cachedEmptyBodyHashHex: string | null = null;
+
+function emptyBodyHashHex(): string {
+  if (cachedEmptyBodyHashHex === null) {
+    cachedEmptyBodyHashHex = bodyHashHex(new Uint8Array(0));
+  }
+  return cachedEmptyBodyHashHex;
+}
+
+/** Byte-wise constant-time string equality over UTF-8 bytes. */
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const ab = TEXT_ENCODER.encode(a);
+  const bb = TEXT_ENCODER.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function isValidFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
 
 const verifiedPeers = new WeakSet<object>();
 const verifiedBatches = new WeakSet<object>();
@@ -72,8 +100,10 @@ export async function restoreVerifiedBridgePeer(
   bindingId: string,
   peerId: string,
   topic: AuthContext,
+  nowMs: number = Date.now(),
 ): Promise<VerifiedBridgePeer | null> {
-  const raw = store.metaGet(`bridge:verified-peer:${receiptId}`);
+  const metaKey = `bridge:verified-peer:${receiptId}`;
+  const raw = store.metaGet(metaKey);
   if (!raw) return null;
   try {
     const persisted = JSON.parse(raw) as {
@@ -82,12 +112,23 @@ export async function restoreVerifiedBridgePeer(
       topic: AuthContext;
       nonce: string;
       signatureHex: string;
+      expiresAt?: unknown;
     };
-    if (persisted.bindingId !== bindingId || persisted.peerId !== peerId || persisted.topic !== topic) return null;
+    if (
+      persisted.bindingId !== bindingId ||
+      persisted.peerId !== peerId ||
+      persisted.topic !== topic
+    ) {
+      return null;
+    }
+    if (typeof persisted.expiresAt === "number" && Number.isFinite(persisted.expiresAt) && nowMs > persisted.expiresAt) {
+      store.metaDelete?.(metaKey);
+      return null;
+    }
     const key = hexToBytes(peerId);
     const signature = hexToBytes(persisted.signatureHex);
     if (key.length !== 32 || signature.length !== 64) return null;
-    const transcript = authTranscript(bindingId, persisted.nonce, topic, bodyHashHex(new Uint8Array(0)));
+    const transcript = authTranscript(bindingId, persisted.nonce, topic, emptyBodyHashHex());
     if (!(await verifyEd25519(key, signature, transcript))) return null;
     return mintVerifiedBridgePeer(bindingId, peerId, topic, receiptId);
   } catch {
@@ -131,7 +172,7 @@ export function authTranscript(
   context: AuthContext,
   bodyHashHex: string,
 ): Uint8Array {
-  return new TextEncoder().encode(`id.bridge-auth.v1\n${bindingId}\n${nonceHex}\n${context}\n${bodyHashHex}`);
+  return TEXT_ENCODER.encode(`id.bridge-auth.v1\n${bindingId}\n${nonceHex}\n${context}\n${bodyHashHex}`);
 }
 
 export function bodyHashHex(body: Uint8Array): string {
@@ -178,7 +219,15 @@ export async function verifyProof(
   } catch {
     return null;
   }
-  if (record.nonce !== args.nonce || args.nowMs > record.expiresAt) return null;
+  if (
+    typeof record.nonce !== "string" ||
+    !isValidFiniteNumber(record.expiresAt) ||
+    !isValidFiniteNumber(args.nowMs) ||
+    !constantTimeStringEqual(record.nonce, args.nonce) ||
+    args.nowMs > record.expiresAt
+  ) {
+    return null;
+  }
   let signature: Uint8Array;
   let key: Uint8Array;
   try {
@@ -187,10 +236,12 @@ export async function verifyProof(
   } catch {
     return null;
   }
+  if (key.length !== 32 || signature.length !== 64) return null;
   const transcript = authTranscript(args.bindingId, args.nonce, args.context, bodyHashHex(args.body));
   if (!(await verifyEd25519(key, signature, transcript))) return null;
   const receiptId = args.persistPeer ? randomHex(32) : null;
   if (receiptId) {
+    store.pruneMetaByPrefix?.("bridge:verified-peer:", args.nowMs, MAX_META_SESSIONS_PER_PREFIX - 1);
     store.metaSet(
       `bridge:verified-peer:${receiptId}`,
       JSON.stringify({
@@ -199,6 +250,7 @@ export async function verifyProof(
         topic: args.context,
         nonce: args.nonce,
         signatureHex: args.signatureHex,
+        expiresAt: args.nowMs + VERIFIED_PEER_TTL_MS,
       }),
     );
   }
@@ -211,17 +263,24 @@ export async function verifyProof(
  * presents with it are evidence, never authority — the range
  * exchange re-derives the truth either way. */
 export function issueResumeToken(store: BridgeStore, bindingId: string, nowMs: number): string {
+  store.pruneMetaByPrefix?.("bridge:resume:", nowMs, MAX_META_SESSIONS_PER_PREFIX - 1);
   const token = randomHex(32);
   store.metaSet(`bridge:resume:${token}`, JSON.stringify({ bindingId, expiresAt: nowMs + RESUME_TOKEN_TTL_MS }));
   return token;
 }
 
 export function checkResumeToken(store: BridgeStore, token: string, bindingId: string, nowMs: number): boolean {
-  const raw = store.metaGet(`bridge:resume:${token}`);
+  if (!isValidFiniteNumber(nowMs)) return false;
+  const metaKey = `bridge:resume:${token}`;
+  const raw = store.metaGet(metaKey);
   if (!raw) return false;
   try {
-    const record = JSON.parse(raw) as { bindingId: string; expiresAt: number };
-    return record.bindingId === bindingId && nowMs <= record.expiresAt;
+    const record = JSON.parse(raw) as { bindingId?: unknown; expiresAt?: unknown };
+    if (!isValidFiniteNumber(record.expiresAt) || nowMs > record.expiresAt) {
+      store.metaDelete?.(metaKey);
+      return false;
+    }
+    return typeof record.bindingId === "string" && record.bindingId === bindingId;
   } catch {
     return false;
   }

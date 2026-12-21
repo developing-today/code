@@ -77,7 +77,7 @@
 // checkout this script runs from; a deployed copy sets it explicitly).
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, open, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
@@ -635,9 +635,7 @@ function aaRawFromRows(rows: unknown): AaRawPayload | null {
 
 export function aaLastGoodFallback(lastGood: AaSection | null, reason: string, generatedAt: string): AaFeedSection {
   const safeReason = sanitizeCollectionError(reason);
-  return lastGood
-    ? { ...lastGood, stale: true, staleReason: safeReason }
-    : aaAbsent(safeReason, generatedAt);
+  return lastGood ? { ...lastGood, stale: true, staleReason: safeReason } : aaAbsent(safeReason, generatedAt);
 }
 
 /** Fetch one explicitly selected batch payload from the existing Turso store. */

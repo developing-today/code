@@ -268,4 +268,4 @@ Toy data: a guest joining the world `lobby` with capability `CAP`.
 {"type":"error","code":"actor_denied"}
 ```
 
-The last frame shows the failure shape: an `error` server frame whose `code` is a stable string (`actor_denied`), not free text to parse. A refused `input` frame is reported separately, as an `input_refused` frame, not as an `error`.
+The last frame shows the failure shape: an `error` server frame whose `code` is a stable string (`actor_denied`), not free text to parse. A refused `input` frame is reported separately, as an `input_refused` frame, not as an `error`. A failed paginated `records` request uses `code: "records_fetch_failed"`; clients may release that records fetch's pending state on this code without treating unrelated errors as the end of pagination.

@@ -50,6 +50,13 @@ function touchPointer(type: string, pointerId: number, clientX: number, clientY:
 describe("shell contract validator", () => {
   const cap = "cap";
 
+  it("recognizes the declared blob class without accepting unknown classes", () => {
+    expect(contract.client_frames.blob_put?.class).toBe("blob");
+    const malformed = structuredClone(contract);
+    (malformed.client_frames.blob_put as { class: string }).class = "unknown-blob-class";
+    expect(() => parseShellContract(malformed)).toThrow("blob_put: unknown frame class `unknown-blob-class`");
+  });
+
   it("validates every client and server field spec when loading a contract", () => {
     expect(parseShellContract(contractDocument)).toEqual(contract);
 
@@ -538,20 +545,31 @@ describe("web shell conformance", () => {
       }
     }
     expect(report).toEqual([]);
-    expect([...exercised].sort()).toEqual(
-      [
-        "chat",
-        "compile",
-        "input",
-        "install_begin",
-        "install_chunk",
-        "install_end",
-        "join",
-        "paste",
-        "records",
-        "resize",
-      ].sort(),
+    // The suite names world-protocol sends, not every command in the CLI.
+    // Compare against the actual frames above, rather than a second copy of
+    // the browser declaration that can silently drift.
+    const suite = JSON.parse(readFileSync(resolve(here, "../../contract/shell-suite.v1.json"), "utf8")) as {
+      shells: { name: string; statement: { sends: string[] } }[];
+    };
+    const sendsFor = (name: "browser" | "terminal"): string[] => {
+      const matching = suite.shells.filter((shell) => shell.name === name);
+      expect(matching, `expected one ${name} shell statement`).toHaveLength(1);
+      return matching[0]!.statement.sends;
+    };
+    const browserSends = sendsFor("browser");
+    const terminalSends = sendsFor("terminal");
+    expect([...exercised].sort(), "browser declaration differs from exercised client frames").toEqual(
+      [...browserSends].sort(),
     );
+
+    const terminalOnly: Readonly<Record<string, string>> = {
+      info: "The world page does not open a standalone WebSocket info query; its join flow receives metadata in the snapshot.",
+    };
+    const observedTerminalOnly = terminalSends.filter((name) => !exercised.has(name));
+    expect(observedTerminalOnly.sort(), "terminal-only sends need a reviewed reason or browser evidence").toEqual(
+      Object.keys(terminalOnly).sort(),
+    );
+    expect(Object.values(terminalOnly).every((reason) => reason.trim().length > 0)).toBe(true);
 
     // The main world session is the browser shell's recorded session in
     // the conformance suite (#10931): the committed transcript must stay
