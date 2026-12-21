@@ -44,6 +44,23 @@ Rle := {}.{
         }
     }
 
+    ## Canonicalize repeated runs without constructing the expanded bytes.
+    normalize : List(Run), U64 -> Try(List(Run), Failure)
+    normalize = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => match List.first(runs) {
+            Err(_) => Ok([])
+            Ok(first) => {
+                state = List.fold(List.drop_first(runs, 1), { out: [], run: first }, |prior, next|
+                    if prior.run.value == next.value {
+                        { ..prior, run: { ..prior.run, count: prior.run.count + next.count } }
+                    } else { { out: List.append(prior.out, prior.run), run: next } }
+                )
+                Ok(List.append(state.out, state.run))
+            }
+        }
+    }
+
     ## Validate all run lengths before allocating output. Adjacent equal runs
     ## are accepted; a zero-length run is not a valid encoded value.
     decode : List(Run), U64 -> Try(List(U8), Failure)
