@@ -99,7 +99,7 @@ func TestRealPlaywrightClick(t *testing.T) {
 	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
 const before = await browser.browser_snapshot({});
 const snapshot = typeof before === "string" ? before : JSON.stringify(before);
-const target = snapshot.match(/button "Advance".*?\[ref=(e\d+)\]/);
+const target = snapshot.match(/button \\?"Advance\\?".*?\[ref=(e\d+)\]/);
 if (!target) throw new Error("button missing from accessibility snapshot: " + snapshot);
 const click = await browser.browser_click({ element: "Advance button", target: target[1] });
 const after = await browser.browser_snapshot({});
