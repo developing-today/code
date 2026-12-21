@@ -12706,6 +12706,47 @@
     "screenshot": "/try/store/screenshots/sticky-didit.png"
   },
   {
+    "id": "stitch-row-counter",
+    "title": "Stitch & Row Counter",
+    "version": "0.1.0",
+    "description": "Count knitting rows and stitches with repeat reminders, and estimate panel counts from gauge.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg",
+    "screenshot": "/try/store/screenshots/stitch-row-counter.png"
+  },
+  {
     "id": "street-brawler",
     "title": "Street Brawler",
     "version": "0.1.0",

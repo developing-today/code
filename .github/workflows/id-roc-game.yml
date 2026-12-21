@@ -513,6 +513,9 @@ jobs:
       - name: Verify compiled Study Cards Web and stdio hosts
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh
 
+      - name: Verify Stitch & Row Counter adapters and browser acceptance
+        run: nix develop ./pkgs/id --command bash -c 'bash pkgs/id/apps/stitch-row-counter/verify.sh && bash pkgs/id/apps/stitch-row-counter/verify-browser.sh'
+
       - name: Record the standalone web modules in the job summary
         run: |
           {

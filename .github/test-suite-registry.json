@@ -488,6 +488,25 @@
       "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
     },
     {
+      "id": "id.roc.stitch-row-counter.host-parity",
+      "paths": [
+        "pkgs/id/apps/stitch-row-counter/**",
+        "pkgs/id/scripts/test_roc_kit_web.mjs",
+        "pkgs/id/packages/README.md",
+        ".github/workflows/id-roc-game.yml"
+      ],
+      "invocation": "nix develop ./pkgs/id --command bash -c 'bash pkgs/id/apps/stitch-row-counter/verify.sh && bash pkgs/id/apps/stitch-row-counter/verify-browser.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify Stitch & Row Counter adapters and browser acceptance",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26131],
+      "notes": "Builds program, browser and stdio adapters from the same Roc core, compares their fixture records and snapshots, then runs the named Playwright browser fixture across desktop, phone and narrow-dark viewports."
+    },
+    {
       "id": "id.rust.id-import-atproto.integration",
       "paths": [
         "pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"
@@ -775,9 +794,10 @@
         "pkgs/id/scripts/test_roc_package_import_policy.py",
         "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
-        "pkgs/id/examples/roc-kit-starter/**"
+        "pkgs/id/examples/roc-kit-starter/**",
+        "pkgs/id/apps/stitch-row-counter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, generated app and utility cores, and the documented zero-dependency package import guard and generated host ABI drift gate",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, and the documented zero-dependency package import guard and generated host ABI drift gate",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",

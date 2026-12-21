@@ -9065,6 +9065,31 @@
     ],
     "title": "Sticky Did-It"
   },
+  "stitch-row-counter": {
+    "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "stitch-row-counter",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/stitch-row-counter.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Stitch & Row Counter"
+  },
   "street-brawler": {
     "cabinetIcon": "/try/store/cabinet-icons/street-brawler.svg",
     "category": "game",
