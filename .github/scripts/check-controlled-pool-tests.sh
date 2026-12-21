@@ -38,7 +38,9 @@ set -euo pipefail
 
 if [ "$#" -gt 1 ]; then
   echo "usage: check-controlled-pool-tests.sh [REPO_ROOT]" >&2
-  echo "check-controlled-pool-tests: usage error: unexpected argument(s): ${*:2}" >&2
+  printf 'check-controlled-pool-tests: usage error: unexpected argument(s):' >&2
+  printf ' %q' "${@:2}" >&2
+  printf '\n' >&2
   exit 2
 fi
 
@@ -46,7 +48,7 @@ fi
 # error, not a request for the default root (#23735).
 if [ "$#" -eq 1 ] && { [ -z "$1" ] || [ "${1#-}" != "$1" ]; }; then
   echo "usage: check-controlled-pool-tests.sh [REPO_ROOT]" >&2
-  echo "check-controlled-pool-tests: usage error: REPO_ROOT must be a non-empty directory path, got: $1" >&2
+  printf 'check-controlled-pool-tests: usage error: REPO_ROOT must be a non-empty directory path, got: %q\n' "$1" >&2
   exit 2
 fi
 
@@ -58,13 +60,13 @@ if [ "$#" -eq 1 ]; then
 else
   script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
   if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
-    echo "check-controlled-pool-tests: usage error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    printf 'check-controlled-pool-tests: usage error: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
     exit 2
   fi
   ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
 fi
 if [ ! -d "$ROOT" ]; then
-  echo "check-controlled-pool-tests: usage error: REPO_ROOT is not a directory: $ROOT" >&2
+  printf 'check-controlled-pool-tests: usage error: REPO_ROOT is not a directory: %q\n' "$ROOT" >&2
   exit 2
 fi
 PROC="$ROOT/doc/agents/controlled-pool-tests.md"
@@ -213,7 +215,7 @@ fail() {
 
 # (a) Procedure sections.
 if [ ! -f "$PROC" ]; then
-  fail "controlled-pool-tests: procedure doc missing: $PROC"
+  fail "controlled-pool-tests: procedure doc missing: $(printf '%q' "$PROC")"
 else
   for section in "Authorization gate" "Batch design" "Route pinning" "Measurements" "Verdict" "Records"; do
     # Anchored whole-line level-2 heading (#23841) on the
@@ -232,7 +234,7 @@ fi
 
 # (b) Template fields.
 if [ ! -f "$TMPL" ]; then
-  fail "controlled-pool-tests: results template missing: $TMPL"
+  fail "controlled-pool-tests: results template missing: $(printf '%q' "$TMPL")"
 else
   for field in "Flag issue" "Candidate route" "Incumbent route" "Tasks per arm" "Completion" "Wall-clock" "Tokens" "Stalls/nudges" "Rework within 48h" "Verdict" "Headroom evidence"; do
     if ! md_has "$TMPL" "$field"; then
@@ -243,16 +245,16 @@ fi
 
 # (c) Load-bearing code references.
 if ! code_has "$CLAIM" "stamp_claim_model"; then
-  fail "controlled-pool-tests: stamp_claim_model missing from $CLAIM (route pinning cites it)"
+  fail "controlled-pool-tests: stamp_claim_model missing from $(printf '%q' "$CLAIM") (route pinning cites it)"
 fi
 if ! code_has "$SCHEMA" "claim_model TEXT"; then
-  fail "controlled-pool-tests: claim_model TEXT column missing from $SCHEMA (route pinning cites it)"
+  fail "controlled-pool-tests: claim_model TEXT column missing from $(printf '%q' "$SCHEMA") (route pinning cites it)"
 fi
 if ! code_has "$SUPPORT" "derive_completion_telemetry"; then
-  fail "controlled-pool-tests: derive_completion_telemetry missing from $SUPPORT (arm identity cites it)"
+  fail "controlled-pool-tests: derive_completion_telemetry missing from $(printf '%q' "$SUPPORT") (arm identity cites it)"
 fi
 if ! code_has "$SUPPORT" "lastServing" && ! code_has "$CLIENT" "lastServing"; then
-  fail "controlled-pool-tests: lastServing readout missing from $SUPPORT and $CLIENT (arm identity cites it)"
+  fail "controlled-pool-tests: lastServing readout missing from $(printf '%q' "$SUPPORT") and $(printf '%q' "$CLIENT") (arm identity cites it)"
 fi
 
 if [ "$failures" -ne 0 ]; then

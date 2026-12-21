@@ -1,4 +1,4 @@
-import type { AngularRateSample } from "./tilt";
+import type { AngularRateSample, createBrowserTiltProvider } from "./tilt";
 
 export type TiltNavigationAction = "left" | "right";
 
@@ -13,11 +13,16 @@ export type TiltNavigationOptions = {
 // Use exact quarter turns so zero-valued axes never acquire residuals.
 function screenVerticalRate(sample: AngularRateSample, angleDeg: number): number | null {
   switch (angleDeg) {
-    case 0: return sample.yRadS;
-    case 90: return -sample.xRadS;
-    case 180: return -sample.yRadS;
-    case 270: return sample.xRadS;
-    default: return null;
+    case 0:
+      return sample.yRadS;
+    case 90:
+      return -sample.xRadS;
+    case 180:
+      return -sample.yRadS;
+    case 270:
+      return sample.xRadS;
+    default:
+      return null;
   }
 }
 
@@ -29,9 +34,12 @@ function screenVerticalRate(sample: AngularRateSample, angleDeg: number): number
  */
 export function createTiltNavigationMapper({ triggerRadS, neutralRadS, maxGapUs }: TiltNavigationOptions) {
   if (
-    !Number.isFinite(triggerRadS) || !Number.isFinite(neutralRadS) ||
-    neutralRadS < 0 || triggerRadS <= neutralRadS ||
-    !Number.isSafeInteger(maxGapUs) || maxGapUs <= 0
+    !Number.isFinite(triggerRadS) ||
+    !Number.isFinite(neutralRadS) ||
+    neutralRadS < 0 ||
+    triggerRadS <= neutralRadS ||
+    !Number.isSafeInteger(maxGapUs) ||
+    maxGapUs <= 0
   ) {
     throw new RangeError("Invalid tilt-navigation thresholds or sample gap");
   }
@@ -58,15 +66,16 @@ export function createTiltNavigationMapper({ triggerRadS, neutralRadS, maxGapUs 
       const rate = screenVerticalRate(sample, angleDeg);
       const time = sample.elapsedSinceActivationUs;
       if (
-        rate === null || !Number.isFinite(rate) || !Number.isSafeInteger(time) || time < 0 ||
+        rate === null ||
+        !Number.isFinite(rate) ||
+        !Number.isSafeInteger(time) ||
+        time < 0 ||
         (lastTime !== undefined && time <= lastTime)
       ) {
         reset();
         return null;
       }
-      if (
-        lastTime === undefined || lastAngle !== angleDeg || time - lastTime > maxGapUs
-      ) {
+      if (lastTime === undefined || lastAngle !== angleDeg || time - lastTime > maxGapUs) {
         armed = false;
       }
       lastTime = time;
@@ -79,5 +88,27 @@ export function createTiltNavigationMapper({ triggerRadS, neutralRadS, maxGapUs 
       armed = false;
       return rate > 0 ? "right" : "left";
     },
+  };
+}
+
+type TiltActionSource = Pick<ReturnType<typeof createBrowserTiltProvider>, "subscribe" | "subscribeDiscontinuity">;
+
+/** Bind a caller-owned, explicitly activated provider to ordinary navigation actions. */
+export function bindTiltNavigation(
+  source: TiltActionSource,
+  options: TiltNavigationOptions,
+  angle: () => number,
+  navigate: (action: TiltNavigationAction) => void,
+): () => void {
+  const mapper = createTiltNavigationMapper(options);
+  const disposeReset = source.subscribeDiscontinuity(mapper.reset);
+  const disposeSamples = source.subscribe((sample) => {
+    const action = mapper.accept(sample, angle());
+    if (action !== null) navigate(action);
+  });
+  return () => {
+    disposeSamples();
+    disposeReset();
+    mapper.reset();
   };
 }

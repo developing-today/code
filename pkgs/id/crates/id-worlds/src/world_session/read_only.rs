@@ -87,6 +87,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
         self.inner.send(frame)
     }
 
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send_shared(frame)
+    }
+
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
     }
@@ -101,6 +105,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
 
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
+    }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
     }
 
     fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {

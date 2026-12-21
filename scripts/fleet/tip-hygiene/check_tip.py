@@ -136,8 +136,17 @@ def _unquote_git(path: str) -> str:
     """
     if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
         return path
-    escapes = {"a": b"\a", "b": b"\b", "f": b"\f", "n": b"\n",
-               "r": b"\r", "t": b"\t", "v": b"\v", "\\": b"\\", '"': b'"'}
+    escapes = {
+        "a": b"\a",
+        "b": b"\b",
+        "f": b"\f",
+        "n": b"\n",
+        "r": b"\r",
+        "t": b"\t",
+        "v": b"\v",
+        "\\": b"\\",
+        '"': b'"',
+    }
     raw = bytearray()
     body = path[1:-1]
     index = 0

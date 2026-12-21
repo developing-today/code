@@ -406,9 +406,7 @@ class MainlineTest(unittest.TestCase):
                 "GIT_WORK_TREE": str(decoy),
                 "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
                 "GIT_OBJECT_DIRECTORY": str(decoy / ".git" / "objects"),
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(
-                    decoy / ".git" / "objects"
-                ),
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(decoy / ".git" / "objects"),
                 "GIT_COMMON_DIR": str(decoy / ".git"),
             }
             with patch.dict(os.environ, leaked):

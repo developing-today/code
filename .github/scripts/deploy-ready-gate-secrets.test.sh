@@ -19,8 +19,8 @@ fail() {
 for wf in cf-worker-versions-release.yml message-bridge-deploy.yml \
   pm-service-deploy.yml; do
   file="$SCRIPT_DIR/../workflows/$wf"
-  grep -qF "$GUARD" "$file" \
-    || fail "printable-ASCII ready-gate guard missing in $wf"
+  grep -qF "$GUARD" "$file" ||
+    fail "printable-ASCII ready-gate guard missing in $wf"
   if grep -qF -e '[ -n "$CLOUDFLARE_API_TOKEN" ]' "$file"; then
     fail "empty-only CLOUDFLARE_API_TOKEN check remains in $wf"
   fi

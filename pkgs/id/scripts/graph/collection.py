@@ -206,6 +206,13 @@ def inventory(objects):
     return dict(sorted(sizes.items()))
 
 
+def reference_pack(objects):
+    header = encode({"objects": objects, "full": False})
+    if len(header) > MAX_HEADER:
+        raise ValueError("pack header too large")
+    return pack_magic(objects) + len(header).to_bytes(4, "big") + header
+
+
 def copy_exact(src, dst, size):
     if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
         raise ValueError("bad size")
@@ -443,8 +450,11 @@ class Collection:
 
     def missing(self):
         """Ask for only absent or damaged hashes, never paths or private labels."""
+        return self.missing_from(self.objects())
+
+    def missing_from(self, objects):
         result = []
-        for key, size in inventory(self.objects()).items():
+        for key, size in inventory(objects).items():
             try:
                 self.write_content(dict(hash=key, size=size), None)
             except (FileNotFoundError, ValueError):
@@ -467,6 +477,11 @@ class Collection:
             objects = {i: o for i, o in objects.items() if o.get("hash") in wanted}
             if set(inventory(objects)) != wanted:
                 raise ValueError("unknown requested hash")
+        return self.pack_selected(path, objects, full)
+
+    def pack_selected(self, path, objects, full=False):
+        """Write a closed selection without widening it to other aliases."""
+        _require_bool(full, "full")
         sizes = inventory(objects)
         header = encode({"objects": objects, "full": full})
         if len(header) > MAX_HEADER or (full and sum(sizes.values()) > MAX_PACK):
@@ -478,7 +493,10 @@ class Collection:
                     self.write_content(dict(hash=key, size=size), out)
         return len(objects)
 
-    def unpack(self, path):
+    def unpack(self, path, *, expect_pin=None, require_full=False):
+        _require_bool(require_full, "require_full")
+        if expect_pin is not None:
+            digest(expect_pin)
         path = _require_path(path, "path")
         _require_regular_file(path, "path")
         with path.open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
@@ -498,6 +516,10 @@ class Collection:
             sizes = inventory(objects)
             if magic != pack_magic(objects):
                 raise ValueError("wrong pack version for descriptors")
+            if expect_pin is not None and cid(reference_pack(objects)) != expect_pin:
+                raise ValueError("pack does not match the expected reference pin")
+            if require_full and not header["full"]:
+                raise ValueError("expected a full response pack")
             staged = {}
             if header["full"]:
                 if sum(sizes.values()) > MAX_PACK:

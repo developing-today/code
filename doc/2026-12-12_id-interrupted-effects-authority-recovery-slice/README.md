@@ -33,13 +33,13 @@ and uncertainty is reported, never papered over by re-execution.
    safe and permitted: the provider, not the caller, guarantees the effect
    count stays one.
 4. **No receipt + non-idempotent provider: report uncertainty.** If the
-   provider offers no idempotency, recovery does *not* re-execute. The
+   provider offers no idempotency, recovery does _not_ re-execute. The
    intent is marked uncertain — effect state unknown — and surfaced as
    such. A human or a later reconciliation resolves it; the system never
    trades a possible duplicate effect for a tidier status.
 5. **A grant change binds the retry, not the past.** If the caller's grant
    changed after the intent was recorded, a permitted retry runs under the
-   *current* grant and is refused if that grant no longer covers the
+   _current_ grant and is refused if that grant no longer covers the
    effect. The already-completed effect, if any, is not undone by the
    grant change; authority recovery governs what may happen next, not
    what already happened.

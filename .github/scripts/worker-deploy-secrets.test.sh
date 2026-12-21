@@ -16,8 +16,8 @@ fail() {
 
 for wf in decision-events-worker-deploy.yml github-ci-worker-deploy.yml; do
   grep -qF 'if ! [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ && $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then' \
-    "$SCRIPT_DIR/../workflows/$wf" \
-    || fail "printable-ASCII guard missing in $wf"
+    "$SCRIPT_DIR/../workflows/$wf" ||
+    fail "printable-ASCII guard missing in $wf"
   if grep -qF '[ -z "$CLOUDFLARE_API_TOKEN" ]' "$SCRIPT_DIR/../workflows/$wf"; then
     fail "empty-only CLOUDFLARE_API_TOKEN check remains in $wf"
   fi

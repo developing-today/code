@@ -138,7 +138,9 @@ def percent(part: int, whole: int) -> float | None:
     return round(100 * part / whole, 1) if whole else None
 
 
-def _row_stamp(row: dict, key: str, where: str, *, required: bool) -> dt.datetime | None:
+def _row_stamp(
+    row: dict, key: str, where: str, *, required: bool
+) -> dt.datetime | None:
     value = row.get(key)
     if value is None:
         if required:
@@ -149,7 +151,9 @@ def _row_stamp(row: dict, key: str, where: str, *, required: bool) -> dt.datetim
     try:
         return parse_time(value)
     except (ValueError, ToolError) as error:
-        raise ToolError(f"{where}: {key!r} is not a usable timestamp ({error})") from error
+        raise ToolError(
+            f"{where}: {key!r} is not a usable timestamp ({error})"
+        ) from error
 
 
 def validate_row(row, where: str) -> dict:
@@ -651,23 +655,40 @@ def build_parser() -> argparse.ArgumentParser:
         "fetch", allow_abbrev=False, help="page issues and PRs into a JSONL file"
     )
     fetch.add_argument("--repo", required=True, action=StoreOnce, help="owner/name")
-    fetch.add_argument("--out", required=True, action=StoreOnce, type=Path, help="JSONL file to write")
+    fetch.add_argument(
+        "--out", required=True, action=StoreOnce, type=Path, help="JSONL file to write"
+    )
     fetch.set_defaults(run=cmd_fetch)
 
     report = commands.add_parser(
         "report", allow_abbrev=False, help="print the scoreboard"
     )
-    report.add_argument("--repo", required=True, action=StoreOnce, help="owner/name the JSONL came from")
-    report.add_argument("--issues", required=True, action=StoreOnce, type=Path, help="JSONL from fetch")
-    report.add_argument("--git-dir", action=StoreOnce, type=Path, help="checkout or bare repo to read")
     report.add_argument(
-        "--rev", action=StoreOnce, default="HEAD", help="mainline revision (default HEAD)"
+        "--repo", required=True, action=StoreOnce, help="owner/name the JSONL came from"
     )
-    report.add_argument("--since", action=StoreOnce, help="only commits after this date (git --since)")
     report.add_argument(
-        "--now", action=StoreOnce, help="reference time for age calculations (ISO time, default: now)"
+        "--issues", required=True, action=StoreOnce, type=Path, help="JSONL from fetch"
     )
-    report.add_argument("--format", action=StoreOnce, choices=("md", "json"), default="md")
+    report.add_argument(
+        "--git-dir", action=StoreOnce, type=Path, help="checkout or bare repo to read"
+    )
+    report.add_argument(
+        "--rev",
+        action=StoreOnce,
+        default="HEAD",
+        help="mainline revision (default HEAD)",
+    )
+    report.add_argument(
+        "--since", action=StoreOnce, help="only commits after this date (git --since)"
+    )
+    report.add_argument(
+        "--now",
+        action=StoreOnce,
+        help="reference time for age calculations (ISO time, default: now)",
+    )
+    report.add_argument(
+        "--format", action=StoreOnce, choices=("md", "json"), default="md"
+    )
     report.set_defaults(run=cmd_report)
     return parser
 

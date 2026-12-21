@@ -138,9 +138,7 @@ def batch_command(prs: Sequence[int], affected: Mapping[int, Iterable[str]]) -> 
             raise ValueError(f"affected crates for PR {pr} must be a list of names")
         for crate in names:
             if not isinstance(crate, str) or not _CRATE_NAME.match(crate):
-                raise ValueError(
-                    f"invalid crate name from affected-crates: {crate!r}"
-                )
+                raise ValueError(f"invalid crate name from affected-crates: {crate!r}")
             seen.add(crate)
     crates = sorted(seen)
     command = f"cargo check --workspace --manifest-path {MANIFEST}"

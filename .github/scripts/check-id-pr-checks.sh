@@ -42,7 +42,7 @@ set -euo pipefail
 # symlinked invocation would certify the wrong tree.
 script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
 if [[ -z $script_path ]]; then
-  echo "check-id-pr-checks: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  printf 'check-id-pr-checks: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
   exit 2
 fi
 repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
@@ -54,7 +54,7 @@ fi
 # silently falls through to live flake evaluation and certifies
 # against that instead of the caller's intended fixture.
 if [[ -n ${ID_FLAKE_CHECKS_FILE+set} && ! -f $ID_FLAKE_CHECKS_FILE ]]; then
-  echo "check-id-pr-checks: ID_FLAKE_CHECKS_FILE '$ID_FLAKE_CHECKS_FILE' is not a regular file" >&2
+  printf 'check-id-pr-checks: ID_FLAKE_CHECKS_FILE %q is not a regular file\n' "$ID_FLAKE_CHECKS_FILE" >&2
   exit 2
 fi
 list_file="${1:-$repo_root/.github/scripts/id-pr-checks.txt}"
@@ -112,24 +112,24 @@ if [[ -z $expected ]]; then
 fi
 if [[ -z $listed ]]; then
   failed=1
-  echo "::error::${list_file#"$repo_root"/} lists no checks — refusing to certify an empty PR gate."
+  printf '::error::%q lists no checks — refusing to certify an empty PR gate.\n' "${list_file#"$repo_root"/}"
 fi
 if [[ -n $duplicates ]]; then
   failed=1
   while IFS= read -r name; do
-    echo "::error::${list_file#"$repo_root"/} lists '$name' more than once — remove the duplicate entry."
+    printf "::error::%q lists '%q' more than once — remove the duplicate entry.\n" "${list_file#"$repo_root"/}" "$name"
   done <<<"$duplicates"
 fi
 if [[ -n $unlisted ]]; then
   failed=1
   while IFS= read -r name; do
-    echo "::error::pkgs/id flake check '$name' is not in ${list_file#"$repo_root"/} — add it to the PR gate list, or to the exclusion list in check-id-pr-checks.sh if it belongs in the nightly only."
+    printf "::error::pkgs/id flake check '%q' is not in %q — add it to the PR gate list, or to the exclusion list in check-id-pr-checks.sh if it belongs in the nightly only.\n" "$name" "${list_file#"$repo_root"/}"
   done <<<"$unlisted"
 fi
 if [[ -n $stale ]]; then
   failed=1
   while IFS= read -r name; do
-    echo "::error::${list_file#"$repo_root"/} lists '$name', which pkgs/id/flake.nix no longer defines — remove or rename the entry."
+    printf "::error::%q lists '%q', which pkgs/id/flake.nix no longer defines — remove or rename the entry.\n" "${list_file#"$repo_root"/}" "$name"
   done <<<"$stale"
 fi
 if [[ $failed -ne 0 ]]; then

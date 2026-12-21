@@ -263,8 +263,10 @@ def load_logs(paths: list[Path], manifest: Path | None) -> dict[str, str]:
                     f"with both fields non-empty: {row!r}"
                 )
             job_id, job_name = parts
-            if job_id != job_id.strip() or job_name != job_name.strip() or any(
-                (ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F for ch in row
+            if (
+                job_id != job_id.strip()
+                or job_name != job_name.strip()
+                or any((ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F for ch in row)
             ):
                 raise ValueError(f"jobs manifest row is padded or forged: {row!r}")
             if job_id in names:
@@ -284,9 +286,7 @@ def load_logs(paths: list[Path], manifest: Path | None) -> dict[str, str]:
         seen_paths.add(resolved)
         job = names.get(path.stem, path.stem)
         if job in logs:
-            raise ValueError(
-                f"two log files map to job {job!r}; refusing to drop one"
-            )
+            raise ValueError(f"two log files map to job {job!r}; refusing to drop one")
         logs[job] = path.read_text(encoding="utf-8", errors="replace")
     return logs
 
@@ -315,9 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         if values is not None and len(values) != 1:
             ap.error(f"--{name.replace('_', '-')} must appear exactly once")
     args.logs_dir = None if args.logs_dir is None else args.logs_dir[0]
-    args.jobs_manifest = (
-        None if args.jobs_manifest is None else args.jobs_manifest[0]
-    )
+    args.jobs_manifest = None if args.jobs_manifest is None else args.jobs_manifest[0]
     args.tail_lines = (
         DEFAULT_TAIL_LINES if args.tail_lines is None else args.tail_lines[0]
     )
@@ -327,8 +325,10 @@ def main(argv: list[str] | None = None) -> int:
         if value is None:
             continue
         text = str(value)
-        if not text or text != text.strip() or any(
-            ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text
+        if (
+            not text
+            or text != text.strip()
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
         ):
             ap.error("paths must be non-empty, unpadded, and control-free")
 
@@ -342,7 +342,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         entries = sorted(args.logs_dir.iterdir())
-        upper = [e.name for e in entries if e.suffix.lower() == ".log" and e.suffix != ".log"]
+        upper = [
+            e.name for e in entries if e.suffix.lower() == ".log" and e.suffix != ".log"
+        ]
         if upper:
             print(
                 "classify_failure: --logs-dir holds non-.log-suffixed logs "

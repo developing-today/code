@@ -50,7 +50,8 @@ fi
 # where an empty repo field used to collapse and shift the ref into
 # the repo slot. Python (not jq) parses the matrix so duplicate keys
 # are visible instead of collapsing last-wins (#23873).
-if ! validated=$(python3 /dev/fd/3 3<<'PYEOF'
+if ! validated=$(
+  python3 /dev/fd/3 3<<'PYEOF'
 import json
 import re
 import sys
@@ -162,10 +163,10 @@ PYEOF
 fi
 
 case "$validated" in
-  ERROR$'\t'*)
-    echo "org-run-ref-guard: invalid matrix: ${validated#ERROR$'\t'}" >&2
-    exit 2
-    ;;
+ERROR$'\t'*)
+  echo "org-run-ref-guard: invalid matrix: ${validated#ERROR$'\t'}" >&2
+  exit 2
+  ;;
 esac
 hex_refs="$validated"
 

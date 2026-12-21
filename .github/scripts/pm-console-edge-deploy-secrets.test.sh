@@ -14,8 +14,8 @@ fail() {
   exit 1
 }
 
-grep -qF '[[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]] && [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]' "$WORKFLOW" \
-  || fail "printable-ASCII ready guard missing"
+grep -qF '[[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]] && [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]' "$WORKFLOW" ||
+  fail "printable-ASCII ready guard missing"
 if grep -qF '[ -n "$CLOUDFLARE_API_TOKEN" ]' "$WORKFLOW"; then
   fail "non-empty-only CLOUDFLARE_API_TOKEN ready check remains"
 fi

@@ -85,14 +85,29 @@ while [ "$#" -gt 0 ]; do
     }
     case "$opt" in
     --store)
-      [ "$SEEN_STORE" -eq 0 ] || { echo "fence-check: duplicate --store" >&2; exit 2; }
-      SEEN_STORE=1; STORE="$val" ;;
+      [ "$SEEN_STORE" -eq 0 ] || {
+        echo "fence-check: duplicate --store" >&2
+        exit 2
+      }
+      SEEN_STORE=1
+      STORE="$val"
+      ;;
     --units-dir)
-      [ "$SEEN_UNITS_DIR" -eq 0 ] || { echo "fence-check: duplicate --units-dir" >&2; exit 2; }
-      SEEN_UNITS_DIR=1; UNITS_DIR="$val" ;;
+      [ "$SEEN_UNITS_DIR" -eq 0 ] || {
+        echo "fence-check: duplicate --units-dir" >&2
+        exit 2
+      }
+      SEEN_UNITS_DIR=1
+      UNITS_DIR="$val"
+      ;;
     --containers-file)
-      [ "$SEEN_CONTAINERS_FILE" -eq 0 ] || { echo "fence-check: duplicate --containers-file" >&2; exit 2; }
-      SEEN_CONTAINERS_FILE=1; CONTAINERS_FILE="$val" ;;
+      [ "$SEEN_CONTAINERS_FILE" -eq 0 ] || {
+        echo "fence-check: duplicate --containers-file" >&2
+        exit 2
+      }
+      SEEN_CONTAINERS_FILE=1
+      CONTAINERS_FILE="$val"
+      ;;
     esac
     shift 2
     ;;
@@ -105,14 +120,29 @@ while [ "$#" -gt 0 ]; do
     }
     case "$opt" in
     --store)
-      [ "$SEEN_STORE" -eq 0 ] || { echo "fence-check: duplicate --store" >&2; exit 2; }
-      SEEN_STORE=1; STORE="$val" ;;
+      [ "$SEEN_STORE" -eq 0 ] || {
+        echo "fence-check: duplicate --store" >&2
+        exit 2
+      }
+      SEEN_STORE=1
+      STORE="$val"
+      ;;
     --units-dir)
-      [ "$SEEN_UNITS_DIR" -eq 0 ] || { echo "fence-check: duplicate --units-dir" >&2; exit 2; }
-      SEEN_UNITS_DIR=1; UNITS_DIR="$val" ;;
+      [ "$SEEN_UNITS_DIR" -eq 0 ] || {
+        echo "fence-check: duplicate --units-dir" >&2
+        exit 2
+      }
+      SEEN_UNITS_DIR=1
+      UNITS_DIR="$val"
+      ;;
     --containers-file)
-      [ "$SEEN_CONTAINERS_FILE" -eq 0 ] || { echo "fence-check: duplicate --containers-file" >&2; exit 2; }
-      SEEN_CONTAINERS_FILE=1; CONTAINERS_FILE="$val" ;;
+      [ "$SEEN_CONTAINERS_FILE" -eq 0 ] || {
+        echo "fence-check: duplicate --containers-file" >&2
+        exit 2
+      }
+      SEEN_CONTAINERS_FILE=1
+      CONTAINERS_FILE="$val"
+      ;;
     esac
     shift
     ;;

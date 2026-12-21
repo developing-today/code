@@ -551,6 +551,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
       return html(
         renderBoard(board, items, prov(), counts, provDetail(), act, {
           showAllDone: url.searchParams.get("done") === "all",
+          viewParams: url.searchParams,
         }),
       );
     }
@@ -558,6 +559,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return html(
       renderBoard(keptBoard, keptItems, prov(), counts, provDetail(), act, {
         showAllDone: url.searchParams.get("done") === "all",
+        viewParams: url.searchParams,
       }),
     );
   }
@@ -572,7 +574,16 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const fragUrl = fragBoardUrl(url.searchParams);
     const resolved = await resolveView(url);
     const view = resolved ? filterBoardForView(board, items, act.poolByRef, resolved.filters) : { board, items };
-    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(view.board, view.items, counts, act, { showAllDone: url.searchParams.get("done") === "all" })}</div>`;
+    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(
+      view.board,
+      view.items,
+      counts,
+      act,
+      {
+        showAllDone: url.searchParams.get("done") === "all",
+        viewParams: url.searchParams,
+      },
+    )}</div>`;
     return sseResponse(ssePatch("#board-main", wrapped));
   }
 
@@ -906,6 +917,17 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
           .map((ref) => ref.trim())
           .filter(Boolean)
       : [];
+    // #23795: prime the registry facet before any provDetail() read on
+    // this path. The attention assembly reads attention, orchestration,
+    // coverage and quota but never registry(), so on a cold process the
+    // facet's provenance string was still its initial "fixtures" and
+    // the header chip said so even with live registry rows in the feed
+    // — visiting /sessions first changed the chip without any source
+    // data changing. registry() shares one in-flight computation and
+    // keeps its merged snapshot while its inputs are unchanged, so
+    // this costs later requests nothing; a failed read is swallowed
+    // here and the chips render the facet's real state either way.
+    await source.registry().catch(() => []);
     if (url.searchParams.get("full") !== "1") {
       // #9354: Questions section in the shell, below the sessions
       // fragment; the /frag/attention/* fragments do not carry it.

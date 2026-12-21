@@ -226,9 +226,7 @@ class BoundaryHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "job.log"
             log.write_text("all good\n")
-            rc, _, err = self._run(
-                ["--logs-dir", str(Path(tmp) / "nope"), str(log)]
-            )
+            rc, _, err = self._run(["--logs-dir", str(Path(tmp) / "nope"), str(log)])
             self.assertEqual(rc, 2)
             self.assertIn("not an existing directory", err)
 
@@ -245,9 +243,7 @@ class BoundaryHardeningTests(unittest.TestCase):
             ):
                 manifest = Path(tmp) / "man.tsv"
                 manifest.write_text(manifest_text)
-                rc, _, _ = self._run(
-                    ["--jobs-manifest", str(manifest), str(log)]
-                )
+                rc, _, _ = self._run(["--jobs-manifest", str(manifest), str(log)])
                 self.assertEqual(rc, 2, manifest_text)
 
     def test_fifo_log_refused_promptly(self):

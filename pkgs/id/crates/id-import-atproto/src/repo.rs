@@ -91,7 +91,7 @@ impl Commit {
 
     /// The DAG-CBOR bytes the commit signature covers: the commit object
     /// with `sig` removed, canonically encoded.
-    fn signing_bytes(&self, value: &Value) -> Result<Vec<u8>> {
+    pub(crate) fn signing_bytes(&self, value: &Value) -> Result<Vec<u8>> {
         let entries = value.as_map()?;
         let unsigned = Value::Map(
             entries

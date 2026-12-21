@@ -467,18 +467,28 @@ class BoundaryTests23950(unittest.TestCase):
         mirrors_path = td / "mirrors.json"
         mirrors_path.write_text("[]")
         return [
-            "--inventory", str(inventory),
-            "--state-dir", str(td / "state"),
-            "--fixture", str(fixture_path),
-            "--fixture-mirrors", str(mirrors_path),
-            "--now", now,
+            "--inventory",
+            str(inventory),
+            "--state-dir",
+            str(td / "state"),
+            "--fixture",
+            str(fixture_path),
+            "--fixture-mirrors",
+            str(mirrors_path),
+            "--now",
+            now,
         ]
 
     def test_garbage_future_and_forged_now_exit_2_without_writes(self):
         import tempfile
 
-        for bad in ("garbage", "2999-01-01T00:00:00Z", "2999-99-99\nFORGED",
-                    "2026-11-01 00:00:00", ""):
+        for bad in (
+            "garbage",
+            "2999-01-01T00:00:00Z",
+            "2999-99-99\nFORGED",
+            "2026-11-01 00:00:00",
+            "",
+        ):
             with tempfile.TemporaryDirectory() as td:
                 self.assertEqual(pull_in.main(self._argv(td, now=bad)), 2, bad)
                 self.assertFalse((Path(td) / "state").exists(), bad)
@@ -527,18 +537,21 @@ class BoundaryTests23950(unittest.TestCase):
             self.assertEqual(pull_in.main(argv), 2)
 
 
-
 class BoundaryTests23976(unittest.TestCase):
     """#23976: duplicate options last-won; --target-repo unvalidated
     before interpolation into gh argv."""
 
     def test_duplicate_options_and_flag_exit_2_without_writes(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as td:
             argv = BoundaryTests23950()._argv(td)
-            for dup in (["--inventory", argv[1]],
-                        ["--target-repo", "a/b", "--target-repo", "c/d"],
-                        ["--now", NOW1], ["--dry-run", "--dry-run"]):
+            for dup in (
+                ["--inventory", argv[1]],
+                ["--target-repo", "a/b", "--target-repo", "c/d"],
+                ["--now", NOW1],
+                ["--dry-run", "--dry-run"],
+            ):
                 with self.assertRaises(SystemExit) as ctx:
                     pull_in.main(argv + dup)
                 self.assertEqual(ctx.exception.code, 2, dup)
@@ -546,9 +559,19 @@ class BoundaryTests23976(unittest.TestCase):
 
     def test_bad_target_repo_exit_2_without_writes(self):
         import tempfile
-        for bad in ("", " padded/code ", "no-slash", "a/b/c",
-                    "-evil/code", "owner/repo\nFORGED", "owner/..",
-                    "owner/", "/repo", "own er/repo"):
+
+        for bad in (
+            "",
+            " padded/code ",
+            "no-slash",
+            "a/b/c",
+            "-evil/code",
+            "owner/repo\nFORGED",
+            "owner/..",
+            "owner/",
+            "/repo",
+            "own er/repo",
+        ):
             with tempfile.TemporaryDirectory() as td:
                 argv = BoundaryTests23950()._argv(td)
                 with self.assertRaises(SystemExit) as ctx:
@@ -560,6 +583,7 @@ class BoundaryTests23976(unittest.TestCase):
         # A custom nargs=0 action receives [] from argparse, not
         # const; --dry-run must still plan without saving mirrors.
         import tempfile
+
         with tempfile.TemporaryDirectory() as td:
             argv = BoundaryTests23950()._argv(td)
             mirrors = Path(argv[7])
@@ -576,6 +600,7 @@ class BoundaryTests23976(unittest.TestCase):
             "developing-today/code",
         )
 
+
 class WriteGuardTests24105(unittest.TestCase):
     """#24105: lock open and report/state writes are named exit-2
     errors, never tracebacks."""
@@ -583,6 +608,7 @@ class WriteGuardTests24105(unittest.TestCase):
     def test_lock_open_failure_exits_2_without_mutation(self):
         import tempfile
         from unittest.mock import patch
+
         with tempfile.TemporaryDirectory() as td:
             argv = BoundaryTests23950()._argv(td)
             mirrors_before = Path(argv[7]).read_text()
@@ -600,6 +626,7 @@ class WriteGuardTests24105(unittest.TestCase):
     def test_state_write_failure_exits_2(self):
         import tempfile
         from unittest.mock import patch
+
         with tempfile.TemporaryDirectory() as td:
             argv = BoundaryTests23950()._argv(td)
             real_write = Path.write_text
@@ -611,6 +638,8 @@ class WriteGuardTests24105(unittest.TestCase):
 
             with patch.object(Path, "write_text", flaky):
                 self.assertEqual(pull_in.main(argv), 2)
+
+
 class InventoryValidationTests24104(unittest.TestCase):
     """#24104: pull-in shares the checker's validated parser, so a
     bogus override class never becomes a universe/<bogus> label."""
@@ -670,18 +699,26 @@ class CaseIdentityTests24195_24197_24199(unittest.TestCase):
     mirror dedupe marker case."""
 
     def test_case_changed_spelling_acts_on_delta_not_baseline(self):
-        inv = (
-            "repos:\n  - name: Owner/Repo\n"
-            "    class: owned\n    watch: issues\n"
-        )
-        prior = {"version": 1, "repos": {"owner/repo": {
-            "watermark": None,
-            "issues": {"1": check_issues.normalize_issue(issue(1, repo="Owner/Repo"))},
-        }}}
+        inv = "repos:\n  - name: Owner/Repo\n    class: owned\n    watch: issues\n"
+        prior = {
+            "version": 1,
+            "repos": {
+                "owner/repo": {
+                    "watermark": None,
+                    "issues": {
+                        "1": check_issues.normalize_issue(issue(1, repo="Owner/Repo"))
+                    },
+                }
+            },
+        }
         store = pull_in.FixtureMirrorStore()
         fetch = fetch_from(
-            {"Owner/Repo": [issue(1, repo="Owner/Repo"),
-                            issue(2, "new", repo="Owner/Repo")]}
+            {
+                "Owner/Repo": [
+                    issue(1, repo="Owner/Repo"),
+                    issue(2, "new", repo="Owner/Repo"),
+                ]
+            }
         )
         state, lines, had_error, actions = pull_in.run_pull_in(
             inv, prior, fetch, store, NOW2
@@ -696,16 +733,27 @@ class CaseIdentityTests24195_24197_24199(unittest.TestCase):
             "repos:\n  - name: Developing-Today/Code\n"
             "    class: owned\n    watch: issues\n"
         )
-        prior = {"version": 1, "repos": {"Developing-Today/Code": {
-            "watermark": None,
-            "issues": {"1": check_issues.normalize_issue(
-                issue(1, repo="developing-today/code"))},
-        }}}
+        prior = {
+            "version": 1,
+            "repos": {
+                "Developing-Today/Code": {
+                    "watermark": None,
+                    "issues": {
+                        "1": check_issues.normalize_issue(
+                            issue(1, repo="developing-today/code")
+                        )
+                    },
+                }
+            },
+        }
         store = pull_in.FixtureMirrorStore()
         fetch = fetch_from(
-            {"Developing-Today/Code": [
-                issue(1, repo="developing-today/code"),
-                issue(2, "new", repo="developing-today/code")]}
+            {
+                "Developing-Today/Code": [
+                    issue(1, repo="developing-today/code"),
+                    issue(2, "new", repo="developing-today/code"),
+                ]
+            }
         )
         _, lines, had_error, actions = pull_in.run_pull_in(
             inv, prior, fetch, store, NOW2, "developing-today/code"
@@ -723,17 +771,22 @@ class CaseIdentityTests24195_24197_24199(unittest.TestCase):
         )
 
     def test_existing_mixed_case_marker_is_found(self):
-        store = pull_in.FixtureMirrorStore([{
-            "number": 7,
-            "title": "[Owner/Repo#2] new",
-            "body": "<!-- repo-universe:source=Owner/Repo#2 -->",
-            "state": "open",
-            "labels": [],
-            "comments": [],
-        }])
+        store = pull_in.FixtureMirrorStore(
+            [
+                {
+                    "number": 7,
+                    "title": "[Owner/Repo#2] new",
+                    "body": "<!-- repo-universe:source=Owner/Repo#2 -->",
+                    "state": "open",
+                    "labels": [],
+                    "comments": [],
+                }
+            ]
+        )
         found = store.find_mirror(pull_in.source_key("owner/repo", 2))
         self.assertIsNotNone(found)
         self.assertEqual(found["number"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

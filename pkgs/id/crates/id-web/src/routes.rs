@@ -20,15 +20,20 @@ use super::content_mode::{ContentMode, detect_mode, detect_mode_with_content, ge
 use super::markdown::prosemirror_to_markdown;
 use super::security::{self, WebSecurity};
 use super::templates::{
-    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_page,
-    render_file_list, render_file_list_content, render_main_page_wrapper, render_media_viewer,
-    render_page, render_peers, render_peers_content, render_settings,
+    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_mode,
+    render_editor_page, render_editor_page_mode, render_file_list, render_file_list_content,
+    render_main_page_wrapper, render_media_viewer, render_page, render_peers, render_peers_content,
+    render_settings,
 };
 use id_events::event_store::{Block, BlockKind};
 use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
+pub(crate) mod blob_stream;
+use blob_stream::{blob_handler, blob_upload_handler};
+
+mod discussions;
 pub(crate) mod file_handlers;
 use file_handlers::*;
 
@@ -619,6 +624,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
         .route("/api/talk/object", get(talk_object_handler))
         .route(
+            "/api/talk/discussions",
+            get(discussions::list)
+                .post(discussions::create)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
             "/talk/threads/accept",
             post(talk_thread_accept_page_handler),
         )
@@ -640,6 +651,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route(
             "/api/upload",
             post(upload_handler).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+        // Generic streaming blob upload API — bypasses DEFAULT_BODY_LIMIT so
+        // arbitrary-size payloads stream directly into the store in O(1) RAM.
+        .route(
+            "/api/blobs/upload",
+            post(blob_upload_handler).layer(DefaultBodyLimit::disable()),
         )
         // Image listing API
         .route("/api/images", get(images_list_handler))
@@ -967,9 +984,22 @@ async fn file_by_name_handler(
         let escaped = html_escape_inline(&name);
         let err_html = format!("<p>File not found: {escaped}</p>");
         if is_partial {
-            return Html(render_editor("", &name, &err_html, ""));
+            return Html(render_editor_mode(
+                "",
+                &name,
+                &err_html,
+                "",
+                ContentMode::Plain,
+            ));
         }
-        return Html(render_editor_page("", &name, &err_html, "", &state.assets));
+        return Html(render_editor_page_mode(
+            "",
+            &name,
+            &err_html,
+            "",
+            ContentMode::Plain,
+            &state.assets,
+        ));
     };
 
     // Get file content bytes from store
@@ -1006,16 +1036,17 @@ async fn file_by_name_handler(
                         ))
                     }
                 }
-                _ => {
+                mode => {
                     let content = get_file_content_html(&bytes);
                     if is_partial {
-                        Html(render_editor(&name, &name, &content, &hash))
+                        Html(render_editor_mode(&name, &name, &content, &hash, mode))
                     } else {
-                        Html(render_editor_page(
+                        Html(render_editor_page_mode(
                             &name,
                             &name,
                             &content,
                             &hash,
+                            mode,
                             &state.assets,
                         ))
                     }
@@ -1024,13 +1055,20 @@ async fn file_by_name_handler(
         }
         Err(err_msg) => {
             if is_partial {
-                Html(render_editor(&name, &name, &err_msg, &hash))
-            } else {
-                Html(render_editor_page(
+                Html(render_editor_mode(
                     &name,
                     &name,
                     &err_msg,
                     &hash,
+                    ContentMode::Plain,
+                ))
+            } else {
+                Html(render_editor_page_mode(
+                    &name,
+                    &name,
+                    &err_msg,
+                    &hash,
+                    ContentMode::Plain,
                     &state.assets,
                 ))
             }
@@ -1219,65 +1257,6 @@ fn reconcile_upload_filename(name: &str, ext: &str) -> String {
     // Keep any directory-free parent prefix out: upload names are plain
     // file names, and `file_stem` already drops the old extension.
     format!("{stem}.{ext}")
-}
-
-/// Blob handler - serves raw file content with appropriate Content-Type.
-///
-/// Used for media files to render directly in browser (images, video, audio, PDF).
-async fn blob_handler(
-    State(state): State<AppState>,
-    Path(hash): Path<String>,
-    Query(query): Query<BlobQuery>,
-) -> Response {
-    // Parse the hash
-    let Ok(parsed_hash) = id_core::iroh_hash::parse_hash(&hash) else {
-        return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
-    };
-
-    // Read the blob content
-    let Ok(bytes) = state.store.blobs().get_bytes(parsed_hash).await else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
-    };
-
-    // Determine content type from filename if provided, otherwise from hash lookup
-    let filename = match query.filename {
-        Some(name) => name,
-        None => get_file_name(&state.store, &hash)
-            .await
-            .unwrap_or_else(|| "file.bin".to_owned()),
-    };
-
-    // #908: the filename — including the caller-supplied `?filename=`
-    // parameter — must never select an *active* content type. Only a
-    // fixed allowlist of passive media/text types is served inline;
-    // everything else (html, css, js, json, xml, unknown) is served as
-    // an attachment download. Every blob response also carries `nosniff`
-    // and a sandboxing CSP so even an allowlisted type that can carry
-    // script (SVG) cannot execute in this origin on a top-level visit,
-    // while `<img>` embedding of images keeps working.
-    let (content_type, inline) = safe_blob_content_type(&filename);
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        );
-    if !inline {
-        builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
-    }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to build response",
-            )
-                .into_response()
-        })
 }
 
 /// API handler for file list (partial fragment).
@@ -2375,6 +2354,30 @@ mod save_publication_tests {
         // alive for the rest of the test process.
         std::mem::forget(dir);
         (state, endpoint, docs)
+    }
+
+    #[tokio::test]
+    async fn test_discussion_handlers_require_local_group_membership() {
+        // Oracle: a non-member sees neither history nor a signed write,
+        // and neither refusal may be stored by a shared HTTP cache.
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"other group").to_hex();
+        let read = serde_json::from_value(json!({ "group": group })).unwrap();
+        let write = serde_json::from_value(json!({
+            "group": group, "target": "id:app/forum", "text": "Not a member",
+        }))
+        .unwrap();
+        for response in [
+            discussions::list(State(state.clone()), Query(read)).await,
+            discussions::create(State(state), Json(write)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response_json(response).await["error"].is_string());
+        }
     }
 
     #[tokio::test]

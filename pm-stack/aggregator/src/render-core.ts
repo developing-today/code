@@ -498,7 +498,7 @@ document.addEventListener("submit", async (ev) => {
   }
   const standingAuto = data.get("standingAuto");
   if (standingAuto) payload.standingAuto = standingAuto === "true";
-  const answersByQuestion = {};
+  const answersByQuestion = Object.create(null);
   for (const el of form.querySelectorAll("[name^='answers:']")) {
     if (el.disabled) continue;
     const qid = el.name.slice("answers:".length);
@@ -989,10 +989,17 @@ export interface ActionFormOpts {
   disabledReason?: string;
 }
 
-/** Stable DOM id for one card, from its object ref (#1444 fragments
- *  patch sections; #1443's in-place feedback finds cards by ref). */
-export function cardDomId(objectRef: string): string {
-  return `card-${objectRef.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+/** DOM identity belongs to a semantic render occurrence, not the action
+ * object. Section + ancestor refs stay stable across sorting, while the
+ * same object in another section/path must not be stolen by a morph.
+ * Fixed-width UTF-16 encoding is injective (including punctuation and
+ * lone surrogates) and uses only selector-safe characters. Never use
+ * this ID as an action/comment objectRef. */
+export function cardDomId(objectRef: string, occurrence: readonly string[]): string {
+  return `card-${JSON.stringify([occurrence, objectRef])
+    .split("")
+    .map((unit) => unit.charCodeAt(0).toString(16).padStart(4, "0"))
+    .join("")}`;
 }
 
 /** The card's action history (#1445): every recorded action with its
@@ -1446,15 +1453,26 @@ export function needsUserFormsHtml(
   if (d) {
     const autoBlocked = item.whyUser === "access" || item.whyUser === "policy";
     const expired = proposalExpired(d, now);
+    // A pending request supersedes the published mode for duplicate-control
+    // purposes, but leaves the published mode available as a correction.
+    const pendingDelegation = cs.pending.filter((action) => action.verb === "delegate").at(-1);
+    const rawPendingMode = pendingDelegation?.payload.mode;
+    const pendingMode: DelegationMode | undefined =
+      rawPendingMode === "user" || rawPendingMode === "first-pass" || rawPendingMode === "auto"
+        ? rawPendingMode
+        : undefined;
     const modeButton = (mode: DelegationMode, label: string) => {
       if (mode === "auto" && autoBlocked)
         return `<span class="aform"><button type="button" disabled>Delegate: Auto</button><span class="why">${esc(WHY_USER_LABELS[item.whyUser!])} items can never be auto-delegated — they stay with you.</span></span>`;
-      const current = d.mode === mode && !(expired && mode === "first-pass");
+      const publishedCurrent = d.mode === mode && !(expired && mode === "first-pass");
+      const pending = pendingMode === mode;
+      const disabled = pending || (!pendingMode && publishedCurrent);
+      const suffix = pending ? " (pending)" : publishedCurrent ? " (current)" : "";
       return aformHtml({
         kind: "triage",
         verb: "delegate",
         objectRef,
-        inner: `<input type="hidden" name="mode" value="${esc(mode)}"><button type="submit"${current ? " disabled" : ""}>${esc(label)}${current ? " (current)" : ""}</button>`,
+        inner: `<input type="hidden" name="mode" value="${esc(mode)}"><button type="submit"${disabled ? " disabled" : ""}>${esc(label)}${suffix}</button>`,
       });
     };
     forms.push(

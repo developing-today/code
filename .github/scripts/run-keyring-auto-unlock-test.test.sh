@@ -67,6 +67,26 @@ case "$out" in
   ;;
 esac
 
+# Empty mktemp output (#24242): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp before any install leg,
+# never deriving root-path install targets from an empty STAGE.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/mktemp"
+chmod +x "$tmp/bin/mktemp"
+out=""
+if out="$(PATH="$tmp/bin:$PATH" bash \
+  "$real/.github/scripts/run-keyring-auto-unlock-test.sh" 2>&1)"; then
+  echo "FAIL: empty mktemp output unexpectedly succeeded: $out" >&2
+  exit 1
+fi
+case "$out" in
+*"mktemp -d failed"*) ;;
+*)
+  echo "FAIL: empty mktemp output not named: $out" >&2
+  exit 1
+  ;;
+esac
+rm "$tmp/bin/mktemp"
+
 # Usage contract unchanged: any argument is a usage error.
 if bash "$runner" extra >/dev/null 2>&1; then
   echo "FAIL: runner accepted an argument" >&2

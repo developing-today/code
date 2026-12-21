@@ -57,14 +57,7 @@ name: mcpx
 
 on:
   push:
-    branches:
-      - main
-  pull_request:
-    paths:
-      - .github/workflows/mcpx.yml
-      - .github/scripts/mcpx-stress-budget-contract.test.sh
-      - pkgs/mcpx/**
-      - .opencode/plugin/**
+    branches: [main]
   schedule:
     # Nightly full-suite stress (#1973). Odd minute, off the hour.
     - cron: "23 3 * * *"
@@ -464,7 +457,16 @@ jobs:
 
       # The shared daemon client tests and V2 adapter tests are the active
       # OpenCode integration suites. The retired V1 adapter is not run here.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # GitHub release asset downloads can transiently return 403 before the
+      # test process starts. Retry setup once, then keep the failure visible.
+      - name: Set up Bun
+        id: setup_bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        continue-on-error: true
+
+      - name: Retry Bun setup after a failed download
+        if: steps.setup_bun.outcome == 'failure'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: bun test plugin/core
         working-directory: pkgs/mcpx

@@ -61,9 +61,15 @@ def single(repo, ref):
 
 
 def together(items):
-    return [{"mode": "together", "repo": "code+opencode", "ref": "",
-             "command": "true",
-             "checkouts": [{"repo": r, "ref": f} for r, f in items]}]
+    return [
+        {
+            "mode": "together",
+            "repo": "code+opencode",
+            "ref": "",
+            "command": "true",
+            "checkouts": [{"repo": r, "ref": f} for r, f in items],
+        }
+    ]
 
 
 class RefGuardTest(unittest.TestCase):
@@ -165,8 +171,12 @@ class RefGuardTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             sorted(proc.stdout.strip().split(", ")),
-            sorted(["developing-today/code@abc1234",
-                    "developing-today-forks/opencode@badc0de"]),
+            sorted(
+                [
+                    "developing-today/code@abc1234",
+                    "developing-today-forks/opencode@badc0de",
+                ]
+            ),
         )
 
     def test_misshapen_matrix_exits_2_without_lookup(self):
@@ -187,8 +197,7 @@ class RefGuardTest(unittest.TestCase):
             json.dumps([{"mode": "single", "repo": CODE, "ref": 123}]),
             json.dumps([{"mode": "together", "checkouts": None}]),
             json.dumps([{"mode": "together", "checkouts": []}]),
-            json.dumps([{"mode": "together",
-                         "checkouts": [{"repo": CODE}]}]),
+            json.dumps([{"mode": "together", "checkouts": [{"repo": CODE}]}]),
             json.dumps(["not-a-leg"]),
         ]
         for raw in cases:
@@ -213,15 +222,18 @@ class RefGuardTest(unittest.TestCase):
             '[{"mode":"together","checkouts":'
             '[{"repo":"developing-today/code","ref":"deadbee",'
             '"ref":"main"}]}]',
-            json.dumps([{"mode": "single",
-                         "repo": "developing-today/code\n",
-                         "ref": "deadbee"}]),
-            json.dumps([{"mode": "single", "repo": CODE,
-                         "ref": "deadbee\n"}]),
-            json.dumps([{"mode": "single", "repo": CODE,
-                         "ref": "deadbee\r"}]),
-            json.dumps([{"mode": "single", "repo": CODE,
-                         "ref": "main branch"}]),
+            json.dumps(
+                [
+                    {
+                        "mode": "single",
+                        "repo": "developing-today/code\n",
+                        "ref": "deadbee",
+                    }
+                ]
+            ),
+            json.dumps([{"mode": "single", "repo": CODE, "ref": "deadbee\n"}]),
+            json.dumps([{"mode": "single", "repo": CODE, "ref": "deadbee\r"}]),
+            json.dumps([{"mode": "single", "repo": CODE, "ref": "main branch"}]),
         ]
         for raw in cases:
             with self.subTest(raw=raw):
@@ -232,8 +244,7 @@ class RefGuardTest(unittest.TestCase):
         self.assertEqual(self.call_lines(), [])
 
     def test_extra_argument_exits_2(self):
-        proc = self.run_guard_raw(json.dumps(single(CODE, "main")),
-                                   args=("extra",))
+        proc = self.run_guard_raw(json.dumps(single(CODE, "main")), args=("extra",))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("unexpected argument", proc.stderr)
         self.assertEqual(self.call_lines(), [])
@@ -243,14 +254,13 @@ class RefGuardTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("ls-remote failed", proc.stderr)
 
-
     def test_newline_argument_cannot_forge_log_lines(self):
         # #24206: unexpected arguments are %q-quoted; a
         # newline-bearing argument must not forge ::error::
         # workflow-command lines.
         proc = self.run_guard_raw(
-            json.dumps(single(CODE, "main")),
-            args=("x\n::error::forged\nPASS: forged",))
+            json.dumps(single(CODE, "main")), args=("x\n::error::forged\nPASS: forged",)
+        )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("unexpected argument", proc.stderr)
         for line in (proc.stdout + proc.stderr).splitlines():

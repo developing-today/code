@@ -17,12 +17,14 @@ echo 'id-pr-checks-matrix normalization passed'
 # Duplicates and misshapen tokens refuse with no matrix on stdout.
 printf 'alpha\nalpha\n' >"$tmp/duplicates"
 if out="$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/duplicates" 2>/dev/null)"; then
-  echo "FAIL: duplicate check should refuse (got $out)" >&2; exit 1
+  echo "FAIL: duplicate check should refuse (got $out)" >&2
+  exit 1
 fi
 for bad in 'not a check!' '--evil' 'Alpha' '-alpha' 'alpha-'; do
   printf '%s\n' "$bad" >"$tmp/bad"
   if bash "$dir/id-pr-checks-matrix.sh" "$tmp/bad" >/dev/null 2>&1; then
-    echo "FAIL: invalid check '$bad' should refuse" >&2; exit 1
+    echo "FAIL: invalid check '$bad' should refuse" >&2
+    exit 1
   fi
 done
 echo 'id-pr-checks-matrix duplicate/invalid cases passed'
@@ -31,14 +33,17 @@ echo 'id-pr-checks-matrix duplicate/invalid cases passed'
 # extra/empty arguments refuse, and an empty list never emits [].
 [[ "$(cd "$tmp" && bash "$dir/id-pr-checks-matrix.sh")" == "$expected" ]]
 if bash "$dir/id-pr-checks-matrix.sh" "$dir/id-pr-checks.txt" EXTRA >/dev/null 2>&1; then
-  echo "FAIL: extra argument should refuse" >&2; exit 1
+  echo "FAIL: extra argument should refuse" >&2
+  exit 1
 fi
 if bash "$dir/id-pr-checks-matrix.sh" "" >/dev/null 2>&1; then
-  echo "FAIL: empty argument should refuse" >&2; exit 1
+  echo "FAIL: empty argument should refuse" >&2
+  exit 1
 fi
 printf '# only a comment\n \r\n' >"$tmp/empty"
 if bash "$dir/id-pr-checks-matrix.sh" "$tmp/empty" >/dev/null 2>&1; then
-  echo "FAIL: empty list should refuse" >&2; exit 1
+  echo "FAIL: empty list should refuse" >&2
+  exit 1
 fi
 echo 'id-pr-checks-matrix boundary cases passed'
 
@@ -46,14 +51,17 @@ echo 'id-pr-checks-matrix boundary cases passed'
 # exit 2 — --help must never emit sed usage as a JSON matrix, and a
 # FIFO must never hang sed.
 if bash "$dir/id-pr-checks-matrix.sh" --help >/dev/null 2>&1; then
-  echo "FAIL: --help should refuse" >&2; exit 1
+  echo "FAIL: --help should refuse" >&2
+  exit 1
 fi
 mkfifo "$tmp/list.fifo"
 if timeout 5 bash "$dir/id-pr-checks-matrix.sh" "$tmp/list.fifo" >/dev/null 2>&1; then
-  echo "FAIL: FIFO list file should refuse" >&2; exit 1
+  echo "FAIL: FIFO list file should refuse" >&2
+  exit 1
 fi
 if bash "$dir/id-pr-checks-matrix.sh" "$tmp/does-not-exist" >/dev/null 2>&1; then
-  echo "FAIL: missing list file should refuse" >&2; exit 1
+  echo "FAIL: missing list file should refuse" >&2
+  exit 1
 fi
 # Symlink anchor (#23967): invoking a symlinked copy with no list-file
 # must emit the script tree's list, not the decoy tree's.

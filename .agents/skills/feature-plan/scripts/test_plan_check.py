@@ -38,14 +38,12 @@ class PlanCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             missing = str(Path(directory) / "no-such-package")
             self.assertTrue(
-                any("decisions/" in problem
-                    for problem in problems(steps, missing))
+                any("decisions/" in problem for problem in problems(steps, missing))
             )
             bare = Path(directory) / "bare"
             bare.mkdir()
             self.assertTrue(
-                any("decisions/" in problem
-                    for problem in problems(steps, str(bare)))
+                any("decisions/" in problem for problem in problems(steps, str(bare)))
             )
 
     def test_uncited_confirmed_decision_is_reported(self):

@@ -88,7 +88,7 @@ while [ $# -gt 0 ]; do
     shift 2
     ;;
   *)
-    echo "::error::check-mcpx-fix-test: unknown argument: $1" >&2
+    printf '::error::check-mcpx-fix-test: unknown argument: %q\n' "$1" >&2
     exit 2
     ;;
   esac
@@ -96,7 +96,7 @@ done
 
 case "$LINKED_BUG" in
 true | false) ;;
-*) usage_error "--linked-bug must be true or false, got: $LINKED_BUG" ;;
+*) usage_error "--linked-bug must be true or false, got: $(printf '%q' "$LINKED_BUG")" ;;
 esac
 
 # Required inputs (#23780): a missing or blank --title silently
@@ -122,13 +122,13 @@ fi
 # out-of-scope (#23780): a PR always changes something, so an empty
 # list is a wiring slip, not a pass.
 if ! grep -q '[^[:space:]]' "$FILES_FILE"; then
-  usage_error "--files-file must list at least one changed file: $FILES_FILE"
+  usage_error "--files-file must list at least one changed file: $(printf '%q' "$FILES_FILE")"
 fi
 # A named --body-file must be a regular file: silently reading a
 # missing or FIFO body as empty would drop the `No test:`
 # attestation (or the bug link context) without naming the cause.
 if [ "$SEEN_BODY_FILE" -eq 1 ] && [ ! -f "$BODY_FILE" ]; then
-  echo "::error::check-mcpx-fix-test: --body-file must name a regular file: $BODY_FILE" >&2
+  printf '::error::check-mcpx-fix-test: --body-file must name a regular file: %q\n' "$BODY_FILE" >&2
   exit 2
 fi
 BODY=""

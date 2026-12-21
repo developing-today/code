@@ -63,7 +63,7 @@ outdir=${3:-}
 [[ $plan_only == 1 || -n $outdir ]] || usage
 # OUTDIR is first touched by mkdir after gate+build; a file/FIFO there
 # must refuse before any subprocess (#23766).
-if [[ $plan_only == 0 && ( -e $outdir || -L $outdir ) && ! -d $outdir ]]; then
+if [[ $plan_only == 0 && (-e $outdir || -L $outdir) && ! -d $outdir ]]; then
   printf 'id-shell-release: OUTDIR exists and is not a directory: %q\n' "$outdir" >&2
   exit 2
 fi

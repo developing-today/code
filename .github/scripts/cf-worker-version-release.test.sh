@@ -12,11 +12,13 @@ base=(--worker w --commit 0123456789abcdef0123456789abcdef01234567
   --health-url https://example.invalid --wrangler-bin "$tmp/wrangler"
   --curl-bin /bin/true --github-output "$tmp/out")
 expect_usage() {
-  local desc="$1"; shift
+  local desc="$1"
+  shift
   local status=0
   timeout 5 bash "$dir/cf-worker-version-release.sh" "$@" >/dev/null 2>&1 || status=$?
   if [[ $status -ne 2 ]]; then
-    echo "FAIL: $desc (expected exit 2, got $status)" >&2; exit 1
+    echo "FAIL: $desc (expected exit 2, got $status)" >&2
+    exit 1
   fi
 }
 expect_usage "overflowing attempts" "${base[@]}" --attempts 18446744073709551617
@@ -30,7 +32,10 @@ expect_usage "FIFO github-output" --worker w --commit 0123456789abcdef0123456789
 expect_usage "missing github-output directory" --worker w --commit 0123456789abcdef0123456789abcdef01234567 \
   --health-url https://example.invalid --wrangler-bin "$tmp/wrangler" \
   --curl-bin /bin/true --github-output "$tmp/nope/out"
-[[ ! -e "$tmp/calls" ]] || { echo "FAIL: wrangler invoked on malformed args" >&2; exit 1; }
+[[ ! -e "$tmp/calls" ]] || {
+  echo "FAIL: wrangler invoked on malformed args" >&2
+  exit 1
+}
 # Unguarded mktemp (#24118): empty mktemp results in the
 # version-checker leg must fail closed naming mktemp, before
 # `wrangler versions view` is invoked.
@@ -57,11 +62,17 @@ PATH="$tmp/bin:$PATH" timeout 5 bash "$dir/cf-worker-version-release.sh" \
   --version-id 22222222-2222-4222-8222-222222222222 \
   --version-checker "$tmp/checker.js" >"$tmp/mktemp.out" 2>&1 || status=$?
 if [[ $status -ne 1 ]]; then
-  echo "FAIL: empty mktemp (expected exit 1, got $status)" >&2; cat "$tmp/mktemp.out" >&2; exit 1
+  echo "FAIL: empty mktemp (expected exit 1, got $status)" >&2
+  cat "$tmp/mktemp.out" >&2
+  exit 1
 fi
 grep -q 'mktemp failed' "$tmp/mktemp.out" || {
-  echo "FAIL: empty mktemp failure must name mktemp" >&2; cat "$tmp/mktemp.out" >&2; exit 1; }
+  echo "FAIL: empty mktemp failure must name mktemp" >&2
+  cat "$tmp/mktemp.out" >&2
+  exit 1
+}
 if grep -q 'versions view' "$tmp/calls2"; then
-  echo "FAIL: versions view invoked despite empty mktemp" >&2; exit 1
+  echo "FAIL: versions view invoked despite empty mktemp" >&2
+  exit 1
 fi
 echo "cf-worker-version-release boundary cases passed"

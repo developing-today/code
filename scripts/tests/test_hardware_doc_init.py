@@ -192,7 +192,6 @@ class TestHardwareDocInit(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(os.path.realpath(link), os.path.realpath(self.target))
 
-
     def run_script_env(self, extra):
         env = os.environ.copy()
         env.update(ENV_EXTRA)

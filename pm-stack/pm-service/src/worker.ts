@@ -173,13 +173,24 @@ export async function handlePmServiceFetch(
     });
     return new Response(null, {
       status: 303,
-      headers: { location: "/login", "set-cookie": cookie, "cache-control": "no-store" },
+      headers: {
+        location: "/login",
+        "set-cookie": cookie,
+        "cache-control": "no-store",
+        // Issue #24036: quoted Clear-Site-Data for cache + storage.
+        // "cookies" is deliberately omitted: the session cookie is
+        // already dropped by the clearing Set-Cookie above, and a
+        // Clear-Site-Data "cookies" directive would also clear cookies
+        // for sibling apps sharing the registrable domain.
+        "clear-site-data": '"cache", "storage"',
+      },
     });
   }
   if (isSurfaceCPath(path)) {
     if (!env.SURFACE_C) return json({ error: "surface C is not configured" }, 503);
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     const composition = env.SURFACE_C;
+    let ownerSessionSetCookie: string | null = null;
     // H4's injected owner-session resolver, wired to the H3 core:
     // the browser session cookie, re-resolved against live roles on
     // every mint/revoke, exactly as the session gate below does.
@@ -191,12 +202,14 @@ export async function handlePmServiceFetch(
           resolveLivePrincipal: browserOAuth.resolveLivePrincipal,
           now: browserOAuth.now,
         });
-        return auth.ok ? auth.principal : null;
+        if (!auth.ok) return null;
+        ownerSessionSetCookie = auth.setCookie;
+        return auth.principal;
       } catch {
         return null;
       }
     };
-    return createSurfaceCHandler({
+    const response = await createSurfaceCHandler({
       store: composition.store,
       resolveOwnerSession,
       frontDoor: composition.frontDoor,
@@ -206,6 +219,16 @@ export async function handlePmServiceFetch(
       generateJti: composition.generateJti,
       generateSecret: composition.generateSecret,
     })(req);
+    if (ownerSessionSetCookie === null || response.status === 101 || Object.hasOwn(response, "webSocket")) {
+      return response;
+    }
+    const headers = new Headers(response.headers);
+    headers.append("set-cookie", ownerSessionSetCookie);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
   }
   let sessionSetCookie: string | null = null;
   if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
@@ -266,12 +289,12 @@ export async function handlePmServiceFetch(
   }
   const boardMatch = /^\/api\/boards\/([^/]+)\/subscribe$/.exec(path);
   if (boardMatch && req.method === "GET") {
-    if (!env.BOARD_DO) return json({ error: "BoardDO is not configured" }, 503);
+    if (!env.BOARD_DO) return withSessionCookie(json({ error: "BoardDO is not configured" }, 503));
     let boardId: string;
     try {
       boardId = decodeURIComponent(boardMatch[1] as string);
     } catch {
-      return json({ error: "malformed board id" }, 400);
+      return withSessionCookie(json({ error: "malformed board id" }, 400));
     }
     return withSessionCookie(
       await env.BOARD_DO.get(

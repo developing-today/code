@@ -32,9 +32,7 @@ fn retryable_bind_classifies_addr_in_use_vs_permission_denied() {
     // error (EADDRINUSE, permission, bad address) fails fast, so a real
     // misconfiguration never spins. Mirrors the in-module oracle
     // `retryable_class_is_only_eaddrnotavail` in src/bind_guard.rs.
-    assert!(is_retryable_bind(&Error::from(
-        ErrorKind::AddrNotAvailable
-    )));
+    assert!(is_retryable_bind(&Error::from(ErrorKind::AddrNotAvailable)));
     // EADDRNOTAVAIL as a raw OS error (errno 99), however it surfaces.
     assert!(is_retryable_bind(&Error::from_raw_os_error(99)));
     assert!(!is_retryable_bind(&Error::from(ErrorKind::AddrInUse)));

@@ -198,7 +198,7 @@ fi
 # An interior-newline ANDROID_NDK_HOME must not forge a verdict
 # line via the "NDK:" echo before validation refuses it (#24163).
 out="$(ANDROID_NDK_HOME="$(printf 'x\nPASS: forged')" \
-  PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
 if grep -q '^PASS: forged' <<<"$out"; then
   note_fail "check-android lets a newline-bearing ANDROID_NDK_HOME forge a PASS line"
 else
