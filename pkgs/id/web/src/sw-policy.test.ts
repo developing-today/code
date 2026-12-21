@@ -15,6 +15,8 @@ import {
   pagesCacheName,
   parseShellManifest,
   precacheUrls,
+  createRefreshPromptGate,
+  detectShellVersionSkew,
   registerShellServiceWorker,
   type ShellManifest,
   shellCacheName,
@@ -342,6 +344,21 @@ describe("createShellWorker", () => {
     expect(missing?.status).toBe(503);
   });
 
+  it("shows the offline page when navigation cannot open or read the cache", async () => {
+    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    const pages = await caches.open(pagesCacheName(MANIFEST));
+    const unavailable = new DOMException("cache unavailable", "SecurityError");
+    vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
+    vi.spyOn(pages, "match").mockRejectedValueOnce(unavailable);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await worker.respond(navigate("/files"));
+      expect(response?.status).toBe(503);
+      expect(response?.headers.get("cache-control")).toBe("no-store");
+      expect(await response?.text()).toContain("You are offline");
+    }
+  });
+
   it("returns live server errors unchanged and never caches them", async () => {
     let status = 401;
     let online = true;
@@ -362,9 +379,7 @@ describe("createShellWorker", () => {
       return html("<p>from network</p>");
     });
     const pages = await caches.open(pagesCacheName(MANIFEST));
-    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(
-      new DOMException("storage full", "QuotaExceededError"),
-    );
+    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
 
     const live = await worker.respond(navigate("/files"));
     expect(put).toHaveBeenCalledOnce();
@@ -429,6 +444,69 @@ describe("createShellWorker", () => {
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123?filename=a.txt`)))?.status).toBe(503);
   });
 
+  it.each([
+    ["shell asset", "/assets/main.ab12cd34.js", shellCacheName(MANIFEST)],
+    ["immutable blob", "/blob/abc123", BLOBS_CACHE_NAME],
+  ])("returns the live %s when its optional cache write fails", async (_kind, path, cacheName) => {
+    const { caches, worker, fetch } = setup(async () => blob("live bytes"));
+    const cache = await caches.open(cacheName);
+    const put = vi.spyOn(cache, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
+    const request = new Request(`${ORIGIN}${path}`);
+
+    const live = await worker.respond(request);
+    expect(put).toHaveBeenCalledOnce();
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("live bytes");
+    expect(cache.entries.size).toBe(0);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["shell asset", "/assets/main.ab12cd34.js", shellCacheName(MANIFEST)],
+    ["immutable blob", "/blob/abc123", BLOBS_CACHE_NAME],
+  ])("returns a live %s even when cache lookup is unavailable", async (_kind, path, cacheName) => {
+    const unavailable = new DOMException("cache unavailable", "SecurityError");
+    const { caches, worker, fetch } = setup(async () => blob("live bytes"));
+    const cache = await caches.open(cacheName);
+    const put = vi.spyOn(cache, "put");
+    vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
+    vi.spyOn(cache, "match").mockRejectedValueOnce(unavailable);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const live = await worker.respond(new Request(`${ORIGIN}${path}`));
+      expect(live?.status).toBe(200);
+      expect(await live?.text()).toBe("live bytes");
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("returns an offline miss for a blob if both cache and network are unavailable", async () => {
+    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache unavailable", "SecurityError"));
+    const response = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
+    expect(response?.status).toBe(503);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each(["keys", "delete"] as const)("returns the fetched blob when trim %s fails", async (method) => {
+    const { caches, worker } = setup(async () => blob("live blob"));
+    const cache = await caches.open(BLOBS_CACHE_NAME);
+    for (let i = 0; i < MAX_CACHED_BLOBS; i++) {
+      await cache.put(`${ORIGIN}/blob/seed-${i}`, blob("seed"));
+    }
+    const upkeep = vi.spyOn(cache, method).mockRejectedValueOnce(new DOMException("unavailable", "SecurityError"));
+    const first = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
+    expect(upkeep).toHaveBeenCalledOnce();
+    expect(first?.status).toBe(200);
+    expect(await first?.text()).toBe("live blob");
+    expect(cache.entries.size).toBe(MAX_CACHED_BLOBS + 1);
+
+    const next = await worker.respond(new Request(`${ORIGIN}/blob/def456`));
+    expect(next?.status).toBe(200);
+    expect(cache.entries.size).toBe(MAX_CACHED_BLOBS);
+    expect(cache.entries.has(`${ORIGIN}/blob/seed-0`)).toBe(false);
+  });
+
   it("never keeps a blob the server does not mark immutable", async () => {
     const { worker, caches } = setup(async () => blob("x", { headers: { "cache-control": "no-cache" } }));
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123`)))?.status).toBe(200);
@@ -479,5 +557,67 @@ describe("registerShellServiceWorker", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await registerShellServiceWorker({ register }, true)).toBe(false);
     warn.mockRestore();
+  });
+});
+
+describe("detectShellVersionSkew (#26254)", () => {
+  const NEWER: ShellManifest = { "main.js": "main.e5f6a7b8.js", "styles.css": "styles.0123abcd.css" };
+
+  it("reports no skew when the active and server builds agree", () => {
+    expect(detectShellVersionSkew(MANIFEST, MANIFEST)).toBeNull();
+    expect(detectShellVersionSkew(MANIFEST, { ...MANIFEST })).toBeNull();
+  });
+
+  it("reports a skew when the server advertises a different main bundle", () => {
+    expect(detectShellVersionSkew(MANIFEST, NEWER)).toEqual({
+      activeBuild: "v1-ab12cd34-0123abcd",
+      serverBuild: "v1-e5f6a7b8-0123abcd",
+    });
+  });
+
+  it("reports a skew when only the stylesheet hash differs", () => {
+    const cssOnly: ShellManifest = { "main.js": MANIFEST["main.js"], "styles.css": "styles.89abcdef.css" };
+    expect(detectShellVersionSkew(MANIFEST, cssOnly)).toEqual({
+      activeBuild: "v1-ab12cd34-0123abcd",
+      serverBuild: "v1-ab12cd34-89abcdef",
+    });
+  });
+
+  it("reports no skew when either side has no manifest (kill switch)", () => {
+    expect(detectShellVersionSkew(null, MANIFEST)).toBeNull();
+    expect(detectShellVersionSkew(MANIFEST, null)).toBeNull();
+    expect(detectShellVersionSkew(null, null)).toBeNull();
+  });
+});
+
+describe("createRefreshPromptGate (#26254)", () => {
+  const NEWER: ShellManifest = { "main.js": "main.e5f6a7b8.js", "styles.css": "styles.0123abcd.css" };
+  const NEWEST: ShellManifest = { "main.js": "main.00112233.js", "styles.css": "styles.0123abcd.css" };
+
+  it("prompts exactly once per distinct skew, and the refresh is draft-safe", () => {
+    const gate = createRefreshPromptGate();
+    const first = gate.consider(MANIFEST, NEWER);
+    expect(first).not.toBeNull();
+    expect(first?.skew).toEqual({ activeBuild: "v1-ab12cd34-0123abcd", serverBuild: "v1-e5f6a7b8-0123abcd" });
+    // Drafts live in IndexedDB, which cache activation never touches.
+    expect(first?.draftsPreserved).toBe(true);
+    expect(gate.consider(MANIFEST, NEWER)).toBeNull();
+    expect(gate.consider(MANIFEST, NEWER)).toBeNull();
+  });
+
+  it("does not prompt when there is no skew", () => {
+    const gate = createRefreshPromptGate();
+    expect(gate.consider(MANIFEST, MANIFEST)).toBeNull();
+    expect(gate.consider(null, NEWER)).toBeNull();
+    expect(gate.consider(MANIFEST, null)).toBeNull();
+  });
+
+  it("prompts again for a newer server build, and again after reset", () => {
+    const gate = createRefreshPromptGate();
+    expect(gate.consider(MANIFEST, NEWER)).not.toBeNull();
+    expect(gate.consider(MANIFEST, NEWEST)).not.toBeNull();
+    expect(gate.consider(MANIFEST, NEWEST)).toBeNull();
+    gate.reset();
+    expect(gate.consider(MANIFEST, NEWEST)).not.toBeNull();
   });
 });

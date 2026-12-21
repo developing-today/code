@@ -155,12 +155,11 @@ export interface PublishIndexEntry {
 }
 
 const PREIMAGE_DOMAIN = "id/hosted-tenancy/publish/v1";
-
-function pushField(out: number[], field: Uint8Array): void {
-  const len = field.length;
-  for (let i = 7; i >= 0; i--) out.push(Math.floor(len / 2 ** (8 * i)) % 256);
-  for (const byte of field) out.push(byte);
-}
+const TEXT_ENCODER = new TextEncoder();
+const PREIMAGE_DOMAIN_BYTES = TEXT_ENCODER.encode(PREIMAGE_DOMAIN);
+const PUBLISH_KIND_SET: ReadonlySet<string> = new Set(PUBLISH_KINDS);
+const EVEN_HEX_RE = /^(?:[0-9a-fA-F]{2})*$/;
+const CONTENT_HASH_RE = /^[0-9a-f]{64}$/;
 
 /**
  * The canonical signed preimage: domain-separated, every field the
@@ -169,16 +168,30 @@ function pushField(out: number[], field: Uint8Array): void {
  * signing without invalidating the signature.
  */
 export function publishPreimage(input: PublishInput): Uint8Array {
-  const encoder = new TextEncoder();
-  const out: number[] = [];
-  for (const byte of encoder.encode(PREIMAGE_DOMAIN)) out.push(byte);
-  pushField(out, encoder.encode(input.tenantId));
-  pushField(out, encoder.encode(input.publisherBindingId));
-  pushField(out, encoder.encode(input.contentHash));
-  pushField(out, encoder.encode(input.kind));
-  pushField(out, encoder.encode(input.artifact.digest));
-  pushField(out, encoder.encode(input.artifact.envelopeId));
-  return new Uint8Array(out);
+  const fields = [
+    TEXT_ENCODER.encode(input.tenantId),
+    TEXT_ENCODER.encode(input.publisherBindingId),
+    TEXT_ENCODER.encode(input.contentHash),
+    TEXT_ENCODER.encode(input.kind),
+    TEXT_ENCODER.encode(input.artifact.digest),
+    TEXT_ENCODER.encode(input.artifact.envelopeId),
+  ];
+  let total = PREIMAGE_DOMAIN_BYTES.length;
+  for (const f of fields) total += 8 + f.length;
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  out.set(PREIMAGE_DOMAIN_BYTES, 0);
+  let pos = PREIMAGE_DOMAIN_BYTES.length;
+  for (const f of fields) {
+    const hi = Math.floor(f.length / 0x1_0000_0000);
+    const lo = f.length >>> 0;
+    view.setUint32(pos, hi, false);
+    view.setUint32(pos + 4, lo, false);
+    pos += 8;
+    out.set(f, pos);
+    pos += f.length;
+  }
+  return out;
 }
 
 function one(sql: PublishIndexSql, query: string, ...params: (string | number | null)[]) {
@@ -212,7 +225,7 @@ function atomically<T>(sql: PublishIndexSql, fn: () => T): T {
 }
 
 function decodeHex(hex: string): Uint8Array | null {
-  if (!/^(?:[0-9a-fA-F]{2})*$/.test(hex)) return null;
+  if (!EVEN_HEX_RE.test(hex)) return null;
   try {
     return hexToBytes(hex);
   } catch {
@@ -261,8 +274,8 @@ export async function publish(
   // presented bytes, the content hash must be a content address,
   // and the kind must be in the closed vocabulary.
   if (
-    !/^[0-9a-f]{64}$/.test(input.contentHash) ||
-    !PUBLISH_KINDS.includes(input.kind) ||
+    !CONTENT_HASH_RE.test(input.contentHash) ||
+    !PUBLISH_KIND_SET.has(input.kind) ||
     !artifact.envelopeId ||
     artifact.digest.toLowerCase() !== (await sha256Hex(artifact.artifactBytes))
   )
@@ -274,7 +287,7 @@ export async function publish(
   if (tenant?.state !== "active") return { ok: false, reason: "tenant_not_active" };
   const grant = one(
     sql,
-    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*')",
+    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*') LIMIT 1",
     input.publisherBindingId,
     input.tenantId,
   );
@@ -284,7 +297,7 @@ export async function publish(
   const nowIso = now.toISOString();
   const policy = one(
     sql,
-    "SELECT class, operations, policy_version, valid_from, expires_at FROM peer_policy WHERE peer_id = ? AND tenant_id = ? ORDER BY policy_version DESC",
+    "SELECT class, operations, policy_version, valid_from, expires_at FROM peer_policy WHERE peer_id = ? AND tenant_id = ? ORDER BY policy_version DESC LIMIT 1",
     input.tenantId,
     input.tenantId,
   );
@@ -307,16 +320,16 @@ export async function publish(
   // (6) Replay: an admitted envelope id is spent, and content this
   // tenant already has live in the public plane is already granted —
   // a second grant for it is a replay, not a new publish.
-  if (one(sql, "SELECT publish_id FROM publish_record WHERE publish_id = ?", artifact.envelopeId))
+  if (one(sql, "SELECT publish_id FROM publish_record WHERE publish_id = ? LIMIT 1", artifact.envelopeId))
     return { ok: false, reason: "replay" };
   if (
     one(
       sql,
-      "SELECT publish_id FROM publish_record WHERE tenant_id = ? AND content_hash = ? AND retracted_at IS NULL",
+      "SELECT publish_id FROM publish_record WHERE tenant_id = ? AND content_hash = ? AND retracted_at IS NULL LIMIT 1",
       input.tenantId,
       input.contentHash,
     ) ||
-    one(sql, "SELECT publish_id FROM publish_index_entry WHERE content_hash = ?", input.contentHash)
+    one(sql, "SELECT publish_id FROM publish_index_entry WHERE content_hash = ? LIMIT 1", input.contentHash)
   )
     return { ok: false, reason: "replay" };
 
@@ -376,7 +389,7 @@ export function retract(sql: PublishIndexSql, input: RetractInput, deps: Publish
   if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
   const grant = one(
     sql,
-    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*')",
+    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*') LIMIT 1",
     input.publisherBindingId,
     record.tenant_id as string,
   );

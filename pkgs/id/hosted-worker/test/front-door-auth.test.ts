@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/worker.ts";
 import { UserDO, HDR_CSE, HDR_IROH } from "../src/user-do.ts";
+import { frontDoorCallersFromEnv, StaticFrontDoorCallerDirectory } from "../src/front-door-auth.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -301,4 +302,31 @@ test("world caller context refuses invalid key, identity, audience or clock", as
   }
   await assert.rejects(mintWorldCallerContext({ ...caller, bindingId: "" }, config, 100));
   await assert.rejects(mintWorldCallerContext({ ...caller, jurisdiction: "foreign" as never }, config, 100));
+});
+
+test("StaticFrontDoorCallerDirectory pre-encodes tokens, matches UTF-8 exactly, and exposes size", () => {
+  const dir = new StaticFrontDoorCallerDirectory([
+    { token: "tok-alpha", caller: { bindingId: A, jurisdiction: "us" } },
+    { token: "tok-beta-λ", caller: { bindingId: B, jurisdiction: "eu" } },
+  ]);
+  assert.equal(dir.size, 2);
+  assert.deepEqual(dir.resolve("tok-alpha"), { bindingId: A, jurisdiction: "us" });
+  assert.deepEqual(dir.resolve("tok-beta-λ"), { bindingId: B, jurisdiction: "eu" });
+  // Prefix, extension, and empty tokens must never match.
+  assert.equal(dir.resolve("tok-alph"), undefined);
+  assert.equal(dir.resolve("tok-alpha-extra"), undefined);
+  assert.equal(dir.resolve(""), undefined);
+  // Env-built directory rejects duplicate tokens and exposes parsed size.
+  const fromEnv = frontDoorCallersFromEnv(CALLERS_AB) as StaticFrontDoorCallerDirectory;
+  assert.equal(fromEnv.size, 2);
+  assert.throws(
+    () =>
+      frontDoorCallersFromEnv(
+        JSON.stringify([
+          { token: TOKEN_A, bindingId: A, jurisdiction: "us" },
+          { token: TOKEN_A, bindingId: B, jurisdiction: "eu" },
+        ]),
+      ),
+    /same token twice/,
+  );
 });

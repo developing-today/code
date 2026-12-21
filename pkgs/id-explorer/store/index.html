@@ -7,12 +7,14 @@
     <title>Launchpad · ID Explorer</title>
     <link rel="stylesheet" href="./store.css" />
     <link rel="stylesheet" href="./publish.css" />
+    <link rel="stylesheet" href="../community/id-open.css" />
     <script type="module" src="./store.mjs"></script>
   </head>
   <body>
     <header>
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
+        <a href="/try/super/">Super</a>
         <a class="home" href="/">Workspace ↗</a>
         <button type="button" data-activity-open aria-haspopup="dialog" hidden>
           Activity
@@ -20,6 +22,9 @@
         <button id="manage-ids" hidden>Linked IDs</button>
         <button id="account" hidden>Sign in</button>
         <button id="manage" hidden>Groups</button>
+        <button id="audio-prefs" type="button" aria-haspopup="dialog">
+          Audio
+        </button>
         <button id="publish" class="primary" disabled>+ Publish</button>
       </div>
     </header>
@@ -34,7 +39,7 @@
         <input
           type="search"
           id="search"
-          placeholder="Search apps and games"
+          placeholder="Search apps or enter id:"
           aria-label="Search catalog"
         />
         <select
@@ -44,6 +49,9 @@
           <option value="">All platforms</option>
         </select>
       </div>
+      <button type="button" id="open-id" aria-haspopup="dialog" hidden>
+        Open ID link
+      </button>
       <section id="shelf" aria-label="My library" hidden>
         <div>
           <button data-shelf="saved">Bookmarks</button>
@@ -78,6 +86,9 @@
               disabled
             >
               Games
+            </button>
+            <button id="random-app" type="button" disabled>
+              Surprise me
             </button>
             <span id="step-listing" hidden>
               <button id="prev" aria-label="Previous listing"></button>
@@ -114,10 +125,14 @@
         <select id="directory-category" aria-label="Category">
           <option value="">All categories</option>
         </select>
+        <select id="directory-genre" aria-label="Genre or tag">
+          <option value="">All genres &amp; tags</option>
+        </select>
         <select id="directory-mode" aria-label="Session mode and trust">
           <option value="">All modes</option>
         </select>
         <small id="directory-count" role="status"></small>
+        <button id="directory-random" type="button">Random</button>
         <button id="directory-reset">Reset</button>
       </div>
       <a id="game-gallery" href="/try/player/?app=midway" hidden
@@ -125,7 +140,7 @@
       >
       <ul id="directory-list" aria-label="Available releases"></ul>
     </dialog>
-    <dialog id="modal" aria-label="Publishing tools">
+    <dialog id="modal" aria-label="Account and publishing tools">
       <button id="close" aria-label="Close">×</button>
       <div id="form"></div>
     </dialog>

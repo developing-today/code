@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {performance} from "node:perf_hooks";
 import {
-  WIDTH, HEIGHT, MAX_BIRDS, MAX_CENTERS, createFlock, stepFlock,
+  WIDTH, HEIGHT, MAX_BIRDS, MAX_CENTERS, createFlock, stepFlock, stepScene, settleScene, bodyDiameter,
   resizeFlock, resetFlock, validateConfig,
 } from "./engine.mjs";
 
@@ -218,4 +218,66 @@ test("dense oracle: every bird advances within bounds at the input limit", () =>
       }
     }
   }
+});
+
+// Deliberately independent of the production grid. Check every pair,
+// including birds that happen to share a flock or identical coordinates.
+function separated(flocks) {
+  const points = [];
+  for (const f of flocks) {
+    bounded(f);
+    for (let i = 0; i < f.data.length; i += 4) points.push([f.data[i], f.data[i+1]]);
+  }
+  const d = bodyDiameter(points.length);
+  for (let i = 0; i < points.length; i++) for (let j = 0; j < i; j++) {
+    const dx = points[i][0] - points[j][0], dy = points[i][1] - points[j][1];
+    if (dx*dx + dy*dy < d*d) assert.fail("Overlap at " + i + ", " + j);
+  }
+}
+
+test("scene oracle: identical seeds, wall starts and zero soft separation still exclude bodies", () => {
+  for (let seed = 0; seed < 8; seed++) {
+    const start = {x: seed % 2 ? WIDTH : 0, y: seed % 3 ? HEIGHT : 0};
+    const flocks = Array.from({length: 3}, () => createFlock(config({
+      seed, count: 36, start, spread: 5, separation: 0, speed: 300,
+      mode: ["orbit", "route", "split"][seed % 3],
+    })));
+    settleScene(flocks);
+    separated(flocks);
+    const saved = structuredClone(flocks);
+    settleScene(saved);
+    assert.deepEqual(flocks, saved, "settling an already valid save changes nothing");
+    for (let tick = 0; tick < 120; tick++) {
+      stepScene(flocks);
+      separated(flocks);
+      stepScene(saved);
+    }
+    assert.deepEqual(flocks, saved, "deterministic continuation with fresh scratch state");
+  }
+});
+
+test("scene oracle: opposed flights yield sideways, isolated birds keep ideal steering", () => {
+  const one = () => createFlock(config({count: 1, pull: 0, alignment: 0, cohesion: 0, separation: 0}));
+  const a = one(), b = one(), far = one();
+  a.data.set([590,375,160,0]);
+  b.data.set([610,375,-160,0]);
+  far.data.set([100,100,40,0]);
+  const ideal = structuredClone(far);
+  const flocks = [a,b,far];
+  for (let i = 0; i < 10; i++) {
+    stepScene(flocks);
+    stepFlock(ideal);
+    separated(flocks);
+    assert.deepEqual(far, ideal);
+  }
+  assert.ok(a.data[1] !== 375 || b.data[1] !== 375, "a crossing changed course");
+});
+
+test("scene oracle: dense coincident legacy stack becomes valid, empty state does not leak", () => {
+  const f = createFlock(config({count: 1600}));
+  f.data.fill(0);
+  settleScene([f]);
+  separated([f]);
+  stepScene([f]);
+  separated([f]);
 });

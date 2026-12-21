@@ -39,16 +39,28 @@ pub const JOURNAL_STORE_SCHEMA_VERSION: u64 = 1;
 
 const GJ_META: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("gj_meta_v1");
-const GJ_GENESIS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+pub(crate) const GJ_GENESIS: TableDefinition<'static, &'static [u8], &'static [u8]> =
     TableDefinition::new("gj_genesis_v1");
-const GJ_ENTRIES: TableDefinition<'static, &'static [u8], &'static [u8]> =
+pub(crate) const GJ_ENTRIES: TableDefinition<'static, &'static [u8], &'static [u8]> =
     TableDefinition::new("gj_entries_v1");
-const GJ_BY_WRITER_PREV: TableDefinition<'static, &'static [u8], ()> =
+pub(crate) const GJ_BY_WRITER_PREV: TableDefinition<'static, &'static [u8], ()> =
     TableDefinition::new("gj_by_writer_prev_v1");
-const GJ_CHECKPOINTS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+pub(crate) const GJ_CHECKPOINTS: TableDefinition<'static, &'static [u8], &'static [u8]> =
     TableDefinition::new("gj_checkpoints_v1");
-const GJ_HIGH_WATER: TableDefinition<'static, &'static [u8], &'static [u8]> =
+pub(crate) const GJ_HIGH_WATER: TableDefinition<'static, &'static [u8], &'static [u8]> =
     TableDefinition::new("gj_high_water_v1");
+pub(crate) const GJ_HANDOVERS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("gj_handovers_v1");
+pub(crate) const GJ_PRUNE_TOMBSTONES: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("gj_prune_tombstones_v1");
+pub(crate) const GJ_RETENTION_PINS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("gj_retention_pins_v1");
+pub(crate) const GJ_WRITER_FENCES: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("gj_writer_fences_v1");
+pub(crate) const GJ_FORK_RESOLUTIONS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("gj_fork_resolutions_v1");
+pub(crate) const GJ_FORK_ARCHIVE: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("gj_fork_archive_v1");
 
 const META_SCHEMA_KEY: &str = "schema_version";
 
@@ -82,13 +94,44 @@ pub enum GraphJournalStoreError {
     /// Unsupported on-disk schema version.
     #[error("unsupported graph journal store schema version {0}")]
     UnsupportedSchema(u64),
+    /// Entry author key has been durably fenced by a signed fork resolution (`IDEA-0656`).
+    #[error("writer key is durably fenced for journal {journal_id:?}")]
+    WriterKeyFenced {
+        /// Journal where the writer is fenced.
+        journal_id: JournalId,
+        /// Fenced Ed25519 verifying key bytes.
+        signer: [u8; 32],
+    },
+    /// Entry sequence number lies inside an already-pruned historical prefix (`IDEA-0655`).
+    #[error(
+        "entry seq {seq} lies inside pruned prefix <= {pruned_through_seq} for journal {journal_id:?}"
+    )]
+    EntryAlreadyPruned {
+        /// Journal whose prefix has been pruned.
+        journal_id: JournalId,
+        /// Rejected entry sequence number.
+        seq: u64,
+        /// Highest pruned sequence number.
+        pruned_through_seq: u64,
+    },
+    /// Requested full-chain audit or historical target is unavailable because the prefix was pruned.
+    #[error("journal {journal_id:?} prefix has been pruned through seq {pruned_through_seq}")]
+    PrefixPruned {
+        /// Journal whose prefix has been pruned.
+        journal_id: JournalId,
+        /// Highest pruned sequence number.
+        pruned_through_seq: u64,
+    },
+    /// On-disk maintenance state failed verification or tamper checks.
+    #[error("corrupt graph journal maintenance state: {0}")]
+    CorruptMaintenanceState(String),
 }
 
-fn storage_err(err: impl fmt::Display) -> GraphJournalStoreError {
+pub(crate) fn storage_err(err: impl fmt::Display) -> GraphJournalStoreError {
     GraphJournalStoreError::Storage(err.to_string())
 }
 
-fn verify_stored_envelope_digest(
+pub(crate) fn verify_stored_envelope_digest(
     env: &Envelope,
     expected_digest: [u8; DIGEST_BYTES],
 ) -> Result<EnvelopeId, GraphJournalStoreError> {
@@ -149,9 +192,47 @@ impl GraphJournalStore {
             let _ = txn.open_table(GJ_BY_WRITER_PREV).map_err(storage_err)?;
             let _ = txn.open_table(GJ_CHECKPOINTS).map_err(storage_err)?;
             let _ = txn.open_table(GJ_HIGH_WATER).map_err(storage_err)?;
+            let _ = txn.open_table(GJ_HANDOVERS).map_err(storage_err)?;
+            let _ = txn.open_table(GJ_PRUNE_TOMBSTONES).map_err(storage_err)?;
+            let _ = txn.open_table(GJ_RETENTION_PINS).map_err(storage_err)?;
+            let _ = txn.open_table(GJ_WRITER_FENCES).map_err(storage_err)?;
+            let _ = txn.open_table(GJ_FORK_RESOLUTIONS).map_err(storage_err)?;
+            let _ = txn.open_table(GJ_FORK_ARCHIVE).map_err(storage_err)?;
         }
         txn.commit().map_err(storage_err)?;
         Ok(Self { db })
+    }
+
+    /// Borrow the lifecycle maintenance facade for witness handovers, prefix
+    /// pruning, retention pins, and fork reconciliation (`IDEA-0655`, `IDEA-0656`).
+    #[must_use]
+    pub const fn maintenance(
+        &self,
+    ) -> crate::graph_journal_maintenance::GraphJournalMaintenanceStore<'_> {
+        crate::graph_journal_maintenance::GraphJournalMaintenanceStore::new(self)
+    }
+
+    /// Verify both maintenance table integrity (handovers, prune tombstones,
+    /// retention pins, writer fences, fork resolutions, archived envelopes) and
+    /// full journal replay under `trust_policy`.
+    pub fn verify_integrity(
+        &self,
+        starting_id: &JournalId,
+        trust_policy: CheckpointTrustPolicy,
+    ) -> Result<JournalReplayResult, GraphJournalStoreError> {
+        crate::graph_journal_maintenance::verify_journal_integrity_impl(
+            self,
+            starting_id,
+            trust_policy,
+        )
+    }
+
+    pub(crate) fn begin_write(&self) -> Result<redb::WriteTransaction, GraphJournalStoreError> {
+        self.db.begin_write().map_err(storage_err)
+    }
+
+    pub(crate) fn begin_read(&self) -> Result<redb::ReadTransaction, GraphJournalStoreError> {
+        self.db.begin_read().map_err(storage_err)
     }
 
     /// Persist a verified [`OpenedJournalGenesis`] (idempotent on exact match,
@@ -230,6 +311,12 @@ impl GraphJournalStore {
         let seq_i64 = i64::try_from(verified.entry.seq).unwrap_or(i64::MAX);
 
         let txn = self.db.begin_write().map_err(storage_err)?;
+        crate::graph_journal_maintenance::check_ingest_allowed_in_txn(
+            &txn,
+            &verified.entry.journal_id,
+            signer_key,
+            verified.entry.seq,
+        )?;
         let outcome = {
             let mut entries = txn.open_table(GJ_ENTRIES).map_err(storage_err)?;
             if let Some(existing) = entries
@@ -291,6 +378,14 @@ impl GraphJournalStore {
         }
 
         let txn = self.db.begin_write().map_err(storage_err)?;
+        for opened in &verified {
+            crate::graph_journal_maintenance::check_ingest_allowed_in_txn(
+                &txn,
+                &opened.entry.journal_id,
+                opened.signer_key(),
+                opened.entry.seq,
+            )?;
+        }
         let mut outcomes = Vec::with_capacity(verified.len());
         {
             let mut entries_tbl = txn.open_table(GJ_ENTRIES).map_err(storage_err)?;
@@ -558,6 +653,14 @@ impl GraphJournalStore {
         let genesis = self
             .get_genesis(starting_id)?
             .ok_or(GraphJournalStoreError::GenesisNotFound(*starting_id))?;
+        if crate::graph_journal_maintenance::has_maintenance_state(&self.db, starting_id)? {
+            return crate::graph_journal_maintenance::open_journal_with_maintenance(
+                self,
+                &genesis,
+                latest_id,
+                trust_policy,
+            );
+        }
         let local_hw = self.get_high_water(starting_id)?;
         let writers = &genesis.genesis.initial_writer_set.writers;
 
@@ -846,6 +949,11 @@ impl GraphJournalStore {
         let genesis = self
             .get_genesis(starting_id)?
             .ok_or(GraphJournalStoreError::GenesisNotFound(*starting_id))?;
+        if crate::graph_journal_maintenance::has_maintenance_state(&self.db, starting_id)? {
+            return crate::graph_journal_maintenance::bisect_to_seq_with_maintenance(
+                self, &genesis, tip_id, target_seq,
+            );
+        }
         let writers = &genesis.genesis.initial_writer_set.writers;
         let expected_epoch = genesis.genesis.initial_writer_set.epoch;
 

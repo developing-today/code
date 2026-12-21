@@ -1,0 +1,64 @@
+# Semantic UI widgets
+
+Meter.project gives game and app renderers a shared resource reading
+without deciding how to draw it. It retains the raw value and capacity,
+reports any over-capacity amount, and caps visual fullness at 100%.
+Hosts choose 1–128 segments; the return includes the number of full
+segments and the fractional fill of the next segment in basis points.
+
+An empty or full resource has its own band. Otherwise critical and
+warning limits are inclusive and compared before display rounding. A
+tiny positive value may round down visually, so use the raw value for
+accessible text instead of interpreting an empty-looking bar as zero.
+No color, time, game rules, labels, or rendering side effects are chosen
+by the package.
+
+QuestLog.project produces a bounded page of visible quest rows and
+stable counts of current, ready and completed quests. Hidden rows are
+not returned and do not affect these counts. A current filter includes
+ready-to-turn-in quests; a completed filter includes done quests. Pinned
+rows come first and original order is retained within each group.
+Hosts choose visibility and quest progression themselves. This is a
+presentation helper, not an authorization boundary or renderer.
+
+Dialogue.project supplies stable semantic focus for up to 12 game choices.
+Disabled choices remain present with their reason, but navigation skips
+them and wraps among enabled choices. Missing or stale focus restarts at
+the first enabled choice; all-disabled or empty choices have no focus.
+Dialogue.choose validates the current choice table and returns a selected
+identifier without sending any message or executing game effects. The
+host owns visibility, rules, presentation, and authorization.
+
+### Turn order
+
+`TurnOrder.project(round, entries, active_id)` projects up to 64 entries in
+the encounter's existing order. It retains waiting and out rows, counts
+ready entries, and marks only an explicitly selected ready row as active.
+Pass an empty ID for a phase with no actor. Stale, waiting, or out IDs are
+rejected rather than picking a replacement. This helper does not sort
+initiative, advance rounds, or apply actions.
+
+### Message composer
+
+`Composer.project(draft, max_bytes, access)` reports draft size and the
+reason the compose button is not ready. Budget is 1–4096 UTF-8 bytes and
+counts newlines and spaces as entered. Host states such as read-only or
+an in-flight send take precedence. The result has no transport permission,
+does not retain a draft, and never sends anything.
+
+### Fictional inventory exchange review
+
+`TradeReview.review` keeps the terms displayed for a nonempty two-sided
+offer of up to 16 different items per side. `confirm` compares those terms
+with the host's current offer, including trade ID, revision, direction,
+item IDs and quantities. Changing display order alone is harmless.
+This is a UI check, not acceptance authority: balance, inventory,
+identity and atomic transaction checks still belong to the host.
+
+### Equipment slots
+
+`Equipment.project` makes a paper-doll panel from ordered slots, the
+supplied gear, and equipped assignments. It keeps empty slots visible
+and lists only compatible alternatives in supplied order. Invalid,
+duplicate, or stale assignments are refused. It doesn't equip an item,
+infer ownership, or change inventory.
