@@ -35,6 +35,26 @@ Fog := {}.{
         }
     }
 
+    Summary := { unseen : U64, explored_only : U64, visible : U64 }.{}
+
+    ## Count the three disjoint tile states of this supplied map.
+    ## A visible tile is known, but does not count as explored_only.
+    summarize : State -> Try(Summary, Failure)
+    summarize = |state| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            initial : Summary
+            initial = { unseen: 0, explored_only: 0, visible: 0 }
+            Ok(List.fold(state.tiles, initial, |counts, tile| match tile {
+                Tile.Unseen => { ..counts, unseen: counts.unseen + 1 }
+                Tile.Explored => { ..counts, explored_only: counts.explored_only + 1 }
+                Tile.Visible => { ..counts, visible: counts.visible + 1 }
+            }))
+        }
+    }
+
     Change := { cell : GridLine.Cell, tile : Tile }.{}
     DeltaFailure := [InvalidBounds, InvalidState, DifferentBounds, ChangeLimit].{}
 
