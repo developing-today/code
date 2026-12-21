@@ -112,8 +112,19 @@ target.addEventListener("drop", event => {
 
 	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
 const before = await browser.browser_snapshot({});
+const beforeText = typeof before === "string" ? before : (Array.isArray(before?.content) ? before.content.map(c => c.text ?? "").join("\n") : JSON.stringify(before));
 console.log("BEFORE " + JSON.stringify(before));
-await browser.browser_drag({ startTarget: "#source", endTarget: "#target" });
+const findRef = (label) => {
+  for (const line of beforeText.split(/\r?\n|\\n/)) {
+    if (!line.includes(label)) continue;
+    const match = line.match(/\[ref=(e\d+)\]/);
+    if (match) return match[1];
+  }
+  throw new Error(label + " missing from accessibility snapshot: " + beforeText);
+};
+const startRef = findRef("Move card");
+const endRef = findRef("Awaiting drop");
+await browser.browser_drag({ startElement: "Move card", startRef, endElement: "Drop target", endRef });
 const after = await browser.browser_snapshot({});
 console.log("AFTER " + JSON.stringify(after));`, pages.URL)
 	out, err := e.try("exec", "--session", "browser-drag-drop", script)
