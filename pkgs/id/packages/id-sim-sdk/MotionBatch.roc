@@ -59,39 +59,51 @@ MotionBatch := {}.{
     FrameError := { index : U64, reason : Failure }.{}
     ReplayFailure := [OverBudget, InvalidFrame(FrameError)].{}
 
-    ## Replay ordered frames with no clock or effects. Check the entire tape's
-    ## size before stepping: at most 256 frames and 16,384 controls in total,
-    ## additionally bounded by the caller. A single frame still caps at 4,096.
-    ## An error returns its zero-based frame, never a partial successor.
-    replay : ComponentWorld(Kinematics.Body), List(Frame), U64, U64 -> Try(ComponentWorld(Kinematics.Body), ReplayFailure)
-    replay = |world, frames, max_frames, max_controls| {
+    ReplayBudget := { frames : U64, controls : U64, frames_left : U64, controls_left : U64 }.{}
+
+    ## Measure tape-wide admission only: durations, control identities and
+    ## each frame's step limit are still validated during replay.
+    replay_budget : List(Frame), U64, U64 -> Try(ReplayBudget, [OverBudget])
+    replay_budget = |frames, max_frames, max_controls| {
         frame_limit = if max_frames < max_replay_frames { max_frames } else { max_replay_frames }
         control_limit = if max_controls < max_replay_controls { max_controls } else { max_replay_controls }
-        if List.len(frames) > frame_limit { Err(ReplayFailure.OverBudget) }
+        count = List.len(frames)
+        if count > frame_limit { Err(OverBudget) }
         else {
-            measured = List.fold_until(frames, Ok(control_limit), |budget, frame| match budget {
+            measured = List.fold_until(frames, Ok(control_limit), |remaining, frame| match remaining {
                 Err(reason) => Break(Err(reason))
                 Ok(left) => {
                     length = List.len(frame.controls)
-                    if length > left { Break(Err(ReplayFailure.OverBudget)) }
+                    if length > left { Break(Err(OverBudget)) }
                     else { Continue(Ok(left - length)) }
                 }
             })
             match measured {
                 Err(reason) => Err(reason)
-                Ok(_) => {
-                    state = List.fold_until(frames, Ok({ world: world, index: 0 }), |progress, frame| match progress {
-                        Err(reason) => Break(Err(reason))
-                        Ok(recorded) => match step(recorded.world, frame.controls, frame.duration, max_step_controls) {
-                            Err(reason) => Break(Err(ReplayFailure.InvalidFrame({ index: recorded.index, reason })))
-                            Ok(next) => Continue(Ok({ world: next, index: recorded.index + 1 }))
-                        }
-                    })
-                    match state {
-                        Err(reason) => Err(reason)
-                        Ok(done) => Ok(done.world)
-                    }
+                Ok(left) => Ok({ frames: count, controls: control_limit - left,
+                    frames_left: frame_limit - count, controls_left: left })
+            }
+        }
+    }
+
+    ## Replay ordered frames with no clock or effects. Check the entire tape's
+    ## size before stepping: at most 256 frames and 16,384 controls in total,
+    ## additionally bounded by the caller. A single frame still caps at 4,096.
+    ## An error returns its zero-based frame, never a partial successor.
+    replay : ComponentWorld(Kinematics.Body), List(Frame), U64, U64 -> Try(ComponentWorld(Kinematics.Body), ReplayFailure)
+    replay = |world, frames, max_frames, max_controls| match replay_budget(frames, max_frames, max_controls) {
+        Err(OverBudget) => Err(ReplayFailure.OverBudget)
+        Ok(_) => {
+            state = List.fold_until(frames, Ok({ world: world, index: 0 }), |progress, frame| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(recorded) => match step(recorded.world, frame.controls, frame.duration, max_step_controls) {
+                    Err(reason) => Break(Err(ReplayFailure.InvalidFrame({ index: recorded.index, reason })))
+                    Ok(next) => Continue(Ok({ world: next, index: recorded.index + 1 }))
                 }
+            })
+            match state {
+                Err(reason) => Err(reason)
+                Ok(done) => Ok(done.world)
             }
         }
     }

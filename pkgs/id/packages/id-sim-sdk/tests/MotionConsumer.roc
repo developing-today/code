@@ -174,3 +174,25 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    budget_fixture = fresh_body_id(motion_world())
+    valid_control = { handle: budget_fixture.handle, acceleration: motion_vec(0, 0) }
+    invalid_frame = { controls: [valid_control], duration: Fixed.from_raw(-1) }
+    match (
+        MotionBatch.replay_budget([invalid_frame, invalid_frame], 3, 2),
+        MotionBatch.replay_budget([invalid_frame, invalid_frame], 3, 1),
+        MotionBatch.replay_budget([invalid_frame], 0, 1),
+        MotionBatch.replay_budget([], 1000, 100000),
+        MotionBatch.replay(budget_fixture.world, [invalid_frame, invalid_frame], 3, 2),
+    ) {
+        (Ok(measured), Err(OverBudget), Err(OverBudget), Ok(empty_budget),
+         Err(MotionBatch.ReplayFailure.InvalidFrame(problem))) =>
+            measured.frames == 2 and measured.controls == 2 and measured.frames_left == 1
+            and measured.controls_left == 0 and empty_budget.frames == 0 and empty_budget.controls == 0
+            and empty_budget.frames_left == MotionBatch.max_replay_frames
+            and empty_budget.controls_left == MotionBatch.max_replay_controls
+            and problem.index == 0
+        _ => Bool.False
+    }
+}
