@@ -496,3 +496,46 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (
+    DenseGrid.from_cells(3, 2, 6, [1.U8, 2, 3, 4, 5, 6]),
+    DenseGrid.from_cells(3, 2, 6, [0.U8, 2, 3, 4, 5, 7]),
+) {
+    (Ok(before_grid), Ok(after_grid)) => match DenseGrid.changed_cells(before_grid, after_grid, 2, |a, b| a == b) {
+        Ok(edits) => List.map(edits, |e| (e.x, e.y, e.value)) == [(0, 0, 0), (2, 1, 7)]
+            and match DenseGrid.set_cells(before_grid, edits, 2) {
+                Ok(patched) => DenseGrid.values(patched) == DenseGrid.values(after_grid)
+                Err(_) => Bool.False
+            }
+        Err(_) => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (
+    DenseGrid.filled(257, 1, 257, 0.U8),
+    DenseGrid.filled(257, 1, 257, 1.U8),
+    DenseGrid.filled(256, 1, 256, 1.U8),
+) {
+    (Ok(empty_grid), Ok(one_grid), Ok(other_shape)) => match (
+        DenseGrid.changed_cells(empty_grid, empty_grid, 0, |a, b| a == b),
+        DenseGrid.changed_cells(empty_grid, one_grid, 1000, |a, b| a == b),
+        DenseGrid.changed_cells(empty_grid, one_grid, 0, |a, b| a == b),
+        DenseGrid.changed_cells(empty_grid, other_shape, 1000, |a, b| a == b),
+    ) {
+        (Ok([]), Err(OverCellBudget), Err(OverCellBudget), Err(ShapeMismatch)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (DenseGrid.filled(16, 16, 256, 0.U8), DenseGrid.filled(16, 16, 256, 1.U8)) {
+    (Ok(old_grid), Ok(new_grid)) => match DenseGrid.changed_cells(old_grid, new_grid, 256, |a, b| a == b) {
+        Ok(edits) => List.len(edits) == 256 and match DenseGrid.set_cells(old_grid, edits, 256) {
+            Ok(patched) => DenseGrid.values(patched) == DenseGrid.values(new_grid)
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    _ => Bool.False
+}

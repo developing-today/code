@@ -78,6 +78,38 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         } }
     }
 
+    ## Produce a canonical patch accepted by set_cells. The caller's
+    ## equivalence predicate defines which cells need replacements.
+    changed_cells : DenseGrid(a), DenseGrid(a), U64, (a, a -> Bool) ->
+        Try(List({ x : U64, y : U64, value : a }), [InvalidSource, ShapeMismatch, OverCellBudget])
+    changed_cells = |before, after, max_changed, same| {
+        if before.columns != after.columns or before.rows != after.rows { Err(ShapeMismatch) }
+        else { match count_cells(before.columns, before.rows, 65_536) {
+            Err(_) => Err(InvalidSource)
+            Ok(count) => if List.len(before.cells) != count or List.len(after.cells) != count {
+                Err(InvalidSource)
+            } else {
+                limit = if max_changed < 256 { max_changed } else { 256 }
+                changes = List.fold_until(after.cells, Ok((0.U64, [])), |prior, next| match prior {
+                    Err(reason) => Break(Err(reason))
+                    Ok((index, edits)) => match List.get(before.cells, index) {
+                        Err(_) => Break(Err(InvalidSource))
+                        Ok(old) => if same(old, next) { Continue(Ok((index + 1, edits))) }
+                            else if List.len(edits) >= limit { Break(Err(OverCellBudget)) }
+                            else {
+                                edit = { x: index % before.columns, y: index / before.columns, value: next }
+                                Continue(Ok((index + 1, List.append(edits, edit))))
+                            }
+                    }
+                })
+                match changes {
+                    Err(reason) => Err(reason)
+                    Ok((_, edits)) => Ok(edits)
+                }
+            }
+        } }
+    }
+
     ## Copy a rectangular row-major viewport. The caller must request the
     ## complete window inside the source; nothing wraps or clips at an edge.
     ## Validate both the cell budget and source bounds before copying.

@@ -65,3 +65,9 @@ order; duplicate, reversed or outside points fail without returning a
 partial grid. Every entry counts toward both the caller's budget and
 the 256-edit cap, even if the new value equals the old one. An empty
 batch returns the original valid grid.
+
+`DenseGrid.changed_cells(before, after, max_changed, same)` builds
+a row-major replacement patch for `set_cells` between matching shapes.
+An over-budget diff is refused rather than truncated; the 256-edit
+absolute limit matches the apply operation. Cells considered equal
+by the supplied predicate are intentionally left untouched.
