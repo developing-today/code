@@ -25,7 +25,7 @@ use id_core::id_shape::{ContentId, DIGEST_BYTES, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::graph_index::{GraphIndex, IndexedTriple, Pattern, ROW_CEILING};
 use id_store::graph_query_ir::{
-    GraphJoinIR, GraphQueryIR, HARD_MAX_INTERMEDIATE_ROWS, JoinSortSpec, SortDirection,
+    GraphJoinIR, GraphQueryIR, HARD_MAX_INTERMEDIATE_ROWS, JoinSortSpec, QueryError, SortDirection,
 };
 use serde::{Deserialize, Serialize};
 
@@ -468,6 +468,12 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
                     .transpose()?,
             };
             let cursor_bytes = args.cursor.as_deref().map(decode_cursor_b64).transpose()?;
+            let graph_id = LogicalGraphId::new(pattern.graph);
+            if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized
+                && !policy.may_read(&graph_id)
+            {
+                bail!("{}", QueryError::UnauthorizedGraph);
+            }
             let index = GraphIndex::open(&args.index)
                 .with_context(|| format!("failed to open graph index {}", args.index.display()))?;
             let page = GraphQueryIR::new(pattern)
@@ -520,7 +526,9 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
                                 Variable::new(name).map_err(|err| anyhow::anyhow!("{err}"))?,
                             ))),
                             Some(TermPatternSpec::Exact(t)) => {
-                                Ok(Some(CoreTermPattern::Exact(term_from_spec(t)?)))
+                                let term = term_from_spec(t)?;
+                                term.to_bytes().map_err(anyhow::Error::new)?;
+                                Ok(Some(CoreTermPattern::Exact(term)))
                             }
                         }
                     };
@@ -582,6 +590,23 @@ pub fn run_graph_query(args: &GraphQueryIrArgs, spec_json: &str) -> Result<Strin
             }
 
             let max_inter_out = ir.max_intermediate_rows();
+            let max_limit = profile
+                .row_ceiling
+                .min(u32::try_from(ROW_CEILING).unwrap_or(u32::MAX));
+            let effective_limit = ir.query().limit.unwrap_or(profile.page_default);
+            if effective_limit == 0 || effective_limit > max_limit {
+                bail!("limit must be in 1..={max_limit}, got {effective_limit}");
+            }
+            if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized
+                && ir
+                    .query()
+                    .patterns
+                    .iter()
+                    .filter_map(|p| p.graph)
+                    .any(|g| !policy.may_read(&g))
+            {
+                bail!("{}", QueryError::UnauthorizedGraph);
+            }
             let index = GraphIndex::open(&args.index)
                 .with_context(|| format!("failed to open graph index {}", args.index.display()))?;
             let page = ir
@@ -863,11 +888,86 @@ mod tests {
         j_unbound.sort_by = Some("missing".to_owned());
         assert!(run_graph_query(&j_unbound, &join_json).is_err());
 
+        // Join: --limit 0, JSON "limit": 0, --limit 999999.
+        let mut j_limit0 = base_args(nonexistent.clone(), g);
+        j_limit0.limit = Some(0);
+        let err = run_graph_query(&j_limit0, &join_json).unwrap_err();
+        assert!(err.to_string().contains("limit"), "got: {err}");
+
+        let join_limit0_json = serde_json::json!({
+            "kind": "join",
+            "patterns": [
+                {
+                    "graph": hex_encode(&g),
+                    "subject": { "var": "s" },
+                    "predicate": { "exact": { "typed": { "type_tag": 1, "text": "score" } } },
+                    "object": { "var": "score" }
+                }
+            ],
+            "projection": ["s", "score"],
+            "limit": 0
+        })
+        .to_string();
+        let err =
+            run_graph_query(&base_args(nonexistent.clone(), g), &join_limit0_json).unwrap_err();
+        assert!(err.to_string().contains("limit"), "got: {err}");
+
+        let mut j_limit_high = base_args(nonexistent.clone(), g);
+        j_limit_high.limit = Some(999_999);
+        let err = run_graph_query(&j_limit_high, &join_json).unwrap_err();
+        assert!(err.to_string().contains("limit"), "got: {err}");
+
+        // Join: Exact typed term exceeding MAX_TERM_BYTES (70_000 bytes).
+        let huge_text = "a".repeat(70_000);
+        let join_huge_term_json = serde_json::json!({
+            "kind": "join",
+            "patterns": [
+                {
+                    "graph": hex_encode(&g),
+                    "subject": { "var": "s" },
+                    "predicate": { "exact": { "typed": { "type_tag": 1, "text": huge_text } } },
+                    "object": { "var": "o" }
+                }
+            ],
+            "projection": ["s", "o"]
+        })
+        .to_string();
+        let err =
+            run_graph_query(&base_args(nonexistent.clone(), g), &join_huge_term_json).unwrap_err();
+        assert!(err.to_string().contains("70000 bytes"), "got: {err}");
+
+        // Join and Scan: unauthorized graph under DiscloseUnauthorized.
+        let other_g = [0x99; 32];
+        let unauth_args = base_args(nonexistent.clone(), other_g);
+        let err = run_graph_query(&unauth_args, &join_json).unwrap_err();
+        assert!(err.to_string().contains("unreadable graph"), "got: {err}");
+
+        let err = run_graph_query(&unauth_args, &scan_json).unwrap_err();
+        assert!(err.to_string().contains("unreadable graph"), "got: {err}");
+
         assert!(
             !nonexistent.exists(),
             "rejected query invocations must not create {}",
             nonexistent.display()
         );
+
+        // Authorized join still succeeds with no false rejections.
+        let seeded = seed_index(&dir, g);
+        let auth_out: Value = serde_json::from_str(
+            &run_graph_query(&base_args(seeded.clone(), g), &join_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(auth_out["kind"], "join");
+        assert_eq!(auth_out["rows"].as_array().unwrap().len(), 4);
+
+        // LowDisclosure must not falsely reject an unauthorized graph pre-open.
+        let mut low_disc = base_args(seeded, other_g);
+        low_disc.low_disclosure = true;
+        let low_out: Value =
+            serde_json::from_str(&run_graph_query(&low_disc, &join_json).unwrap()).unwrap();
+        assert_eq!(low_out["kind"], "join");
+        assert!(low_out["rows"].as_array().unwrap().is_empty());
+        assert_eq!(low_out["complete"], true);
     }
 
     /// Oracle: `kind: "scan"` paginates all 4 `score` rows with `limit=2` via
