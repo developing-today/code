@@ -47,4 +47,19 @@ public final class AppUpdatesTest {
         }
         assertThrows(JSONException.class, () -> UpdateRelease.parse(null));
     }
+
+    @Test public void badgeHelpersMirrorUpdateAvailabilityBoundary() throws JSONException {
+        UpdateRelease rel = release(7);
+        assertTrue(AppUpdates.isUpdateAvailable(rel, 6));
+        assertFalse(AppUpdates.isUpdateAvailable(rel, 7));
+        assertFalse(AppUpdates.isUpdateAvailable(null, 0));
+
+        assertEquals("↑ Update", AppUpdates.badgeLabel(rel, 6));
+        assertEquals("Updates", AppUpdates.badgeLabel(rel, 7));
+        assertEquals("Updates", AppUpdates.badgeLabel(null, 0));
+
+        assertEquals("Update Launchpad to 0.7.0", AppUpdates.badgeDescription(rel, 6));
+        assertEquals("App updates", AppUpdates.badgeDescription(rel, 7));
+        assertEquals("App updates", AppUpdates.badgeDescription(null, 0));
+    }
 }

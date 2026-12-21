@@ -75,6 +75,7 @@ final class Catalog {
     }
 
     static JSONObject publicSnapshot(JSONObject data, long time) throws JSONException {
+        if (data == null) throw new JSONException("Missing catalog");
         JSONArray rows = data.getJSONArray("listings");
         if (rows.length() == 0) throw new JSONException("No listings");
         HashSet<String> ids = new HashSet<>();
@@ -129,6 +130,7 @@ final class Catalog {
     }
 
     static JSONObject bundled(JSONArray seed) throws JSONException {
+        if (seed == null) throw new JSONException("Missing seed");
         JSONObject aliases = new JSONObject();
         for (int i = 0; i < seed.length(); i++) {
             JSONObject x = seed.getJSONObject(i);
@@ -160,6 +162,7 @@ final class Catalog {
     }
 
     static String discussion(JSONObject x) {
+        if (x == null) return null;
         String id = x.optString("id");
         if (x.optString("namespace").equals("id") && x.optString("launch").startsWith("/try/player/?app=")) {
             if (id.equals("phpbb")) return "forum";
@@ -255,6 +258,7 @@ final class Catalog {
     }
 
     static String values(JSONObject row, String key) {
+        if (row == null || key == null) return "";
         JSONArray a = row.optJSONArray(key);
         StringBuilder b = new StringBuilder();
         if (a != null) for (int i = 0; i < a.length(); i++) {
@@ -265,17 +269,20 @@ final class Catalog {
     }
 
     static boolean matches(JSONObject x, String query, String filter) {
-        if (filter.equals("Featured") && !x.optBoolean("featured")) return false;
-        if (filter.equals("Games") && !isGame(x)) return false;
-        if (filter.equals("Platforms") && !"platform".equals(x.optString("kind"))) return false;
-        if (filter.equals("Apps") && !"app".equals(x.optString("kind"))) return false;
-        if (filter.equals("Community") && "id".equals(x.optString("namespace"))) return false;
-        if (query.trim().isEmpty()) return true;
+        if (x == null) return false;
+        String activeFilter = filter == null ? "All" : filter;
+        if ("Featured".equals(activeFilter) && !x.optBoolean("featured")) return false;
+        if ("Games".equals(activeFilter) && !isGame(x)) return false;
+        if ("Platforms".equals(activeFilter) && !"platform".equals(x.optString("kind"))) return false;
+        if ("Apps".equals(activeFilter) && !"app".equals(x.optString("kind"))) return false;
+        if ("Community".equals(activeFilter) && "id".equals(x.optString("namespace"))) return false;
+        String trimmed = query == null ? "" : query.trim();
+        if (trimmed.isEmpty()) return true;
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
                 + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional"))
                 .toLowerCase(Locale.ROOT);
-        for (String word : query.toLowerCase(Locale.ROOT).trim().split("\\s+")) {
+        for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
             if (!index.contains(word)) return false;
         }
         return true;
@@ -338,6 +345,7 @@ final class Catalog {
     // Recognize shared canonical links and existing NFC publisher / alias links.
     // Resolve against the local inventory. Shared text never starts a browser or a player.
     static Target shared(JSONObject catalog, String text) {
+        if (catalog == null) return null;
         try {
             URI uri = publicLink(text);
             if (uri == null || uri.getRawQuery() == null) return null;
