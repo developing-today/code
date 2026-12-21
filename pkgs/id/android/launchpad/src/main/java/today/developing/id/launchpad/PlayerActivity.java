@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.JsonReader;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -32,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.SequenceInputStream;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,11 +43,13 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
+import javax.net.ssl.HttpsURLConnection;
+
 /** Runs the same first-party Roc modules and player as the hosted store, with device-local saves. */
 public final class PlayerActivity extends Activity {
     private static final String APP = "offlineApp";
     private static final String FULLSCREEN = "fullscreen";
-    private static volatile Set<String> installed;
+    private static volatile Set<String> bundledIds;
     private static final String TRAIL = "offlineTrail";
     private static final byte[] OFFLINE_CSS_BYTES = (
             "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
@@ -75,24 +80,27 @@ public final class PlayerActivity extends Activity {
     private Object backCallback;
     private WebView player;
 
-    // Match the generated player manifest against files actually included in the APK.
-    // The network catalog, user uploads and external links never become executable here.
-    private static Set<String> catalog(AssetManager assets) {
-        if (installed != null) return installed;
+    // The generated manifest is the allowlist. The network catalog, user uploads
+    // and external links never become executable in the offline player.
+    private static Set<String> bundledIds(AssetManager assets) {
+        if (bundledIds != null) return bundledIds;
         Set<String> ids = new HashSet<>();
         String path = OfflineAssets.PATH;
         try (JsonReader json = new JsonReader(new InputStreamReader(
                 assets.open(path + "catalog.json"), StandardCharsets.UTF_8))) {
-            String[] names = assets.list(path + "apps");
-            if (names == null) return Collections.emptySet();
-            Set<String> modules = new HashSet<>(Arrays.asList(names));
+            Set<String> modules = Collections.emptySet();
+            if (!BuildConfig.PRIVATE_MODULES) {
+                String[] files = assets.list(path + "apps");
+                if (files != null) modules = new HashSet<>(Arrays.asList(files));
+            }
             json.beginArray();
             while (json.hasNext()) {
                 json.beginObject();
                 while (json.hasNext()) {
                     if ("id".equals(json.nextName())) {
                         String id = json.nextString();
-                        if (modules.contains(id + "-web.wasm")) ids.add(id);
+                        if (OfflineBundleStore.validId(id) &&
+                                (BuildConfig.PRIVATE_MODULES || modules.contains(id + "-web.wasm"))) ids.add(id);
                     } else json.skipValue();
                 }
                 json.endObject();
@@ -101,13 +109,20 @@ public final class PlayerActivity extends Activity {
         } catch (IOException | IllegalStateException unavailable) {
             ids.clear();
         }
-        installed = Collections.unmodifiableSet(ids);
-        return installed;
+        bundledIds = Collections.unmodifiableSet(ids);
+        return bundledIds;
+    }
+
+    private static Set<String> catalog(Context context) {
+        if (!BuildConfig.PRIVATE_MODULES) return bundledIds(context.getAssets());
+        Set<String> ids = new HashSet<>(new OfflineBundleStore(context.getFilesDir()).installedIds());
+        ids.retainAll(bundledIds(context.getAssets()));
+        return Collections.unmodifiableSet(ids);
     }
 
     public static boolean available(Context context, String id) {
         if (context == null || id == null) return false;
-        Set<String> ids = catalog(context.getAssets());
+        Set<String> ids = bundledIds(context.getAssets());
         return ids.contains(id) && OfflineAssets.resolve(OfflineAssets.page(id), true, ids) != null;
     }
 
@@ -117,16 +132,77 @@ public final class PlayerActivity extends Activity {
             Toast.makeText(context, "This app needs the online player.", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!BuildConfig.PRIVATE_MODULES) {
+            launch(context, id);
+            return;
+        }
+        OfflineBundleStore store = new OfflineBundleStore(context.getFilesDir());
+        if (!store.isInstalled(id)) {
+            if (!(context instanceof Activity)) {
+                Toast.makeText(context, "Open this app from Launchpad to download it for offline play.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            Activity activity = (Activity) context;
+            new AlertDialog.Builder(activity)
+                    .setTitle("Download for offline play?")
+                    .setMessage("Launchpad will save this app on your device so it can open without a network connection.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Download", (dialog, which) -> download(activity, id))
+                    .show();
+            return;
+        }
+        launch(context, id);
+    }
+
+    private static void launch(Context context, String id) {
         Intent intent = new Intent(context, PlayerActivity.class).putExtra(APP, id);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
+    }
+
+    private static void download(Activity activity, String id) {
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(activity);
+        progress.setMessage("Downloading offline app…");
+        progress.setCancelable(false);
+        progress.show();
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String problem = null;
+            HttpsURLConnection request = null;
+            try {
+                URL url = OfflineBundleStore.downloadUrl(id);
+                request = (HttpsURLConnection) url.openConnection();
+                request.setInstanceFollowRedirects(false);
+                request.setConnectTimeout(7500);
+                request.setReadTimeout(30000);
+                request.setUseCaches(false);
+                request.setRequestProperty("Accept", "application/wasm");
+                if (request.getResponseCode() != 200) throw new IOException("Module download unavailable");
+                try (InputStream input = request.getInputStream()) {
+                    new OfflineBundleStore(activity.getFilesDir()).install(id, input);
+                }
+            } catch (IOException | RuntimeException unavailable) {
+                problem = "Could not download this offline app. Check your connection and try again.";
+            } finally {
+                if (request != null) request.disconnect();
+            }
+            final String result = problem;
+            main.post(() -> {
+                if (activity.isDestroyed()) return;
+                if (progress.isShowing()) progress.dismiss();
+                if (activity.isFinishing()) return;
+                if (result == null) launch(activity, id);
+                else Toast.makeText(activity, result, Toast.LENGTH_LONG).show();
+            });
+        }, "launchpad-offline-module-download").start();
     }
 
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Intent launch = getIntent();
-        history = new PlayerHistory(catalog(getAssets()), launch == null ? null : launch.getStringExtra(APP),
+        history = new PlayerHistory(catalog(this), launch == null ? null : launch.getStringExtra(APP),
                 state == null ? null : state.getStringArrayList(TRAIL));
         String id = history.current();
         if (!available(this, id)) {
@@ -181,7 +257,8 @@ public final class PlayerActivity extends Activity {
 
             @Override public void onHideCustomView() { viewer.hideCustom(); }
         });
-        player.setWebViewClient(new BundleClient(getAssets(), catalog(getAssets())));
+        player.setWebViewClient(new BundleClient(getAssets(), catalog(this),
+                new OfflineBundleStore(getFilesDir())));
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
         // A saved fullscreen flag from before recreation wins over the
@@ -343,10 +420,12 @@ public final class PlayerActivity extends Activity {
     private final class BundleClient extends WebViewClient {
         private final AssetManager assets;
         private final Set<String> ids;
+        private final OfflineBundleStore bundles;
 
-        BundleClient(AssetManager assets, Set<String> ids) {
+        BundleClient(AssetManager assets, Set<String> ids, OfflineBundleStore bundles) {
             this.assets = assets;
             this.ids = ids;
+            this.bundles = bundles;
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
@@ -386,7 +465,9 @@ public final class PlayerActivity extends Activity {
                     : OfflineAssets.resolve(request.getUrl().toString(), request.isForMainFrame(), ids);
             if (path != null && "GET".equals(request.getMethod())) {
                 try {
-                    InputStream content = assets.open(path);
+                    InputStream content = BuildConfig.PRIVATE_MODULES && path.endsWith(".wasm")
+                            ? bundles.openAssetPath(path) : assets.open(path);
+                    if (content == null) throw new IOException("Offline module is not installed");
                     if (path.endsWith("player.css")) {
                         // Browser-only downloads, file transfers and public deal URLs
                         // have no destination in this local origin. Preserve local slots.
