@@ -23,6 +23,25 @@ Base58 := {}.{
             }
         }
     }
+
+    ## Return Bool.True when `byte` belongs to the Bitcoin Base58 alphabet.
+    is_valid_char : U8 -> Bool
+    is_valid_char = |byte| Radix.index_of(alphabet, byte) < 58
+
+    ## Return Bool.True when `text` contains only valid Base58 characters.
+    is_valid : Str -> Bool
+    is_valid = |text| match Base58.decode(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Count leading `1` characters, which represent leading zero bytes.
+    leading_zeros : Str -> U64
+    leading_zeros = |text| leading(Str.to_utf8(text), 49, 0)
+
+    ## Encode UTF-8 text directly as Base58.
+    encode_str : Str -> Str
+    encode_str = |text| Base58.encode(Str.to_utf8(text))
 }
 
 alphabet : List(U8)
@@ -76,3 +95,18 @@ expect Base58.encode(Str.to_utf8("hello")) == "Cn8eVZg"
 expect Base58.encode(Str.to_utf8("hello world")) == "StV1DL6CwTryKyV"
 expect Base58.decode("Cn0eVZg") == Err(InvalidChar(2))
 expect Base58.decode("1l") == Err(InvalidChar(1))
+expect Base58.is_valid_char(49) == Bool.True
+expect Base58.is_valid_char(122) == Bool.True
+expect Base58.is_valid_char(48) == Bool.False
+expect Base58.is_valid_char(79) == Bool.False
+expect Base58.is_valid_char(73) == Bool.False
+expect Base58.is_valid_char(108) == Bool.False
+expect Base58.is_valid("") == Bool.True
+expect Base58.is_valid("Cn8eVZg") == Bool.True
+expect Base58.is_valid("Cn0eVZg") == Bool.False
+expect Base58.is_valid("1l") == Bool.False
+expect Base58.leading_zeros("") == 0
+expect Base58.leading_zeros("Cn8eVZg") == 0
+expect Base58.leading_zeros("111Cn8eVZg") == 3
+expect Base58.leading_zeros("11111") == 5
+expect Base58.encode_str("hello") == "Cn8eVZg"
