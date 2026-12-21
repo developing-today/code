@@ -1,1 +1,1 @@
-package [Consumer, VarintConsumer, DeltaConsumer] { codec: "../package.roc" }
+package [Consumer, VarintConsumer, DeltaConsumer, CheckpointConsumer] { codec: "../package.roc" }

@@ -71,3 +71,18 @@ the exact v1 sparse envelope size, and changed-byte count without
 allocating a delta. Its recommendation prefers raw on ties; raw
 does not require a base. The sizes exclude any additional framing,
 and do not create or change a wire format.
+
+### Checkpoint and sparse updates
+
+Store a periodic full checkpoint whenever a reader must be able to start
+without earlier frames. For repeated tile bytes, RLE can represent that
+checkpoint in memory; its run records are not a wire format. Compare a
+subsequent raw frame with its sparse envelope using
+`FrameDelta.measure_between`. If choosing sparse, preserve the checkpoint
+or predecessor identity separately and keep enough history to reconstruct it.
+
+To restore, decode the checkpoint under its budget, then apply each sparse
+envelope in order with `decode_and_apply`. It checks declared base length,
+but cannot tell apart two different bases of equal length. See the tested
+`tests/CheckpointConsumer.roc` for a checkpoint followed by one update
+and a refused wrong-length base. No application uses this arrangement by default.
