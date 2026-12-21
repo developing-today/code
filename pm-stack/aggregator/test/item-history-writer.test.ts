@@ -7,16 +7,8 @@ import {
   weeklyItemHistoryCutoff,
   type ItemHistoryWriterStore,
 } from "../src/item-history-writer.ts";
-import {
-  ItemHistoryStore,
-  weeklyTransitions,
-  type ItemHistoryCutoff,
-} from "../src/item-history.ts";
-import {
-  computeCoverage,
-  nextCoverageSnapshot,
-  type CoverageSnapshotFile,
-} from "../src/coverage.ts";
+import { ItemHistoryStore, weeklyTransitions, type ItemHistoryCutoff } from "../src/item-history.ts";
+import { computeCoverage, nextCoverageSnapshot, type CoverageSnapshotFile } from "../src/coverage.ts";
 import { coverageSnapshot } from "../src/server-wiring.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
 

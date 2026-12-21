@@ -41,9 +41,9 @@ update = |model, _pid, event| {
     } else if event == "undo" or event == "UNDO" or event == "u" or event == "U" {
         undo(model)
     } else if event == "left" or event == "a" {
-        { model & cursor: if model.cursor == 0 2 else model.cursor - 1 }
+        { ..model, cursor: if model.cursor == 0 { 2 } else { model.cursor - 1 } }
     } else if event == "right" or event == "d" {
-        { model & cursor: (model.cursor + 1) % 3 }
+        { ..model, cursor: (model.cursor + 1) % 3 }
     } else if event == "flip" or event == "enter" or event == "space" {
         rotate(model, model.cursor)
     } else if event == "tap:0" {
@@ -64,7 +64,7 @@ rotate = |model, index| {
     } else {
         bytes = Str.to_utf8(model.loom)
         current = byte_at(bytes, index)
-        next = if current == unknown_byte over_byte else if current == over_byte under_byte else unknown_byte
+        next = if current == unknown_byte { over_byte } else if current == over_byte { under_byte } else { unknown_byte }
         match List.set(bytes, index, next) {
             Ok(changed) =>
                 match Str.from_utf8(changed) {
@@ -84,7 +84,7 @@ undo : Model -> Model
 undo = |model|
     match List.last(model.history) {
         Ok(previous) => {
-            { model & loom: previous, history: List.drop_last(model.history, 1) }
+            { ..model, loom: previous, history: List.drop_last(model.history, 1) }
         }
         Err(_) => model
     }
@@ -94,7 +94,7 @@ view = |model| {
     first = mark_name(byte_at(Str.to_utf8(model.loom), 0))
     second = mark_name(byte_at(Str.to_utf8(model.loom), 1))
     third = mark_name(byte_at(Str.to_utf8(model.loom), 2))
-    status = if model.loom == target "Solved: A/B over, A/C under, B/C over." else "Goal: A/B over, A/C under, B/C over."
+    status = if model.loom == target { "Solved: A/B over, A/C under, B/C over." } else { "Goal: A/B over, A/C under, B/C over." }
     "[0] A/B: ${first}\n[1] A/C: ${second}\n[2] B/C: ${third}\nLoom Loop — selected crossing ${model.cursor.to_str()}\n${status}\nControls: A/Left, D/Right, Enter/Space to weave, U to undo, R to reset."
 }
 
@@ -135,7 +135,7 @@ click_row = |event| match RocJson.decode(event) {
             and bool_field(doc, "is_click")
         row = u64_field(doc, "y")
         column = u64_field(doc, "x")
-        if is_click and row < 3 and column < 28 row else 255
+        if is_click and row < 3 and column < 28 { row } else { 255 }
     }
     Err(_) => 255
 }
@@ -153,7 +153,7 @@ string_field = |value, key| match RocJson.as_string(field(value, key)) {
 
 bool_field : RocJson, Str -> Bool
 bool_field = |value, key| match RocJson.as_bool(field(value, key)) {
-    Ok(value) => value
+    Ok(flag) => flag
     Err(_) => Bool.False
 }
 
@@ -180,8 +180,8 @@ records = |model| encode_or_crash(
                 { key: "app_id", value: RocJson.String("loom-loop") },
                 { key: "result_kind", value: RocJson.String("puzzle") },
                 { key: "players", value: RocJson.Array([]) },
-                { key: "outcome", value: RocJson.String(if model.loom == target "solved" else "in_progress") },
-                { key: "summary", value: RocJson.String(if model.loom == target "solved" "Solved the authored weave." else "Puzzle in progress.") },
+                { key: "outcome", value: RocJson.String(if model.loom == target { "solved" } else { "in_progress" }) },
+                { key: "summary", value: RocJson.String(if model.loom == target { "Solved the authored weave." } else { "Puzzle in progress." }) },
             ]),
         },
     ])
@@ -193,7 +193,7 @@ encode_or_crash = |value| match RocJson.encode(value) {
 }
 
 mark_name : U8 -> Str
-mark_name = |value| if value == over_byte "OVER" else if value == under_byte "UNDER" else "OPEN"
+mark_name = |value| if value == over_byte { "OVER" } else if value == under_byte { "UNDER" } else { "OPEN" }
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| match List.get(bytes, index) {

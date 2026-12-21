@@ -30,7 +30,6 @@ import {
   publicPlaneStub,
   tenantOpsStub,
   userStub,
-  type BlobsEnv,
   type ObjectNamespaceLike,
   type TenantWorkerNamespaceLike,
   parseBindingId,
@@ -38,7 +37,12 @@ import {
   tenantWorkerStub,
 } from "./routing.ts";
 import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
-import { authenticateFrontDoor, frontDoorCallersFromEnv } from "./front-door-auth.ts";
+import { authenticateFrontDoor, frontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
+import {
+  mintWorldCallerContext,
+  WORLD_CALLER_CONTEXT_HEADER,
+  type WorldCallerContextConfig,
+} from "./world-caller-context.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
@@ -58,6 +62,7 @@ import { HDR_ACTOR_ID, HDR_ACTOR_ROLE, HDR_TRIGGER } from "./tenant-ops.ts";
 import type { D1Binding } from "./d1-bridge-store.ts";
 import { handleInitialBindingRequest } from "./initial-binding-route.ts";
 import { handleRebindRequest } from "./rebind-route.ts";
+import { handleCapabilitiesRequest, type CapabilitiesEnv } from "./capabilities.ts";
 
 export { UserDO } from "./user-do.ts";
 // The tenancy control plane's per-tenant operations object (E2 of
@@ -72,7 +77,7 @@ export { TenantOpsDO } from "./tenant-ops.ts";
 // the scheduled handler drives its GC sweep.
 export { PublicPlaneDO } from "./public-plane-do.ts";
 
-interface Env extends BlobsEnv {
+interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
@@ -104,6 +109,14 @@ interface Env extends BlobsEnv {
    * records. Absent means NO callers are admitted — the front door
    * fails closed for every non-operator request. */
   FRONT_DOOR_CALLERS?: string;
+  /** Authenticated Rust world-session service. Optional until the
+   * service is provisioned; a missing binding denies world sessions. */
+  WORLD_SESSION_SERVICE?: { fetch(request: Request): Promise<Response> };
+  /** Dedicated HMAC key and fixed claims for the short-lived service context.
+   * These are secrets/configuration, not caller-controlled request fields. */
+  WORLD_CALLER_CONTEXT_SECRET?: string;
+  WORLD_CALLER_CONTEXT_ISSUER?: string;
+  WORLD_CALLER_CONTEXT_AUDIENCE?: string;
   USER_CEILING_BYTES?: string;
 }
 
@@ -175,6 +188,8 @@ async function tenantOpsFetch(
   headers.delete(HDR_ACTOR_ROLE);
   headers.delete(HDR_ACTOR_ID);
   headers.delete(HDR_TRIGGER);
+  headers.delete("x-hosted-front-door");
+  headers.set("x-hosted-front-door", "1");
   headers.set(HDR_ACTOR_ROLE, "owner");
   headers.set(HDR_ACTOR_ID, bindingId);
   const forwarded = new Request(req.url, {
@@ -191,7 +206,7 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws";
+  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world";
   return method === "POST" && path === "/v1/bridge/pull";
 }
 
@@ -255,11 +270,131 @@ async function publicationFetch(
   return await stub.fetch(forwarded);
 }
 
+function isWorldSessionPath(pathname: string): boolean {
+  return pathname === "/ws/world" || pathname === "/id/session" || pathname.startsWith("/id/session/");
+}
+
+function validWorldSessionTransport(request: Request): boolean {
+  const url = new URL(request.url);
+  if (url.pathname === "/ws/world") {
+    return request.method === "GET" && request.headers.get("upgrade")?.toLowerCase() === "websocket";
+  }
+  const sessionPath = /^\/id\/session\/[^/]+$/.test(url.pathname);
+  const streamPath = /^\/id\/session\/[^/]+\/stream$/.test(url.pathname);
+  return (sessionPath && (request.method === "POST" || request.method === "DELETE"))
+    || (streamPath && request.method === "GET");
+}
+
+function worldCallerContextConfig(env: Env): WorldCallerContextConfig {
+  const secret = env.WORLD_CALLER_CONTEXT_SECRET;
+  const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
+  const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
+  if (typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32
+      || typeof issuer !== "string" || issuer.trim() === ""
+      || typeof audience !== "string" || audience.trim() === "") {
+    throw new FailClosed(
+      503,
+      "world_session_unavailable",
+      "world caller context is not configured; failing closed",
+    );
+  }
+  return { secret: new TextEncoder().encode(secret), issuer, audience };
+}
+
+function withoutCallerOverrides(url: URL): URL {
+  const stripped = new URL(url);
+  for (const key of [...stripped.searchParams.keys()]) {
+    const normalized = key.toLowerCase().replace(/[-_]/g, "");
+    if (normalized.includes("jurisdiction") || normalized.includes("binding")
+        || normalized.includes("caller") || normalized.includes("partition")
+        || normalized === "region") {
+      stripped.searchParams.delete(key);
+    }
+  }
+  return stripped;
+}
+
+/** Forward the existing Rust session transports only after the trusted
+ * front door has authenticated the bearer and checked the active binding.
+ * The service binding is optional and this module never provisions it. */
+async function worldSessionFetch(
+  request: Request,
+  env: Env,
+  caller: FrontDoorCaller,
+  jurisdiction: FrontDoorCaller["jurisdiction"],
+): Promise<Response> {
+  const service = env.WORLD_SESSION_SERVICE;
+  if (!service || typeof service.fetch !== "function") {
+    throw new FailClosed(503, "world_session_unavailable", "world session service is not configured; failing closed");
+  }
+  if (!validWorldSessionTransport(request)) {
+    throw new FailClosed(404, "world_session_not_found", "world session not found");
+  }
+
+  const config = worldCallerContextConfig(env);
+  let callerContext: string;
+  try {
+    callerContext = await mintWorldCallerContext({ ...caller, jurisdiction }, config, Math.floor(Date.now() / 1000));
+  } catch {
+    throw new FailClosed(503, "world_session_unavailable", "world caller context could not be minted; failing closed");
+  }
+
+  const headers = new Headers(request.headers);
+  for (const name of [
+    "authorization", "x-binding-id", "x-jurisdiction", "x-iroh-id", HDR_IROH,
+    "x-client-side-encryption", HDR_CSE, HDR_MIGRATION, HDR_ROUTED, HDR_TENANT_DATABASE_ID,
+    WORLD_CALLER_CONTEXT_HEADER, "x-world-caller-context", "x-caller-context", "x-caller-jurisdiction",
+  ]) {
+    headers.delete(name);
+  }
+  for (const name of [...headers.keys()]) {
+    const normalized = name.toLowerCase().replace(/[-_]/g, "");
+    if (normalized.includes("jurisdiction") || normalized.includes("binding")
+        || normalized.includes("caller") || normalized.includes("partition")) {
+      headers.delete(name);
+    }
+  }
+  headers.delete("host");
+  headers.set(WORLD_CALLER_CONTEXT_HEADER, callerContext);
+
+  const targetUrl = withoutCallerOverrides(new URL(request.url));
+  targetUrl.protocol = "https:";
+  targetUrl.hostname = "world-session.internal";
+  targetUrl.port = "";
+  targetUrl.username = "";
+  targetUrl.password = "";
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const forwarded = new Request(targetUrl.toString(), {
+    method: request.method,
+    headers,
+    body: hasBody ? (request.body ?? undefined) : undefined,
+    redirect: "manual",
+    duplex: "half",
+  } as RequestInit);
+  try {
+    return await service.fetch(forwarded);
+  } catch {
+    throw new FailClosed(503, "world_session_unavailable", "world session service is unavailable; failing closed");
+  }
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
       const url = new URL(req.url);
+      // Read-only, non-secret runtime capability diagnostics (#28660):
+      // stays reachable even when FRONT_DOOR_CALLERS is unconfigured so
+      // operators can distinguish unentitled tiers from outages.
+      if (url.pathname === "/v1/capabilities") {
+        return handleCapabilitiesRequest(req, env, {
+          hasPrimaryUserNamespace: Boolean(
+            env.USERS &&
+              typeof env.USERS.get === "function" &&
+              typeof env.USERS.jurisdiction === "function",
+          ),
+        });
+      }
       if (url.pathname.startsWith("/v1/internal/bindings/")) {
         return await handleRebindRequest(req, env);
       }
@@ -358,7 +493,12 @@ export default {
         // bound memory for chunked bodies too.
         const limit = requestBodyLimit(env.USER_CEILING_BYTES);
         const declared = req.headers.get("content-length");
-        if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
+        if (declared !== null) {
+          if (!/^\d+$/.test(declared.trim())) {
+            throw new FailClosed(400, "invalid_content_length", "content-length must be a non-negative integer");
+          }
+          if (Number(declared.trim()) > limit) throw bodyTooLarge(limit);
+        }
       }
       // Owner-scoped tenancy routes ride the same authenticated
       // edge: the registry check above already gated them, and the
@@ -381,6 +521,9 @@ export default {
       // above stay open so the state stays readable in every state.
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
+      if (isWorldSessionPath(url.pathname)) {
+        return await worldSessionFetch(req, env, caller, jurisdiction);
+      }
       // Publication routes ride the same authenticated edge: caller
       // authentication (#15479) and the registry check above
       // already gated them, and the publisher is minted from the
@@ -427,7 +570,8 @@ export default {
       // closed on it.
       headers.delete("x-iroh-id");
       headers.delete(HDR_IROH);
-      if (caller.irohId !== undefined) headers.set(HDR_IROH, caller.irohId);
+      const effectiveIrohId = binding.irohId ?? caller.irohId;
+      if (effectiveIrohId !== undefined) headers.set(HDR_IROH, effectiveIrohId);
       // The binding's client-side-encryption choice (§7 of the
       // #2258 spec): resolved from the authenticated caller record
       // like the ID key (#15479) — the record is its source —

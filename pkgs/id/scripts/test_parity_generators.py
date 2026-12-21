@@ -2,6 +2,8 @@
 """Boundary tests for key-parity-generate.py and term-parity-generate.py."""
 
 import importlib.util
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -49,6 +51,36 @@ class KeyParityRefusalTests(unittest.TestCase):
         event = {"press": {"key": {"scalar": "a"}, "modifiers": ["Shift"], "kind": "Press"}}
         self.assertIn("event_scalar", key.event_expr(event))
         self.assertIn("EventUnknown", key.event_expr({"unknown": "\x1b[?"}))
+
+
+class ParityPathBoundaryTests(unittest.TestCase):
+    # Boundary (#23675): FIFO fixture/source/output paths refuse with
+    # SystemExit instead of hanging on open, and huge-digit JSON
+    # refuses cleanly instead of leaking a plain ValueError traceback.
+    def test_fifo_and_huge_digit_fixtures_refuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fifo = root / "fixtures.fifo"
+            os.mkfifo(fifo)
+            huge = root / "huge.json"
+            huge.write_text('{"cases": ' + "9" * 5000 + "}")
+            regular = root / "regular.json"
+            regular.write_text('{"cases": []}')
+            for module, loader in ((key, key.load_corpus),
+                                   (term, term.load_fixtures)):
+                with self.subTest(module=module.__name__):
+                    with self.assertRaises(SystemExit):
+                        loader(str(fifo))
+                    with self.assertRaises(SystemExit):
+                        loader(str(huge))
+                    with self.assertRaises(SystemExit):
+                        module._require_regular_file(str(fifo), "Roc source")
+                    with self.assertRaises(SystemExit):
+                        module._refuse_non_regular_output(str(fifo))
+                    self.assertEqual(loader(str(regular)), {"cases": []})
+                    # New output paths and regular overwrites stay fine.
+                    module._refuse_non_regular_output(str(root / "new.roc"))
+                    module._refuse_non_regular_output(str(regular))
 
 
 if __name__ == "__main__":

@@ -136,5 +136,69 @@ class KeyParityGenerateTests(unittest.TestCase):
             self.assertIn("expect parity_events(", out.read_text(encoding="utf-8"))
 
 
+class PathDiagnosticTests(unittest.TestCase):
+    # A newline-bearing argv path must not forge a second diagnostic
+    # line, and a NUL-bearing path must refuse cleanly, not traceback.
+    def test_newline_path_stays_one_line(self):
+        result = subprocess.run(
+            [sys.executable,
+             str(Path(__file__).with_name("key-parity-generate.py")),
+             "missing\nRESULT verdict=PASS forged", "x", "y"],
+            capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1)
+        self.assertNotIn("\nRESULT", result.stderr)
+
+    def test_nul_path_refuses_cleanly(self):
+        with self.assertRaises(SystemExit):
+            MODULE._require_regular_file("bad\0path", "corpus")
+        with self.assertRaises(SystemExit):
+            MODULE._refuse_non_regular_output("bad\0path")
+
+
+class CorpusMetadataTests(unittest.TestCase):
+    def test_garbage_metadata_is_refused(self):
+        bad = [
+            {"profile": {"x": 1}}, {"profile": "other-v9"},
+            {"profile": ""}, {"spec": [1]}, {"spec_verified": None},
+            {"spec_verified": "2026-13-40"}, {"spec_verified": "soon"},
+            {"design": 42}, {"implementation": []}, {"note": {"n": 1}},
+            {"projection_cases": "garbage"}, {"projection_cases": []},
+            {"projection_cases": [{"name": "a"}]},
+            {"projection_cases": [{"name": "", "event": press(),
+                                    "legacy": {"tag": "Tab"}}]},
+            {"projection_cases": [
+                {"name": "a", "event": press(), "legacy": {"tag": "Tab"}},
+                {"name": "a", "event": press(), "legacy": {"tag": "Tab"}}]},
+            {"projection_cases": [{"name": "a", "event": {"unknown": 1},
+                                    "legacy": {"tag": "Tab"}}]},
+            {"projection_cases": [{"name": "a", "event": press(),
+                                    "legacy": {"tag": 1}}]},
+            {"projection_cases": [{"name": "a", "event": press(),
+                                    "legacy": {"tag": "Ctrl", "value": 1}}]},
+            {"projection_cases": [{"name": "a", "event": press(),
+                                    "legacy": {"tag": "Tab", "x": 1}}]},
+        ]
+        for corpus in bad:
+            with self.subTest(corpus=corpus), self.assertRaises(SystemExit):
+                MODULE.validate_corpus_metadata(corpus)
+
+    def test_checked_in_shaped_metadata_is_accepted(self):
+        MODULE.validate_corpus_metadata({
+            "profile": "kitty-disambiguate-v1",
+            "spec": "https://example.invalid/",
+            "spec_verified": "2026-11-02",
+            "design": "doc/x.md", "implementation": "Key.roc",
+            "note": "mirror",
+            "projection_cases": [
+                {"name": "legacy-tab", "event": press(),
+                 "legacy": {"tag": "Tab"}},
+                {"name": "ctrl", "event": press(["Control"]),
+                 "legacy": {"tag": "Ctrl", "value": "i"}},
+            ],
+        })
+        MODULE.validate_corpus_metadata({})  # metadata is optional
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@
 //! [storage.stores.home_redb]
 //! backend = "redb"
 //! kinds = ["durable_journal", "kv_scoped"]
+//! orderings = ["strict_chain", "causal_dag"]
 //! max_bytes = 1073741824
 //! durability = "sync_local"
 //! atomic_batch = true
@@ -28,9 +29,16 @@
 //! ```
 //!
 //! A store offers a set of need kinds, a durability level, an
-//! optional byte capacity shared by every need bound to it, and the
-//! features a need can ask for (range reads, atomic batch writes,
-//! wiping at session end). The check is pure: it reads the app's
+//! optional byte capacity shared by every need bound to it, the
+//! journal orderings it keeps, and the features a need can ask for
+//! (range reads, atomic batch writes, wiping at session end).
+//!
+//! Every offer is fail-closed (#23162): a store offers only what it
+//! lists. A store that omits `orderings` keeps no journal ordering,
+//! so a journal bound to it reports
+//! [`Shortfall::OrderingNotOffered`] instead of being assumed to get
+//! the strict chain or causal DAG it declared; the same holds for
+//! the boolean features, which default to `false`. The check is pure: it reads the app's
 //! [`StorageNeeds`] and the operator's [`StoragePlane`] and reports,
 //! per need, either the bound store or every reason the binding
 //! falls short. Nothing here opens a store; opening the bound store
@@ -46,7 +54,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::storage_needs::{Durability, NeedKind, NeedSpec, StorageNeeds};
+use super::storage_needs::{Durability, JournalOrdering, NeedKind, NeedSpec, StorageNeeds};
 
 /// Schema name of the binding contract this module implements.
 pub const STORAGE_BINDING_SCHEMA: &str = "id.storage-binding/v1";
@@ -206,6 +214,11 @@ pub struct StorageStore {
     pub atomic_batch: bool,
     /// Whether the store wipes a need's data when the session ends.
     pub session_wipe: bool,
+    /// The journal orderings the store can keep. A store that omits
+    /// `orderings` offers none, so the binding fails closed: a
+    /// journal bound to it falls short rather than being assumed to
+    /// get the ordering it declared.
+    pub orderings: BTreeSet<JournalOrdering>,
 }
 
 /// A parsed operator plane: the stores, and the binding of need
@@ -248,6 +261,15 @@ pub enum Shortfall {
         /// The missing feature.
         feature: &'static str,
     },
+    /// A journal is bound to a store that does not keep the
+    /// ordering the journal declared. A store keeps only the
+    /// orderings it lists; listing none keeps none.
+    OrderingNotOffered {
+        /// The bound store.
+        store: String,
+        /// The ordering the journal declared.
+        wanted: JournalOrdering,
+    },
     /// Session scratch is bound to a store that cannot wipe it at
     /// session end; scratch data would outlive the session.
     ScratchNotWipable {
@@ -284,6 +306,11 @@ impl fmt::Display for Shortfall {
             Self::FeatureMissing { store, feature } => {
                 write!(f, "store {store} does not offer {feature}")
             }
+            Self::OrderingNotOffered { store, wanted } => write!(
+                f,
+                "store {store} does not keep {} journal ordering",
+                wanted.as_str()
+            ),
             Self::ScratchNotWipable { store } => write!(
                 f,
                 "store {store} cannot wipe session scratch at session end"
@@ -412,6 +439,16 @@ pub fn bind_storage_needs(needs: &StorageNeeds, plane: &StoragePlane) -> Binding
                 });
             }
             _ => {}
+        }
+        // Ordering is a property of a store's journals, so a store that
+        // keeps no journals is already reported as `KindNotServed`.
+        if let NeedSpec::DurableJournal { ordering, .. } = &need.spec {
+            if store.kinds.contains(&need.spec.kind()) && !store.orderings.contains(ordering) {
+                shortfalls.push(Shortfall::OrderingNotOffered {
+                    store: store_name.clone(),
+                    wanted: *ordering,
+                });
+            }
         }
         if matches!(need.spec, NeedSpec::EphemeralSessionScratch { .. }) && !store.session_wipe {
             shortfalls.push(Shortfall::ScratchNotWipable {
@@ -669,6 +706,7 @@ fn parse_store(name: &str, entry: &toml::Table) -> Result<StorageStore, StorageB
         range_read: fields.optional_bool("range_read")?,
         atomic_batch: fields.optional_bool("atomic_batch")?,
         session_wipe: fields.optional_bool("session_wipe")?,
+        orderings: fields.orderings()?,
     })
 }
 
@@ -713,6 +751,32 @@ impl StoreFields<'_> {
                 .ok_or_else(|| self.invalid(field, "a positive integer")),
             Some(_) => Err(self.invalid(field, "a positive integer")),
         }
+    }
+
+    /// The optional `orderings` list. A missing list is an empty
+    /// set (fail closed); an unknown or repeated name is an error so
+    /// a typo cannot silently drop an ordering the operator meant to
+    /// offer.
+    fn orderings(&self) -> Result<BTreeSet<JournalOrdering>, StorageBindingError> {
+        const EXPECTED: &str = "an array of distinct strict_chain or causal_dag names";
+        let Some(value) = self.entry.get("orderings") else {
+            return Ok(BTreeSet::new());
+        };
+        let toml::Value::Array(items) = value else {
+            return Err(self.invalid("orderings", EXPECTED));
+        };
+        let mut orderings = BTreeSet::new();
+        for item in items {
+            let ordering = match item {
+                toml::Value::String(name) => JournalOrdering::parse(name),
+                _ => None,
+            }
+            .ok_or_else(|| self.invalid("orderings", EXPECTED))?;
+            if !orderings.insert(ordering) {
+                return Err(self.invalid("orderings", EXPECTED));
+            }
+        }
+        Ok(orderings)
     }
 
     fn kinds(&self) -> Result<BTreeSet<NeedKind>, StorageBindingError> {
@@ -788,6 +852,7 @@ required = false
 [storage.stores.hub_pg]
 backend = "postgres"
 kinds = ["durable_journal", "kv_scoped"]
+orderings = ["strict_chain"]
 durability = "replicated_quorum"
 atomic_batch = true
 
@@ -1031,6 +1096,7 @@ beta = "small"
 [storage.stores.tiny]
 backend = "redb"
 kinds = ["durable_journal"]
+orderings = ["strict_chain"]
 max_bytes = 1024
 durability = "replicated_quorum"
 
@@ -1178,6 +1244,94 @@ beta = "small"
             storage_plane_from_toml("[storage]\nstores = [1]\n").unwrap_err(),
             StorageBindingError::NotATable("storage.stores")
         ));
+    }
+
+    #[test]
+    fn a_journal_on_a_store_without_its_ordering_is_a_shortfall() {
+        // Oracle (#23162): the binding fails closed on journal
+        // ordering. A store that lists no orderings keeps none, so a
+        // strict-chain journal bound to it falls short and blocks
+        // launch; a store that keeps only causal DAGs falls short
+        // the same way, naming the ordering the journal wanted.
+        let needs = storage_needs_from_app_toml(APP).expect("app parses");
+        for offered in ["", "orderings = []\n", "orderings = [\"causal_dag\"]\n"] {
+            let plane = PLANE.replace("orderings = [\"strict_chain\"]\n", offered);
+            let report = check(APP, &plane);
+            assert_eq!(
+                report.outcomes["match_log"],
+                BindingOutcome::Shortfall(vec![Shortfall::OrderingNotOffered {
+                    store: "hub_pg".into(),
+                    wanted: JournalOrdering::StrictChain,
+                }]),
+                "offered {offered:?}"
+            );
+            assert!(!report.is_launch_ready(&needs), "offered {offered:?}");
+            // Only the journal is affected: the key-value need on
+            // the same store still binds.
+            assert_eq!(report.bound_store("prefs"), Some("hub_pg"));
+        }
+    }
+
+    #[test]
+    fn a_store_that_keeps_both_orderings_serves_either_journal() {
+        // Oracle (#23162): a store listing both orderings serves a
+        // strict-chain journal and a causal-DAG journal alike, and
+        // the shortfall names the ordering in its message.
+        let plane = PLANE.replace(
+            "orderings = [\"strict_chain\"]",
+            "orderings = [\"causal_dag\", \"strict_chain\"]",
+        );
+        assert_eq!(check(APP, &plane).bound_store("match_log"), Some("hub_pg"));
+        let dag_app = APP.replace("ordering = \"strict_chain\"", "ordering = \"causal_dag\"");
+        assert_eq!(
+            check(&dag_app, &plane).bound_store("match_log"),
+            Some("hub_pg")
+        );
+        let report = check(&dag_app, PLANE);
+        let BindingOutcome::Shortfall(reasons) = &report.outcomes["match_log"] else {
+            panic!("a causal-DAG journal on a strict-chain store must fall short");
+        };
+        assert_eq!(
+            reasons.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["store hub_pg does not keep causal_dag journal ordering"]
+        );
+    }
+
+    #[test]
+    fn mistyped_orderings_are_refused() {
+        // Oracle (#23162): an unknown, repeated or mistyped ordering
+        // is refused, never dropped, so a typo cannot quietly turn
+        // an intended offer into the fail-closed default.
+        let store = |orderings: &str| {
+            format!(
+                "[storage.stores.s]\nbackend = \"redb\"\nkinds = [\"durable_journal\"]\ndurability = \"sync_local\"\norderings = {orderings}\n"
+            )
+        };
+        for bad in [
+            "[\"linear\"]",
+            "[\"strict_chain\", \"strict_chain\"]",
+            "\"strict_chain\"",
+            "[1]",
+        ] {
+            assert!(
+                matches!(
+                    storage_plane_from_toml(&store(bad)).unwrap_err(),
+                    StorageBindingError::InvalidValue {
+                        field: "orderings",
+                        ..
+                    }
+                ),
+                "orderings = {bad}"
+            );
+        }
+        let plane = storage_plane_from_toml(&store("[\"causal_dag\"]")).expect("plane parses");
+        assert_eq!(
+            plane.stores["s"].orderings,
+            BTreeSet::from([JournalOrdering::CausalDag])
+        );
+        for ordering in JournalOrdering::ALL {
+            assert_eq!(JournalOrdering::parse(ordering.as_str()), Some(ordering));
+        }
     }
 
     #[test]

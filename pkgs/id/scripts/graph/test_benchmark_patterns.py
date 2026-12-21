@@ -1,5 +1,7 @@
 """Boundary tests for benchmark_patterns.measure (#23470)."""
+import sqlite3
 import unittest
+from unittest.mock import Mock
 
 from benchmark_patterns import MAX_COUNT, benchmark, measure
 
@@ -33,6 +35,21 @@ class MeasureBoundaryTest(unittest.TestCase):
             with self.subTest(collection=bad):
                 with self.assertRaises(ValueError):
                     benchmark(bad)
+
+    def test_malformed_db_fails_closed_before_insert(self):
+        # Oracle (#23652): a non-connection, closed or schema-less db
+        # raises ValueError, never AttributeError/sqlite3 errors, and
+        # insert is never called (no partial benchmark work).
+        closed = sqlite3.connect(":memory:")
+        closed.close()
+        for bad_db in (object(), "x", 42, None, closed,
+                       sqlite3.connect(":memory:")):
+            collection = Mock(spec=["insert", "db"])
+            collection.db = bad_db
+            with self.subTest(db=bad_db), self.assertRaisesRegex(
+                    ValueError, "expected a collection with insert and db"):
+                benchmark(collection)
+            collection.insert.assert_not_called()
 
     def test_valid_measurement(self):
         result, elapsed = measure(lambda: 42, 3)

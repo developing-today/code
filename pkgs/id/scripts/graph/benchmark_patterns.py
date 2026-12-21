@@ -2,13 +2,14 @@
 import argparse
 from contextlib import closing
 from pathlib import Path
+import sqlite3
 from statistics import median
 import tempfile
 import time
 
 from collection import Collection, cid
 from match_syntax import parse
-from patterns import candidates, match
+from patterns import candidates, explain, match
 
 
 MAX_COUNT = 10000
@@ -33,7 +34,21 @@ def measure(fn, count):
 def benchmark(c):
     # Boundary (#23539): a malformed collection fails closed with
     # ValueError before any work, never AttributeError on c.db.
-    if not callable(getattr(c, "insert", None)) or not hasattr(c, "db"):
+    # Boundary (#23652): a malformed db -- non-connection, closed
+    # connection, or a connection without the collection schema --
+    # likewise fails closed before any insert, never leaking
+    # AttributeError/sqlite3 errors after partial work.
+    if not callable(getattr(c, "insert", None)) \
+            or not isinstance(getattr(c, "db", None), sqlite3.Connection):
+        raise ValueError("expected a collection with insert and db")
+    try:
+        schema = {row[0] for row in c.db.execute(
+            "SELECT name FROM sqlite_master WHERE name IN "
+            "('objects', 'graph_from', 'graph_to', 'graph_relation', "
+            "'graph_hash', 'graph_subject')")}
+    except sqlite3.Error:
+        raise ValueError("expected a collection with insert and db") from None
+    if len(schema) != 6:
         raise ValueError("expected a collection with insert and db")
     # Five outgoing and five incoming facts per file. Repeated labels avoid
     # accidentally benchmarking a selective relation instead of adjacency.
@@ -71,6 +86,21 @@ def benchmark(c):
         if result != reference:
             raise ValueError("result changed")
         print(f"Lookup {name} median {elapsed} ms, {len(result)} IDs")
+    chain = parse("MATCH (a)-[e:near]->(b)-[f:near]->(c)-[g:near]->(d) "
+                  f"WHERE d.id='{files[200]}' RETURN a,b,c LIMIT 1000")
+
+    def paths():
+        return sorted((r["a.id"], r["b.id"], r["c.id"]) for r in match(c, chain))
+
+    # Oracle from construction: each predecessor is one to five places
+    # earlier. Keep all combinations, including paths with equal endpoints.
+    expected = sorted((files[200-i-j-k], files[200-i-j], files[200-i])
+                      for i in range(1, 6) for j in range(1, 6) for k in range(1, 6))
+    result, elapsed = measure(paths, 21)
+    if result != expected:
+        raise ValueError("three-hop results differ from the constructed paths")
+    print("Path order", [s["edge"] for s in explain(c, chain)])
+    print(f"Path three-hop median {elapsed} ms, {len(result)} paths")
     pages = c.db.execute("PRAGMA page_count").fetchone()[0]
     size = c.db.execute("PRAGMA page_size").fetchone()[0]
     print("Database bytes with indexes", pages * size)

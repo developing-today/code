@@ -1,7 +1,9 @@
 import json
 from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
+from html import unescape
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,7 +14,7 @@ from urllib.request import urlopen
 import unittest
 from unittest.mock import patch
 
-from planner import Handler as PlannerHttpHandler, PORTABLE, selection_page
+from planner import Handler as PlannerHttpHandler, MAX_SELECTION_FILE_BYTES, PORTABLE, REVIEW, selection_page
 from selection import (
     ACTION,
     CONTENT_TYPE,
@@ -147,6 +149,31 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
 
+    def test_terminal_selection_file_limit_applies_to_both_entry_points(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T12:00:00Z"
+        plain = json.dumps(value).encode("utf-8")
+        self.assertLess(len(plain), MAX_SELECTION_FILE_BYTES)
+        boundary = plain.ljust(MAX_SELECTION_FILE_BYTES, b" ")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            for mode in ("portable", "draft"):
+                for data, expected_status in ((boundary, 0), (boundary + b" ", 2)):
+                    with self.subTest(mode=mode, size=len(data)):
+                        path.write_bytes(data)
+                        result = subprocess.run(
+                            [sys.executable, str(Path(__file__).with_name("planner.py")),
+                             mode, "--selection-file", str(path)],
+                            capture_output=True, text=True, check=False, timeout=10,
+                        )
+                        self.assertEqual(result.returncode, expected_status, result.stderr)
+                        if expected_status == 2:
+                            self.assertIn("exceeds 4096 bytes", result.stderr)
+                            self.assertEqual(result.stdout, "")
+                        else:
+                            self.assertTrue(result.stdout)
+                        self.assertEqual(path.read_bytes(), data)
+
     def run_portable(self, value):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "date.json"
@@ -160,6 +187,51 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), original)
             return result
 
+    def test_terminal_review_shows_date_destination_and_utc_expiry(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T08:00:00-04:00"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            original = json.dumps(value)
+            path.write_text(original, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("planner.py")),
+                 "review", "--selection-file", str(path)],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Selected date: 2026-03-08", result.stdout)
+            self.assertIn("Expires: 2099-03-08T12:00:00+00:00", result.stdout)
+            self.assertIn("Destination: meeting-planner", result.stdout)
+            self.assertIn("No draft was opened.", result.stdout)
+            self.assertNotIn("Local meeting draft", result.stdout)
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_all_terminal_handoff_modes_refuse_duplicate_json_fields(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T12:00:00Z"
+        original = json.dumps(value)
+        malformed = (
+            original.replace('"version": 1', '"version": 2, "version": 1'),
+            original.replace('"date": "2026-03-08"', '"date": "2000-01-01", "date": "2026-03-08"'),
+        )
+        self.assertTrue(all(text != original for text in malformed))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            for body in malformed:
+                path.write_text(body, encoding="utf-8")
+                for mode in ("review", "draft", "portable"):
+                    with self.subTest(mode=mode, body=body):
+                        result = subprocess.run(
+                            [sys.executable, str(Path(__file__).with_name("planner.py")),
+                             mode, "--selection-file", str(path)],
+                            capture_output=True, text=True, check=False, timeout=10,
+                        )
+                        self.assertEqual(result.returncode, 2)
+                        self.assertEqual(result.stdout, "")
+                        self.assertIn("duplicate JSON fields", result.stderr)
+                        self.assertEqual(path.read_text(encoding="utf-8"), body)
+
     def test_expiry_requires_timezone(self):
         value = fixture()
         value["expires_at"] = "2026-03-08T18:00:00"
@@ -167,13 +239,57 @@ class SelectionTests(unittest.TestCase):
             DateSelection.parse(value, now=NOW)
 
 
+    def test_terminal_resolves_configured_local_destinations(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T12:00:00Z"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            original = json.dumps(value)
+            path.write_text(original, encoding="utf-8")
+
+            def run(mode, destinations, *args):
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("planner.py")),
+                     mode, "--selection-file", str(path), "--date-destinations", destinations, *args],
+                    capture_output=True, text=True, check=False, timeout=10,
+                )
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+                return result
+
+            for mode in ("draft", "review"):
+                result = run(mode, "none")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("No installed handler", result.stdout)
+                result = run(mode, "both")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Choose", result.stdout)
+                self.assertIn("meeting-planner-utc", result.stdout)
+                self.assertNotIn("Local meeting draft", result.stdout)
+            utc = run("draft", "both", "--recipient", "meeting-planner-utc",
+                      "--from-zone", "America/Chicago")
+            self.assertEqual(utc.returncode, 0, utc.stderr)
+            self.assertIn("2026-03-08 (meeting-planner-utc)", utc.stdout)
+            self.assertIn("(UTC)", utc.stdout)
+            local = run("draft", "local", "--from-zone", "America/Chicago")
+            self.assertEqual(local.returncode, 0, local.stderr)
+            self.assertIn("(America/Chicago)", local.stdout)
+            disabled = run("draft", "local", "--recipient", "meeting-planner-utc")
+            self.assertEqual(disabled.returncode, 2)
+            self.assertFalse(disabled.stdout)
+
+
 class PortableDownloadTests(unittest.TestCase):
-    def request(self, **parameters):
+    def request(self, route=PORTABLE, *, destinations="local", **parameters):
+        from selection import LOCAL_DATE_DESTINATIONS
+
         with ThreadingHTTPServer(("127.0.0.1", 0), PlannerHttpHandler) as server:
+            server.date_handlers = LOCAL_DATE_DESTINATIONS[destinations]
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
             thread.start()
             try:
-                url = f"http://127.0.0.1:{server.server_port}{PORTABLE}?{urlencode(parameters)}"
+                url = f"http://127.0.0.1:{server.server_port}{route}"
+                if parameters:
+                    url += f"?{urlencode(parameters)}"
                 try:
                     response = urlopen(url, timeout=5)
                 except HTTPError as error:
@@ -211,6 +327,54 @@ class PortableDownloadTests(unittest.TestCase):
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertIsNone(headers["Content-Disposition"])
                 draft.assert_not_called()
+
+    def test_review_names_destination_and_expiry_before_opening_local_draft(self):
+        with patch("planner.create_meeting_draft") as draft:
+            code, headers, body = self.request(
+                REVIEW, date="2026-03-08", expires_at="2099-03-08T08:00:00-04:00")
+            draft.assert_not_called()
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        html = body.decode()
+        self.assertIn("Selected date: 2026-03-08", html)
+        self.assertIn("Expires: 2099-03-08T12:00:00+00:00", html)
+        self.assertIn("Destination: meeting-planner", html)
+        self.assertIn("Decline handoff", html)
+        link = re.search(r'href="([^"]+)">Open local draft</a>', html)
+        self.assertIsNotNone(link)
+        code, headers, body = self.request(unescape(link.group(1)))
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn(b"Local meeting draft", body)
+
+    def test_review_offers_only_enabled_destinations_and_keeps_portable_fallback(self):
+        parameters = {"date": "2026-03-08", "expires_at": "2099-03-08T12:00:00Z"}
+        code, _, body = self.request(REVIEW, destinations="none", **parameters)
+        self.assertEqual(code, 200)
+        self.assertNotIn(b"Open local draft", body)
+        self.assertIn(b"Download date selection (JSON)", body)
+        code, _, body = self.request(REVIEW, destinations="both", origin="America/Chicago", **parameters)
+        self.assertEqual(code, 200)
+        links = [unescape(link) for link in re.findall(r'href="([^"]+)">Open local draft</a>', body.decode())]
+        self.assertEqual(len(links), 2)
+        code, _, body = self.request(links[1], destinations="both")
+        self.assertEqual(code, 200)
+        self.assertIn(b"Destination: meeting-planner-utc", body)
+        self.assertIn(b"(UTC)", body)
+        code, _, body = self.request(links[1], destinations="local")
+        self.assertEqual(code, 400)
+        self.assertNotIn(b"Local meeting draft", body)
+        code, _, body = self.request(PORTABLE, destinations="none", **parameters)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["selection"], {"date": "2026-03-08"})
+
+    def test_review_refuses_expired_envelope_without_a_draft_link(self):
+        code, headers, body = self.request(
+            REVIEW, date="2026-03-08", expires_at="2000-01-01T00:00:00Z")
+        self.assertEqual(code, 400)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn(b"Open local draft", body)
 
     def test_missing_handler_page_offers_a_download(self):
         value = fixture()

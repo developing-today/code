@@ -8,6 +8,23 @@ import { outageQueuedProposalNotice, proposalActionBody, validateAskProposal } f
 import type { AskSourceRow } from "./ask.ts";
 import type { DashAuthor, ProjectPoolItem } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
+import { materialFactsSnapshot, materialFingerprint } from "./card-state.ts";
+import type { TierItem } from "./model.ts";
+
+/** #24434: a dismiss accepted against a currently published item
+ *  captures that item's material-facts snapshot in its payload, so a
+ *  later render can tell "same facts, still dismissed" from "new
+ *  material fact, resurface and cite it". No snapshot is captured
+ *  when the aggregator holds no section/item for the ref — that
+ *  dismissal then reads as a legacy dismissal at render. */
+function captureDismissalSnapshot(
+  action: { verb: string; payload: import("./actions.ts").DashActionPayload },
+  item: TierItem | undefined,
+): void {
+  if (action.verb !== "dismiss" || !item) return;
+  action.payload.dismissedFacts = materialFactsSnapshot(item);
+  action.payload.dismissedFingerprint = materialFingerprint(item);
+}
 import { authorizeCommentAuthor, validateAuthor, validateNewComment } from "./comments.ts";
 import { PROMPT_STATUSES, syncBlockHttpResult, validateNewPrompt, type PromptStatus } from "./prompts.ts";
 import {
@@ -144,7 +161,12 @@ export async function handleSpacesTimelineRead(
     return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
   }
   if (path === "/spaces") {
-    return styledPage("Project spaces", renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)), 200, "/spaces");
+    return styledPage(
+      "Project spaces",
+      renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)),
+      200,
+      "/spaces",
+    );
   }
   try {
     const records = await readReportRecords(reportRecordsLocation);
@@ -833,6 +855,24 @@ export async function handleWriteRoutes(
         return json({ error: actionAccess.error }, actionAccess.status);
       }
       parsed.value.author = actionAccess.author;
+      // A clientToken replay is the same submission even if the published
+      // item has since changed or left the tier. Resolve it before checks
+      // against today's proposal/options, but only after the request has
+      // passed the normal identity and payload validation boundaries.
+      const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+      if (replay) {
+        if (replay.duplicateOf) {
+          return json(
+            {
+              error: `duplicate answer recorded as ${replay.id}; it points to existing answer action ${replay.duplicateOf}`,
+              action: replay,
+              duplicateOf: replay.duplicateOf,
+            },
+            409,
+          );
+        }
+        return json({ action: replay, deduped: true }, 200);
+      }
       // #1291/#1293: checks that need the currently published item —
       // option/survey membership, required-question coverage, proposal
       // identity, the access/policy auto ban. Enforced only when the
@@ -850,6 +890,7 @@ export async function handleWriteRoutes(
         if (parsed.value.verb === "answer" && parsed.value.payload.optionId) {
           parsed.value.payload.questionId = questionIdForOption(item, parsed.value.payload.optionId) ?? "$options";
         }
+        captureDismissalSnapshot(parsed.value, item);
       }
       // #1509: persistence failure -> 5xx (see /api/comments above).
       let added;
@@ -994,19 +1035,49 @@ export async function handleWriteRoutes(
           continue;
         }
         parsed.value.author = batchAccess.author;
+        const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+        if (replay) {
+          results.push({ index, objectRef, ok: true, action: replay, deduped: true });
+          continue;
+        }
         if (parsed.value.kind === "triage" && section) {
-          const problem = checkActionAgainstItem(
-            parsed.value,
-            findTierItem(section, parsed.value.objectRef),
-            Date.now(),
-          );
+          const batchItem = findTierItem(section, parsed.value.objectRef);
+          const problem = checkActionAgainstItem(parsed.value, batchItem, Date.now());
           if (problem) {
             results.push({ index, objectRef, ok: false, error: problem });
             continue;
           }
+          captureDismissalSnapshot(parsed.value, batchItem);
         }
         try {
           const { action, created } = await actionsStore.add(parsed.value);
+          if (
+            created &&
+            action.kind === "preference" &&
+            (action.verb === "save-view" ||
+              action.verb === "rename-view" ||
+              action.verb === "delete-view" ||
+              action.verb === "set-default-view")
+          ) {
+            try {
+              const note = await applyViewAction(action);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "applied",
+                byRun: "aggregator-views",
+                note,
+              });
+              results.push({ index, objectRef, ok: true, action: updated ?? action });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              const updated = await actionsStore.markResult(action.id, {
+                outcome: "rejected",
+                byRun: "aggregator-views",
+                note: message,
+              });
+              results.push({ index, objectRef, ok: false, action: updated ?? action, error: message });
+            }
+            continue;
+          }
           results.push({ index, objectRef, ok: true, action, ...(created ? {} : { deduped: true }) });
         } catch (err) {
           results.push({
@@ -1108,6 +1179,7 @@ export async function handleWriteRoutes(
             if (action.verb === "answer" && action.payload.optionId) {
               action.payload.questionId = questionIdForOption(item, action.payload.optionId) ?? "$options";
             }
+            captureDismissalSnapshot(action, item);
           }
           try {
             const added = await actionsStore.add(action);

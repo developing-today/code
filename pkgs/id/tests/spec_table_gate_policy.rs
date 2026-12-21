@@ -46,22 +46,52 @@ fn key(seed: u8) -> SigningKey {
 const DOMAIN_ROWS: &[(&[&str], &str, bool, &str)] = &[
     // Empty admitted set admits every domain.
     (&[], "id/anything", true, "empty set admits every domain"),
-    (&[], "", true, "empty set admits every domain, even the empty string"),
+    (
+        &[],
+        "",
+        true,
+        "empty set admits every domain, even the empty string",
+    ),
     (&[], "id/a", true, "empty set admits every domain"),
     // Singleton set: exact membership only.
     (&["id/a"], "id/a", true, "exact member"),
-    (&["id/a"], "id/A", false, "matching is exact: no case folding"),
-    (&["id/a"], "id/a/b", false, "matching is exact: no prefix rule"),
+    (
+        &["id/a"],
+        "id/A",
+        false,
+        "matching is exact: no case folding",
+    ),
+    (
+        &["id/a"],
+        "id/a/b",
+        false,
+        "matching is exact: no prefix rule",
+    ),
     (&["id/a"], "id/", false, "matching is exact: no prefix rule"),
-    (&["id/a"], "", false, "empty string is not a member of a non-empty set"),
+    (
+        &["id/a"],
+        "",
+        false,
+        "empty string is not a member of a non-empty set",
+    ),
     (&["id/a"], "id/a ", false, "matching is exact: no trimming"),
     // Multi-member set.
     (&["id/a", "id/b"], "id/a", true, "first member"),
     (&["id/a", "id/b"], "id/b", true, "second member"),
     (&["id/a", "id/b"], "id/c", false, "non-member"),
     // Duplicate registrations collapse into the set.
-    (&["id/a", "id/a"], "id/a", true, "set semantics: duplicates collapse"),
-    (&["id/a", "id/a"], "id/b", false, "set semantics: duplicates add nothing"),
+    (
+        &["id/a", "id/a"],
+        "id/a",
+        true,
+        "set semantics: duplicates collapse",
+    ),
+    (
+        &["id/a", "id/a"],
+        "id/b",
+        false,
+        "set semantics: duplicates add nothing",
+    ),
 ];
 
 #[test]
@@ -139,13 +169,69 @@ fn signed(domain: &str, payload_len: usize) -> Envelope {
 /// the outcome is decided by policy alone.
 /// (budget, policy domains, envelope domain, payload len, admitted?, note)
 const STAGE5_ROWS: &[(&str, u64, &[&str], &str, usize, bool, &str)] = &[
-    ("at-budget", 16, &["id/a", "id/b"], "id/a", 16, true, "payload_length == max fits"),
-    ("over-budget", 16, &["id/a", "id/b"], "id/a", 17, false, "payload_length == max + 1 refuses"),
-    ("empty-payload", 16, &["id/a"], "id/a", 0, true, "zero-length payload fits any budget"),
-    ("zero-budget-empty", 0, &["id/a"], "id/a", 0, true, "zero budget admits zero payload"),
-    ("zero-budget-one", 0, &["id/a"], "id/a", 1, false, "zero budget refuses one byte"),
-    ("domain-not-admitted", 16, &["id/a"], "id/c", 1, false, "domain outside the admitted set"),
-    ("domain-case", 16, &["id/a"], "id/A", 1, false, "domain match is exact at the gate too"),
+    (
+        "at-budget",
+        16,
+        &["id/a", "id/b"],
+        "id/a",
+        16,
+        true,
+        "payload_length == max fits",
+    ),
+    (
+        "over-budget",
+        16,
+        &["id/a", "id/b"],
+        "id/a",
+        17,
+        false,
+        "payload_length == max + 1 refuses",
+    ),
+    (
+        "empty-payload",
+        16,
+        &["id/a"],
+        "id/a",
+        0,
+        true,
+        "zero-length payload fits any budget",
+    ),
+    (
+        "zero-budget-empty",
+        0,
+        &["id/a"],
+        "id/a",
+        0,
+        true,
+        "zero budget admits zero payload",
+    ),
+    (
+        "zero-budget-one",
+        0,
+        &["id/a"],
+        "id/a",
+        1,
+        false,
+        "zero budget refuses one byte",
+    ),
+    (
+        "domain-not-admitted",
+        16,
+        &["id/a"],
+        "id/c",
+        1,
+        false,
+        "domain outside the admitted set",
+    ),
+    (
+        "domain-case",
+        16,
+        &["id/a"],
+        "id/A",
+        1,
+        false,
+        "domain match is exact at the gate too",
+    ),
     (
         "empty-set-any-domain",
         16,
@@ -178,11 +264,17 @@ fn gate_policy_stage5_table() {
         let env = signed(domain, *payload_len);
         match gate.admit(&env, &ctx) {
             Ok(receipt) => {
-                assert!(admitted, "row {name}: admitted but expected refusal ({note})");
+                assert!(
+                    admitted,
+                    "row {name}: admitted but expected refusal ({note})"
+                );
                 assert_eq!(receipt.payload_length(), *payload_len as u64, "row {name}");
             }
             Err(err) => {
-                assert!(!admitted, "row {name}: refused ({err}) but expected admission ({note})");
+                assert!(
+                    !admitted,
+                    "row {name}: refused ({err}) but expected admission ({note})"
+                );
                 assert_eq!(err.class(), "policy", "row {name}: {note}");
             }
         }

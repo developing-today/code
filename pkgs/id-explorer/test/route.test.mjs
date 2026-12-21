@@ -2,6 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { starterResponse, linkStarter } from "../src/starter.ts";
 
+test("flight simulation, historical recorder and offline download keep separate policies",async()=>{
+  const get=path=>starterResponse(new Request("https://example.org/try/"+path),{fetch:()=>new Response("ok")});
+  const policy=res=>res.headers.get("content-security-policy");
+  assert.match(policy(await get("flight/")),/worker-src 'self'/);
+  assert.match(policy(await get("flight/recordings/")),/frame-ancestors 'self'/);
+  assert.equal((await get("flight/thread.mjs")).headers.get("content-type"),"text/javascript");
+  const offline=await get("flight.download");
+  assert.equal(offline.headers.get("content-disposition"),'attachment; filename="ID-Flight.html"');
+  assert.equal(offline.headers.get("content-type"),"application/octet-stream");
+});
+
 // Oracle: the Worker-to-assets contract, including no credential forwarding.
 test("only a read of the bare asset path reaches the asset binding", async () => {
   const calls = [];
@@ -67,11 +78,18 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
   url.searchParams.set("alias","Chess / 棋");
   const canonical = await starterResponse(new Request(url));
   assert.equal(canonical.headers.get("location"),base + "/" + url.search);
-  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/"]) {
+  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/tables/","/try/"]) {
     const response = await starterResponse(new Request(new URL(path,base)),{fetch:()=>new Response("app")});
     const csp = response.headers.get("content-security-policy");
     assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
   }
+});
+
+test("Table Workshop is sent as an attachment only",async()=>{
+  const response = await starterResponse(new Request("https://example.org/try/tables.download"),
+    {fetch:()=>new Response("tables")});
+  assert.equal(response.headers.get("content-disposition"), 'attachment; filename="ID-Tables.html"');
+  assert.equal(response.headers.get("content-type"),"application/octet-stream");
 });
 
 test("oracle: Midway is a downloadable HTML file, never a same-origin executable",async()=>{
@@ -79,4 +97,20 @@ test("oracle: Midway is a downloadable HTML file, never a same-origin executable
     {fetch:()=>new Response("arcade")});
   assert.equal(res.headers.get("content-disposition"), 'attachment; filename="ID-Midway.html"');
   assert.equal(res.headers.get("content-type"),"application/octet-stream");
+});
+
+test("a hosted root with a peer target has no automatic public activity shortcut", t=>{
+  const old=globalThis.HTMLRewriter, links=[];
+  t.after(()=>{globalThis.HTMLRewriter=old;});
+  globalThis.HTMLRewriter=class {
+    on(selector,handler) { handler.element({prepend:text=>links.push(text)}); return this; }
+    transform(response){return response;}
+  };
+  linkStarter(new Request("https://example.org/?peer=alice&offline=&draft=secret"),
+    new Response("",{headers:{"content-type":"text/html"}}));
+  assert.equal(links.length,3);
+  for (const html of links) {
+    assert.doesNotMatch(html,/activity|secret/i);
+    assert.match(html,/peer=alice&amp;offline=/);
+  }
 });

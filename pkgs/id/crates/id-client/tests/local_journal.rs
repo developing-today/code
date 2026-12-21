@@ -75,6 +75,89 @@ async fn test_a_saved_event_survives_reopen_and_reads_as_saved_locally() {
     assert_eq!(reopened.state(id).await, SyncState::SavedLocally);
 }
 
+#[test]
+fn test_offline_journal_reopens_in_a_new_process_with_same_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("journal");
+    let record = root.path().join("committed-event");
+    std::fs::create_dir(&dir).unwrap();
+    let executable = std::env::current_exe().unwrap();
+    for phase in ["save", "reopen"] {
+        let status = std::process::Command::new(&executable)
+            .args([
+                "--ignored",
+                "--exact",
+                "process_restart_child_helper",
+                "--nocapture",
+            ])
+            .env("ID_CLIENT_PROCESS_RESTART_DIR", &dir)
+            .env("ID_CLIENT_PROCESS_RESTART_RECORD", &record)
+            .env("ID_CLIENT_PROCESS_RESTART_PHASE", phase)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "child process phase {phase} failed: {status}"
+        );
+    }
+    assert!(
+        record.is_file(),
+        "the save phase never recorded the committed event"
+    );
+}
+
+/// Child entry point for the process-restart integration test above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "spawned by test_offline_journal_reopens_in_a_new_process_with_same_identity"]
+async fn process_restart_child_helper() {
+    let dir = std::env::var("ID_CLIENT_PROCESS_RESTART_DIR")
+        .expect("the parent test must pass the journal directory");
+    let record = std::env::var("ID_CLIENT_PROCESS_RESTART_RECORD")
+        .expect("the parent test must pass the committed-event record path");
+    let phase = std::env::var("ID_CLIENT_PROCESS_RESTART_PHASE")
+        .expect("the parent test must pass the phase");
+    // Both child processes use the same fixture signing key; this test
+    // does not claim to implement a platform key store.
+    let journal = ClientJournal::open(
+        std::path::Path::new(&dir),
+        SigningKey::from_bytes(&[14; 32]),
+    )
+    .unwrap();
+    match phase.as_str() {
+        "save" => {
+            let saved = journal
+                .save("text/plain", b"committed before process exit")
+                .await
+                .unwrap();
+            assert!(journal.holds(saved).await);
+            assert_eq!(journal.unsynchronized().await.unwrap(), [saved]);
+            // Hand the exact committed event to the next process; the
+            // reopen phase compares against it instead of trusting the
+            // store's sole entry to be the same event.
+            std::fs::write(&record, saved.to_string()).unwrap();
+        }
+        "reopen" => {
+            let committed: Hash = std::fs::read_to_string(&record).unwrap().parse().unwrap();
+            let before = journal.unsynchronized().await.unwrap();
+            assert_eq!(
+                before,
+                [committed],
+                "the reopened process lost or replaced the committed event"
+            );
+            assert!(journal.holds(committed).await);
+            assert_eq!(journal.state(committed).await, SyncState::SavedLocally);
+
+            let after = journal
+                .save("text/plain", b"offline edit after restart")
+                .await
+                .unwrap();
+            assert_eq!(journal.unsynchronized().await.unwrap(), [committed, after]);
+            assert!(journal.holds(after).await);
+        }
+        other => panic!("unknown process-restart test phase: {other}"),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_a_save_is_synchronized_only_after_a_clean_session() {
     let client_dir = tempfile::tempdir().unwrap();
@@ -667,6 +750,99 @@ async fn interrupted_remote_commit_keeps_destination_pending() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn interrupted_page_commit_keeps_destination_pending() {
+    // Match the event-count batch bound, then include one event from the next page.
+    const RANGE_BATCH_EVENTS: usize = 256;
+
+    let client_dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let journal =
+        ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[12; 32])).unwrap();
+    let remote_store = world(remote_dir.path());
+    // A remote event gives the acceptor an outgoing record at which to cut,
+    // after its first committed batch.
+    let remote_event = remote_store
+        .lock()
+        .await
+        .publish("text/plain", b"already on destination", &[])
+        .unwrap()
+        .id;
+    let mut mine = Vec::with_capacity(RANGE_BATCH_EVENTS + 1);
+    for index in 0..=RANGE_BATCH_EVENTS {
+        mine.push(
+            journal
+                .save("text/plain", format!("page event {index}").as_bytes())
+                .await
+                .unwrap(),
+        );
+    }
+
+    let server = endpoint().await;
+    let router = Router::builder(server.clone())
+        .accept(
+            ALPN,
+            EventSyncProtocol::new(remote_store.clone()).with_test_cut_after_commit(),
+        )
+        .spawn();
+    let client = endpoint().await;
+    let peer = endpoint().await;
+    let route = JournalRoute::Primary(loopback(&server));
+
+    let interrupted = journal
+        .reconnect_via(&client, route.clone(), &open_gate(), 20)
+        .await;
+    assert!(
+        interrupted.is_err(),
+        "the range cut returned a clean session"
+    );
+    let committed = {
+        let remote_store = remote_store.lock().await;
+        mine.iter()
+            .copied()
+            .filter(|id| remote_store.history(*id).is_ok())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        committed.len(),
+        RANGE_BATCH_EVENTS,
+        "the cut should preserve one full committed page and interrupt before the next"
+    );
+    let committed_id = committed[0];
+    assert!(remote_store.lock().await.history(committed_id).is_ok());
+    let server_pending = journal.unsynchronized_for(server.id()).await.unwrap();
+    assert_eq!(server_pending.len(), mine.len());
+    assert!(
+        committed.iter().all(|id| server_pending.contains(id)),
+        "every committed page event is still pending destination acknowledgement"
+    );
+    assert!(server_pending.contains(&committed_id));
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
+
+    let reconciled = journal
+        .reconnect_via(&client, route, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(
+        reconciled.sync.clean,
+        "no clean reconciliation: {reconciled:?}"
+    );
+    assert!(journal.holds(remote_event).await);
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
+
+    router.shutdown().await.unwrap();
+    client.close().await;
+    peer.close().await;
+    server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     use id_events::event_sync::gate;
     use id_events::pull_policy::PullPolicy;
@@ -821,4 +997,59 @@ async fn test_no_designated_peer_keeps_offline_edits_local_across_restart() {
     assert!(reopened.holds(id).await);
     client.close().await;
     primary.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_save_that_would_cross_the_budget_is_refused_before_mutation() {
+    // Regression for #23571: the budget check used to look only at the
+    // bytes already held, so one save whose own event carried the
+    // journal across the budget was accepted; only a later save was
+    // refused. The budget now binds the projected post-save size.
+    let dir = tempfile::tempdir().unwrap();
+    let key = [13; 32];
+    let first = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        journal.save("text/plain", b"kept one").await.unwrap()
+    };
+    let content = b"one more event that must not fit";
+    // Project the second save from the store itself, then reopen with
+    // a budget one byte short of the projected post-save size: the
+    // bytes already held fit the budget, the save itself does not.
+    let projected = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        let events = journal.events();
+        let events = events.lock().await;
+        events
+            .publish_projected_bytes("text/plain", content, &[])
+            .unwrap()
+    };
+    assert!(
+        projected > content.len() as u64,
+        "the projection counts no event overhead: {projected}"
+    );
+    let used = test_dir_bytes(dir.path());
+    let budgeted = ClientJournal::open_with_storage_budget(
+        dir.path(),
+        SigningKey::from_bytes(&key),
+        used + projected - 1,
+    )
+    .unwrap();
+    let before = test_dir_bytes(dir.path());
+    let refused = budgeted.save("text/plain", content).await;
+    let error = refused.expect_err("a save that would cross the budget was accepted");
+    assert!(
+        error.to_string().contains("storage is full"),
+        "the refusal does not name storage exhaustion: {error}"
+    );
+    // The refusal happened before mutation: the directory is byte-for-
+    // byte what it was, and the earlier event is still the whole report.
+    assert_eq!(test_dir_bytes(dir.path()), before);
+    assert!(budgeted.holds(first).await);
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![first]);
+    drop(budgeted);
+
+    // A reopen sees the same journal: the kept event, nothing else.
+    let reopened = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+    assert!(reopened.holds(first).await);
+    assert_eq!(reopened.unsynchronized().await.unwrap(), vec![first]);
 }

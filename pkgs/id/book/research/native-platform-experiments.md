@@ -1,10 +1,24 @@
 # One Roc core across native GUIs and simulation engines
 
-December 11, 2026 · Experiment plan through 2031
+December 11, 2026 experiment plan · Results updated December 12
 
 Can a learner review the same deck offline in a terminal, a browser and a native window? Can a flock switch to a faster engine or survive a network handoff without changing its next committed tick? The first question tests interaction semantics. The second tests state ownership. Both need an observable boundary between the Roc program and the platform.
 
 The source baseline is [e5257225](https://github.com/developing-today/code/tree/e5257225e5c8dfe5d470f5b742504c83afbd6176/pkgs/id). The experiments below have separate work items. A proposed target needs a passing run before it can enter the [app witnesses](../reference/app-witnesses.md). Read this alongside [platform composition](research-platform-composition.md), [Roc programs](roc.md) and the [five-year roadmap](five-year-roadmap.md).
+
+## December 12 results
+
+Treat the original December 11 experiments below as hypotheses. Use these results to choose the next run. Keep each comparison conditional on the original workload and host.
+
+| Decision | Measured result | Next experiment |
+| --- | --- | --- |
+| Which Rust GUI can host Study Cards? | [#22814](https://github.com/developing-today/code/pull/22814) switches between Study Cards and Checklist in egui. [#22791](https://github.com/developing-today/code/pull/22791) runs Study Cards in Iced. A Launchpad preview exercises a different host. | Review the [Slint branch](https://github.com/developing-today/code/issues/22770#issuecomment-7648319320) before repeating its font setup. Reuse the [#24341](https://github.com/developing-today/code/issues/24341) fixture. Check focus, a grade, a hidden answer and a restart across all three. |
+| Which ECS should own a changing flock? | [#24325](https://github.com/developing-today/code/pull/24325) ran 96 processes. At 10,000 entities and 1% replacement Bevy and Shipyard ranges overlap. At 10% Shipyard had the lowest full tick cost and Flecs the quickest group query. | Review [#24351](https://github.com/developing-today/code/pull/24351) and [#24359](https://github.com/developing-today/code/pull/24359). Vary export interval and group cardinality separately. Restore off a checkpoint boundary. Measure sorting, cache rebuilds, mutation, query, rendering and total update independently. |
+| Should an engine switch prepare in the background? | [#24330 results](https://github.com/developing-today/code/issues/22829#issuecomment-7658920769) matched replay across 72 switches. At one million birds the worst virtual frame gap fell from 102.176 to 56.979 ms, while median time from request to the new owner rose from 63.402 to 93.309 ms. | Neither maximum meets 33.3 ms. Keep synchronous switching as the default. Measure input to physical display, ownership delay and refusal under memory pressure in [#22829](https://github.com/developing-today/code/issues/22829). |
+| Is WebGPU ready? | [#24322 results](https://github.com/developing-today/code/issues/22772#issuecomment-7658794780) matched all four integer components across eight cases and exercised device loss. At 50,000 birds and 128 lanes SwiftShader averaged 7.702 ms for the device interval and 3.987 ms for the CPU step. | The intervals overlap other work. Keep the CPU authoritative. Repeat on physical adapters under [#22772](https://github.com/developing-today/code/issues/22772) with transfer, drawing, memory limits and recovery included. |
+| Should a typed component replace the core Wasm guest? | [#24332 results](https://github.com/developing-today/code/issues/22774#issuecomment-7659025187) matched 1,024 steering rows at 1, 64 and 256 rows per outer call. The adapter still calls the guest once per tick. Setup and compilation took 1.361 seconds on one debug host. | Keep the core path. In [#22774](https://github.com/developing-today/code/issues/22774) compare cold and cached startup, live control latency and offline throughput on an independent consumer. Reject unsupported geometry. |
+
+Use [#23368](https://github.com/developing-today/code/pull/23368) for fixed-step contact tests. Compare each physics solver against its own continuation and explicitly refuse an unsupported transfer under [#22773](https://github.com/developing-today/code/issues/22773). For multiplayer, replay [#22088](https://github.com/developing-today/code/issues/22088) across a lost connection before assigning simulation authority to a peer. A local engine switch cannot establish that two machines agree about the current writer.
 
 ## Choose the smallest boundary that preserves the app
 

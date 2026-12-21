@@ -13,6 +13,28 @@ RocCap := {
 	next : U64,
 	pending : List({ id : Str, cap : Str, document : RocJson }),
 }.{
+	## Active games request one logical beat. The interval controls the
+	## host's scheduler; elapsed wall time is never read by simulation code.
+	beat_subscription : Bool, U64 -> Str
+	beat_subscription = |active, interval|
+		if active {
+			"{\"v\":1,\"subscribe\":[\"time.tick:${interval.to_str()}\"],\"requests\":[]}"
+		} else {
+			"{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+		}
+
+	## The line host uses a plain command. Browser and World deliver JSON.
+	is_beat : Str -> Bool
+	is_beat = |event|
+		if event == "tick" or event == "time.tick" { Bool.True }
+		else if !Str.starts_with(event, "{") or List.len(Str.to_utf8(event)) > 512 { Bool.False }
+		else {
+			match RocJson.decode(event) {
+				Ok(doc) => string_field(doc, "cap") == "time.tick"
+				Err(_) => Bool.False
+			}
+		}
+
 	## A session with no outstanding requests.
 	empty : RocCap
 	empty = { next: 0, pending: [] }

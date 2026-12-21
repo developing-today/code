@@ -20,6 +20,34 @@ class CollectionBoundaryTests(unittest.TestCase):
                 label(value, limit)
         label("ok", 2)
 
+    def test_padded_exact_spelling_keys_rejected(self):
+        # Oracle (#23661): relation, property key and source locator are
+        # exact-spelling keys, so padded forms are lookalikes distinct
+        # from the unpadded key and must fail closed; display label and
+        # note remain padded-prose tolerant.
+        for padded in (" cites", "cites ", " cites "):
+            with self.subTest(padded=padded):
+                with self.assertRaises(ValueError):
+                    validate({"kind": "link", "from": SUBJECT, "to": SUBJECT,
+                              "relation": padded, "note": ""})
+                with self.assertRaises(ValueError):
+                    validate({"kind": "property", "subject": SUBJECT,
+                              "key": padded, "value": 1})
+                with self.assertRaises(ValueError):
+                    _sources([padded])
+                with self.assertRaises(ValueError):
+                    validate({"kind": "file", "hash": SUBJECT, "size": 0,
+                              "label": "note", "sources": [padded],
+                              "format": "bytes"})
+        validate({"kind": "link", "from": SUBJECT, "to": SUBJECT,
+                  "relation": "cites", "note": " padded note "})
+        validate({"kind": "property", "subject": SUBJECT, "key": "cites",
+                  "value": 1})
+        validate({"kind": "file", "hash": SUBJECT, "size": 0,
+                  "label": " padded label ", "sources": ["cites"],
+                  "format": "bytes"})
+        self.assertEqual(_sources(["cites"]), ["cites"])
+
     def test_validate_property_rejects_surrogate_value(self):
         with self.assertRaises(ValueError):
             validate({"kind": "property", "subject": SUBJECT, "key": "k", "value": "\ud800"})

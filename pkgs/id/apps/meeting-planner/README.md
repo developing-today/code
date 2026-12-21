@@ -27,7 +27,44 @@ The versioned selection contract is `pkgs/id/contract/calendar-date-selection.v1
 python3 planner.py draft --selection-file ../../contract/examples/calendar-date-selection.v1.json --from-zone America/Chicago
 ```
 
-The browser entry point accepts a date and expiry at `/meeting-planner/draft?date=2026-03-08&expires_at=2030-03-08T18%3A00%3A00Z`. The draft stays local; use “Cancel draft” to return without changing the source. If no handler is installed, the original JSON selection remains the portable fallback. Multiple matching handlers require an explicit recipient.
+The browser accepts the same selection at `/meeting-planner/handoff?date=2026-03-08&expires_at=2030-03-08T18%3A00%3A00Z`. A review shows the date, UTC expiry and available destinations. Decline to leave the review. Open a draft to prefill the editable meeting form. Cancel returns to the planner. These actions leave the source unchanged.
+
+### Choose a destination
+
+The terminal commands `review` and `draft` and the local server `serve` accept `--date-destinations`. The local host supplies this list. A file cannot register or run a handler.
+
+| Setting | Behavior |
+| --- | --- |
+| `none` | Download the portable JSON in the browser or use `python3 planner.py portable --selection-file date.json > copy.json`. |
+| `local` (default) | Start a 30-minute team meeting at 09:00. |
+| `utc` | Start a 30-minute meeting at 09:00 UTC, regardless of the selected zone. |
+| `both` | Pick a destination in the browser or pass `--recipient meeting-planner-utc` or `--recipient meeting-planner` to the terminal. |
+
+These are two local presets inside Meeting Planner. Neither opens an external calendar. The chosen date stays the same in the destination zone. Once a handler disappears, a link naming it fails without switching destinations.
+
+### Move a draft between the terminal and browser
+
+Use a private directory and the synthetic fixture. This opt-in workflow stores the date selection in a local SQLite file. Each offer gets its own ticket, even if two dates match.
+
+```sh
+python3 planner.py review --selection-file ../../contract/examples/calendar-date-selection.v1.json --issue --journal drafts.db --date-destinations both
+python3 planner.py serve --journal drafts.db --date-destinations both
+```
+
+Replace `TICKET` with the printed value. Open `http://127.0.0.1:18691/meeting-planner/handoff?ticket=TICKET&origin=America%2FChicago` in a browser on the same device. Choose **meeting-planner-utc** and **Save initial draft**. Reopen the same draft with the first command below. The second command repeats the save if you missed the response.
+
+```sh
+python3 planner.py draft --ticket TICKET --journal drafts.db --date-destinations both
+python3 planner.py draft --ticket TICKET --journal drafts.db --date-destinations both --save --recipient meeting-planner-utc --from-zone America/Chicago
+```
+
+The first successful save fixes the destination and time zone. The journal reconstructs the initial draft using that preset. Edits in the meeting form apply to event export separately. To withdraw a pending offer, choose **Revoke handoff** in the review or run `python3 planner.py review --ticket TICKET --journal drafts.db --revoke`. Declining or cancelling alone leaves the offer usable until expiry. Revocation cannot undo a save or withdraw a downloaded copy.
+
+Treat ticket links and the journal as private. Anyone with a ticket and access to the running server can view or decide a pending offer. URLs may persist in browser history. The journal is plaintext and expires access when the selection expires, including for saved drafts. It retains expired rows on disk until you explicitly clean them up. To preview
+the next batch of up to 100 rows, run `python3 planner.py prune-expired --journal drafts.db`.
+Add `--apply` to remove that batch from the existing journal. This does not touch
+source files, downloaded copies or unexpired drafts. It is not secure erasure of
+the SQLite file or its backups. Export an event before expiry for lasting use. Portable JSON contains only the version, content type, action, date and expiry. A portable copy works independently of the ticket.
 
 This app follows ID's unpacked local-service convention. Its browser interface binds to loopback. No private calendar credentials or hosted storage are needed.
 
@@ -35,4 +72,4 @@ This app follows ID's unpacked local-service convention. Its browser interface b
 
 The date-sensitive city comparison and calendar hand-off follow [timeanddate's Meeting Planner](https://www.timeanddate.com/worldclock/meeting-help.html). Zone transitions come from the [IANA Time Zone Database](https://www.iana.org/time-zones); the export uses [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545). Existing ID personal and shared calendar apps handle event storage and free/busy publication under [#21552](https://github.com/developing-today/code/issues/21552).
 
-From `pkgs/id/e2e`, after installing the locked Bun dependencies and Chromium, run `bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts` on Fleet. The verifier starts the real loopback service, uses Chromium controls, downloads its event, and compares it with output from the actual CLI. It checks the US/UK DST divergence, a skipped time, both repeated-hour choices and a previous-day rollover. The suite also checks that the browser and CLI show the same typed-date draft, that closing the browser draft leaves the source fixture unchanged, and that both entry points refuse expired selections (#22595). The cancel link does not revoke a portable selection. [Tracking issue #22574](https://github.com/developing-today/code/issues/22574)
+Run `python3 -m unittest -v` from the application directory on Fleet for the parser, CLI, expiry and concurrent-save checks. From `pkgs/id/e2e`, after installing the locked Bun dependencies and Chromium, run `bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts` on Fleet. The verifier starts the real loopback service, uses Chromium controls, downloads its event, and compares it with output from the actual CLI. It checks the US/UK DST divergence, a skipped time, both repeated-hour choices and a previous-day rollover. The suite also checks that the browser and CLI show the same typed-date draft, that closing the browser draft leaves the source fixture unchanged, and that both entry points refuse expired selections (#22595). The cancel link does not revoke a portable selection. [Tracking issue #22574](https://github.com/developing-today/code/issues/22574)

@@ -116,6 +116,7 @@ fn java_string(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Option<String> {
 }
 
 fn spawn_session(address: String, world: String, capability: String) -> jlong {
+    let mut capability = Zeroizing::new(capability);
     let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     if id <= 0 {
         return 0;
@@ -150,7 +151,6 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                 runtime.block_on(async move {
                     let endpoint = bind_public_client_endpoint().await?;
                     let addr = parse_endpoint_addr(&address)?;
-                    let mut capability = Zeroizing::new(capability);
                     let joined = tokio::select! {
                         result = join_world_session(
                             &endpoint,
@@ -351,11 +351,13 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeStop(
     _this: JObject<'_>,
     id: jlong,
 ) {
-    if let Ok(mut sessions) = SESSIONS.lock() {
-        if let Some(session) = sessions.remove(&id) {
-            session.cancel.send_replace(true);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Ok(mut sessions) = SESSIONS.lock() {
+            if let Some(session) = sessions.remove(&id) {
+                session.cancel.send_replace(true);
+            }
         }
-    }
+    }));
 }
 
 /// Queue one raw touch sample from the Android UI for the session
@@ -376,29 +378,26 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTouch(
     y: jint,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        let queued = SESSIONS
+        let Some(control) = SESSIONS
             .lock()
             .ok()
             .and_then(|sessions| sessions.get(&id).cloned())
-            .and_then(|control| {
-                let sample = touch_sample(action, pointer_id, x, y, control.now_ms())?;
-                control
-                    .touches
-                    .lock()
-                    .ok()
-                    .map(|mut touches| touches.push_touch(sample))
-            });
+        else {
+            return 0;
+        };
+        let Some(sample) = touch_sample(action, pointer_id, x, y, control.now_ms()) else {
+            return 0;
+        };
+        let queued = control
+            .touches
+            .lock()
+            .ok()
+            .map(|mut touches| touches.push_touch(sample));
         if queued == Some(false) {
-            if let Some(control) = SESSIONS
-                .lock()
-                .ok()
-                .and_then(|sessions| sessions.get(&id).cloned())
-            {
-                note_refusals(
-                    &control,
-                    vec!["touch queue full: contacts cancelled".to_owned()],
-                );
-            }
+            note_refusals(
+                &control,
+                vec!["touch queue full: contacts cancelled".to_owned()],
+            );
         }
         u8::from(queued == Some(true))
     }))

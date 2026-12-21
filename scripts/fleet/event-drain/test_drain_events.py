@@ -539,9 +539,7 @@ class TestOtherKindsDrain(unittest.TestCase):
             "https://d1-gateway.example/db/fleet-queue",
             token,
         )
-        report = run_drain(
-            store, RecordingEnqueuer(), NOW, run=False, kinds=[]
-        )
+        report = run_drain(store, RecordingEnqueuer(), NOW, run=False, kinds=[])
         text = format_report(report)
         self.assertIn(
             "store endpoint: https://d1-gateway.example/db/fleet-queue",
@@ -558,7 +556,9 @@ class TestOtherKindsDrain(unittest.TestCase):
             private_path_store, RecordingEnqueuer(), NOW, run=False, kinds=[]
         )
         private_path_text = format_report(private_path_report)
-        self.assertIn("store endpoint: https://queue.example/<redacted-path>", private_path_text)
+        self.assertIn(
+            "store endpoint: https://queue.example/<redacted-path>", private_path_text
+        )
         self.assertNotIn("customer-secret", private_path_text)
         self.assertNotIn("opaque-value", private_path_text)
 
@@ -650,6 +650,64 @@ class TestQuotaFile(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 2)
+
+
+class TestMalformedInputsFailClosed(unittest.TestCase):
+    """#23869: malformed fixtures crashed with tracebacks; garbage or
+    future --now stamps, duplicate kinds/options, and newline quota
+    values were accepted into the report."""
+
+    def _write(self, obj) -> str:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        tmp.write(obj if isinstance(obj, str) else json.dumps(obj))
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink, missing_ok=True)
+        return tmp.name
+
+    def _main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_malformed_fixtures_are_usage_errors(self):
+        for fixture in (
+            [1, 2],
+            {"events": "x", "watermarks": {}},
+            {"events": [{"kind": "issue_new"}], "watermarks": {}},
+            {"events": [{"id": "abc", "kind": "issue_new"}], "watermarks": {}},
+            {"events": [{"id": -5, "kind": "issue_new"}], "watermarks": {}},
+            {"events": [], "watermarks": {"drain:issue_new": 3}},
+        ):
+            rc, out, err = self._main(["--fixture", self._write(fixture), "--now", NOW])
+            self.assertEqual(rc, 2, fixture)
+            self.assertEqual(out, "", fixture)
+            self.assertIn("fixture malformed", err)
+
+    def test_garbage_and_future_now_are_usage_errors(self):
+        fixture = self._write({"events": [], "watermarks": {}})
+        for now in ("garbage", "2999-01-01T00:00:00Z", "2026-11-30T00:00:00"):
+            rc, out, _ = self._main(["--fixture", fixture, "--now", now])
+            self.assertEqual(rc, 2, now)
+            self.assertEqual(out, "", now)
+
+    def test_duplicate_kind_and_all_kinds_conflict(self):
+        fixture = self._write({"events": [], "watermarks": {}})
+        for argv in (
+            ["--fixture", fixture, "--kind", "issue_new", "--kind", "issue_new"],
+            ["--fixture", fixture, "--all-kinds", "--kind", "issue_new"],
+            ["--fixture", ""],
+        ):
+            rc, out, _ = self._main(argv + ["--now", NOW])
+            self.assertEqual(rc, 2, argv)
+            self.assertEqual(out, "", argv)
+
+    def test_newline_quota_value_is_refused_and_zero_prints(self):
+        with self.assertRaises(QuotaError):
+            load_quota_record(self._write({"current": "x\ntotals: forged"}))
+        lines = quota_lines({"current": 0, "projected": 0})
+        self.assertIn("quota current: 0", lines)
+        self.assertIn("quota projected: 0", lines)
 
 
 if __name__ == "__main__":
