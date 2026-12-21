@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use id_config::SyncScope;
 use id_config::links::{
     ADVERTISED_LINK_ADAPTERS, ControlLink, DEFAULT_LINK_ADAPTER, DEFAULT_LINK_RETENTION_CLASS,
     Links, QueryLink, SendOnlyLink, SyncLink,
 };
-use id_config::SyncScope;
 
 #[test]
 fn link_defaults_and_advertised_adapters() {

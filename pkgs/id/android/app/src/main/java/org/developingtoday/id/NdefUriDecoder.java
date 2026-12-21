@@ -131,6 +131,9 @@ public final class NdefUriDecoder {
 
     /** Plain text only: omit URI extras and bound text from a scanned tag. */
     static String previewText(String uriText) {
+        if (uriText == null) {
+            return "";
+        }
         int end = uriText.length();
         for (char marker : new char[]{'?', '#'}) {
             int found = uriText.indexOf(marker);
@@ -162,13 +165,25 @@ public final class NdefUriDecoder {
         if (!uriText.regionMatches(true, 0, "id://", 0, 5)) {
             return false;
         }
-        for (int i = 0; i < uriText.length(); i++) {
-            char ch = uriText.charAt(i);
-            if (Character.isISOControl(ch) || Character.isWhitespace(ch)) {
+        for (int i = 0; i < uriText.length(); ) {
+            int cp = uriText.codePointAt(i);
+            if (Character.isISOControl(cp)
+                    || Character.isWhitespace(cp)
+                    || Character.isSpaceChar(cp)
+                    || Character.getType(cp) == Character.FORMAT) {
                 return false;
             }
+            i += Character.charCount(cp);
         }
         String rest = uriText.substring(5);
+        int extra = rest.length();
+        for (char marker : new char[]{'?', '#'}) {
+            int found = rest.indexOf(marker);
+            if (found >= 0) {
+                extra = Math.min(extra, found);
+            }
+        }
+        rest = rest.substring(0, extra);
         int slash = rest.indexOf('/');
         if (slash <= 0 || slash == rest.length() - 1) {
             return false;

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 )
 
@@ -530,6 +531,194 @@ func TestLegacyHTTPStandaloneStream(t *testing.T) {
 			t.Errorf("GET headers %v", get)
 		}
 	})
+}
+
+func TestLegacyHTTPStandaloneStreamRestartsAfterSessionRecovery(t *testing.T) {
+	type getStream struct {
+		sessionID string
+		events    chan []byte
+		closed    chan struct{}
+	}
+
+	rec := &recorder{}
+	streams := make(chan getStream, 2)
+	serverResponses := make(chan seen, 1)
+	var mu sync.Mutex
+	initializes := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method == http.MethodGet {
+			s := getStream{
+				sessionID: r.Header.Get("Mcp-Session-Id"),
+				events:    make(chan []byte, 4),
+				closed:    make(chan struct{}),
+			}
+			send := sse(w)
+			streams <- s
+			for {
+				select {
+				case event := <-s.events:
+					send("data: %s\n\n", event)
+				case <-r.Context().Done():
+					close(s.closed)
+					return
+				}
+			}
+		}
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		s := decodePost(r)
+		rec.add(s)
+		if s.method == "" {
+			serverResponses <- s
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if len(s.id) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		switch s.method {
+		case "initialize":
+			mu.Lock()
+			initializes++
+			sessionID := fmt.Sprintf("sess-%d", initializes)
+			mu.Unlock()
+			w.Header().Set("Mcp-Session-Id", sessionID)
+			writeJSON(w, result(s.id, initResult("2025-11-25", map[string]any{"tools": map[string]any{}})))
+		case "tools/call":
+			if s.header.Get("Mcp-Session-Id") == "sess-1" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, result(s.id, map[string]any{"content": []any{map[string]any{"type": "text", "text": "ok"}}}))
+		default:
+			writeJSON(w, result(s.id, map[string]any{"tools": []any{}}))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	listChanged := make(chan string, 8)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{
+		OnServerRequest: func(context.Context, string, json.RawMessage) (any, error) {
+			return map[string]any{"action": "accept", "content": map[string]any{}}, nil
+		},
+	})
+	c.Subscribe(mcpclient.Notifications{OnListChanged: func(kind string) { listChanged <- kind }})
+
+	var first getStream
+	select {
+	case first = <-streams:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial standalone GET did not start")
+	}
+	if first.sessionID != "sess-1" {
+		t.Fatalf("initial GET session = %q, want sess-1", first.sessionID)
+	}
+
+	out, err := c.CallTool(ctx5(), "ask", nil)
+	if err != nil || !strings.Contains(string(out), "ok") {
+		t.Fatalf("tool call after session recovery: out=%s err=%v", out, err)
+	}
+	// The client invalidates its tool, resource, and prompt caches after the
+	// reinitialize; drain those three local callbacks before sending the
+	// replacement stream's own notification below.
+	for _, expected := range []string{"tools", "resources", "prompts"} {
+		select {
+		case kind := <-listChanged:
+			if kind != expected {
+				t.Fatalf("reinitialize list-changed kind = %q, want %q", kind, expected)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("reinitialize did not invalidate %q", expected)
+		}
+	}
+	select {
+	case <-first.closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expired standalone GET was not retired during session recovery")
+	}
+
+	var replacement getStream
+	select {
+	case replacement = <-streams:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement standalone GET did not start after session recovery")
+	}
+	if replacement.sessionID != "sess-2" {
+		t.Fatalf("replacement GET session = %q, want sess-2", replacement.sessionID)
+	}
+
+	notification, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+	request, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "elicitation-1",
+		"method":  "elicitation/create",
+		"params":  map[string]any{"message": "name?", "requestedSchema": map[string]any{"type": "object"}},
+	})
+	replacement.events <- notification
+	replacement.events <- request
+	select {
+	case kind := <-listChanged:
+		if kind != "tools" {
+			t.Fatalf("list-changed kind = %q, want tools", kind)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("notification on replacement stream did not reach the client")
+	}
+	select {
+	case response := <-serverResponses:
+		if response.header.Get("Mcp-Session-Id") != "sess-2" || response.body["id"] != "elicitation-1" {
+			t.Fatalf("server-request response = %#v, want replacement session and id elicitation-1", response)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("server request on replacement stream did not reach the client")
+	}
+}
+
+func TestLegacyHTTPStandaloneStream405IsTerminal(t *testing.T) {
+	gets := make(chan struct{}, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets <- struct{}{}
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		s := decodePost(r)
+		if len(s.id) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if s.method == "initialize" {
+			w.Header().Set("Mcp-Session-Id", "sess-1")
+			writeJSON(w, result(s.id, initResult("2025-11-25", map[string]any{"tools": map[string]any{}})))
+			return
+		}
+		writeJSON(w, result(s.id, map[string]any{"tools": []any{}}))
+	}))
+	t.Cleanup(srv.Close)
+	_ = dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	select {
+	case <-gets:
+	case <-time.After(3 * time.Second):
+		t.Fatal("standalone GET did not start")
+	}
+	timer := time.NewTimer(2 * defaults.UpstreamSSEReconnectDelay)
+	defer timer.Stop()
+	select {
+	case <-gets:
+		t.Fatal("standalone GET retried after HTTP 405")
+	case <-timer.C:
+	}
 }
 
 // httpSSEServer is a 2024-11-05 HTTP+SSE server: GET /sse streams, POST

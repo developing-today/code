@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { WIDTH, HEIGHT, stepFlock } from "./engine.mjs";
+import { WIDTH, HEIGHT, stepScene } from "./engine.mjs";
 import { decode } from "./saves.mjs";
 
 const root = process.argv[2];
@@ -177,11 +177,100 @@ async function desktop() {
   await click("closeFiles");
   assert.deepEqual((await snapshot()).world, saved.world);
 
-  phase = "100k in a running browser";
+  phase = "100k paused worker step and committed autosave";
   await writeCount(100000);
   const large = (await snapshot()).world;
   assert.equal(large.flocks[large.selected].data.length, 400000);
   const birds = large.flocks.reduce((n, flock) => n + flock.config.count, 0);
+  await click("files");
+  await page.fill("#saveName", "Paused large baseline");
+  await click("saveNow");
+  await page.locator('#saved option[value="Paused large baseline"]').waitFor({state: "attached"});
+  // Close and step in the same task to exercise a queued close event.
+  // Observe the real Worker message without changing its scheduling. A
+  // second synchronous click must not queue another step or run locally.
+  const probe = await page.evaluate(() => {
+    document.getElementById("closeFiles").click();
+    const button = document.getElementById("step"), posts = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...rest) {
+      posts.push(message.steps);
+      return post.call(this, message, ...rest);
+    };
+    try {
+      button.click();
+      const disabled = button.disabled;
+      button.click();
+      return {disabled, posts};
+    } finally { Worker.prototype.postMessage = post; }
+  });
+  assert.deepEqual(probe, {disabled: true, posts: [1]});
+  await advance(large.tick + 1);
+  await page.locator("#step:enabled").waitFor();
+  const committed = (await snapshot()).world;
+  assert.equal(committed.tick, large.tick + 1);
+
+  // The exact engine state (all positions/velocities/metadata) must be in
+  // the recovery slot, not just in the live drawing. Use the same browser
+  // engine as the reference so Float32 comparisons are byte-for-byte.
+  // A different autosave can share the same tick after a restore. Wait
+  // for this precise committed state, including its population and bytes.
+  const mismatch = await page.evaluate(async () => {
+    const {decode, encode, getSave} = await import("/try/flight/saves.mjs");
+    const {stepScene} = await import("/try/flight/engine.mjs");
+    const expected = decode(await getSave("Paused large baseline"));
+    expected.tick++;
+    stepScene(expected.flocks);
+    const a = new Uint8Array(encode(expected));
+    let b;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      b = new Uint8Array(await getSave("@auto"));
+      if (a.length === b.length && a.every((value, i) => value === b[i])) return null;
+      await new Promise(resolve => setTimeout(resolve, 125));
+    }
+    const offset = a.findIndex((value,i) => i >= 12 && value !== b[i]);
+    const summary = bytes => {
+      if (!bytes.length) return null;
+      const w = decode(bytes.buffer);
+      return {tick: w.tick, counts: w.flocks.map(f => f.config.count), bytes: bytes.length,
+        sample: Array.from(bytes.slice(offset,offset+16))};
+    };
+    return {offset, expected: summary(a), actual: summary(b)};
+  });
+  assert.deepEqual(mismatch, null, "recovery should match one engine step: " + JSON.stringify(mismatch));
+
+  phase = "cancel paused worker step when opening the save dialog";
+  await page.evaluate(() => {
+    document.getElementById("step").click();
+    document.getElementById("files").click();
+  });
+  await page.locator("#library[open]").waitFor();
+  await page.locator("#step:enabled").waitFor();
+  await click("closeFiles");
+  assert.deepEqual((await snapshot()).world, committed, "dialog must not expose a stale worker reply");
+
+  phase = "cancel paused worker step when resuming and pausing";
+  await page.evaluate(() => {
+    document.getElementById("step").click();
+    const play = document.getElementById("play");
+    play.click();
+    play.click();
+  });
+  await page.locator("#step:enabled").waitFor();
+  assert.deepEqual((await snapshot()).world, committed, "cancelled manual step must not commit after play/pause");
+
+  phase = "cancel paused worker step when editing the active flock";
+  await page.evaluate(() => {
+    document.getElementById("step").click();
+    const select = document.getElementById("flock");
+    select.value = "0";
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+  });
+  await page.locator("#step:enabled").waitFor();
+  assert.deepEqual((await snapshot()).world, {...committed, selected: 0},
+    "changing flock must keep the edit and reject the pending frame");
+
+  phase = "100k in a running browser";
   const start = await tick();
   const began = performance.now();
   await click("play");
@@ -225,8 +314,8 @@ async function portable(saved) {
   await advance(saved.world.tick + 1);
   const next = (await snapshot()).world;
   assert.equal(next.tick, saved.world.tick + 1);
+  stepScene(saved.world.flocks);
   for (const [i, flock] of saved.world.flocks.entries()) {
-    stepFlock(flock);
     assert.equal(next.flocks[i].tick, flock.tick);
     assert.equal(next.flocks[i].target, flock.target);
     assert.equal(next.flocks[i].data.length, flock.data.length);

@@ -1,6 +1,7 @@
 package mcpclient_test
 
 import (
+	"encoding/json"
 	"context"
 	"errors"
 	"strings"

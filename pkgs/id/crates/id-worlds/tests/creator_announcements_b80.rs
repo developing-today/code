@@ -50,7 +50,14 @@ fn schedule_evaluate_and_deliver_announcement() {
     let mut delivery = RecordingDelivery {
         delivered: Vec::new(),
     };
-    let outcomes = log.evaluate(10_000 + ON_TIME_GRACE_MS / 2, &subjects, &mut delivery, None).unwrap();
+    let outcomes = log
+        .evaluate(
+            10_000 + ON_TIME_GRACE_MS / 2,
+            &subjects,
+            &mut delivery,
+            None,
+        )
+        .unwrap();
     assert_eq!(outcomes.len(), 1);
     assert!(matches!(
         &outcomes[0],
@@ -109,7 +116,9 @@ fn rejects_unpublished_and_supports_cancel_and_no_delivery() {
             None,
         )
         .unwrap();
-    let outcomes = log.evaluate(25_000, &subjects, &mut NoDelivery, None).unwrap();
+    let outcomes = log
+        .evaluate(25_000, &subjects, &mut NoDelivery, None)
+        .unwrap();
     assert!(outcomes.iter().any(|o| matches!(
         o,
         EvaluationOutcome::FiredDeliveryPending { id, .. } if id == &id2

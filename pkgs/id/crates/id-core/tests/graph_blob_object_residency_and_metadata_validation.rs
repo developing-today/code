@@ -10,7 +10,10 @@ use id_core::graph::blob_object::{
 
 fn scoped(items: &[&str]) -> BlobResidencyScope {
     BlobResidencyScope::Scoped {
-        jurisdictions: items.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        jurisdictions: items
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -44,13 +47,19 @@ fn residency_scope_validation_and_respects_source() {
     let empty = scoped(&[]);
     assert!(matches!(
         empty.validate(),
-        Err(BlobObjectError::InvalidField { field: "residency_scope.jurisdictions", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "residency_scope.jurisdictions",
+            ..
+        })
     ));
 
     let bad_label = scoped(&["EU WEST"]);
     assert!(matches!(
         bad_label.validate(),
-        Err(BlobObjectError::InvalidField { field: "residency_scope.jurisdictions", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "residency_scope.jurisdictions",
+            ..
+        })
     ));
 }
 
@@ -62,19 +71,28 @@ fn blob_object_validate_enforces_chunk_log_byte_len_mime_and_metadata() {
     blob.bao_chunk_log = MAX_BAO_CHUNK_LOG + 1;
     assert!(matches!(
         blob.validate(),
-        Err(BlobObjectError::InvalidField { field: "bao_chunk_log", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "bao_chunk_log",
+            ..
+        })
     ));
     blob.bao_chunk_log = DEFAULT_BAO_CHUNK_LOG;
 
     blob.byte_len = MAX_BLOB_BYTE_LEN + 1;
     assert!(matches!(
         blob.validate(),
-        Err(BlobObjectError::InvalidField { field: "byte_len", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "byte_len",
+            ..
+        })
     ));
     blob.byte_len = 10;
 
     blob.media_type = "not-a-mime".to_owned();
-    assert!(matches!(blob.validate(), Err(BlobObjectError::InvalidField { .. })));
+    assert!(matches!(
+        blob.validate(),
+        Err(BlobObjectError::InvalidField { .. })
+    ));
     blob.media_type = "image/png".to_owned();
 
     blob.metadata = Some(BlobMetadata {
@@ -83,7 +101,10 @@ fn blob_object_validate_enforces_chunk_log_byte_len_mime_and_metadata() {
     });
     assert!(matches!(
         blob.validate(),
-        Err(BlobObjectError::InvalidField { field: "metadata.codec", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "metadata.codec",
+            ..
+        })
     ));
 
     blob.metadata = Some(BlobMetadata {
@@ -97,7 +118,10 @@ fn blob_object_validate_enforces_chunk_log_byte_len_mime_and_metadata() {
     });
     assert!(matches!(
         blob.validate(),
-        Err(BlobObjectError::InvalidField { field: "metadata.sprite_grid", .. })
+        Err(BlobObjectError::InvalidField {
+            field: "metadata.sprite_grid",
+            ..
+        })
     ));
 
     blob.metadata = Some(BlobMetadata {

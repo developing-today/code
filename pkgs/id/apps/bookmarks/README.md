@@ -8,10 +8,10 @@ also **clip** a page: paste its text into the bookmark, and the words stay
 searchable after the page changes or goes away. `find` searches titles,
 URLs, tags, notes and clipped text.
 
-The app is pure (L1, `permissions = []`): it asks the host for nothing,
-and it never fetches a page itself. One `core/App.roc` drives every
-surface (roc-world, roc-web-wasm and roc-stdio, plus the line-mode text
-surfaces).
+The app is pure (L1, `permissions = ["graph", "graph.read"]`): it never
+fetches a page itself, and exposes structured ID Graph triples alongside
+its Netscape export. One `core/App.roc` drives every surface (roc-world,
+roc-web-wasm and roc-stdio, plus the line-mode text surfaces).
 
 ## Commands
 
@@ -26,7 +26,16 @@ surfaces).
 | `find <text>`                                 | Case-insensitive search over everything, the archive included.                                     |
 | `remove <n>`                                  | Delete a bookmark.                                                                                 |
 | `export`                                      | A Netscape bookmark file (`<!DOCTYPE NETSCAPE-Bookmark-file-1>`) with tags and notes.              |
+| `graph`, `graph export`                       | Summary counts (`GRAPH marks=<n> tags=<e>`) or raw `id.bookmarks/v1` graph triples.                |
 | `import`                                      | Paste a bookmark file. `end` or `</DL>` finishes, `cancel` stops.                                  |
+
+## ID Graph
+
+- Permissions: `["graph", "graph.read"]` (`purity = "pure"`).
+- `graph export` emits newline-delimited `id.bookmarks/v1` triples (`subject<TAB>predicate<TAB>json_object`) under subject `id.bookmarks/v1:mark:<id>` with predicates `type`, `id`, `url`, `title`, `read`, `archived`, optional `note`, and one `tagged` triple per tag. Empty collections return `GRAPH_EXPORT empty`.
+- Page archive bodies are omitted from graph records to keep exports concise and bounded.
+- `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no bookmarks exist).
+
 
 ## URL rules
 

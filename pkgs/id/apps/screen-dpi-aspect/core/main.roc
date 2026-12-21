@@ -1,0 +1,5 @@
+package [App] {
+    kit: "../../../packages/id-app-kit/package.roc",
+    foundation: "../../../packages/id-foundation/package.roc",
+    shared: "../../../packages/id-portions/package.roc",
+}

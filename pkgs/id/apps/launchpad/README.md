@@ -17,6 +17,7 @@ and newlines in display titles with spaces. An event can be up to 4096 bytes.
 | `add<TAB>id<TAB>title` | Append a unique listing. The first row starts selected. |
 | `select<TAB>id` | Move to a visible listing by its opaque identifier. |
 | `prev` or `k`, `next` or `j` | Wrap around the visible list. |
+| `home` or `g`, `end` or `G` | Jump to the first or last visible listing. |
 | `launch` | Request the selected listing on this event. |
 
 Read `snapshot()` for the selected ID or an empty string when no rows exist.

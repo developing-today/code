@@ -2,7 +2,9 @@
 
 use anyhow::Result;
 use ed25519_dalek::SigningKey;
-use id_directory::invites::{AcceptSender, Invitation, InviteEvent, RouteStatus, check_route, join};
+use id_directory::invites::{
+    AcceptSender, Invitation, InviteEvent, RouteStatus, check_route, join,
+};
 use id_events::groups::Role;
 use iroh_base::{EndpointAddr, SecretKey, TransportAddr};
 use iroh_tickets::endpoint::EndpointTicket;
@@ -33,11 +35,20 @@ fn check_route_and_join_verified_and_unverified() {
     let event = InviteEvent::sign(&key, &group, Role::Write, 5_000, &ticket);
 
     let link = Invitation::link(group, key.verifying_key().to_bytes(), ticket.clone()).unwrap();
-    assert_eq!(check_route(&link, Some(&event), 4_999).unwrap(), RouteStatus::Verified);
-    assert_eq!(check_route(&link, None, 4_999).unwrap(), RouteStatus::Unverified);
+    assert_eq!(
+        check_route(&link, Some(&event), 4_999).unwrap(),
+        RouteStatus::Verified
+    );
+    assert_eq!(
+        check_route(&link, None, 4_999).unwrap(),
+        RouteStatus::Unverified
+    );
 
     let bare = Invitation::bare(ticket).unwrap();
-    assert_eq!(check_route(&bare, Some(&event), 4_999).unwrap(), RouteStatus::Unverified);
+    assert_eq!(
+        check_route(&bare, Some(&event), 4_999).unwrap(),
+        RouteStatus::Unverified
+    );
 
     let mut sender = RecordingSender::default();
     let status = join(&link, Some(&event), 1_000, &mut sender, b"accept-bytes").unwrap();
@@ -58,7 +69,8 @@ fn join_refuses_expired_or_mismatched_event_without_sending() {
     assert!(join(&link, Some(&event), 5_000, &mut sender, b"payload").is_err());
     assert!(sender.sent.is_empty());
 
-    let wrong_inviter = Invitation::link(group, other_key.verifying_key().to_bytes(), ticket).unwrap();
+    let wrong_inviter =
+        Invitation::link(group, other_key.verifying_key().to_bytes(), ticket).unwrap();
     assert!(join(&wrong_inviter, Some(&event), 1_000, &mut sender, b"payload").is_err());
     assert!(sender.sent.is_empty());
 }
