@@ -952,15 +952,15 @@ mod tests {
         let metrics = WorldMetrics::default();
         // One snapshot is never enough to call a world hot.
         assert_eq!(metrics.snapshot(0).hotness.band, HotnessBand::Healthy);
-        // Sustained queue growth across snapshots is critical (#2275):
-        // each snapshot retains its sample, so the third sees growth.
+        // Back-to-back request-driven snapshots must not manufacture a
+        // critical signal from small queue changes.
         metrics.record_queue_depth(1);
         assert_eq!(metrics.snapshot(0).hotness.band, HotnessBand::Healthy);
         metrics.record_queue_depth(2);
         let snapshot = metrics.snapshot(0);
-        assert_eq!(snapshot.hotness.band, HotnessBand::Critical);
+        assert_eq!(snapshot.hotness.band, HotnessBand::Warning);
         assert_eq!(snapshot.hotness.samples, 3);
         let json = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(json["hotness"]["band"], "critical");
+        assert_eq!(json["hotness"]["band"], "warning");
     }
 }

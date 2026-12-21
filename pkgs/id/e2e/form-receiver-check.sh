@@ -22,7 +22,11 @@ node --version
 bun build "$id_root/web/src/world-form.ts" --target browser --outfile "$out/presenter.mjs"
 
 cd "$id_root"
-cargo test --locked -p id-worlds --lib --no-run --message-format=json > "$out/cargo.json"
+if ! cargo test --locked -p id-worlds --lib --no-run --message-format=json > "$out/cargo.json"; then
+  jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered // .message.message' \
+    "$out/cargo.json" >&2
+  exit 1
+fi
 exe=$(jq -r 'select(.reason=="compiler-artifact" and .profile.test==true and .target.name=="id_worlds" and .executable!=null)|.executable' "$out/cargo.json" | tail -1)
 test -x "$exe"
 "$exe" form_retry_ --nocapture | tee "$out/actor"
@@ -35,4 +39,5 @@ node node_modules/playwright/cli.js install --with-deps "$@"
 for browser in "$@"; do
   node fixtures/form-browser-receiver.mjs "$out/presenter.mjs" "$exe" "$browser" | tee "$out/$browser"
   grep -Fx "ID_FORM_BROWSER_RECEIVER_OK=$browser" "$out/$browser"
+  grep -Fx "ID_FORM_BROWSER_OFFLINE_RETRY_OK=$browser" "$out/$browser"
 done

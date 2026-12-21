@@ -31,19 +31,57 @@ AsciiWords := {}.{
         Err(reason) => Err(reason)
     }
 
+    ## Render an already-tokenized list of lowercase ASCII words in the requested style.
+    format_words : List(Str), Style -> Str
+    format_words = |words, style| match style {
+        Style.Kebab => Str.join_with(words, "-")
+        Style.Snake => Str.join_with(words, "_")
+        Style.Dot => Str.join_with(words, ".")
+        Style.Camel => Str.join_with(List.map_with_index(words, |word, i| if i == 0 { word } else { capitalize(word) }), "")
+        Style.Pascal => Str.join_with(List.map(words, capitalize), "")
+        Style.Title => Str.join_with(List.map(words, capitalize), " ")
+        Style.Constant => Str.join_with(List.map(words, upper_word), "_")
+    }
+
     ## Render the bounded words without changing tokenization.
     convert : Str, U64, Style -> Try(Str, [OverByteBudget])
     convert = |text, limit, style| match split(text, limit) {
         Err(reason) => Err(reason)
-        Ok(words) => Ok(match style {
-            Style.Kebab => Str.join_with(words, "-")
-            Style.Snake => Str.join_with(words, "_")
-            Style.Dot => Str.join_with(words, ".")
-            Style.Camel => Str.join_with(List.map_with_index(words, |word, i| if i == 0 { word } else { capitalize(word) }), "")
-            Style.Pascal => Str.join_with(List.map(words, capitalize), "")
-            Style.Title => Str.join_with(List.map(words, capitalize), " ")
-            Style.Constant => Str.join_with(List.map(words, upper_word), "_")
-        })
+        Ok(words) => Ok(format_words(words, style))
+    }
+
+    ## Split bounded ASCII words and join them with a caller-chosen separator.
+    join : Str, U64, Str -> Try(Str, [OverByteBudget])
+    join = |text, limit, separator| match split(text, limit) {
+        Err(reason) => Err(reason)
+        Ok(words) => Ok(Str.join_with(words, separator))
+    }
+
+    ## Count tokenized ASCII words within the caller's byte budget.
+    word_count : Str, U64 -> Try(U64, [OverByteBudget])
+    word_count = |text, limit| match split(text, limit) {
+        Err(reason) => Err(reason)
+        Ok(words) => Ok(List.len(words))
+    }
+
+    ## Check whether non-empty text within budget is a valid ASCII identifier
+    ## ([A-Za-z_][A-Za-z0-9_]*).
+    is_ascii_identifier : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_ascii_identifier = |text, max_bytes| {
+        limit = if max_bytes < 4096 { max_bytes } else { 4096 }
+        if Str.count_utf8_bytes(text) > limit { Err(OverByteBudget) }
+        else {
+            bytes = Str.to_utf8(text)
+            if List.is_empty(bytes) { Ok(Bool.False) }
+            else {
+                valid = List.fold_with_index(bytes, Bool.True, |ok, byte, index| {
+                    if !ok { Bool.False }
+                    else if index == 0 { is_upper(byte) or is_lower(byte) or byte == 95 }
+                    else { is_upper(byte) or is_lower(byte) or is_digit(byte) or byte == 95 }
+                })
+                Ok(valid)
+            }
+        }
     }
 
 }
@@ -71,3 +109,18 @@ capitalize = |word| Str.from_utf8_lossy(List.map_with_index(Str.to_utf8(word), |
 upper_word : Str -> Str
 upper_word = |word| Str.from_utf8_lossy(List.map(Str.to_utf8(word), |byte|
     if is_lower(byte) { byte - 32 } else { byte }))
+
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Kebab) == Ok("http-server2-config")
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Snake) == Ok("http_server2_config")
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Dot) == Ok("http.server2.config")
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Camel) == Ok("httpServer2Config")
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Pascal) == Ok("HttpServer2Config")
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Title) == Ok("Http Server2 Config")
+expect AsciiWords.convert("HTTPServer2Config", 64, AsciiWords.Style.Constant) == Ok("HTTP_SERVER2_CONFIG")
+expect AsciiWords.join("helloWorld_42", 64, "/") == Ok("hello/world/42")
+expect AsciiWords.word_count("helloWorld_42", 64) == Ok(3)
+expect AsciiWords.word_count("too-long", 3) == Err(OverByteBudget)
+expect AsciiWords.is_ascii_identifier("_valid_id9", 64) == Ok(Bool.True)
+expect AsciiWords.is_ascii_identifier("9invalid", 64) == Ok(Bool.False)
+expect AsciiWords.is_ascii_identifier("", 64) == Ok(Bool.False)
+expect AsciiWords.is_ascii_identifier("has-dash", 64) == Ok(Bool.False)

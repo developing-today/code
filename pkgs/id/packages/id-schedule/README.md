@@ -29,3 +29,9 @@ coverage, not an individual boundary. Overlap and back-to-back windows
 therefore stay open continuously, and Always means the union covers all
 week. Invalid entries reject the whole request. The helper checks only
 window boundaries; it does not simulate every minute.
+
+`WeekWindow.covered_minutes` reports the number of distinct civil
+minutes covered per week. It counts overlapping, adjacent or duplicate
+windows once and honors the Sunday-to-Monday wrap. Like `combined`,
+it rejects an empty or invalid window list and does not use a real clock
+or account for daylight-saving elapsed time.

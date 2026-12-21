@@ -77,3 +77,13 @@ changing tick positions, note lengths, or silence. It validates the input
 phrase and rejects the whole operation if a note would fall outside MIDI
 0–127, giving the zero-based note index. Tempo maps are separate and can
 be passed through unchanged to the exporter.
+
+`Arrangement.stretch(timeline, factor)` lengthens a phrase by a whole-number
+factor from 1 through 128. It scales note starts, durations, and all
+silence exactly without changing pitch. A result exceeding 12,288 ticks is
+rejected. This does not rewrite a separate tempo map or schedule playback.
+
+`Arrangement.stretch_with_tempos` also scales existing tempo-change tick
+positions with the phrase. BPM values stay the same; the performance
+becomes longer instead of playing faster at a changed tempo. The map must
+start at tick zero and may have a final change at, but not after, the end.

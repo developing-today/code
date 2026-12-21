@@ -258,6 +258,54 @@ const CABINET_LAYOUT_ROW0 = [
   [360,-670],[505,-650],[650,-670],
   [795,-650],[440,-800],[620,-800]
 ]
+// Keep inner district (r === 0) pinned verbatim so existing cabinet locations never move.
+// Outer rings (r >= 1) progressively spread cabinets further apart while staying clear
+// of perimeter shelves, crates, aisles, and tile boundaries.
+export function layoutForStation(p) {
+  const base = p.y ? CABINET_LAYOUT_SOUTH : CABINET_LAYOUT_ROW0
+  const r = Math.max(Math.floor(p.x / 4), Math.floor(p.y / 4))
+  if (r <= 0 || !p.y) return base
+  const spread = 1 + Math.min(0.18, r * 0.03)
+  return base.map(([x, y]) => {
+    const sx = Math.round(Math.max(-855, Math.min(875, x * spread)))
+    const sy = Math.round(Math.max(-760, Math.min(760, y * spread)))
+    return [sx, sy]
+  })
+}
+
+// Per-walk-in knowledge map: every walk-in knows at most ONE copy per catalog title.
+// Origin (0,0) maps straight to primary directory(i). Other walk-ins deterministically
+// substitute a local district copy for select indices, keeping other physical duplicates
+// unlisted from this walk-in's map.
+export function walkInDirectory(walkIn, catalogue) {
+  const len = catalogue?.length ?? 0
+  const out = new Map()
+  const wx = Math.floor((walkIn?.x ?? 0) / 4) * 4
+  const wy = Math.floor((walkIn?.y ?? 0) / 4) * 4
+  const isOrigin = wx === 0 && wy === 0
+  for (let i = 0; i < len; i++) {
+    const g = catalogue[i]
+    if (!g?.id || out.has(g.id)) continue
+    if (isOrigin) {
+      out.set(g.id, directory(i))
+    } else {
+      const alt = ((Math.imul(wx + 1, 193) + Math.imul(wy + 1, 311) + i * 17) >>> 0) % 15
+      const localStation = { x: wx + (alt % 4), y: wy + Math.floor(alt / 4) }
+      const useLocal = ((i + wx + wy) & 3) === 0 && address(localStation.x, localStation.y)
+      out.set(g.id, useLocal ? localStation : directory(i))
+    }
+  }
+  return out
+}
+
+// Pick a deterministic-or-random valid reachable cabinet station.
+export function pickRandomCabinetStation(catalogue, rand = Math.random) {
+  const len = catalogue?.length ?? 0
+  if (len <= 0) return { station: { x: 0, y: 0 }, game: null }
+  const idx = Math.min(len - 1, Math.max(0, Math.floor(rand() * len)))
+  return { station: directory(idx), game: catalogue[idx] ?? null, index: idx }
+}
+
 function tile(p, catalog) {
   const X=p.x*W, Y=-p.y*H, items=[]
   function add(kind,label,x,y,w,h,extra={}) {
@@ -270,7 +318,7 @@ function tile(p, catalog) {
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
     const start=first(p)
-    const layout=p.y?CABINET_LAYOUT_SOUTH:CABINET_LAYOUT_ROW0
+    const layout=layoutForStation(p)
     for (let i=0;i<BANK && catalog.length;i++) {
       const index=start+i, primary=index<catalog.length
       const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
@@ -626,14 +674,22 @@ export function warehouse(api) {
     <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.
     <button type="button" aria-label="Bookmark">☆</button><button type="button">Copy</button><button>Go</button></form>
     <aside hidden>Great distance. <button>OK</button><button>Cancel</button></aside>
+    <div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>
     <input type="search" aria-label="Find" placeholder="Search">
     <nav></nav></section>`
     const q=sel=>panel.querySelector('.freight '+sel)
-    const status=q('div'),screen=q('canvas'),form=q('form'),ask=q('aside'),search=q('[type=search]'),list=q('nav')
+    const status=q('div'),screen=q('canvas'),form=q('form'),ask=q('aside'),search=q('[type=search]'),list=q('nav'),randBtn=q('[data-random-cabinet]')
     const [X,Y,mark,copy]=form.elements
     const c=screen.getContext('2d')
     screen.hidden=!full
     form.hidden=mode==='quick'
+    if(randBtn){
+      randBtn.hidden=!full
+      randBtn.onclick=()=>{
+        const pick=pickRandomCabinetStation(catalogue)
+        choose(pick.station,pick.game?.title??dot(pick.station),pick.game?.id??'')
+      }
+    }
     const allowed=p=>p && (full || (back?confirmed[key(p)]:prefs.marks[key(p)]&&prefs.visited[key(p)]))
     let chosen=s, hits=[], focused='', pages=16
     function choose(p,text,focus='') {
@@ -733,9 +789,20 @@ export function warehouse(api) {
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
           if(machine)row(here,'▣ '+machine.label+' · '+visitor,id)
         }
+        const wx = Math.floor(s.x / 4) * 4, wy = Math.floor(s.y / 4) * 4
+        const isOrigin = wx === 0 && wy === 0
+        const seenIds = new Set()
         for(let i=0;i<catalogue.length&&n<=pages;i++){
           const g=catalogue[i]
-          row(directory(i),g.title,g.id)
+          if(!g?.id || seenIds.has(g.id)) continue
+          seenIds.add(g.id)
+          let loc = directory(i)
+          if(!isOrigin){
+            const alt=((Math.imul(wx+1,193)+Math.imul(wy+1,311)+i*17)>>>0)%15
+            const localPt={x:wx+(alt%4),y:wy+Math.floor(alt/4)}
+            if(((i+wx+wy)&3)===0 && address(localPt.x,localPt.y)) loc=localPt
+          }
+          row(loc,g.title,g.id)
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })

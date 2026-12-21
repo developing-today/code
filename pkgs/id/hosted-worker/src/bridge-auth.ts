@@ -34,6 +34,32 @@ export const MAX_META_SESSIONS_PER_PREFIX = 32;
  * so an ordinary Bridge batch proof can never be replayed as policy. */
 export type AuthContext = "push" | "pull" | "heads" | "ws" | "export" | "b02-snapshot";
 
+const TEXT_ENCODER = new TextEncoder();
+let cachedEmptyBodyHashHex: string | null = null;
+
+function emptyBodyHashHex(): string {
+  if (cachedEmptyBodyHashHex === null) {
+    cachedEmptyBodyHashHex = bodyHashHex(new Uint8Array(0));
+  }
+  return cachedEmptyBodyHashHex;
+}
+
+/** Byte-wise constant-time string equality over UTF-8 bytes. */
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const ab = TEXT_ENCODER.encode(a);
+  const bb = TEXT_ENCODER.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function isValidFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 const verifiedPeers = new WeakSet<object>();
 const verifiedBatches = new WeakSet<object>();
 
@@ -102,7 +128,7 @@ export async function restoreVerifiedBridgePeer(
     const key = hexToBytes(peerId);
     const signature = hexToBytes(persisted.signatureHex);
     if (key.length !== 32 || signature.length !== 64) return null;
-    const transcript = authTranscript(bindingId, persisted.nonce, topic, bodyHashHex(new Uint8Array(0)));
+    const transcript = authTranscript(bindingId, persisted.nonce, topic, emptyBodyHashHex());
     if (!(await verifyEd25519(key, signature, transcript))) return null;
     return mintVerifiedBridgePeer(bindingId, peerId, topic, receiptId);
   } catch {
@@ -146,7 +172,7 @@ export function authTranscript(
   context: AuthContext,
   bodyHashHex: string,
 ): Uint8Array {
-  return new TextEncoder().encode(`id.bridge-auth.v1\n${bindingId}\n${nonceHex}\n${context}\n${bodyHashHex}`);
+  return TEXT_ENCODER.encode(`id.bridge-auth.v1\n${bindingId}\n${nonceHex}\n${context}\n${bodyHashHex}`);
 }
 
 export function bodyHashHex(body: Uint8Array): string {
@@ -193,7 +219,15 @@ export async function verifyProof(
   } catch {
     return null;
   }
-  if (record.nonce !== args.nonce || args.nowMs > record.expiresAt) return null;
+  if (
+    typeof record.nonce !== "string" ||
+    !isValidFiniteNumber(record.expiresAt) ||
+    !isValidFiniteNumber(args.nowMs) ||
+    !constantTimeStringEqual(record.nonce, args.nonce) ||
+    args.nowMs > record.expiresAt
+  ) {
+    return null;
+  }
   let signature: Uint8Array;
   let key: Uint8Array;
   try {
@@ -202,6 +236,7 @@ export async function verifyProof(
   } catch {
     return null;
   }
+  if (key.length !== 32 || signature.length !== 64) return null;
   const transcript = authTranscript(args.bindingId, args.nonce, args.context, bodyHashHex(args.body));
   if (!(await verifyEd25519(key, signature, transcript))) return null;
   const receiptId = args.persistPeer ? randomHex(32) : null;
@@ -235,15 +270,17 @@ export function issueResumeToken(store: BridgeStore, bindingId: string, nowMs: n
 }
 
 export function checkResumeToken(store: BridgeStore, token: string, bindingId: string, nowMs: number): boolean {
-  const raw = store.metaGet(`bridge:resume:${token}`);
+  if (!isValidFiniteNumber(nowMs)) return false;
+  const metaKey = `bridge:resume:${token}`;
+  const raw = store.metaGet(metaKey);
   if (!raw) return false;
   try {
-    const record = JSON.parse(raw) as { bindingId: string; expiresAt: number };
-    if (nowMs > record.expiresAt) {
-      store.metaDelete?.(`bridge:resume:${token}`);
+    const record = JSON.parse(raw) as { bindingId?: unknown; expiresAt?: unknown };
+    if (!isValidFiniteNumber(record.expiresAt) || nowMs > record.expiresAt) {
+      store.metaDelete?.(metaKey);
       return false;
     }
-    return record.bindingId === bindingId;
+    return typeof record.bindingId === "string" && record.bindingId === bindingId;
   } catch {
     return false;
   }

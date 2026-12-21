@@ -170,5 +170,76 @@ class VerifyOfflineTest(unittest.TestCase):
                 vo.verify(apk, player)
 
 
+    def test_rejects_non_object_roster_entry_and_non_bool_service(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=["not-an-object", {"id": "asteroids", "title": "Asteroids"}],
+                worker_modules={"asteroids": VALID_WASM},
+                apk_modules={"asteroids": VALID_WASM},
+            )
+            with self.assertRaisesRegex(ValueError, "JSON objects"):
+                vo.verify(apk, player)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=[{"id": "asteroids", "title": "Asteroids", "service": "yes"}],
+                worker_catalog=[],
+                worker_modules={},
+                apk_modules={},
+            )
+            with self.assertRaisesRegex(ValueError, "boolean"):
+                vo.verify(apk, player)
+
+    def test_rejects_unlisted_stray_wasm_module_in_apk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roster = [{"id": "asteroids", "title": "Asteroids"}]
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=roster,
+                worker_modules={"asteroids": VALID_WASM},
+                apk_modules={"asteroids": VALID_WASM, "rogue": VALID_WASM},
+            )
+            with self.assertRaisesRegex(ValueError, "Unexpected offline module"):
+                vo.verify(apk, player)
+
+    def test_rejects_truncated_wasm_version_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            truncated = b"\x00asm\x01\x00"
+            roster = [{"id": "asteroids", "title": "Asteroids"}]
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=roster,
+                worker_modules={"asteroids": truncated},
+                apk_modules={"asteroids": truncated},
+            )
+            with self.assertRaisesRegex(ValueError, "Missing or different offline module"):
+                vo.verify(apk, player)
+
+    def test_reports_missing_apk_or_worker_entries_as_value_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roster = [{"id": "asteroids", "title": "Asteroids"}]
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=roster,
+                worker_modules={"asteroids": VALID_WASM},
+                apk_modules={},
+            )
+            with self.assertRaisesRegex(ValueError, "Missing APK entry"):
+                vo.verify(apk, player)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            roster = [{"id": "asteroids", "title": "Asteroids"}]
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=roster,
+                worker_modules={"asteroids": VALID_WASM},
+                apk_modules={"asteroids": VALID_WASM},
+            )
+            (player / "apps" / "asteroids-web.wasm").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing Worker file"):
+                vo.verify(apk, player)
+
 if __name__ == "__main__":
     unittest.main()

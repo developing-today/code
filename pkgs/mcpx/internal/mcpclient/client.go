@@ -43,6 +43,95 @@ type Transport interface {
 	Info() string
 }
 
+// legacySessionGate admits concurrent requests while allowing recovery to
+// exclude sends for the complete forget-and-initialize transition. Waiters
+// observe their contexts instead of blocking in sync.Mutex.Lock.
+type legacySessionGate struct {
+	mu             sync.Mutex
+	readers        int
+	writer         bool
+	waitingWriters int
+	changed        chan struct{}
+}
+
+func newLegacySessionGate() *legacySessionGate {
+	return &legacySessionGate{changed: make(chan struct{})}
+}
+
+func (g *legacySessionGate) changedLocked() chan struct{} {
+	if g.changed == nil {
+		g.changed = make(chan struct{})
+	}
+	return g.changed
+}
+
+func (g *legacySessionGate) signalLocked() {
+	if g.changed != nil {
+		close(g.changed)
+	}
+	g.changed = make(chan struct{})
+}
+
+func (g *legacySessionGate) acquireRead(ctx context.Context) error {
+	for {
+		g.mu.Lock()
+		if !g.writer && g.waitingWriters == 0 {
+			g.readers++
+			g.mu.Unlock()
+			return nil
+		}
+		changed := g.changedLocked()
+		g.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+func (g *legacySessionGate) releaseRead() {
+	g.mu.Lock()
+	g.readers--
+	if g.readers == 0 {
+		g.signalLocked()
+	}
+	g.mu.Unlock()
+}
+
+func (g *legacySessionGate) acquireWrite(ctx context.Context) error {
+	g.mu.Lock()
+	g.waitingWriters++
+	g.signalLocked()
+	for {
+		if !g.writer && g.readers == 0 {
+			g.writer = true
+			g.waitingWriters--
+			g.mu.Unlock()
+			return nil
+		}
+		changed := g.changedLocked()
+		g.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			g.mu.Lock()
+			g.waitingWriters--
+			g.signalLocked()
+			g.mu.Unlock()
+			return ctx.Err()
+		case <-changed:
+			g.mu.Lock()
+		}
+	}
+}
+
+func (g *legacySessionGate) releaseWrite() {
+	g.mu.Lock()
+	g.writer = false
+	g.signalLocked()
+	g.mu.Unlock()
+}
+
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      *int64          `json:"id,omitempty"`
@@ -74,6 +163,17 @@ type rpcResponse struct {
 	sendErr error
 }
 
+// ClientMetadata is one settled handshake's metadata. Read it with
+// Client.Metadata so recovery cannot expose a mixture of handshakes.
+type ClientMetadata struct {
+	Era          Era
+	Negotiated   string
+	ServerInfo   ServerInfo
+	Capabilities map[string]json.RawMessage
+	Instructions string
+	MetaVersion  string
+}
+
 // Client is a connected MCP session.
 type Client struct {
 	t      Transport
@@ -83,19 +183,17 @@ type Client struct {
 	// once before the read loop starts and never reassigned.
 	recorder *RecordTransport
 
-	mu      sync.Mutex
-	pending map[int64]chan *rpcResponse
-	closed  bool
-	closeCh chan struct{}
-	recvErr error
+	mu         sync.Mutex
+	metadataMu sync.RWMutex
+	pending    map[int64]chan *rpcResponse
+	closed     bool
+	closeCh    chan struct{}
+	recvErr    error
 
 	ServerInfo   ServerInfo
 	Capabilities map[string]json.RawMessage
 	// Era is which protocol generation this connection settled on.
 	Era Era
-	// modern mirrors Era == EraModern for the read loop, which runs while
-	// connect is still deciding and so cannot read Era without a race.
-	modern atomic.Bool
 	// detaching is set while Detach has the transport; the read loop then
 	// ends without failing the session.
 	detaching atomic.Bool
@@ -103,11 +201,6 @@ type Client struct {
 	loopDone chan struct{}
 	// Negotiated is the version actually in use.
 	Negotiated string
-	// negotiated mirrors Negotiated for answer, which runs on the server's
-	// goroutine while a concurrent recovery's finishLegacy may be writing
-	// Negotiated after a session-ending 404. Reading the plain field there
-	// raced that write; the mirror is published by every writer.
-	negotiated atomic.Value // string
 	// toolValidators holds each listed tool's compiled input/output
 	// schema validators (schemacheck.go), keyed by tool name.
 	toolValidators map[string]*toolSchemas
@@ -160,7 +253,8 @@ type Client struct {
 	probeTimeout time.Duration
 	// logLevel is the level stamped into each modern request's _meta; empty
 	// means none, and a modern server then sends no log messages.
-	logLevel string
+	logLevel       string
+	legacyLogLevel string
 	// relays are the calls in flight whose host asked for progress or log
 	// messages, each with the progress token mcpx sent upstream for it.
 	relays map[*Relay]*relayState
@@ -168,13 +262,11 @@ type Client struct {
 	// (compact JSON), so an inbound notifications/cancelled can stop one.
 	asked    map[string]*askedReq
 	relaySeq atomic.Int64
-	// reinitMu singleflights legacy session recovery: N concurrent calls
-	// 404ing from one upstream restart produce exactly one initialize.
-	// reinitGen counts completed recoveries, so a call whose session
-	// generation was already replaced knows to retry without recovering
-	// again.
-	reinitMu  sync.Mutex
+	// reinitGen counts completed legacy session recoveries so stale
+	// server-initiated requests from a dead session are retired (#26626).
 	reinitGen atomic.Uint64
+	// reinitGate admits concurrent legacy sends and singleflights recovery.
+	reinitGate legacySessionGate
 	// resumedSession limits the cold-resume recovery to the first
 	// application request. resumedFirstRequest stays set until that request
 	// succeeds or its one recovery attempt is consumed.
@@ -211,6 +303,44 @@ type Client struct {
 	// initialize. Servers use it to explain conventions their schemas cannot:
 	// chrome-devtools-mcp, for instance, describes how page ids are obtained.
 	Instructions string
+}
+
+// Metadata returns one coherent, detached snapshot of the settled handshake.
+func (c *Client) Metadata() ClientMetadata {
+	c.metadataMu.RLock()
+	defer c.metadataMu.RUnlock()
+	return ClientMetadata{
+		Era:          c.Era,
+		Negotiated:   c.Negotiated,
+		ServerInfo:   c.ServerInfo,
+		Capabilities: cloneCapabilities(c.Capabilities),
+		Instructions: c.Instructions,
+		MetaVersion:  c.metaVersion,
+	}
+}
+
+// publishMetadata replaces every handshake field while holding the lock used
+// by Metadata, so readers see either the previous or the new handshake.
+func (c *Client) publishMetadata(m ClientMetadata) {
+	c.metadataMu.Lock()
+	c.Era = m.Era
+	c.Negotiated = m.Negotiated
+	c.ServerInfo = m.ServerInfo
+	c.Capabilities = cloneCapabilities(m.Capabilities)
+	c.Instructions = m.Instructions
+	c.metaVersion = m.MetaVersion
+	c.metadataMu.Unlock()
+}
+
+func cloneCapabilities(in map[string]json.RawMessage) map[string]json.RawMessage {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(in))
+	for name, value := range in {
+		out[name] = append(json.RawMessage(nil), value...)
+	}
+	return out
 }
 
 // ServerInfo is the identity a server reports during initialize.
@@ -471,9 +601,6 @@ func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
 	switch pref {
 	case ForceLegacy:
 		err = c.initializeLegacy(ctx, c.clientName, c.clientVersion)
-		if err == nil {
-			c.Era = EraLegacy
-		}
 	case ForceModern:
 		err = c.probe(ctx, false)
 	case PreferLegacy:
@@ -485,13 +612,14 @@ func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
 		_ = c.Close()
 		return nil, err
 	}
-	if c.Era == EraModern {
+	metadata := c.Metadata()
+	if metadata.Era == EraModern {
 		c.startListen()
 	}
 	switch {
 	case o.Preference == ForceLegacy || o.Preference == ForceModern:
 		c.Source = SourceForced
-	case cached != "" && cached == c.Era:
+	case cached != "" && cached == metadata.Era:
 		c.Source = SourceCache
 	default:
 		c.Source = SourceProbe
@@ -547,17 +675,13 @@ func (c *Client) finishLegacy(ctx context.Context, ir initResult) error {
 	if !legacyVersion(ir.ProtocolVersion) {
 		return &UnsupportedVersionError{Version: ir.ProtocolVersion, Supported: LegacyVersions}
 	}
-	c.metaVersion = ""
-	c.ServerInfo = ir.ServerInfo
-	c.Capabilities = ir.Capabilities
-	c.Instructions = ir.Instructions
-	c.Negotiated = ir.ProtocolVersion
-	c.negotiated.Store(ir.ProtocolVersion)
-	c.Era = EraLegacy
-	// Publish the era mirror, as probe and Resume do: a connection that
-	// settled modern and then fell back to a legacy recovery would
-	// otherwise leave the mirror saying modern for its whole life.
-	c.modern.Store(false)
+	c.publishMetadata(ClientMetadata{
+		Era:          EraLegacy,
+		Negotiated:   ir.ProtocolVersion,
+		ServerInfo:   ir.ServerInfo,
+		Capabilities: ir.Capabilities,
+		Instructions: ir.Instructions,
+	})
 
 	if h, ok := c.t.(interface{ setNegotiated(string) }); ok {
 		h.setNegotiated(ir.ProtocolVersion)
@@ -599,7 +723,7 @@ func (e *UnsupportedVersionError) Error() string {
 
 // Supports reports whether the server advertised a capability.
 func (c *Client) Supports(cap string) bool {
-	_, ok := c.Capabilities[cap]
+	_, ok := c.Metadata().Capabilities[cap]
 	return ok
 }
 
@@ -661,7 +785,7 @@ func (c *Client) dispatch(origin context.Context, raw []byte) {
 			// 2026-07-28 forbids answering a server's request; the earlier
 			// revisions require it. Dropped only when 2026-07-28's rule
 			// governs (see spec.Governs).
-			if c.modern.Load() && spec.Current().Governs("2026-07-28") {
+			if c.modernEra() == EraModern && spec.Current().Governs("2026-07-28") {
 				// 2026-07-28 has no server-to-client requests: a server
 				// asks through input_required results instead (SEP-2260,
 				// SEP-2322). The stdio transport page says the client
@@ -1082,7 +1206,7 @@ func (c *Client) invalidate(kind string, n Notifications) {
 // legacy server has no resources/subscribe to answer, and a modern one is
 // never sent resourceSubscriptions it did not declare (see listener.filter).
 func (c *Client) CanSubscribeResources() bool {
-	return declares(c.Capabilities, "resources", "subscribe")
+	return declares(c.Metadata().Capabilities, "resources", "subscribe")
 }
 
 // declares reports whether a capability object sets a boolean flag.
@@ -1132,7 +1256,7 @@ func (c *Client) SubscribeResourceAfterRecovery(ctx context.Context, uri string)
 		return nil
 	}
 	params, _ := json.Marshal(map[string]string{"uri": uri})
-	_, err := c.roundTripOnce(ctx, "resources/subscribe", params)
+	_, err, _ := c.roundTripOnceWithAdmission(ctx, "resources/subscribe", params, false)
 	return err
 }
 
@@ -1203,7 +1327,13 @@ func (c *Client) SetLogLevel(ctx context.Context, level string) error {
 	}
 	params, _ := json.Marshal(map[string]string{"level": level})
 	var out json.RawMessage
-	return c.call(ctx, "logging/setLevel", params, &out)
+	if err := c.call(ctx, "logging/setLevel", params, &out); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.legacyLogLevel = level
+	c.mu.Unlock()
+	return nil
 }
 
 // Root is a directory a server may work within.
@@ -1266,6 +1396,24 @@ func (c *Client) notify(ctx context.Context, method string, params json.RawMessa
 	if err != nil {
 		return err
 	}
+	if c.modernEra() != EraModern && method != "notifications/initialized" {
+		if err := c.reinitGate.acquireRead(ctx); err != nil {
+			return err
+		}
+		var releaseOnce sync.Once
+		release := func(legacySessionIdentity) {
+			releaseOnce.Do(func() {
+				c.reinitGate.releaseRead()
+			})
+		}
+		defer release(legacySessionIdentity{})
+		if admitted, ok := c.t.(interface {
+			sendAdmitted(context.Context, []byte, func(legacySessionIdentity)) error
+		}); ok {
+			return admitted.sendAdmitted(ctx, b, release)
+		}
+		release(legacySessionIdentity{})
+	}
 	return c.t.Send(ctx, b)
 }
 
@@ -1279,7 +1427,7 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 // it except a tools/call whose tool has not declared itself safe to
 // repeat (see CallTool).
 func (c *Client) callReissue(ctx context.Context, method string, params json.RawMessage, out any, allowReissue bool) error {
-	version := c.metaVersion
+	version := c.Metadata().MetaVersion
 	if version == "" {
 		raw, err := c.roundTrip(ctx, method, params, allowReissue)
 		if err != nil || out == nil {
@@ -1371,21 +1519,30 @@ func isStreamLost(err error) bool {
 // a caller cancellation is never re-issued. Each input_required round
 // is its own call to roundTrip, so each round re-issues independently.
 func (c *Client) roundTrip(ctx context.Context, method string, params json.RawMessage, allowReissue bool) (json.RawMessage, error) {
-	gen := c.reinitGen.Load()
 	resumedFirst := c.resumedFirstRequest.Load()
+	recovered := false
 	for attempt := 0; ; attempt++ {
-		raw, err := c.roundTripOnce(ctx, method, params)
+		raw, err, usedSession := c.roundTripOnceWithIdentity(ctx, method, params)
 		if err == nil {
 			if resumedFirst {
 				c.resumedFirstRequest.CompareAndSwap(true, false)
 			}
 			return raw, err
 		}
-		if attempt == 0 && (c.sessionGone(err, method, resumedFirst) || (resumedFirst && c.sessionRejected(err))) {
-			if !c.reinitializeLegacy(ctx, gen, resumedFirst) {
+		if c.sessionGone(err, method, resumedFirst) || (resumedFirst && c.sessionRejected(err)) {
+			retry, didRecover, recoveryErr := c.reinitializeLegacy(ctx, usedSession, resumedFirst, !recovered)
+			if recoveryErr != nil {
+				return nil, recoveryErr
+			}
+			if !retry {
 				return raw, err
 			}
-			return c.roundTripOnce(ctx, method, params)
+			recovered = recovered || didRecover
+			if resumedFirst {
+				c.resumedFirstRequest.CompareAndSwap(true, false)
+				resumedFirst = false
+			}
+			continue
 		}
 		if resumedFirst {
 			c.resumedFirstRequest.CompareAndSwap(true, false)
@@ -1400,9 +1557,9 @@ func (c *Client) roundTrip(ctx context.Context, method string, params json.RawMe
 // request (never initialize itself; notifications never reach roundTrip)
 // failed with HTTP 404 on a legacy-era connection.
 func (c *Client) sessionGone(err error, method string, resumedFirst bool) bool {
-	// The atomic modern mirror, not c.Era: a concurrent recovery's
-	// finishLegacy writes Era, and this check runs on every failed call.
-	if method == "initialize" || c.modern.Load() {
+	// Use the synchronized snapshot: a recovery may replace the handshake
+	// while this check runs on a failed call.
+	if method == "initialize" || c.modernEra() == EraModern {
 		return false
 	}
 	if c.resumedSession.Load() && !resumedFirst {
@@ -1417,31 +1574,65 @@ func (c *Client) sessionRejected(err error) bool {
 	return errors.As(err, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden)
 }
 
+type legacySessionIdentity struct {
+	id         string
+	generation uint64
+}
+
+type legacySessionIdentityProvider interface {
+	sessionIdentity() legacySessionIdentity
+}
+
 // reinitializeLegacy replaces a forgotten legacy session, singleflight
-// across concurrent calls. gen is the recovery generation the failed call
-// set out with: if it has already moved, another call replaced the
-// session and this one simply retries on it. It reports whether the
-// caller should retry its request.
-func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirst bool) bool {
+// across concurrent calls. The failed attempt's session identity, rather
+// than a generation sampled before the request, decides whether another
+// caller has already replaced it. The wait uses ctx so each caller can
+// leave independently while another request initializes the replacement.
+func (c *Client) reinitializeLegacy(ctx context.Context, used legacySessionIdentity, resumedFirst, allowInitialize bool) (bool, bool, error) {
 	ft, ok := c.t.(interface{ forgetSession() bool })
 	if !ok {
-		return false // stdio transports have no session to forget
+		return false, false, nil // stdio transports have no session to forget
 	}
-	c.reinitMu.Lock()
-	defer c.reinitMu.Unlock()
-	if c.reinitGen.Load() != gen {
-		return true
+	if err := c.reinitGate.acquireWrite(ctx); err != nil {
+		return false, false, err
+	}
+	defer c.reinitGate.releaseWrite()
+	provider, ok := c.t.(legacySessionIdentityProvider)
+	if !ok || used.id == "" {
+		return false, false, nil
+	}
+	if provider.sessionIdentity() != used {
+		return true, false, nil
+	}
+	if !allowInitialize {
+		return false, false, nil
 	}
 	if c.resumedSession.Load() {
 		if !resumedFirst || !c.resumedFirstRequest.CompareAndSwap(true, false) {
-			return false
+			return false, false, nil
 		}
 	}
 	if !ft.forgetSession() {
-		return false
+		return false, false, nil
 	}
 	if err := c.initializeLegacy(ctx, c.clientName, c.clientVersion); err != nil {
-		return false
+		if ctx.Err() != nil {
+			return false, false, ctx.Err()
+		}
+		return false, false, nil
+	}
+	c.mu.Lock()
+	legacyLogLevel := c.legacyLogLevel
+	loggingSupported := c.Supports("logging")
+	c.mu.Unlock()
+	if legacyLogLevel != "" && loggingSupported {
+		params, _ := json.Marshal(map[string]string{"level": legacyLogLevel})
+		if _, err, _ := c.roundTripOnceWithAdmission(ctx, "logging/setLevel", params, false); err != nil {
+			if ctx.Err() != nil {
+				return false, false, ctx.Err()
+			}
+			return false, false, nil
+		}
 	}
 	c.reinitGen.Add(1)
 	// The replaced session's outstanding server requests are retired:
@@ -1466,7 +1657,7 @@ func (c *Client) reinitializeLegacy(ctx context.Context, gen uint64, resumedFirs
 	for _, kind := range []string{"tools", "resources", "prompts"} {
 		c.invalidate(kind, n)
 	}
-	return true
+	return true, true, nil
 }
 
 // allocateRequestID is shared by probes, subscriptions and ordinary calls.
@@ -1491,9 +1682,37 @@ func (c *Client) allocateRequestID() (int64, error) {
 // recovery: both recoveries live in roundTrip, and the retries they make
 // go through here so a call is never recovered twice.
 func (c *Client) roundTripOnce(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	raw, err, _ := c.roundTripOnceWithIdentity(ctx, method, params)
+	return raw, err
+}
+
+func (c *Client) roundTripOnceWithIdentity(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error, legacySessionIdentity) {
+	return c.roundTripOnceWithAdmission(ctx, method, params, method != "initialize")
+}
+
+func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, params json.RawMessage, admit bool) (json.RawMessage, error, legacySessionIdentity) {
+	var usedSession legacySessionIdentity
+	legacyAdmission := admit && c.modernEra() != EraModern
+	if legacyAdmission {
+		if err := c.reinitGate.acquireRead(ctx); err != nil {
+			return nil, err, usedSession
+		}
+		if provider, ok := c.t.(legacySessionIdentityProvider); ok {
+			usedSession = provider.sessionIdentity()
+		}
+	}
+	var releaseOnce sync.Once
+	releaseGate := func() {
+		if legacyAdmission {
+			releaseOnce.Do(func() {
+				c.reinitGate.releaseRead()
+			})
+		}
+	}
+	defer releaseGate()
 	id, err := c.allocateRequestID()
 	if err != nil {
-		return nil, err
+		return nil, err, usedSession
 	}
 	ch := make(chan *rpcResponse, 1)
 
@@ -1504,16 +1723,32 @@ func (c *Client) roundTripOnce(ctx context.Context, method string, params json.R
 		if err == nil {
 			err = errors.New("client closed")
 		}
-		return nil, err
+		return nil, err, usedSession
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
 
 	b, err := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
 	if err != nil {
-		return nil, err
+		return nil, err, usedSession
 	}
-	if err := c.t.Send(ctx, b); err != nil {
+	if legacyAdmission {
+		if admitted, ok := c.t.(interface {
+			sendAdmitted(context.Context, []byte, func(legacySessionIdentity)) error
+		}); ok {
+			err = admitted.sendAdmitted(ctx, b, func(identity legacySessionIdentity) {
+				usedSession = identity
+				releaseGate()
+			})
+		} else {
+			releaseGate()
+			err = c.t.Send(ctx, b)
+		}
+	} else {
+		err = c.t.Send(ctx, b)
+	}
+	releaseGate()
+	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -1523,7 +1758,7 @@ func (c *Client) roundTripOnce(ctx context.Context, method string, params json.R
 			// out here, not below -- and was never told.
 			c.cancelled(method, id, ctx.Err())
 		}
-		return nil, err
+		return nil, err, usedSession
 	}
 
 	select {
@@ -1532,18 +1767,18 @@ func (c *Client) roundTripOnce(ctx context.Context, method string, params json.R
 		delete(c.pending, id)
 		c.mu.Unlock()
 		c.cancelled(method, id, ctx.Err())
-		return nil, ctx.Err()
+		return nil, ctx.Err(), usedSession
 	case resp := <-ch:
 		if resp.Error != nil {
 			if ctx.Err() != nil && isStreamLost(resp.Error) {
 				// The caller cancelled while the stream broke:
 				// cancellation is the truthful outcome, and a
 				// cancelled request is never re-issued.
-				return nil, ctx.Err()
+				return nil, ctx.Err(), usedSession
 			}
-			return nil, resp.Error
+			return nil, resp.Error, usedSession
 		}
-		return resp.Result, nil
+		return resp.Result, nil, usedSession
 	}
 }
 
@@ -1916,11 +2151,10 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (json.RawM
 		// headers toolCallHeaders just set; withFleetHeaders merges,
 		// never overwriting an explicit per-request header.
 		hctx = withFleetHeaders(hctx)
-		if attempt == 0 {
-			// After toolCallHeaders: on a modern HTTP connection it
-			// has just listed, so the retained hints are current.
-			allowReissue = c.toolCallReissueAllowed(name)
-		}
+		// Re-evaluate after toolCallHeaders on every attempt. A
+		// header-mismatch retry refreshes tools/list and may replace the
+		// annotations that determine whether re-issuing is safe.
+		allowReissue = c.toolCallReissueAllowed(name)
 		err = c.callReissue(hctx, "tools/call", params, &raw, allowReissue)
 		var re *rpcError
 		if attempt == 0 && errors.As(err, &re) && re.Code == codeHeaderMismatch && c.mirrorsHeaders() {

@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
 last-modified: 2026-12-20
-revision: 1
+revision: 2
 ---
 
 # Census Verification Ledger (PR #28462 / `572bb8a`)
@@ -34,8 +34,8 @@ All statuses follow the strict scope filter and mandatory empirical validation r
 | Goal Slug | Disposition | Evidence / Issue / Justification |
 | --- | --- | --- |
 | `multi-transport-reach-any-protocol-as-a-carrier-for-the-p2p-id-fleet-stack` | `GAP` | Open epic `#13926` & design `#13929`; still in design/queue stage (no runtime adapters built yet). Tracked in [`../research-catalog/topics-concepts/multi-transport-carriers.md`](../research-catalog/topics-concepts/multi-transport-carriers.md). |
-| `super-app-on-the-id-graph-social-world-arcade-and-game-launcher` | `IN_PROGRESS` | Epic `#27657` + children `#27658`–`#27668`, gaps `#27681`–`#27692`. Live `id-launchpad.developing-today.workers.dev/try/super/` returned HTTP 200 at `1231b38d`; `npm run test:super` passed `459/459`. Hosted edition (`#27686`) & latency re-run (`#27692`) queued for Wave 3. |
-| `unified-pm-id-platform-and-fleet-deploy-release-system` | `IN_PROGRESS` | Epic `#25896`. Design (PR `#25917`) and version algebra (PR `#25950`) landed. `#25900` (`archer/25900-version-core` @ `125e7d9a`) has NO PR yet, and PR `#25964` (`#25907` Worker source preservation) is open — both queued for Wave 2. |
+| `super-app-on-the-id-graph-social-world-arcade-and-game-launcher` | `IN_PROGRESS` | Epic `#27657` + children `#27658`–`#27668`, gaps `#27681`–`#27692`. Live `id-launchpad.developing-today.workers.dev/try/super/` returned HTTP 200 at `1231b38d`; `npm run test:super` passed `459/459`. Wave 3 shipped PR `#28656` (`6d18de6a`): `id-hosted-worker` live (HTTP 503 fail-closed, D1 `daf46d3c-3961-4ed7-8318-cf0bec6d2294` v5, 4 R2 `us`/`eu`, GHA `50694208149`/`50694568454` green; WFP `10121` & FedRAMP `10003` on `#28660`); `#27692` verified (`96g` burst p50 `232.4 → 55.2 ms`, p95 `364.3 → 234.3 ms`, still > 100 ms). |
+| `unified-pm-id-platform-and-fleet-deploy-release-system` | `IN_PROGRESS` | Epic `#25896`. Design (PR `#25917`) and version algebra (PR `#25950`) landed. `#25900` closed via PR `#28651` (`2c695b42`, `version_core` 31/31 tests); `#25907` landed via PR `#28652` (`94319ed2`, closed `#25964`). Remaining `#25897`–`#25914` slices stay `IN_PROGRESS`. |
 | `zettelkasten-notes-system-emanote-repos` | `OUT_OF_SCOPE` | Personal Emanote brain-dump/Zettelkasten note-taking workflow outside `developing-today/code` engineering deliverables. |
 
 ### Blocked (4)
@@ -274,3 +274,5 @@ All statuses follow the strict scope filter and mandatory empirical validation r
 ## Change log
 
 - r1 (2026-12-20): Initial complete verification ledger covering all 66 goals, 88 memory topics, 4 other memory areas, and 6 closed-issue empirical audits at `main` `5df45a58`.
+
+- r2 (2026-12-20): Wave 2–5 update — recorded merged PRs `#28651` (`#25900` closed), `#28652` (`#25964` closed), `#28654` (`roc-arcade-program` + 298-entry `INDEX.md`), `#28656` (live `id-hosted-worker` + `#27692` latency), `#28657`/`#28681`/`#28684`/`#28685` (62 Drive series landed), Draft PRs `#28655`/`#28683`/`#28686`, Root Epics `#28658`/`#28659`, and issues `#28660`–`#28669`, `#28687`. Total rows remain 164 (26 / 6 / 18 / 12 / 102).

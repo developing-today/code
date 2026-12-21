@@ -77,8 +77,10 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawablesWithIntrinsicBounds(R.drawable.launchpad, 0, 0, 0);
         // Keep the icon at toolbar size independent of launcher asset density.
         android.graphics.drawable.Drawable mark = title.getCompoundDrawables()[0];
-        mark.setBounds(0, 0, dp(34), dp(34));
-        title.setCompoundDrawables(mark, null, null, null);
+        if (mark != null) {
+            mark.setBounds(0, 0, dp(34), dp(34));
+            title.setCompoundDrawables(mark, null, null, null);
+        }
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
         Button sound = button("♪", () -> {
@@ -170,7 +172,9 @@ public final class LaunchpadActivity extends Activity {
         results.setDividerHeight(dp(8));
         results.setAdapter(rows);
         results.setEmptyView(message);
-        results.setOnItemClickListener((parent, view, index, id) -> details(visible.get(index), null));
+        results.setOnItemClickListener((parent, view, index, id) -> {
+            if (index >= 0 && index < visible.size()) details(visible.get(index), null);
+        });
         root.addView(results, fill());
 
         LinearLayout nav = row();
@@ -215,7 +219,12 @@ public final class LaunchpadActivity extends Activity {
         if (data != null) {
             entries.clear();
             JSONArray list = data.optJSONArray("listings");
-            for (int i = 0; i < list.length(); i++) entries.add(list.optJSONObject(i));
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item != null) entries.add(item);
+                }
+            }
             entries.sort(Comparator.comparing((JSONObject x) -> !x.optBoolean("featured"))
                     .thenComparing(x -> x.optString("title"), String.CASE_INSENSITIVE_ORDER));
             status = live ? "Live" : data.optLong("updated") > 0 ? "Last saved" : "Bundled";
@@ -270,6 +279,7 @@ public final class LaunchpadActivity extends Activity {
     }
 
     private JSONObject find(String id) {
+        if (id == null) return null;
         for (JSONObject x : entries) if (id.equals(x.optString("id"))) return x;
         return null;
     }
@@ -295,13 +305,19 @@ public final class LaunchpadActivity extends Activity {
 
     // The directory and graph must offer the same destinations in the same order.
     static Catalog.LaunchOptions options(Context context, JSONObject item, String room) {
-        return new Catalog.LaunchOptions(item, room, PlayerActivity.available(context, item.optString("id")));
+        return new Catalog.LaunchOptions(item, room,
+                item != null && PlayerActivity.available(context, item.optString("id")));
     }
 
     private void share(String url) {
+        if (url == null || url.isEmpty()) return;
         Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, url);
-        startActivity(Intent.createChooser(intent, "Share Launchpad link"));
+        try {
+            startActivity(Intent.createChooser(intent, "Share Launchpad link"));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            notice("No app could share this link.");
+        }
     }
 
     private void notice(String text) {
@@ -342,7 +358,10 @@ public final class LaunchpadActivity extends Activity {
         updates.close();
         badge.close();
         io.shutdownNow();
-        if (dialog != null) dialog.dismiss();
+        if (dialog != null) {
+            dialog.dismiss();
+            dialog = null;
+        }
         super.onDestroy();
     }
 
@@ -385,7 +404,8 @@ public final class LaunchpadActivity extends Activity {
 
     private void details(JSONObject x, String room) {
         if (x == null) return;
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+        InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(query.getWindowToken(), 0);
         String id = x.optString("id");
         Catalog.Target target = new Catalog.Target(id, room);
         selected = target;

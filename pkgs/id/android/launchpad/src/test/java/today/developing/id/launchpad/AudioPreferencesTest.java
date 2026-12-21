@@ -57,4 +57,32 @@ public class AudioPreferencesTest {
         assertNull(AudioPreferences.decode("{bad"));
         assertNull(AudioPreferences.decode("{\"sfx\":\"" + "x".repeat(600) + "\"}"));
     }
+
+    @Test public void raisingMusicOrSfxPercentUnmutesSymmetrically() {
+        AudioPreferences muted = AudioPreferences.DEFAULT.withMuted(true);
+        assertTrue(muted.muted);
+        assertEquals(0f, muted.effectiveMusicGain(), 0.001f);
+
+        AudioPreferences unmutedMusic = muted.withMusicPercent(55);
+        assertFalse(unmutedMusic.muted);
+        assertTrue(unmutedMusic.music);
+        assertEquals(55, unmutedMusic.musicPercent);
+        assertEquals(0.55f, unmutedMusic.effectiveMusicGain(), 0.001f);
+
+        AudioPreferences stillMutedAtZero = muted.withMusicPercent(0);
+        assertTrue(stillMutedAtZero.muted);
+        assertFalse(stillMutedAtZero.music);
+    }
+
+    @Test public void nonBooleanJsonFieldsFallBackToDefaultsInsteadOfCoercingToFalse() {
+        AudioPreferences parsed = AudioPreferences.decode(
+                "{\"sfx\":null,\"music\":\"yes\",\"muted\":\"false\",\"haptics\":1,\"captions\":{},\"reducedMotion\":[]}");
+        assertNotNull(parsed);
+        assertEquals(AudioPreferences.DEFAULT.sfx, parsed.sfx);
+        assertEquals(AudioPreferences.DEFAULT.music, parsed.music);
+        assertFalse(parsed.muted);
+        assertEquals(AudioPreferences.DEFAULT.haptics, parsed.haptics);
+        assertEquals(AudioPreferences.DEFAULT.captions, parsed.captions);
+        assertEquals(AudioPreferences.DEFAULT.reducedMotion, parsed.reducedMotion);
+    }
 }

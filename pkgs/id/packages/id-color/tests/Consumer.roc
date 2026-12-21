@@ -28,3 +28,40 @@ expect {
     lighter.ratio_hundredths == 448 and !lighter.aa_normal and lighter.aa_large
         and !lighter.aaa_large and darker.aa_normal and darker.aaa_large and !darker.aaa_normal
 }
+
+expect !Contrast.is_light(grey(0))
+    and Contrast.is_light(grey(255))
+    and Contrast.is_light({ r: 255, g: 0, b: 0 })
+    and !Contrast.is_light({ r: 0, g: 0, b: 255 })
+
+expect {
+    dark_bg = Contrast.best_text_color(grey(0))
+    light_bg = Contrast.best_text_color(grey(255))
+    dark_bg.r == 255 and dark_bg.g == 255 and dark_bg.b == 255
+        and light_bg.r == 0 and light_bg.g == 0 and light_bg.b == 0
+}
+
+expect Contrast.meets_aa(grey(118), grey(255), Bool.False)
+    and !Contrast.meets_aa(grey(119), grey(255), Bool.False)
+    and Contrast.meets_aa(grey(119), grey(255), Bool.True)
+    and !Contrast.meets_aaa(grey(118), grey(255), Bool.False)
+    and Contrast.meets_aaa(grey(118), grey(255), Bool.True)
+
+expect Contrast.ratio_str(Contrast.evaluate(grey(0), grey(255))) == "21.00:1"
+    and Contrast.ratio_str(Contrast.evaluate(grey(119), grey(255))) == "4.48:1"
+    and Contrast.ratio_str(Contrast.evaluate(grey(128), grey(128))) == "1.00:1"
+
+expect Contrast.to_hex({ r: 0, g: 0, b: 0 }) == "#000000"
+    and Contrast.to_hex({ r: 255, g: 16, b: 128 }) == "#ff1080"
+
+expect match (
+    Contrast.from_hex("#ff1080"),
+    Contrast.from_hex("FF1080"),
+    Contrast.from_hex("#000"),
+    Contrast.from_hex("#gggggg"),
+) {
+    (Ok(a), Ok(b), Err(InvalidHex), Err(InvalidHex)) =>
+        a.r == 255 and a.g == 16 and a.b == 128
+            and b.r == 255 and b.g == 16 and b.b == 128
+    _ => Bool.False
+}

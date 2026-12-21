@@ -30,7 +30,7 @@ export const SPRINT_MAX_SPEED = 390
 const LIMIT = 96, WINDOW = 65536, SPEED = 400
 const FRAME_MS = 5, ADAPTIVE_FRAME_MIN_MS = 5, FRAME_MIN_SOCKETS = 4
 const ACTIVE_MOVER_WINDOW_MS = 1500, ACTIVE_MOVER_THRESHOLD = 4
-const COMMIT_MS = 2, COMMIT_LIMIT = 16
+const COMMIT_MS = 2, COMMIT_LIMIT = LIMIT, COMMIT_CHUNK = 16
 const SCALE_CLASSES = new Set(['small','medium','large'])
 const ALLOWED_ROOMS = new Set(['Arcade','Backroom','Atrium','Reception','Bar','Den','Hall','Warehouse'])
 const ALLOWED_TOPICS = new Set(['pose','chat','edit','trip','leave','scores'])
@@ -1317,19 +1317,31 @@ export class SuperWorld {
       live.push([ws,entry])
     }
     if(!live.length)return
-    // Each statement has <=80 bound parameters, with no interpolated inputs.
-    const events=[],anchors=[]
-    for(const [,{a,payload}] of live) {
+    // Commit up to LIMIT (96) moves in one transaction while chunking each
+    // statement to <=COMMIT_CHUNK (16) rows (<=80 bound params, no interpolation).
+    // Coalesce duplicate actor IDs in anchors so the latest pose wins.
+    const eventRows=live.map(([,{a,payload}])=>[a.time,a.player.id,'pose',payload])
+    const latestAnchors=new Map()
+    for(const [,{a}] of live) {
       const {id,x,y}=a.player
-      events.push(a.time,id,'pose',payload)
-      anchors.push(id,x,y,a.n,a.time)
+      latestAnchors.set(id,[id,x,y,a.n,a.time])
     }
-    const rows=shape=>Array(live.length).fill(shape).join(',')
+    const anchorRows=[...latestAnchors.values()]
+    const rows=(count,shape)=>Array(count).fill(shape).join(',')
     try {
       this.ctx.storage.transactionSync(()=>{
-        const ids=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES '+
-          rows('(?,?,?,?)')+' RETURNING seq',...events)]
-        this.sql.exec('INSERT OR REPLACE INTO anchors VALUES '+rows('(?,?,?,?,?)'),...anchors)
+        const ids=[]
+        for(let i=0;i<eventRows.length;i+=COMMIT_CHUNK) {
+          const chunk=eventRows.slice(i,i+COMMIT_CHUNK)
+          const inserted=[...this.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES '+
+            rows(chunk.length,'(?,?,?,?)')+' RETURNING seq',...chunk.flat())]
+          for(const row of inserted)ids.push(row)
+        }
+        for(let i=0;i<anchorRows.length;i+=COMMIT_CHUNK) {
+          const chunk=anchorRows.slice(i,i+COMMIT_CHUNK)
+          this.sql.exec('INSERT OR REPLACE INTO anchors VALUES '+
+            rows(chunk.length,'(?,?,?,?,?)'),...chunk.flat())
+        }
         for(const {seq} of ids)this.trim(seq)
       })
     } catch(error) {
@@ -1353,22 +1365,25 @@ export class SuperWorld {
       if(active>maxActive)maxActive=active
     }
     // Emit the entire committed batch together so ms===0 never explodes into N unbatched pose frames.
+    // When a queued burst (>=COMMIT_CHUNK) drains, emit immediately instead of re-arming the extra 3 ms timer.
     if(!players.length)return
-    if(!this.frame){
-      const sockets=this.ctx.getWebSockets().length
-      const targetMs=maxActive>=32?FRAME_MS:ADAPTIVE_FRAME_MIN_MS
-      const ms=Math.max(0,targetMs-COMMIT_MS)
-      if(sockets<FRAME_MIN_SOCKETS||maxActive<ACTIVE_MOVER_THRESHOLD||ms===0){
-        this._emitPoses(players)
-        return
-      }
-      const frame=this.frame={players:[]}
-      frame.timer=setTimeout(()=>{
-        if(this.frame===frame)this.flushPoses()
-      },ms)
+    if(this.frame){
+      this.frame.players.push(...players)
+      if(players.length>=COMMIT_CHUNK||this.frame.players.length>=LIMIT)this.flushPoses()
+      return
     }
+    const sockets=this.ctx.getWebSockets().length
+    const targetMs=maxActive>=32?FRAME_MS:ADAPTIVE_FRAME_MIN_MS
+    const ms=Math.max(0,targetMs-COMMIT_MS)
+    if(sockets<FRAME_MIN_SOCKETS||maxActive<ACTIVE_MOVER_THRESHOLD||ms===0||players.length>=COMMIT_CHUNK){
+      this._emitPoses(players)
+      return
+    }
+    const frame=this.frame={players:[]}
+    frame.timer=setTimeout(()=>{
+      if(this.frame===frame)this.flushPoses()
+    },ms)
     this.frame.players.push(...players)
-    if(this.frame.players.length>=LIMIT)this.flushPoses()
   }
   save(ws,a,kind,data) {
     if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return

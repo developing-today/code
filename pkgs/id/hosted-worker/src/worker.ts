@@ -30,7 +30,6 @@ import {
   publicPlaneStub,
   tenantOpsStub,
   userStub,
-  type BlobsEnv,
   type ObjectNamespaceLike,
   type TenantWorkerNamespaceLike,
   parseBindingId,
@@ -63,6 +62,7 @@ import { HDR_ACTOR_ID, HDR_ACTOR_ROLE, HDR_TRIGGER } from "./tenant-ops.ts";
 import type { D1Binding } from "./d1-bridge-store.ts";
 import { handleInitialBindingRequest } from "./initial-binding-route.ts";
 import { handleRebindRequest } from "./rebind-route.ts";
+import { handleCapabilitiesRequest, type CapabilitiesEnv } from "./capabilities.ts";
 
 export { UserDO } from "./user-do.ts";
 // The tenancy control plane's per-tenant operations object (E2 of
@@ -77,7 +77,7 @@ export { TenantOpsDO } from "./tenant-ops.ts";
 // the scheduled handler drives its GC sweep.
 export { PublicPlaneDO } from "./public-plane-do.ts";
 
-interface Env extends BlobsEnv {
+interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
@@ -383,6 +383,18 @@ export default {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
       const url = new URL(req.url);
+      // Read-only, non-secret runtime capability diagnostics (#28660):
+      // stays reachable even when FRONT_DOOR_CALLERS is unconfigured so
+      // operators can distinguish unentitled tiers from outages.
+      if (url.pathname === "/v1/capabilities") {
+        return handleCapabilitiesRequest(req, env, {
+          hasPrimaryUserNamespace: Boolean(
+            env.USERS &&
+              typeof env.USERS.get === "function" &&
+              typeof env.USERS.jurisdiction === "function",
+          ),
+        });
+      }
       if (url.pathname.startsWith("/v1/internal/bindings/")) {
         return await handleRebindRequest(req, env);
       }

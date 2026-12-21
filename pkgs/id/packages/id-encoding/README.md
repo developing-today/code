@@ -4,7 +4,7 @@ Pure, zero-dependency text encodings for bytes, each checked by Roc expects agai
 
 | Module | What it does | Checked against |
 | --- | --- | --- |
-| `Base16` | Hex: lowercase out, either case in | RFC 4648 section 10 |
+| `Base16` | Hex: lowercase (`encode`) or uppercase (`encode_upper`) out, either case in | RFC 4648 section 10 |
 | `Base32` | RFC 4648 base32: uppercase and padded out, either case and optional padding in | RFC 4648 section 10 |
 | `Base58` | Bitcoin-alphabet base58, leading zero bytes as `1` | Bitcoin Core `base58_encode_decode.json` |
 | `Base64` | Standard padded base64 and unpadded URL-safe base64url | RFC 4648 section 10 |

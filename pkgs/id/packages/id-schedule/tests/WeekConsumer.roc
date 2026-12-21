@@ -79,3 +79,53 @@ expect match (WeekWindow.combined([], { day: 0, minute: 0 }),
         Err(WeekWindow.ManyFailure.InvalidCurrent)) => Bool.True
     _ => Bool.False
 }
+
+# Independently flattened coverage, without calling the single-window helper
+# or evaluating the production boundary algorithm.
+week_oracle : U64 -> (Bool, U64)
+week_oracle = |tick| {
+    if tick < 40 { (Bool.True, 40 - tick) }
+    else if tick < 2980 { (Bool.False, 2980 - tick) }
+    else if tick < 2982 { (Bool.True, 2982 - tick) }
+    else if tick < 10070 { (Bool.False, 10070 - tick) }
+    else { (Bool.True, 10120 - tick) }
+}
+
+expect {
+    windows = [when(2, 100, 2), when(0, 25, 15), when(6, 1430, 30),
+        when(0, 20, 10), when(0, 20, 10)]
+    days = List.map_with_index(List.repeat(Bool.True, 7), |_, index| index)
+    minutes = List.map_with_index(List.repeat(Bool.True, 1440), |_, index| index)
+    List.all(days, |day| List.all(minutes, |minute| {
+        (active, distance) = week_oracle(day * 1440 + minute)
+        match WeekWindow.combined(windows, { day, minute }) {
+            Ok(WeekWindow.Position.Open(actual)) => active and actual == distance
+            Ok(WeekWindow.Position.Closed(actual)) => !active and actual == distance
+            _ => Bool.False
+        }
+    }))
+}
+
+expect match WeekWindow.covered_minutes([when(2, 100, 2), when(0, 25, 15),
+    when(6, 1430, 30), when(0, 20, 10), when(0, 20, 10)]) {
+    Ok(52) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    separated = List.map_with_index(List.repeat(Bool.True, 64), |_, i| when(0, 1 + i * 2, 1))
+    match (WeekWindow.covered_minutes(separated),
+        WeekWindow.covered_minutes([when(0, 0, 5040), when(3, 720, 5040)]),
+        WeekWindow.covered_minutes([when(6, 1439, 1)])) {
+        (Ok(64), Ok(10080), Ok(1)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (WeekWindow.covered_minutes([]), WeekWindow.covered_minutes([when(0, 0, 0)]),
+    WeekWindow.covered_minutes([when(7, 0, 1)])) {
+    (Err(WeekWindow.ManyFailure.InvalidCount),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidLength)),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart))) => Bool.True
+    _ => Bool.False
+}

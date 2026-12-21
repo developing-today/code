@@ -46,7 +46,7 @@ HiddenView := {}.{
                 ok and List.len(flags) == List.len(hand)
             })
         if !valid {
-            List.map(hands, |hand| List.map(hand, |_| FaceDown))
+            all_face_down(hands)
         } else {
             List.fold_with_index(hands, [], |result, hand, seat| {
                 flags = List.get(visibility, seat) ?? []
@@ -58,6 +58,45 @@ HiddenView := {}.{
             })
         }
     }
+
+    ## Spectator/archive default for card-level views: every slot is FaceDown.
+    all_face_down : List(List(a)) -> List(List(Slot(a)))
+    all_face_down = |hands| List.map(hands, |hand| List.map(hand, |_| FaceDown))
+
+    ## Public card count of a projected hand, whether visible or redacted.
+    hand_len : Hand(a) -> U64
+    hand_len = |hand| match hand {
+        Visible(cards) => List.len(cards)
+        Redacted(count) => count
+    }
+
+    ## True when a projected hand exposes its card values.
+    is_visible : Hand(a) -> Bool
+    is_visible = |hand| match hand {
+        Visible(_) => Bool.True
+        Redacted(_) => Bool.False
+    }
+
+    ## Return the visible cards of a projected hand, or an empty list if redacted.
+    visible_cards : Hand(a) -> List(a)
+    visible_cards = |hand| match hand {
+        Visible(cards) => cards
+        Redacted(_) => []
+    }
+
+    ## Extract FaceUp card values in order from a seat's projected slots.
+    visible_slots : List(Slot(a)) -> List(a)
+    visible_slots = |slots| List.fold(slots, [], |acc, slot| match slot {
+        FaceUp(card) => List.append(acc, card)
+        FaceDown => acc
+    })
+
+    ## Count FaceUp slots in a seat's projected card list.
+    count_face_up : List(Slot(a)) -> U64
+    count_face_up = |slots| List.fold(slots, 0.U64, |acc, slot| match slot {
+        FaceUp(_) => acc + 1
+        FaceDown => acc
+    })
 
     project : U64, List(List(a)), Bool -> List(Hand(a))
     project = |viewer, hands, reveal_own| {

@@ -60,3 +60,41 @@ expect match (DiceSum.distribution(0, 6), DiceSum.distribution(16, 12)) {
         DiceSum.count_between(large, 192, 18446744073709551615) == 1
     _ => Bool.False
 }
+
+expect match DiceSum.distribution(2, 6) {
+    Ok(histogram) => {
+        sorted = [
+            2.U64, 3, 3, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6,
+            7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 11, 11, 12,
+        ]
+        List.all(List.map_with_index(sorted, |sum, rank| rank_is(histogram, rank, sum)), |case| case)
+            and rank_is_outside(histogram, 36)
+    }
+    Err(_) => Bool.False
+}
+
+expect match (DiceSum.distribution(0, 12), DiceSum.distribution(16, 1)) {
+    (Ok(empty), Ok(ones)) => rank_is(empty, 0, 0)
+        and rank_is(ones, 0, 16)
+        and rank_is_outside(ones, 18446744073709551615)
+    _ => Bool.False
+}
+
+expect match DiceSum.distribution(16, 12) {
+    Ok(histogram) => rank_is(histogram, 0, 16)
+        and rank_is(histogram, histogram.total - 1, 192)
+        and rank_is_outside(histogram, histogram.total)
+    Err(_) => Bool.False
+}
+
+rank_is : DiceSum.Distribution, U64, U64 -> Bool
+rank_is = |histogram, rank, expected| match DiceSum.sum_at_rank(histogram, rank) {
+    Ok(sum) => sum == expected
+    Err(_) => Bool.False
+}
+
+rank_is_outside : DiceSum.Distribution, U64 -> Bool
+rank_is_outside = |histogram, rank| match DiceSum.sum_at_rank(histogram, rank) {
+    Err(DiceSum.RankFailure.OutsideDistribution) => Bool.True
+    _ => Bool.False
+}

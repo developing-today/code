@@ -8,6 +8,8 @@ Finish times are `minutes:seconds` (`50:00`) or `hours:minutes:seconds` (`1:30:0
 
 Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which restates the current calculation as a `pace` command in plain form.
 
+Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
+
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh

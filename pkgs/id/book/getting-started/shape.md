@@ -137,7 +137,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    eight functions: `init`, `update`, `view`, `layout`, `records`,
    `wants`, `snapshot`, and `restore`.
 2. **Compile.** The program compiles to an import-free Wasm module under
-   Plaza ABI v1: the module exports `memory` plus 14 `plaza_*` exports
+   Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Nine Roc guest apps ship in the tree (surveyed
    2026-11-23), including the packaged two-player tic-tac-toe in

@@ -2,6 +2,8 @@
 //! info-label record or a reason the existing derivation needs compatibility
 //! review before its output can change.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,13 +53,6 @@ fn repo_root() -> PathBuf {
 
 fn legacy_allowlist() -> HashMap<(&'static str, &'static str), usize> {
     HashMap::from([
-        (
-            (
-                "pkgs/id/crates/id-core/src/recovery_codes.rs",
-                "// hkdf-audit: legacy=constructor paired with the slot-specific structured info below",
-            ),
-            1,
-        ),
         (
             (
                 "pkgs/id/crates/id-core/src/recovery_codes.rs",

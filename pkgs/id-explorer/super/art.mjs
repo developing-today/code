@@ -395,6 +395,25 @@ export function art(api,onReady) {
       }
     }
     c.restore()
+    if(fall) {
+      c.save()
+      c.translate(Math.round(p.x),Math.round(p.y))
+      c.scale(s,s)
+      const hx=faceSign*22,hy=-22
+      const spin=still?0:ms/170
+      if(typeof c.stroke==='function'){
+        c.strokeStyle='#ffe883aa'
+        c.lineWidth=1.5
+        c.beginPath()
+        c.arc(hx,hy,11,Math.PI*1.05,Math.PI*1.95)
+        c.stroke()
+      }
+      for(let i=0;i<3;i++){
+        const a=spin+i*(Math.PI*2/3)
+        glint(c,Math.round(hx+Math.cos(a)*11),Math.round(hy+Math.sin(a)*5),'#ffe883')
+      }
+      c.restore()
+    }
   }
 
   let active=new Set(), checked=-Infinity

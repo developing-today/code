@@ -145,3 +145,58 @@ expect match Arrangement.transpose(phrase, Arrangement.Direction.Up, 12) {
     }
     _ => Bool.False
 }
+
+expect match Arrangement.stretch(phrase, 3) {
+    Ok(line) => match Midi.encode(line, 120) {
+        Ok(bytes) => line.length_ticks == 36 and
+            List.map(line.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(6, 9, 60), (18, 3, 62)] and
+            List.take_first(bytes, 4) == [77, 84, 104, 100]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Arrangement.stretch(phrase, 1),
+    Arrangement.stretch({ length_ticks: 96, events: [] }, 128),
+    Arrangement.stretch({ length_ticks: 97, events: [] }, 128)) {
+    (Ok(line), Ok(silent), Err(Arrangement.StretchFailure.OutputTooLong)) =>
+        line.length_ticks == 12 and
+        List.map(line.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(2, 3, 60), (6, 1, 62)] and
+        silent.length_ticks == 12288 and List.len(silent.events) == 0
+    _ => Bool.False
+}
+
+expect match (Arrangement.stretch(phrase, 0), Arrangement.stretch(phrase, 129),
+    Arrangement.stretch({ ..phrase, length_ticks: 12289 }, 1),
+    Arrangement.stretch({ ..phrase, events: [{ start_tick: 11, duration_ticks: 2, midi: 61 }] }, 2)) {
+    (Err(Arrangement.StretchFailure.InvalidFactor), Err(Arrangement.StretchFailure.InvalidFactor),
+        Err(Arrangement.StretchFailure.InvalidInput(Arrangement.Failure.InvalidPhrase)),
+        Err(Arrangement.StretchFailure.InvalidInput(Arrangement.Failure.BadEvent(0)))) => Bool.True
+    _ => Bool.False
+}
+
+expect match Arrangement.stretch_with_tempos(phrase, tempo_changes, 2) {
+    Ok(score) => match Midi.encode_with_tempos(score.timeline, score.tempos) {
+        Ok(bytes) => score.timeline.length_ticks == 24 and
+            tempo_pairs(score) == [(0, 120), (16, 90), (24, 60)] and
+            List.map(score.timeline.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(4, 6, 60), (12, 2, 62)] and
+            List.take_first(bytes, 4) == [77, 84, 104, 100]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Arrangement.stretch_with_tempos(phrase, [], 2),
+    Arrangement.stretch_with_tempos(phrase, [{ tick: 0, bpm: 120 }, { tick: 13, bpm: 80 }], 2),
+    Arrangement.stretch_with_tempos(phrase, tempo_changes, 0)) {
+    (Err(Arrangement.StretchScoreFailure.InvalidTempoMap), Err(Arrangement.StretchScoreFailure.InvalidTempoMap),
+        Err(Arrangement.StretchScoreFailure.InvalidStretch(Arrangement.StretchFailure.InvalidFactor))) => Bool.True
+    _ => Bool.False
+}
+
+expect match Arrangement.stretch_with_tempos({ length_ticks: 96, events: [] },
+    [{ tick: 0, bpm: 120 }, { tick: 96, bpm: 60 }], 128) {
+    Ok(score) => score.timeline.length_ticks == 12288 and List.len(score.timeline.events) == 0 and
+        tempo_pairs(score) == [(0, 120), (12288, 60)]
+    _ => Bool.False
+}

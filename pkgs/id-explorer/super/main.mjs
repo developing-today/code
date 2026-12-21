@@ -36,6 +36,81 @@ export const BACKROOM_MIN_X = -72
 export const BACKROOM_MAX_X = 840
 export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
 
+export function bindDialogClose({
+  dialog,
+  canvas,
+  compose,
+  clean,
+  wake,
+  isRoomClosed = () => false,
+  defer = queueMicrotask,
+}) {
+  let closeHandled = false
+  function refocusIfReady() {
+    if (!dialog.open && compose.hidden && !isRoomClosed()) {
+      canvas.focus({ preventScroll: true })
+    }
+  }
+  function resetCycle() {
+    closeHandled = false
+  }
+  function finish(runClean) {
+    if (runClean) clean()
+    refocusIfReady()
+    wake()
+    defer(refocusIfReady)
+  }
+  function close() {
+    const wasOpen = Boolean(dialog.open)
+    if (wasOpen) {
+      clean()
+      closeHandled = true
+      try {
+        dialog.close()
+      } catch (err) {
+        closeHandled = false
+        throw err
+      }
+    } else {
+      clean()
+    }
+    finish(false)
+  }
+  function onClose() {
+    if (dialog.open) return
+    if (closeHandled) {
+      defer(refocusIfReady)
+      return
+    }
+    closeHandled = true
+    try {
+      finish(true)
+    } catch (err) {
+      closeHandled = false
+      throw err
+    }
+  }
+  function onCancel() {
+    if (dialog.open) closeHandled = false
+  }
+  dialog.addEventListener('close', onClose)
+  dialog.addEventListener('cancel', onCancel)
+  for (const method of ['showModal', 'show']) {
+    if (typeof dialog[method] === 'function') {
+      const original = dialog[method].bind(dialog)
+      try {
+        dialog[method] = (...args) => {
+          closeHandled = false
+          return original(...args)
+        }
+      } catch {
+        // Non-writable dialog method; callers can invoke resetCycle() if needed.
+      }
+    }
+  }
+  return { close, onClose, resetCycle }
+}
+
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 const within = (v, l, r) => (l > r ? (l + r) / 2 : Math.min(r, Math.max(l, v)))
 
@@ -783,7 +858,7 @@ if (HAS_DOM) {
     for(const k of cleared)log('input',{key:k,phase:'up'})
   }
   function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
-  function close(){clean();dialog.close();canvas.focus({preventScroll:true});wake()}
+  const {close}=bindDialogClose({dialog,canvas,compose,clean,wake,isRoomClosed:()=>roomClosed})
   function panel(title){
     clean();compose.hidden=true;$('title').textContent=title
     if(!dialog.open)dialog.showModal()
@@ -927,6 +1002,13 @@ if (HAS_DOM) {
   function menu(){
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
     button(root,'Rooms',()=>rooms(api))
+    button(root,'Random cabinet',()=>{
+      const pool=(api.catalog??[]).filter(g=>g?.id&&g.id!=='super')
+      if(!pool.length)return
+      const pick=pool[Math.floor(Math.random()*pool.length)]
+      close()
+      launch(pick)
+    })
     api.contacts.protect()
     if(preferences.tapWalk&&player.y>=220&&!api.validating()&&!tube.riding())
       button(root,'Walk to…',()=>{
@@ -1292,6 +1374,14 @@ if (HAS_DOM) {
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
     walker.draw(ctx)
+    if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
+      const aw=(active.w||28)+10,ah=(active.h||28)+10
+      ctx.save()
+      ctx.strokeStyle=active.kind==='gate'?'#ffd97acc':'#78f0bd99'
+      ctx.lineWidth=2.5
+      ctx.strokeRect(active.x-aw/2,active.y-ah/2,aw,ah)
+      ctx.restore()
+    }
     const realRead=api.read
     for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>a.y-b.y)){
       if(o._warehouse){

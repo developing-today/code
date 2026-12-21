@@ -23,3 +23,9 @@ cannot be selected. A zero total or overflowing sum is refused. Pass an
 already bounded ticket in [0, total) to WeightedTable.select. It rejects
 out-of-range values instead of wrapping. The library takes no random
 input by itself and does not change or integrate with any game.
+
+`DiceSum.sum_at_rank` maps a zero-based rank in the sorted outcomes back
+to its sum without expanding the histogram. For 2d6, rank 0 is sum 2,
+ranks 15–20 are sum 7, and rank 35 is sum 12. It rejects ranks at or above
+the total. This is an exact, deterministic lookup for nonmonetary game
+balancing and fixtures; it does not generate a rank or roll dice.

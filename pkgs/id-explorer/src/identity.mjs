@@ -130,7 +130,9 @@ export class PublisherAccounts {
       if (op==="android-start") {
         if (owner!==who?.id) return changed();
         if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
-          return reply({error:"Please try again in a few minutes."},429);
+          return reply({code:"pairing_rate_limited",retryAfterSeconds:180,
+            error:"Too many active Launchpad requests. Wait a few minutes before trying again."},429,
+            {"retry-after":"180"});
         const verifier = random();
         const requestId = await grantKey(verifier);
         const code = String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
@@ -143,9 +145,14 @@ export class PublisherAccounts {
         // A wrong guess burns this request. Replaying approval cannot
         // replace the selected account once the device has been approved.
         const row=this.sql("SELECT code FROM android_grants WHERE ticket=? AND owner IS NULL",ticket)[0];
-        if (!row || row.code!==response.code) {
+        if (!row) {
+          return reply({code:"pairing_code_expired",
+            error:"This code expired. Return to the Launchpad app and request a new one."},401);
+        }
+        if (row.code!==response.code) {
           this.sql("DELETE FROM android_grants WHERE ticket=? AND owner IS NULL",ticket);
-          return reply({error:"Code incorrect or expired. Start again in the Android app."},401);
+          return reply({code:"pairing_code_wrong",
+            error:"That code is incorrect. Return to the Launchpad app and request a new one."},401);
         }
         this.sql("UPDATE android_grants SET owner=?, session=?, code=NULL WHERE ticket=?",owner,session,ticket);
         return reply({approved:true});
@@ -172,7 +179,9 @@ export class PublisherAccounts {
         if (!original() || typeof peer!=="string" || !/^u-[0-9a-f]{64}$/.test(peer) || peer===guest.id)
           return changed();
         if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
-          return reply({error:"Please try again in a few minutes."},429);
+          return reply({code:"pairing_rate_limited",retryAfterSeconds:180,
+            error:"Too many active Launchpad requests. Wait a few minutes before trying again."},429,
+            {"retry-after":"180"});
         const verifier=random(), requestId=await digest(verifier);
         const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
         this.sql("INSERT INTO android_id_links(ticket,code,expires,app_hash,app_id,device) VALUES(?,?,?,?,?,?)",
@@ -183,13 +192,15 @@ export class PublisherAccounts {
         if (!original() || typeof ticket!=="string" || !/^[0-9a-f]{64}$/.test(ticket)) return changed();
         const row=this.sql("SELECT * FROM android_id_links WHERE ticket=?",ticket)[0];
         if (op==="android-purpose") return reply({link:!!row});
-        const expired=()=>reply({error:"Code incorrect or expired. Start again in the Android app."},401);
+        const expired=()=>reply({code:"pairing_code_expired",
+          error:"This code expired. Return to the Launchpad app and request a new one."},401);
         if (!row) return expired();
         if (op==="android-link-review") {
           if (!row.code || typeof response?.code!=="string" || !/^[0-9]{6}$/.test(response.code)) return expired();
           if (row.code!==response.code) {
             this.sql("DELETE FROM android_id_links WHERE ticket=?",ticket);
-            return expired();
+            return reply({code:"pairing_code_wrong",
+              error:"That code is incorrect. Return to the Launchpad app and request a new one."},401);
           }
           // If the app is already signed in with a browser ID, that
           // same account must prove itself in the external browser.

@@ -813,30 +813,31 @@ test('adaptive batching & hi.batch=1 protocol oracle (#27718/#27744) • 32-move
   }
   world.flushPoses()
   assert.equal(world.recentMovers.size,32)
-  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
-  // Round 1 (cold ramp): movers 1..3 flush immediately (3 frames), movers 4..19 (16) and 20..32 (13) batch (2 frames) -> 5 total poses, 0 pose!
+  assert.ok(delays.includes(2),`expected COMMIT_MS delay in ${JSON.stringify(delays)}`)
+  assert.equal(delays.includes(3),false,`unexpected extra 3ms timer in ${JSON.stringify(delays)}`)
+  // Round 1 (cold ramp): movers 1..3 flush immediately (3 frames), movers 4..32 (29) commit in one transaction and emit immediately (1 frame) -> 4 total poses, 0 pose!
   for(const ws of peers){
     const poseCount=ws.packets.filter(m=>m.type==='pose').length
     const posesCount=ws.packets.filter(m=>m.type==='poses').length
     assert.equal(poseCount,0)
-    assert.ok(posesCount>=1&&posesCount<=5,`expected batched poses on cold ramp, got ${posesCount}`)
+    assert.ok(posesCount>=1&&posesCount<=4,`expected <=4 batched poses on cold ramp, got ${posesCount}`)
     for(const m of ws.packets.filter(p=>p.type==='poses')){
       assert.ok(m.players.every(p=>p.syncState===undefined))
     }
     ws.packets.length=0
   }
-  // Round 2 (warm burst, active===32): all 32 movers coalesce into <=2 batched poses frames (zero unbatched pose frames).
+  // Round 2 (warm burst, active===32): all 32 movers coalesce into 1 batched poses frame with zero extra 3ms timer.
   clock+=150
   delays.length=0
   for(let i=0;i<peers.length;i++){
     await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:2,ms:150}]}))
   }
   world.flushPoses()
-  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
+  assert.deepEqual(delays,[2])
   for(const ws of peers){
     assert.equal(ws.packets.filter(m=>m.type==='pose').length,0)
     const posesCount=ws.packets.filter(m=>m.type==='poses').length
-    assert.ok(posesCount>=1&&posesCount<=2,`expected <=2 batched poses on warm round, got ${posesCount}`)
+    assert.equal(posesCount,1,`expected 1 batched poses frame on warm round, got ${posesCount}`)
   }
 })
 
@@ -1662,4 +1663,154 @@ test('Wave 2A oracle (#28270) • breakroom shutter, dual chess + history trim, 
   assert.ok(farEast.packets.some(m=>m.type==='chat'&&m.channel==='yell'&&m.text==='/y hey far'))
   assert.ok(spId&&nfId&&feId)
 })
+
+test('96-guest single-transaction chunked commit oracle (#27692) • 1 transactionSync, <=80 bound params per statement, immediate burst emit',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const delays=[],timers=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{delays.push(ms);timers.push(fn);return timers.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let txCount=0
+  const insertParams=[]
+  const sql={exec:(q,...args)=>{
+    if(q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ')||q.startsWith('INSERT OR REPLACE INTO anchors VALUES '))
+      insertParams.push({kind:q.startsWith('INSERT INTO events')?'events':'anchors',count:args.length})
+    return db.prepare(q).all(...args)
+  }}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{txCount++;db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=i=>{
+    let a={user:`u-${i.toString(16).padStart(32,'0')}`,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:code=>{ws.readyState=3;ws.closed=code},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const peers=Array.from({length:96},(_,i)=>mk(i+1))
+  for(const ws of peers){
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'e'.repeat(36),batch:1,commit:1}))
+  }
+  // Warm activeMoverCount so all 96 guests enter grouped commit immediately.
+  for(const ws of peers)world.recentMovers.set(ws.deserializeAttachment().player.id,clock)
+  for(const ws of peers)ws.packets.length=0
+  txCount=0
+  insertParams.length=0
+  delays.length=0
+  clock+=150
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:150}]}))
+  }
+  assert.equal(txCount,1,`expected 96-guest burst to commit in 1 transactionSync, got ${txCount}`)
+  assert.equal(world.commits,null)
+  assert.equal(world.frame??null,null)
+  assert.deepEqual(delays,[2])
+  const eventInserts=insertParams.filter(p=>p.kind==='events')
+  const anchorInserts=insertParams.filter(p=>p.kind==='anchors')
+  assert.equal(eventInserts.length,6)
+  assert.equal(anchorInserts.length,6)
+  for(const stmt of insertParams){
+    assert.ok(stmt.count<=80,`${stmt.kind} statement exceeded 80 bound params: ${stmt.count}`)
+  }
+  assert.equal(sql.exec("SELECT COUNT(*) AS c FROM events WHERE kind='pose'")[0].c,96)
+  assert.equal(sql.exec('SELECT COUNT(*) AS c FROM anchors WHERE n=1')[0].c,96)
+  for(const ws of peers){
+    assert.equal(ws.packets.filter(m=>m.type==='ack'&&m.n===1).length,1)
+    const frames=ws.packets.filter(m=>m.type==='poses')
+    assert.equal(frames.length,1)
+    assert.equal(frames[0].players.length,96)
+    assert.equal(ws.packets.filter(m=>m.type==='pose').length,0)
+  }
+})
+
+test('chunked commit rollback & duplicate coalescing oracle (#27692) • mid-chunk failure rolls back all chunks; duplicates coalesce to latest pose',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const delays=[],timers=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{delays.push(ms);timers.push(fn);return timers.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let failAtChunk=0,eventChunkSeen=0
+  const sql={exec:(q,...args)=>{
+    if(q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ')){
+      eventChunkSeen++
+      if(failAtChunk&&eventChunkSeen===failAtChunk)throw Error('SQLITE_BUSY: mid-chunk')
+    }
+    return db.prepare(q).all(...args)
+  }}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=i=>{
+    let a={user:`u-${i.toString(16).padStart(32,'0')}`,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:code=>{ws.readyState=3;ws.closed=code},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const peers=Array.from({length:40},(_,i)=>mk(i+1))
+  for(const ws of peers){
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'f'.repeat(36),batch:1,commit:1}))
+    world.recentMovers.set(ws.deserializeAttachment().player.id,clock)
+    ws.packets.length=0
+  }
+  // 1) Mid-chunk failure on chunk 3 of 3 rolls back chunks 1 & 2 completely.
+  clock+=150
+  failAtChunk=3
+  eventChunkSeen=0
+  for(const ws of peers){
+    await world.webSocketMessage(ws,JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:150}]}))
+  }
+  assert.throws(()=>world.commitPoses(),/SQLITE_BUSY: mid-chunk/)
+  assert.equal(eventChunkSeen,3)
+  assert.equal(sql.exec("SELECT COUNT(*) AS c FROM events WHERE kind='pose'")[0].c,0)
+  assert.equal(sql.exec('SELECT COUNT(*) AS c FROM anchors WHERE n=1')[0].c,0)
+  for(const ws of peers){
+    assert.equal(ws.closed,1011)
+    assert.equal(ws.packets.filter(m=>m.type==='ack').length,0)
+  }
+  // 2) Duplicate actor IDs across queued sockets coalesce to latest pose in anchors; small batch keeps 3ms timer.
+  failAtChunk=0
+  const fresh=Array.from({length:4},(_,i)=>mk(100+i))
+  for(const ws of fresh){
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1,commit:1}))
+    world.recentMovers.set(ws.deserializeAttachment().player.id,clock)
+    ws.packets.length=0
+  }
+  const shared=fresh[0].deserializeAttachment()
+  const dupA={...shared,n:5,time:clock,player:{...shared.player,x:spawn.x+5}}
+  const dupB={...shared,n:6,time:clock+1,player:{...shared.player,x:spawn.x+6}}
+  const anchorParams=[]
+  const origExec=sql.exec
+  sql.exec=(q,...args)=>{
+    if(q.startsWith('INSERT OR REPLACE INTO anchors VALUES '))anchorParams.push(args.length)
+    return origExec(q,...args)
+  }
+  delays.length=0
+  world.queueCommit(fresh[0],dupA,{type:'pose',points:[]})
+  world.queueCommit(fresh[1],dupB,{type:'pose',points:[]})
+  world.commitPoses()
+  // Both entries share the same actor ID -> anchors writes only 1 coalesced row (5 bound params) with latest x/n.
+  assert.deepEqual(anchorParams,[5])
+  const row=sql.exec('SELECT x,n FROM anchors WHERE id=?',shared.player.id)[0]
+  assert.equal(row.x,spawn.x+6)
+  assert.equal(row.n,6)
+  // Quiet small batch (<16) preserves the 3ms frame coalescing timer instead of immediate emit.
+  assert.deepEqual(delays,[2,3])
+  assert.ok(world.frame!==null)
+})
+
 
