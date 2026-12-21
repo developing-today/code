@@ -1,5 +1,6 @@
 """Property graph oracles for identity, replication, projection and indexed traversal."""
 from contextlib import closing
+import io
 import json
 from pathlib import Path
 import random
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, MAGIC, MAGIC_V2, cid, encode, inventory, validate
+from collection import Collection, MAGIC, MAGIC_V2, cid, copy_exact, encode, inventory, validate
 import exchange
 from match_syntax import Pattern, parse
 from patterns import candidates, match, show
@@ -78,7 +79,12 @@ class PropertyGraph(unittest.TestCase):
         self.assertCountEqual([encode(v) for v in row["e.rating"]],
                               [b"true", b"1", b'"1"', b"false", b'""'])
         self.assertFalse(match(self.c, parse("MATCH (a)-[e]->(b) WHERE a.ok = 1 RETURN a")))
-        for key in ("a/b", "p:q", "n\0ul", "💡", "first name"):
+        # Storage preserves control characters. MATCH identifiers reject them.
+        self.c.annotate(e, "n\0ul", "v")
+        self.assertIn("n\0ul", [p["key"] for p in show(self.c, e)["properties"]])
+        with self.assertRaises(ValueError):
+            parse("MATCH (a)-[e]->(b) WHERE e.`n\0ul`='v' RETURN e")
+        for key in ("a/b", "p:q", "💡", "first name"):
             self.c.annotate(e, key, "v")
             self.assertTrue(match(self.c, parse(
                 f"MATCH (a)-[e]->(b) WHERE e.`{key}`='v' RETURN e")))
@@ -206,11 +212,80 @@ class PropertyGraph(unittest.TestCase):
             {**base, "filters": [("z", "id", self.a)]},
             {**base, "returns": [("z", "id")]},
             {**base, "returns": [("a", "id"), ("a", "id")]},
+            # #23407: relation/field/value shapes parse() never produces
+            # must refuse with ValueError, not crash later with TypeError.
+            {**base, "relation": 123}, {**base, "relation": " "},
+            {**base, "relation": "r" * 129}, {**base, "left": ["a"]},
+            {**base, "filters": "abc"}, {**base, "returns": "a.id"},
+            {**base, "filters": [("a", 123, "x")]},
+            {**base, "filters": [("a", "id", ["x"])]},
+            {**base, "filters": [("a", "id", 1.5)]},
+            {**base, "filters": [("a", "id", 2**53)]},
+            {**base, "filters": [("a", "id", "x" * 4097)]},
+            {**base, "filters": [("a", "id")]},
+            {**base, "returns": [("a", 123)]},
+            {**base, "returns": [("a", "f" * 129)]},
+            {**base, "returns": [("a",)]},
+            # #23564: surrogates refuse with ValueError, not a leaked
+            # UnicodeEncodeError (its subclass) from byte-length checks.
+            {**base, "left": "a\ud800"}, {**base, "relation": "r\ud800"},
+            {**base, "filters": [("a", "f\ud800", "x")]},
+            {**base, "filters": [("a", "id", "v\ud800")]},
+            {**base, "returns": [("a", "f\ud800")]},
         ]
         for kwargs in bad:
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(ValueError):
                     match(self.c, Pattern(**kwargs))
+        # Malformed pattern/collection shapes fail closed with ValueError,
+        # never AttributeError/KeyError; parse() never yields empty returns.
+        with self.assertRaises(ValueError):
+            match(self.c, Pattern(**{**base, "returns": []}))
+        for bad_pattern in [None, "MATCH", 123, object()]:
+            with self.assertRaises(ValueError):
+                match(self.c, bad_pattern)
+            with self.assertRaises(ValueError):
+                candidates(bad_pattern, False)
+        for bad_collection in [None, "store", 123, object()]:
+            with self.assertRaises(ValueError):
+                match(bad_collection, Pattern(**base))
+            with self.assertRaises(ValueError):
+                show(bad_collection, self.a)
+        with self.assertRaises(ValueError):
+            candidates(Pattern(**{**base, "filters": [("z", "id", self.a)]}), False)
+        for bad_reverse in ["yes", 1, None]:
+            with self.assertRaises(ValueError):
+                candidates(Pattern(**base), bad_reverse)
+        # Exact-message oracle: a leaked UnicodeEncodeError would not match.
+        with self.assertRaisesRegex(ValueError, "three distinct variables"):
+            match(self.c, Pattern(**{**base, "left": "a\ud800"}))
+        with self.assertRaisesRegex(ValueError, "boolean, safe integer"):
+            match(self.c, Pattern(**{**base, "filters": [("a", "id", "v\ud800")]}))
+
+    def test_copy_exact_and_placement_boundaries(self):
+        # Oracle: a stream returning more than requested, text blocks, or
+        # non-streams fail closed; overshoot must not loop forever, and a
+        # malformed placement key is a ValueError, not a sqlite leak.
+        class Greedy:
+            def read(self, size):
+                return b"0123456789"
+        class Text:
+            def read(self, size):
+                return "abcd"
+        for src, dst in [(Greedy(), io.BytesIO()), (Text(), io.BytesIO()),
+                         (None, io.BytesIO()), (io.BytesIO(b"abcd"), object())]:
+            with self.assertRaises(ValueError):
+                copy_exact(src, dst, 4)
+        self.assertEqual(copy_exact(io.BytesIO(b"abcd"), io.BytesIO(), 4),
+                         cid(b"abcd"))
+        for key in [None, ["x"], "junk", 123]:
+            with self.assertRaises(ValueError):
+                self.c.placement(key)
+        with tempfile.TemporaryDirectory() as tmp:
+            for stream, expected in [(None, None), (io.BytesIO(b"x"), "junk")]:
+                with self.assertRaises(ValueError):
+                    self.c.stage(stream, 1, tmp, expected=expected)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_cli(self):
         # Oracle: no store creation for invalid syntax, then a full CLI read.

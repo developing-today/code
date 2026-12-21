@@ -1069,7 +1069,7 @@ impl Normalizer<'_> {
 
     fn child_link(&mut self, rest: &str) -> Option<Value> {
         let (title, target) = whole_link(rest)?;
-        if target.contains("://") {
+        if external_text_link(target) {
             return None;
         }
         let path = self.resolve_rel(target);
@@ -1118,7 +1118,7 @@ impl Normalizer<'_> {
     /// becomes the Notion URL of its matched object, so the converter's
     /// §3 link rewriting resolves it like an API link.
     fn link_target(&self, target: &str) -> String {
-        if target.contains("://") {
+        if external_text_link(target) {
             return target.to_owned();
         }
         let path = self.resolve_rel(target);
@@ -1142,6 +1142,15 @@ impl Normalizer<'_> {
         parse_inline(text, Annot::default(), None, self, &mut spans);
         spans
     }
+}
+
+// Preserve contact links without broadening which other non-hierarchical
+// destination schemes the importer treats as external.
+fn external_text_link(target: &str) -> bool {
+    target.contains("://")
+        || target.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("mailto") || scheme.eq_ignore_ascii_case("tel")
+        })
 }
 
 fn heading(rest: &str) -> Option<(usize, &str)> {
@@ -1513,16 +1522,18 @@ mod tests {
             malformed.clone(),
         )]));
         assert!(
-            indexed.err().unwrap().to_string().contains("after a closing quote")
+            indexed
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("after a closing quote")
         );
 
         // Non-CSV attachments are not parsed during indexing. The public CSV
         // accessor must still reject malformed bytes when called explicitly.
-        let archive = ExportArchive::from_files(BTreeMap::from([(
-            "Table.rows".to_owned(),
-            malformed,
-        )]))
-        .unwrap();
+        let archive =
+            ExportArchive::from_files(BTreeMap::from([("Table.rows".to_owned(), malformed)]))
+                .unwrap();
         let error = archive.csv("Table.rows").unwrap_err();
         assert!(error.to_string().contains("after a closing quote"));
     }
@@ -1544,11 +1555,9 @@ mod tests {
 
         // Non-CSV attachments are not parsed during indexing. The public CSV
         // accessor must still reject malformed bytes when called explicitly.
-        let archive = ExportArchive::from_files(BTreeMap::from([(
-            "Table.rows".to_owned(),
-            malformed,
-        )]))
-        .unwrap();
+        let archive =
+            ExportArchive::from_files(BTreeMap::from([("Table.rows".to_owned(), malformed)]))
+                .unwrap();
         let error = archive.csv("Table.rows").unwrap_err();
         assert!(error.to_string().contains("quote inside an unquoted field"));
     }
@@ -1562,6 +1571,53 @@ mod tests {
             Some(("Beta", "Alpha/Beta%20(x).md"))
         );
         assert_eq!(whole_link("[Beta](b.md) tail"), None);
+    }
+
+    #[test]
+    fn test_nested_export_preserves_contact_and_relative_destinations() {
+        let archive = ExportArchive::from_files(BTreeMap::new()).unwrap();
+        let page_uuid = "11111111111111111111111111111111";
+        let database_uuid = "22222222222222222222222222222222";
+        let path_to_id = BTreeMap::from([
+            (
+                "Folder/Child Page.md".to_owned(),
+                (page_uuid.to_owned(), ExportKind::Page),
+            ),
+            (
+                "Folder/Task Board.csv".to_owned(),
+                (database_uuid.to_owned(), ExportKind::Database),
+            ),
+        ]);
+        let uuid_to_id = BTreeMap::new();
+        let normalizer = Normalizer {
+            page_path: "Folder/Example.md",
+            page_id: "fixture".to_owned(),
+            next: 0,
+            children: BTreeMap::new(),
+            path_to_id: &path_to_id,
+            uuid_to_id: &uuid_to_id,
+            archive: &archive,
+        };
+        for (source, expected) in [
+            (
+                "mailto:person@example.invalid",
+                "mailto:person@example.invalid".to_owned(),
+            ),
+            ("TEL:+1-202-555-0100", "TEL:+1-202-555-0100".to_owned()),
+            (
+                "Child%20Page.md",
+                format!("https://www.notion.so/{page_uuid}"),
+            ),
+            (
+                "Task%20Board.csv",
+                format!("https://www.notion.so/{database_uuid}"),
+            ),
+            ("notes:detail", "Folder/notes:detail".to_owned()),
+        ] {
+            let spans = normalizer.rich(&format!("[Example]({source})"));
+            assert_eq!(spans.len(), 1, "for {source}");
+            assert_eq!(spans[0]["href"], json!(expected), "for {source}");
+        }
     }
 
     #[test]

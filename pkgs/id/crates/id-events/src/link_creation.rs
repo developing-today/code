@@ -233,8 +233,7 @@ impl LinkSchemaRegistry {
             }
         }
         for field in fields {
-            if !schema.required_fields.contains(field) && !schema.allowed_fields.contains(field)
-            {
+            if !schema.required_fields.contains(field) && !schema.allowed_fields.contains(field) {
                 return Err(LinkSchemaError::UnexpectedField {
                     link_type: link_type.to_owned(),
                     field: field.clone(),

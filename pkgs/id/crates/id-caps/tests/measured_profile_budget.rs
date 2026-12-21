@@ -4,8 +4,8 @@
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::{PlatformDeclaration, SignedPlatformDeclaration};
 use id_caps::platform_performance::{
-    PerformanceBudgetStatus, PerformanceLimitDimension, PlatformPerformanceEvidence,
-    SignedPlatformPerformanceEvidence,
+    PerformanceBudgetStatus, PerformanceEvidenceRefusal, PerformanceLimitDimension,
+    PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
 };
 use id_caps::preflight::{DeclaredSide, ScannedSide, preflight_with_update_budget};
 use serde::de::DeserializeOwned;
@@ -28,9 +28,7 @@ fn hex_field<const N: usize>(object: &Value, name: &str) -> [u8; N] {
     let raw: String = field(object, name);
     assert_eq!(raw.len(), N * 2, "{name}");
     assert!(raw.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
-    std::array::from_fn(|i| {
-        u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).expect("checked hex")
-    })
+    std::array::from_fn(|i| u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).expect("checked hex"))
 }
 
 fn replay(raw: &str) -> (SignedPlatformDeclaration, SignedPlatformPerformanceEvidence) {
@@ -138,4 +136,48 @@ fn retained_profiles_distinguish_one_update_budget() {
             observed_updates_per_second: 88_197_207,
         }
     );
+}
+
+#[test]
+fn original_signed_profiles_cannot_substitute_for_one_another() {
+    let (laptop, laptop_evidence) = replay(LAPTOP);
+    let (actions, actions_evidence) = replay(ACTIONS);
+    let laptop_host = &laptop_evidence.evidence.host_profile;
+    let actions_host = &actions_evidence.evidence.host_profile;
+    assert_ne!(laptop_host, actions_host);
+
+    for (declaration, evidence, expected, observed) in [
+        (&laptop, &actions_evidence, laptop_host, actions_host),
+        (&actions, &laptop_evidence, actions_host, laptop_host),
+    ] {
+        // A valid signature over a different host's observations must never
+        // satisfy this host, even when both fixtures share the same base.
+        let check = |measurement| {
+            preflight_with_update_budget(
+                &DeclaredSide::default(),
+                &ScannedSide {
+                    capabilities: Default::default(),
+                    certified: true,
+                },
+                declaration,
+                measurement,
+                expected,
+                SHARED_BUDGET,
+            )
+        };
+        let wrong_host = check(Some(evidence));
+        assert!(wrong_host.functional_compatible());
+        assert!(!wrong_host.passes());
+        assert_eq!(
+            wrong_host.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch {
+                expected: expected.clone(),
+                observed: observed.clone(),
+            },)
+        );
+        let missing = check(None);
+        assert!(missing.functional_compatible());
+        assert!(!missing.passes());
+        assert_eq!(missing.performance, PerformanceBudgetStatus::Unknown);
+    }
 }

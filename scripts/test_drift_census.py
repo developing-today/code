@@ -205,6 +205,23 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                     request.assert_not_called()
                     self.assertFalse(output.exists())
 
+    def test_snapshot_rejects_duplicate_in_service_worker_names(self):
+        # #24106: a duplicated in-service name must fail closed, not
+        # silently overwrite the first probe in observed/diagnostics.
+        workers = [
+            {"name": "one", "state": "in service"},
+            {"name": "one", "state": "in service"},
+        ]
+        with patch.object(
+            snapshot,
+            "_active_revision_details",
+            return_value=("a" * 40, "diag"),
+        ):
+            with self.assertRaisesRegex(ValueError, "duplicate in-service"):
+                snapshot.observe_workers(
+                    workers, "0" * 32, "test-token", diagnostics={}
+                )
+
     def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
         version_id = "12345678-1234-1234-1234-123456789abc"
         requests = []
@@ -776,6 +793,87 @@ class SandboxVersionArgvTests(unittest.TestCase):
         self.assertEqual(restic.running, "0.19.1")
         self.assertNotEqual(restic.reason, "running version unreadable")
 
+    def test_sandbox_plane_uses_fixture_without_probing_seat_binaries(self):
+        """Oracle: design §4 states and needs_you visibility for seat observations."""
+        fixture = {
+            "sandbox": {
+                "fleet": {"pinned": "0.1.0", "running": "0.1.0", "lag_s": 0},
+                "tailscale": {
+                    "pinned": "1.80.0",
+                    "running": "1.78.0",
+                    "lag_s": WINDOW + 1,
+                },
+                "bws": {
+                    "pinned": "0.4.0",
+                    "running": "0.4.0",
+                    "held": ["credentials migration window"],
+                },
+                "restic": {
+                    "pinned": "0.19.1",
+                    "running": "0.19.0",
+                    "lag_s": 60,
+                },
+                # op has no intended pin, but its observed version remains useful.
+                "op": {"pinned": "unreadable", "running": "2.41.0"},
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_path = pathlib.Path(tmp) / "observations.json"
+            fixture_path.write_text(json.dumps(fixture))
+            output = io.StringIO()
+            with patch.object(
+                census,
+                "_run",
+                side_effect=AssertionError("sandbox fixture must not probe binaries"),
+            ):
+                with contextlib.redirect_stdout(output):
+                    rc = census.main(
+                        [
+                            "--plane",
+                            "sandbox",
+                            "--fixture",
+                            str(fixture_path),
+                            "--format",
+                            "json",
+                            "--root",
+                            tmp,
+                        ]
+                    )
+        self.assertEqual(rc, 0)
+        report = json.loads(output.getvalue())
+        rows = {row["service"]: row for row in report["rows"]}
+        self.assertEqual(set(rows), set(census.SANDBOX_BINARIES))
+        self.assertEqual(rows["fleet"]["state"], "converged")
+        self.assertEqual(rows["tailscale"]["state"], "drifted")
+        self.assertEqual(rows["bws"]["state"], "held")
+        self.assertEqual(rows["restic"]["state"], "pending")
+        self.assertEqual(rows["op"]["state"], "drifted")
+        self.assertEqual(rows["op"]["pinned"], "unreadable")
+        self.assertEqual(rows["op"]["running"], "2.41.0")
+        self.assertEqual(
+            report["counts"],
+            {"converged": 1, "pending": 1, "held": 1, "drifted": 2},
+        )
+        self.assertEqual(report["needs_you"], ["tailscale", "bws", "op"])
+
+    def test_sandbox_fixture_omissions_are_unreadable_without_live_fallback(self):
+        """Oracle: absent observations are visible as drift, never host-derived."""
+        with patch.object(
+            census,
+            "_run",
+            side_effect=AssertionError("fixture mode must not probe binaries"),
+        ):
+            rows = census.collect_sandbox(
+                HERE.parent,
+                WINDOW,
+                {"laptop": {"pinned": "a1", "running": "a1"}},
+            )
+        by_service = {row.service: row for row in rows}
+        self.assertEqual(set(by_service), set(census.SANDBOX_BINARIES))
+        self.assertEqual(by_service["op"].pinned, "unreadable")
+        self.assertEqual(by_service["op"].running, "unreadable")
+        self.assertEqual(by_service["op"].state, "drifted")
+
     def test_fleet_pin_and_running_probe_both_use_source_revision(self):
         full_revision = "0123456789abcdef0123456789abcdef01234567"
         self.assertEqual(
@@ -802,6 +900,118 @@ class SandboxVersionArgvTests(unittest.TestCase):
                 'BWS_URL="https://example.test/bws-v2.1.0.zip"\n'
             )
             self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
+
+    def test_non_fleet_pins_come_from_bootstraps_authoritative_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bootstrap = root / "scripts" / "muse" / "bootstrap.sh"
+            bootstrap.parent.mkdir(parents=True)
+            bootstrap.write_text(
+                'FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-abc1234/fleet-x86_64-linux-musl}"\n'
+            )
+            rows = [
+                "binary\tversion\turl\tsha256\tformat\tversion_args",
+                f"tailscale\t1.104.7\thttps://example.test/tailscale.tgz\t{'a' * 64}\ttgz\t--version",
+                f"tailscaled\t1.104.7\thttps://example.test/tailscale.tgz\t{'a' * 64}\ttgz\t--version",
+                f"bws\t2.1.0\thttps://example.test/bws.zip\t{'b' * 64}\tzip\t--version",
+                f"restic\t0.20.0\thttps://example.test/restic.bz2\t{'c' * 64}\tbz2\tversion",
+                "op\t-\t-\t-\t-\t--version",
+            ]
+            (bootstrap.parent / "pinned-binaries.tsv").write_text(
+                "# comment ignored by bootstrap\n" + "\n".join(rows) + "\n"
+            )
+
+            pins = census.sandbox_pins(root)
+
+        self.assertEqual(
+            pins,
+            {
+                "fleet": "abc1234",
+                "tailscale": "1.104.7",
+                "bws": "2.1.0",
+                "restic": "0.20.0",
+            },
+        )
+
+
+class SnapshotBoundaryTests23977(unittest.TestCase):
+    """#23977: output write unguarded; observe_workers ValueError
+    tracebacked main on a nameless in-service Worker."""
+
+    def _run_main(self, workers, output):
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text(json.dumps({"workers": workers}))
+            with patch.dict(
+                snapshot.os.environ,
+                {
+                    "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                    "CLOUDFLARE_API_TOKEN": "test-token",
+                },
+            ):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    with patch.object(snapshot, "urlopen") as request:
+                        rc = snapshot.main(
+                            [
+                                "--workers-json",
+                                str(inventory),
+                                "--main-rev",
+                                "a" * 40,
+                                "--output",
+                                str(output),
+                            ]
+                        )
+            return rc, stderr.getvalue(), request
+
+    def test_nameless_in_service_worker_named_error_not_traceback(self):
+        for worker in (
+            {"state": "in service"},
+            {"name": "", "state": "in service"},
+            {"name": 7, "state": "in service"},
+        ):
+            with tempfile.TemporaryDirectory() as directory:
+                output = pathlib.Path(directory) / "snapshot.json"
+                rc, stderr, request = self._run_main([worker], output)
+                self.assertEqual(rc, 1, worker)
+                self.assertIn("missing its name", stderr)
+                request.assert_not_called()
+                self.assertFalse(output.exists())
+
+    def test_output_directory_and_missing_parent_named_error(self):
+        worker = {"name": "one", "state": "in service"}
+
+        # Probe fails offline -> unreadable, still reaches the write.
+        def offline(request, timeout):
+            raise TimeoutError("offline")
+
+        with tempfile.TemporaryDirectory() as directory:
+            outdir = pathlib.Path(directory) / "outdir"
+            outdir.mkdir()
+            for output in (outdir, pathlib.Path(directory) / "nope" / "s.json"):
+                with tempfile.TemporaryDirectory() as inv_dir:
+                    inventory = pathlib.Path(inv_dir) / "workers.json"
+                    inventory.write_text(json.dumps({"workers": [worker]}))
+                    with patch.dict(
+                        snapshot.os.environ,
+                        {
+                            "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                            "CLOUDFLARE_API_TOKEN": "test-token",
+                        },
+                    ):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            with patch.object(snapshot, "urlopen", side_effect=offline):
+                                rc = snapshot.main(
+                                    [
+                                        "--workers-json",
+                                        str(inventory),
+                                        "--main-rev",
+                                        "a" * 40,
+                                        "--output",
+                                        str(output),
+                                    ]
+                                )
+                    self.assertEqual(rc, 1, output)
+                    self.assertIn("cannot write snapshot output", stderr.getvalue())
 
 
 if __name__ == "__main__":

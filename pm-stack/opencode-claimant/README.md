@@ -162,6 +162,27 @@ and mutate nothing. Pool wall state is read from
 unread is recorded, never invented). Nudges are not here — they
 are #1187's next slice, consuming this round's confirmed stalls.
 
+## Per-pool reports (#1234)
+
+`babysitter_report.py` turns the fire log into the epic's weekly
+acceptance report without reading the queue or a server:
+
+    python3 -I babysitter_report.py --since <ISO> --until <ISO> fires.jsonl
+
+It prints one row per routed pool (`opencode-route/workhorse`,
+`opencode-route/specialist`, ... direct providers like
+`github-copilot/claude-opus-4.6`) with sessions run, landed rate
+(last verdict `done-unreported` with `harvest_ready`), applied stall
+escalations, and observed Frontier transitions. A second
+`providers (quota)` section carries the quota burn (`percent` first
+to last) and burn per landed task, because `pool-state.json` is
+measured per provider, not per tier. The log carries no explicit
+Frontier routing cause, so a transition without one reads
+`not-recorded`; nothing is guessed. `--format json` emits the same
+data as `babysitter-report:v1`. Malformed lines are counted and
+skipped, unreadable input exits 2, and the log is streamed so a
+multi-GB `fires.jsonl` does not need to fit in memory.
+
 ## Recovery Rules (#4758, Phase 3 of #4912)
 
 ### Zero-Message Recovery

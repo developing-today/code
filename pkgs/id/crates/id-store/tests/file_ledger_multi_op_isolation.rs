@@ -49,5 +49,8 @@ fn file_ledger_isolates_multiple_operation_ids_in_shared_log() {
     assert_eq!(reopened.entry(&op_a).unwrap().state, OpState::Committed);
     assert_eq!(reopened.entry(&op_b).unwrap().state, OpState::Committed);
     assert_eq!(reopened.entry(&op_c).unwrap().state, OpState::Rejected);
-    assert_eq!(reopened.entry(&op_b).unwrap().receipt.signer_id(), "signer-2");
+    assert_eq!(
+        reopened.entry(&op_b).unwrap().receipt.signer_id(),
+        "signer-2"
+    );
 }

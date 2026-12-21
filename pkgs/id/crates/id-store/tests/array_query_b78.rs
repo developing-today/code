@@ -55,7 +55,9 @@ fn paging_and_cursor_binding_and_cancellation() {
     let query = ArrayQuery::new(addr(&[b"k"]));
 
     assert_eq!(
-        pager.first_page(&scope, &query, &snap, 0, None).unwrap_err(),
+        pager
+            .first_page(&scope, &query, &snap, 0, None)
+            .unwrap_err(),
         QueryError::InvalidMaxItems
     );
 
@@ -69,7 +71,11 @@ fn paging_and_cursor_binding_and_cancellation() {
     assert!(!cursor.as_str().is_empty());
 
     // Foreign key and changed scope must be rejected.
-    assert!(other_pager.next_page(&scope, &query, &snap, &cursor, 2, None).is_err());
+    assert!(
+        other_pager
+            .next_page(&scope, &query, &snap, &cursor, 2, None)
+            .is_err()
+    );
     assert_eq!(
         pager
             .next_page(&other_scope, &query, &snap, &cursor, 2, None)
@@ -79,7 +85,11 @@ fn paging_and_cursor_binding_and_cancellation() {
 
     // Malformed cursor must be rejected.
     let bad = Cursor::from_string(String::from("not-a-valid-cursor"));
-    assert!(pager.next_page(&scope, &query, &snap, &bad, 2, None).is_err());
+    assert!(
+        pager
+            .next_page(&scope, &query, &snap, &bad, 2, None)
+            .is_err()
+    );
 
     // Cancellation produces TerminalReason::Cancelled.
     let cancel = CancelFlag::new();
@@ -92,7 +102,9 @@ fn paging_and_cursor_binding_and_cancellation() {
     assert_eq!(cancelled.terminal(), Some(TerminalReason::Cancelled));
 
     // Normal completion delivers the remaining row.
-    let p2 = pager.next_page(&scope, &query, &snap, &cursor, 2, None).unwrap();
+    let p2 = pager
+        .next_page(&scope, &query, &snap, &cursor, 2, None)
+        .unwrap();
     assert_eq!(p2.rows().len(), 1);
     assert_eq!(p2.rows()[0].payload(), b"three");
     assert!(!p2.truncated());

@@ -224,13 +224,21 @@ pub fn resolve_import_with_url_bytes(
         .manifest_hash
         .strip_prefix("blake3:")
         .filter(|hash| {
-            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         })
         .ok_or(UrlPinError::InvalidPin)?;
     if blake3::hash(bytes).to_hex().as_str() != pin {
         return Err(UrlPinError::DigestMismatch);
     }
-    Ok(resolve_import_inner(registry, request, checked_surface, false))
+    Ok(resolve_import_inner(
+        registry,
+        request,
+        checked_surface,
+        false,
+    ))
 }
 
 fn resolve_import_inner(

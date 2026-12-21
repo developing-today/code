@@ -213,6 +213,13 @@ def observe_workers(
         name = worker.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError("in-service Worker is missing its name")
+        if name in observed:
+            # Duplicate in-service name (#24106): plain assignment
+            # silently overwrote the first probe's revision and
+            # diagnostic and undercounted the snapshot. Fail closed
+            # like the nameless case; main maps this to a named
+            # inventory error.
+            raise ValueError(f"duplicate in-service Worker name: {name!r:.80}")
 
         try:
             version, diagnostic = _active_revision_details(name, account_id, api_token)
@@ -263,14 +270,28 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     diagnostics: dict[str, str] = {}
-    workers = observe_workers(
-        inventory["workers"], account_id, api_token, diagnostics=diagnostics
-    )
+    try:
+        workers = observe_workers(
+            inventory["workers"], account_id, api_token, diagnostics=diagnostics
+        )
+    except ValueError as exc:
+        # A nameless in-service Worker is an inventory shape error
+        # (#23977): fail closed named, never a traceback.
+        print(f"invalid Worker inventory: {exc}", file=sys.stderr)
+        return 1
     if not workers:
         print("Worker inventory has no in-service Cloudflare Workers", file=sys.stderr)
         return 1
     fixture = {"cloudflare": {"main_rev": args.main_rev.lower(), "workers": workers}}
-    Path(args.output).write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n")
+    try:
+        Path(args.output).write_text(
+            json.dumps(fixture, indent=2, sort_keys=True) + "\n"
+        )
+    except OSError as exc:
+        # Directory / missing-parent / unwritable output (#23977):
+        # named error, clean exit, no snapshot claim.
+        print(f"cannot write snapshot output: {exc}", file=sys.stderr)
+        return 1
     readable = sum(value != "unreadable" for value in workers.values())
     print(
         f"snapshot: {readable}/{len(workers)} in-service Workers have a live revision"
