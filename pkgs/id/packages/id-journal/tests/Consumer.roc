@@ -301,3 +301,29 @@ expect {
         and from_chunks.previous_id == Ok("dd") and from_chunks.previous_id == from_whole.previous_id
         and from_chunks.starting_id == from_whole.starting_id and from_chunks.entry_cbor == from_whole.entry_cbor
 }
+
+expect Journal.is_genesis(genesis) and !Journal.is_genesis(handle)
+
+expect {
+    r1 = receipt("r", Err(Genesis), "é")
+    r2 = receipt("r", Ok("é"), "final")
+    Journal.receipt_id_bytes(r1) == 3 and
+        Journal.receipt_id_bytes(r2) == 8 and
+        Journal.receipt_id_bytes(r1) + Journal.receipt_id_bytes(r2) == 11
+}
+
+expect {
+    empty_handle : Journal.JournalHandle(U8)
+    empty_handle = Journal.open("another-root", Err(Genesis), |_| [])
+    match (
+        Journal.append_checked(empty_handle, 0.U8, 16),
+        Journal.append_checked(handle, { title: "Café", ordinal: 9 }, 6),
+        Journal.append_checked(handle, { title: "Café", ordinal: 9 }, 5)
+    ) {
+        (Err(EmptyEntry), Ok(req), Err(EntryTooLarge(6))) =>
+            req.previous_id == Ok("existing-head") and
+                req.entry_cbor == [67, 97, 102, 195, 169, 9] and
+                handle.latest_id == Ok("existing-head")
+        _ => Bool.False
+    }
+}
