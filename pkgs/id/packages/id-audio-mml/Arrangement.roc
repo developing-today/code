@@ -99,6 +99,28 @@ Arrangement := {}.{
     Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
     TempoFailure := [InvalidTempo, TooManyTempos, InvalidArrangement(Failure)].{}
 
+    StretchScoreFailure := [InvalidTempoMap, InvalidStretch(StretchFailure)].{}
+
+    ## Stretch a score's note and tempo-change positions together, while
+    ## preserving each tempo's BPM so the phrase really lasts longer.
+    stretch_with_tempos : Track.Timeline, List(TempoMap.Change), U64 -> Try(Score, StretchScoreFailure)
+    stretch_with_tempos = |phrase, tempos, factor| match stretch(phrase, factor) {
+        Err(reason) => Err(StretchScoreFailure.InvalidStretch(reason))
+        Ok(timeline) => match TempoMap.at(tempos, 0) {
+            Err(_) => Err(StretchScoreFailure.InvalidTempoMap)
+            Ok(_) => if List.any(tempos, |change| change.tick > phrase.length_ticks) {
+                Err(StretchScoreFailure.InvalidTempoMap)
+            } else {
+                shifted = List.map(tempos, |change| {
+                    adjusted : TempoMap.Change
+                    adjusted = { tick: change.tick * factor, bpm: change.bpm }
+                    adjusted
+                })
+                Ok({ timeline, tempos: shifted })
+            }
+        }
+    }
+
     ## Restart at the original tempo for each new copy. At a shared
     ## tick the new copy wins over the preceding phrase's final tempo.
     repeat_with_tempos : Track.Timeline, List(TempoMap.Change), U64, U64 -> Try(Score, TempoFailure)
