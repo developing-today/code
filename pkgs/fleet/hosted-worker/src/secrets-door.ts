@@ -251,7 +251,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "fleet-git-rehost-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-hosted-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "fleet-hosted-kv-nonprod.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
-  { workflow: "github-backup-hosted-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [CF_DEPLOY_TOKEN] },
+  {
+    workflow: "github-backup-hosted-freshness.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [CF_DEPLOY_TOKEN],
+  },
   { workflow: "github-ci-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "id-explorer-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "id-hosted-worker-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
@@ -263,9 +267,21 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   { workflow: "pm-service-deploy.yml", events: ["push", "workflow_dispatch"], names: [CF_DEPLOY_TOKEN] },
   { workflow: "tofu-cloudflare.yml", events: ["workflow_dispatch"], names: [CF_DEPLOY_TOKEN, BWS_ACCESS_TOKEN_NAME] },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
-  { workflow: "fleet-delivery.yml", events: ["push", "workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME] },
-  { workflow: "fleet-self-release.yml", events: ["workflow_dispatch"], names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME] },
-  { workflow: "fleet-two-secret-proof.yml", events: ["workflow_dispatch"], names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME] },
+  {
+    workflow: "fleet-delivery.yml",
+    events: ["push", "workflow_dispatch", "schedule"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
+    workflow: "fleet-self-release.yml",
+    events: ["workflow_dispatch"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
+    workflow: "fleet-two-secret-proof.yml",
+    events: ["workflow_dispatch"],
+    names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
 ];
 
 /** GET /v1/secrets/actions/lookup — a GitHub Actions job may read

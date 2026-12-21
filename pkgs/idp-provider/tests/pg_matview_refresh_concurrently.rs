@@ -9,7 +9,7 @@
 //! run inside a transaction block.
 
 use idp_provider::pg_matview_lint::{
-    audit_matview, audit_refresh, MatviewDef, MatviewIndex, MatviewViolation, RefreshPlan,
+    MatviewDef, MatviewIndex, MatviewViolation, RefreshPlan, audit_matview, audit_refresh,
 };
 
 fn index(name: &str) -> MatviewIndex {
@@ -34,7 +34,10 @@ fn view(indexes: Vec<MatviewIndex>) -> MatviewDef {
 fn full_row_column_only_unique_index_qualifies() {
     let v = view(vec![index("report_mv_pkey")]);
     assert_eq!(audit_matview(&v), Vec::new());
-    assert_eq!(v.qualifying_index().map(|ix| ix.name.as_str()), Some("report_mv_pkey"));
+    assert_eq!(
+        v.qualifying_index().map(|ix| ix.name.as_str()),
+        Some("report_mv_pkey")
+    );
 }
 
 #[test]

@@ -55,7 +55,7 @@ Goals:
 Non-goals:
 
 - Multi-writer or CRDT merge of one world. Rung 3 keeps one writer.
-- Choosing *when* to spill. The triggers and bands are owned by #2275 (the
+- Choosing _when_ to spill. The triggers and bands are owned by #2275 (the
   detector) and investigation §2.
 - Read fan-out, which is rung 0 or rung 4.
 - Cross-world coordination or hierarchical objects (rung 4).
@@ -63,13 +63,13 @@ Non-goals:
 
 ## 3. Alternatives considered
 
-| Option | Shape | Why not chosen |
-| --- | --- | --- |
-| Do nothing (no spill) | Hot indivisible worlds stay on the DO and are throttled | Leaves the critical case unserved. Kept as the default until slice 7 ships, so do-nothing remains the fallback while spill is off. |
-| Clock-only lease | Native node writes while its wall-clock lease is unexpired; DO waits out the term | Correct only if clocks are bounded. Nothing in the journal rejects a late writer, so a native node with a skewed clock can write after the DO has reclaimed. Rejected as the sole mechanism; kept only as a liveness aid. |
-| Consensus (Raft or Paxos over DO and node) | Replicated log with leader election | Strongest, but two-node consensus needs a third voter for liveness and adds a new protocol to operate. Disproportionate for one temporary spill per hot world. |
-| DO-only arbitration with journaled epoch fence (chosen) | DO grants epochs as journal entries; every append carries its epoch; the journal rejects stale epochs | Uses the one component that already serializes the world. The fence is checked where the data is, so safety does not depend on clocks. |
-| Shard the world instead | Split the indivisible world by a finer key | Excluded by the premise of rung 3: the load is indivisible by definition. |
+| Option                                                  | Shape                                                                                                 | Why not chosen                                                                                                                                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Do nothing (no spill)                                   | Hot indivisible worlds stay on the DO and are throttled                                               | Leaves the critical case unserved. Kept as the default until slice 7 ships, so do-nothing remains the fallback while spill is off.                                                                                        |
+| Clock-only lease                                        | Native node writes while its wall-clock lease is unexpired; DO waits out the term                     | Correct only if clocks are bounded. Nothing in the journal rejects a late writer, so a native node with a skewed clock can write after the DO has reclaimed. Rejected as the sole mechanism; kept only as a liveness aid. |
+| Consensus (Raft or Paxos over DO and node)              | Replicated log with leader election                                                                   | Strongest, but two-node consensus needs a third voter for liveness and adds a new protocol to operate. Disproportionate for one temporary spill per hot world.                                                            |
+| DO-only arbitration with journaled epoch fence (chosen) | DO grants epochs as journal entries; every append carries its epoch; the journal rejects stale epochs | Uses the one component that already serializes the world. The fence is checked where the data is, so safety does not depend on clocks.                                                                                    |
+| Shard the world instead                                 | Split the indivisible world by a finer key                                                            | Excluded by the premise of rung 3: the load is indivisible by definition.                                                                                                                                                 |
 
 ## 4. Chosen approach
 
@@ -242,33 +242,33 @@ Slice 1 is the precondition for all code. Slice 2 is the safety gate.
 
 1. **Entry kinds and envelope.** Add `LeaseGrant`, `LeaseRenew`, `LeaseRelease`,
    `LeaseRevoke` to the journal entry type in `pkgs/id/src/world/`, using the
-   existing signed envelope and sequence numbering. *Acceptance:* round-trip
+   existing signed envelope and sequence numbering. _Acceptance:_ round-trip
    serialization and replay of an entry sequence with these kinds; signature
    check rejects a grant signed by a non-JoR key.
 2. **Fence in the append path.** Implement the three rules of §4.3 in the
    single-writer actor, with typed `StaleEpoch` and `NotHolder` errors. Oracle:
    the mode/epoch state machine of §4.1 (model-based; the spec exists).
-   *Acceptance:* model-based test over random interleavings of grant, renew,
+   _Acceptance:_ model-based test over random interleavings of grant, renew,
    revoke, release and appends from JoR and N, asserting that no accepted
    position has two writers and that every accepted N entry carries the current
    epoch.
 3. **Grant and handoff, Hosted to Spilled.** §4.4, including the bounded queue
-   pause and the `Handoff` retry. *Acceptance:* integration test where a world
+   pause and the `Handoff` retry. _Acceptance:_ integration test where a world
    spills to an in-process N, and the journal replays to the same state on both
    sides.
 4. **Renew, expiry and reclaim.** §4.5 and §4.7 with the DO-clock margin.
-   *Acceptance:* injected partition tests for failure walkthroughs 1 and 2
+   _Acceptance:_ injected partition tests for failure walkthroughs 1 and 2
    (§4.9): reclaim happens within `term + skew_margin`, and a late write from N
    is rejected with `StaleEpoch`.
 5. **Release, Spilled to Hosted.** §4.6 with the `last_seq` check and drain.
-   *Acceptance:* round-trip spill and return with no lost or duplicated journal
+   _Acceptance:_ round-trip spill and return with no lost or duplicated journal
    entries; the journal before and after release is identical for the shared
    prefix.
-6. **Idempotency keys for `Handoff`.** Q2. *Acceptance:* a retried command after
+6. **Idempotency keys for `Handoff`.** Q2. _Acceptance:_ a retried command after
    an ambiguous `Handoff` is applied exactly once in the journal.
 7. **Operator controls and metrics.** Expose lease epoch, holder and mode through
    `id world stats` (investigation §2 signals). Spill is enabled only behind an
-   explicit operator flag until slices 1 to 6 pass. *Acceptance:* stats show the
+   explicit operator flag until slices 1 to 6 pass. _Acceptance:_ stats show the
    current epoch and holder; spill refuses to start with the flag off.
 
 ## 6. Rollout and rollback
@@ -277,7 +277,7 @@ Slice 1 is the precondition for all code. Slice 2 is the safety gate.
   one named test world under observation, then for hot worlds that meet the
   sustained critical band from investigation §2.
 - **Rollback during spill:** the JoR issues `LeaseRevoke` with `reason =
-  operator`. N drains as in §4.6. If N is unreachable, the reclaim path in §4.7
+operator`. N drains as in §4.6. If N is unreachable, the reclaim path in §4.7
   applies after the margin.
 - **Rollback of code:** the new entry kinds are additive. A world with no grant
   entries replays exactly as before, so disabling the flag does not change the

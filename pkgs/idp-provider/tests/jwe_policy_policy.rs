@@ -5,7 +5,7 @@
 //! header are attacker-controlled, and `zip` decompression
 //! is disabled rather than capped.
 
-use idp_provider::jwe_policy::{evaluate, Finding, Problem};
+use idp_provider::jwe_policy::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn compliant() -> serde_json::Value {
@@ -81,9 +81,7 @@ fn unprotected_alg_is_flagged_even_when_protected_is_compliant() {
         evaluate(&jwe),
         vec![Finding {
             recipient: None,
-            problems: vec![Problem::UnprotectedSecurityParameter(
-                "alg".to_string()
-            )],
+            problems: vec![Problem::UnprotectedSecurityParameter("alg".to_string())],
         }],
     );
 }

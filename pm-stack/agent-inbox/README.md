@@ -52,14 +52,14 @@ whatever envelope recipient each message arrives for.)
 All `/api/*` routes require `Authorization: Bearer <ADMIN_TOKEN>`
 (compared timing-safely). Responses are JSON unless noted.
 
-| Route | Description |
-| --- | --- |
-| `GET /` | Health/info: `{service, domain}`. No auth. |
-| `GET /api/messages` | List messages, newest first. Query params: `recipient`, `sender` (exact match), `subject` (substring, case-insensitive), `since` (ISO date, `received_at >= since`), `limit` (default 25, max 100). Returns summaries: id, received_at, recipient, sender, subject, codes, snippet, source. |
-| `GET /api/messages/:id` | Full row for one message, including links and `body_text`. 404 if absent. |
-| `GET /api/messages/:id/raw` | The original `.eml` from R2, served as an attachment (`message/rfc822`). 404 if absent. |
-| `GET /api/latest-code?recipient=<addr>` | Newest message for that recipient that contains codes: `{code, codes, message_id, received_at, subject, sender}`. 404 `{error: "no code found"}` when there is none. |
-| `POST /api/test/inject` | Test hook: JSON body `{from, to, subject, text}` (all strings). Builds a minimal RFC 822 message and runs it through the exact same ingest path as SMTP mail, with source `test`. Returns `{id, codes, links}`. |
+| Route                                   | Description                                                                                                                                                                                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                                 | Health/info: `{service, domain}`. No auth.                                                                                                                                                                                                                                                  |
+| `GET /api/messages`                     | List messages, newest first. Query params: `recipient`, `sender` (exact match), `subject` (substring, case-insensitive), `since` (ISO date, `received_at >= since`), `limit` (default 25, max 100). Returns summaries: id, received_at, recipient, sender, subject, codes, snippet, source. |
+| `GET /api/messages/:id`                 | Full row for one message, including links and `body_text`. 404 if absent.                                                                                                                                                                                                                   |
+| `GET /api/messages/:id/raw`             | The original `.eml` from R2, served as an attachment (`message/rfc822`). 404 if absent.                                                                                                                                                                                                     |
+| `GET /api/latest-code?recipient=<addr>` | Newest message for that recipient that contains codes: `{code, codes, message_id, received_at, subject, sender}`. 404 `{error: "no code found"}` when there is none.                                                                                                                        |
+| `POST /api/test/inject`                 | Test hook: JSON body `{from, to, subject, text}` (all strings). Builds a minimal RFC 822 message and runs it through the exact same ingest path as SMTP mail, with source `test`. Returns `{id, codes, links}`.                                                                             |
 
 ## Schema
 

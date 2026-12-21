@@ -16,22 +16,12 @@ import {
   type EvaluationContext,
   type EvaluationErrorCode,
   type FlagStore,
-} from './evaluator.ts';
-import {
-  formatBulkEvaluationEvents,
-  formatEvaluationEvent,
-  type OtelFeatureFlagEvaluationEvent,
-} from './otel.ts';
-import {
-  MAX_JSON_DEPTH,
-  hasControlChars,
-  isForbiddenKey,
-  isPlainObject,
-  isValidFlagKey,
-} from './schema.ts';
+} from "./evaluator.ts";
+import { formatBulkEvaluationEvents, formatEvaluationEvent, type OtelFeatureFlagEvaluationEvent } from "./otel.ts";
+import { MAX_JSON_DEPTH, hasControlChars, isForbiddenKey, isPlainObject, isValidFlagKey } from "./schema.ts";
 
-export const OFREP_SINGLE_PREFIX = '/ofrep/v1/evaluate/flags/';
-export const OFREP_BULK_PATH = '/ofrep/v1/evaluate/flags';
+export const OFREP_SINGLE_PREFIX = "/ofrep/v1/evaluate/flags/";
+export const OFREP_BULK_PATH = "/ofrep/v1/evaluate/flags";
 export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
 
 export interface OfrepHandlerOptions {
@@ -42,15 +32,11 @@ export interface OfrepHandlerOptions {
 }
 
 const JSON_HEADERS = {
-  'content-type': 'application/json; charset=utf-8',
-  'cache-control': 'no-store',
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
 } as const;
 
-function jsonResponse(
-  body: unknown,
-  status: number,
-  extraHeaders?: Record<string, string>,
-): Response {
+function jsonResponse(body: unknown, status: number, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -62,13 +48,13 @@ function jsonResponse(
 
 function errorStatusForCode(code: EvaluationErrorCode): number {
   switch (code) {
-    case 'FLAG_NOT_FOUND':
+    case "FLAG_NOT_FOUND":
       return 404;
-    case 'INVALID_CONTEXT':
-    case 'PARSE_ERROR':
-    case 'TYPE_MISMATCH':
+    case "INVALID_CONTEXT":
+    case "PARSE_ERROR":
+    case "TYPE_MISMATCH":
       return 400;
-    case 'GENERAL':
+    case "GENERAL":
       return 500;
   }
 }
@@ -78,39 +64,37 @@ function errorStatusForCode(code: EvaluationErrorCode): number {
  * Rejects malformed percent-encoding, encoded slashes/backslashes/NUL,
  * path traversal (`..`), control characters, and prototype-pollution keys.
  */
-function decodeAndValidateFlagKey(
-  rawSegment: string,
-): { ok: true; key: string } | { ok: false; error: string } {
+function decodeAndValidateFlagKey(rawSegment: string): { ok: true; key: string } | { ok: false; error: string } {
   if (rawSegment.length === 0) {
-    return { ok: false, error: 'flag key must not be empty' };
+    return { ok: false, error: "flag key must not be empty" };
   }
   if (/%(?:2f|5c|00)/i.test(rawSegment)) {
-    return { ok: false, error: 'encoded path separator or NUL byte is not allowed in flag key' };
+    return { ok: false, error: "encoded path separator or NUL byte is not allowed in flag key" };
   }
 
   let decoded: string;
   try {
     decoded = decodeURIComponent(rawSegment);
   } catch {
-    return { ok: false, error: 'malformed percent-encoding in flag key' };
+    return { ok: false, error: "malformed percent-encoding in flag key" };
   }
 
   if (
     decoded.length === 0 ||
-    decoded.includes('/') ||
-    decoded.includes('\\') ||
-    decoded.includes('..') ||
+    decoded.includes("/") ||
+    decoded.includes("\\") ||
+    decoded.includes("..") ||
     hasControlChars(decoded) ||
     isForbiddenKey(decoded) ||
     !isValidFlagKey(decoded)
   ) {
-    return { ok: false, error: 'invalid flag key' };
+    return { ok: false, error: "invalid flag key" };
   }
 
   return { ok: true, key: decoded };
 }
 
-type BodyScanError = { errorCode: 'PARSE_ERROR' | 'INVALID_CONTEXT'; errorDetails: string };
+type BodyScanError = { errorCode: "PARSE_ERROR" | "INVALID_CONTEXT"; errorDetails: string };
 
 /**
  * Iteratively inspect a parsed JSON request body for prototype-pollution keys,
@@ -119,14 +103,12 @@ type BodyScanError = { errorCode: 'PARSE_ERROR' | 'INVALID_CONTEXT'; errorDetail
  * call stack before the depth limit triggers HTTP 400.
  */
 function scanRequestBody(root: unknown): BodyScanError | null {
-  if (root === null || typeof root !== 'object') {
+  if (root === null || typeof root !== "object") {
     return null;
   }
 
   const seen = new WeakSet<object>();
-  const stack: Array<{ node: object; depth: number; exiting: boolean }> = [
-    { node: root, depth: 0, exiting: false },
-  ];
+  const stack: Array<{ node: object; depth: number; exiting: boolean }> = [{ node: root, depth: 0, exiting: false }];
 
   while (stack.length > 0) {
     const frame = stack.pop()!;
@@ -136,12 +118,12 @@ function scanRequestBody(root: unknown): BodyScanError | null {
     }
     if (frame.depth > MAX_JSON_DEPTH) {
       return {
-        errorCode: 'PARSE_ERROR',
+        errorCode: "PARSE_ERROR",
         errorDetails: `maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded`,
       };
     }
     if (seen.has(frame.node)) {
-      return { errorCode: 'INVALID_CONTEXT', errorDetails: 'circular reference is not allowed' };
+      return { errorCode: "INVALID_CONTEXT", errorDetails: "circular reference is not allowed" };
     }
 
     seen.add(frame.node);
@@ -151,10 +133,10 @@ function scanRequestBody(root: unknown): BodyScanError | null {
       const nextDepth = frame.depth + 1;
       for (let i = frame.node.length - 1; i >= 0; i -= 1) {
         const item = frame.node[i];
-        if (item !== null && typeof item === 'object') {
+        if (item !== null && typeof item === "object") {
           if (nextDepth > MAX_JSON_DEPTH) {
             return {
-              errorCode: 'PARSE_ERROR',
+              errorCode: "PARSE_ERROR",
               errorDetails: `maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded`,
             };
           }
@@ -168,13 +150,13 @@ function scanRequestBody(root: unknown): BodyScanError | null {
       for (let i = keys.length - 1; i >= 0; i -= 1) {
         const key = keys[i];
         if (isForbiddenKey(key)) {
-          return { errorCode: 'INVALID_CONTEXT', errorDetails: `forbidden key "${key}"` };
+          return { errorCode: "INVALID_CONTEXT", errorDetails: `forbidden key "${key}"` };
         }
         const child = record[key];
-        if (child !== null && typeof child === 'object') {
+        if (child !== null && typeof child === "object") {
           if (nextDepth > MAX_JSON_DEPTH) {
             return {
-              errorCode: 'PARSE_ERROR',
+              errorCode: "PARSE_ERROR",
               errorDetails: `maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded`,
             };
           }
@@ -187,19 +169,14 @@ function scanRequestBody(root: unknown): BodyScanError | null {
   return null;
 }
 
-type BodyReadResult =
-  | { ok: true; text: string }
-  | { ok: false; status: 400 | 413; error: string };
+type BodyReadResult = { ok: true; text: string } | { ok: false; status: 400 | 413; error: string };
 
-async function readBodyWithLimit(
-  request: Request,
-  maxBytes: number,
-): Promise<BodyReadResult> {
-  const contentLengthHeader = request.headers.get('content-length');
+async function readBodyWithLimit(request: Request, maxBytes: number): Promise<BodyReadResult> {
+  const contentLengthHeader = request.headers.get("content-length");
   if (contentLengthHeader !== null) {
     const trimmed = contentLengthHeader.trim();
     if (!/^\d+$/.test(trimmed)) {
-      return { ok: false, status: 400, error: 'invalid Content-Length header' };
+      return { ok: false, status: 400, error: "invalid Content-Length header" };
     }
     const declaredLength = Number(trimmed);
     if (!Number.isSafeInteger(declaredLength) || declaredLength > maxBytes) {
@@ -212,7 +189,7 @@ async function readBodyWithLimit(
   }
 
   if (request.body === null) {
-    return { ok: true, text: '' };
+    return { ok: true, text: "" };
   }
 
   const reader = request.body.getReader();
@@ -239,13 +216,13 @@ async function readBodyWithLimit(
       }
     }
   } catch {
-    return { ok: false, status: 400, error: 'failed to read request body' };
+    return { ok: false, status: 400, error: "failed to read request body" };
   } finally {
     reader.releaseLock();
   }
 
   if (totalBytes === 0) {
-    return { ok: true, text: '' };
+    return { ok: true, text: "" };
   }
 
   const merged = new Uint8Array(totalBytes);
@@ -256,16 +233,16 @@ async function readBodyWithLimit(
   }
 
   try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(merged);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(merged);
     return { ok: true, text };
   } catch {
-    return { ok: false, status: 400, error: 'request body is not valid UTF-8' };
+    return { ok: false, status: 400, error: "request body is not valid UTF-8" };
   }
 }
 
 type ParseContextResult =
   | { ok: true; context: EvaluationContext | undefined }
-  | { ok: false; errorCode: 'PARSE_ERROR' | 'INVALID_CONTEXT'; errorDetails: string };
+  | { ok: false; errorCode: "PARSE_ERROR" | "INVALID_CONTEXT"; errorDetails: string };
 
 /**
  * Normalize an OFREP v1 request body `{ context?: { targetingKey?, ... } }`.
@@ -281,11 +258,11 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
   try {
     parsed = JSON.parse(bodyText);
   } catch {
-    return { ok: false, errorCode: 'PARSE_ERROR', errorDetails: 'malformed JSON request body' };
+    return { ok: false, errorCode: "PARSE_ERROR", errorDetails: "malformed JSON request body" };
   }
 
   if (!isPlainObject(parsed)) {
-    return { ok: false, errorCode: 'PARSE_ERROR', errorDetails: 'request body must be a JSON object' };
+    return { ok: false, errorCode: "PARSE_ERROR", errorDetails: "request body must be a JSON object" };
   }
 
   const scanError = scanRequestBody(parsed);
@@ -298,7 +275,7 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
   }
 
   if (!isPlainObject(parsed.context)) {
-    return { ok: false, errorCode: 'INVALID_CONTEXT', errorDetails: 'context must be a plain object' };
+    return { ok: false, errorCode: "INVALID_CONTEXT", errorDetails: "context must be a plain object" };
   }
 
   const rawCtx = parsed.context;
@@ -308,16 +285,16 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
     if (!isPlainObject(rawCtx.attributes)) {
       return {
         ok: false,
-        errorCode: 'INVALID_CONTEXT',
-        errorDetails: 'context.attributes must be a plain object',
+        errorCode: "INVALID_CONTEXT",
+        errorDetails: "context.attributes must be a plain object",
       };
     }
     for (const key of Object.keys(rawCtx.attributes)) {
       if (isForbiddenKey(key) || hasControlChars(key)) {
         return {
           ok: false,
-          errorCode: 'INVALID_CONTEXT',
-          errorDetails: 'invalid key in context.attributes',
+          errorCode: "INVALID_CONTEXT",
+          errorDetails: "invalid key in context.attributes",
         };
       }
       normalizedAttributes[key] = rawCtx.attributes[key];
@@ -325,14 +302,14 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
   }
 
   for (const key of Object.keys(rawCtx)) {
-    if (key === 'targetingKey' || key === 'attributes') {
+    if (key === "targetingKey" || key === "attributes") {
       continue;
     }
     if (isForbiddenKey(key) || hasControlChars(key)) {
       return {
         ok: false,
-        errorCode: 'INVALID_CONTEXT',
-        errorDetails: 'invalid key in context',
+        errorCode: "INVALID_CONTEXT",
+        errorDetails: "invalid key in context",
       };
     }
     if (!Object.hasOwn(normalizedAttributes, key)) {
@@ -347,7 +324,7 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
 
   const validated = validateEvaluationContext(candidate);
   if (!validated.ok) {
-    return { ok: false, errorCode: 'INVALID_CONTEXT', errorDetails: validated.error };
+    return { ok: false, errorCode: "INVALID_CONTEXT", errorDetails: validated.error };
   }
 
   return { ok: true, context: candidate };
@@ -356,7 +333,7 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
 function parseEntityTag(raw: string): string | null {
   const trimmed = raw.trim();
   // RFC 9110 §8.8.3: weak prefix is case-sensitive "W/" with no intervening OWS.
-  const value = trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed;
+  const value = trimmed.startsWith("W/") ? trimmed.slice(2) : trimmed;
   if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) {
     return null;
   }
@@ -376,14 +353,14 @@ function matchesIfNoneMatch(ifNoneMatch: string | null, currentEtag: string): bo
     return false;
   }
   // RFC 9110 §13.1.2: wildcard "*" is only valid as the sole field value.
-  if (header === '*') {
+  if (header === "*") {
     return true;
   }
   const normalizedTarget = parseEntityTag(currentEtag);
   if (normalizedTarget === null) {
     return false;
   }
-  const parts = header.split(',');
+  const parts = header.split(",");
   for (const part of parts) {
     const candidate = parseEntityTag(part);
     if (candidate !== null && candidate === normalizedTarget) {
@@ -393,11 +370,8 @@ function matchesIfNoneMatch(ifNoneMatch: string | null, currentEtag: string): bo
   return false;
 }
 
-function emitEvent(
-  options: OfrepHandlerOptions | undefined,
-  emit: () => OtelFeatureFlagEvaluationEvent,
-): void {
-  if (typeof options?.onEvaluate !== 'function') {
+function emitEvent(options: OfrepHandlerOptions | undefined, emit: () => OtelFeatureFlagEvaluationEvent): void {
+  if (typeof options?.onEvaluate !== "function") {
     return;
   }
   try {
@@ -416,9 +390,7 @@ export async function handleOfrepRequest(
   options: OfrepHandlerOptions = {},
 ): Promise<Response> {
   const maxBodyBytes =
-    typeof options.maxBodyBytes === 'number' &&
-    Number.isFinite(options.maxBodyBytes) &&
-    options.maxBodyBytes > 0
+    typeof options.maxBodyBytes === "number" && Number.isFinite(options.maxBodyBytes) && options.maxBodyBytes > 0
       ? Math.floor(options.maxBodyBytes)
       : DEFAULT_MAX_BODY_BYTES;
 
@@ -426,10 +398,7 @@ export async function handleOfrepRequest(
   try {
     url = new URL(request.url);
   } catch {
-    return jsonResponse(
-      { reason: 'ERROR', errorCode: 'PARSE_ERROR', errorDetails: 'invalid request URL' },
-      400,
-    );
+    return jsonResponse({ reason: "ERROR", errorCode: "PARSE_ERROR", errorDetails: "invalid request URL" }, 400);
   }
 
   const pathname = url.pathname;
@@ -437,21 +406,18 @@ export async function handleOfrepRequest(
   const isSingle = pathname.startsWith(OFREP_SINGLE_PREFIX);
 
   if (!isBulk && !isSingle) {
-    return jsonResponse(
-      { reason: 'ERROR', errorCode: 'GENERAL', errorDetails: 'route not found' },
-      404,
-    );
+    return jsonResponse({ reason: "ERROR", errorCode: "GENERAL", errorDetails: "route not found" }, 404);
   }
 
-  if (request.method.toUpperCase() !== 'POST') {
+  if (request.method.toUpperCase() !== "POST") {
     return jsonResponse(
       {
-        reason: 'ERROR',
-        errorCode: 'GENERAL',
+        reason: "ERROR",
+        errorCode: "GENERAL",
         errorDetails: `method ${request.method} not allowed; use POST`,
       },
       405,
-      { allow: 'POST' },
+      { allow: "POST" },
     );
   }
 
@@ -462,8 +428,8 @@ export async function handleOfrepRequest(
     if (!decoded.ok) {
       return jsonResponse(
         {
-          reason: 'ERROR',
-          errorCode: 'PARSE_ERROR',
+          reason: "ERROR",
+          errorCode: "PARSE_ERROR",
           errorDetails: decoded.error,
         },
         400,
@@ -477,8 +443,8 @@ export async function handleOfrepRequest(
     return jsonResponse(
       {
         ...(singleFlagKey !== undefined ? { key: singleFlagKey } : {}),
-        reason: 'ERROR',
-        errorCode: 'PARSE_ERROR',
+        reason: "ERROR",
+        errorCode: "PARSE_ERROR",
         errorDetails: bodyResult.error,
       },
       bodyResult.status,
@@ -490,7 +456,7 @@ export async function handleOfrepRequest(
     return jsonResponse(
       {
         ...(singleFlagKey !== undefined ? { key: singleFlagKey } : {}),
-        reason: 'ERROR',
+        reason: "ERROR",
         errorCode: parsedContext.errorCode,
         errorDetails: parsedContext.errorDetails,
       },
@@ -510,26 +476,26 @@ export async function handleOfrepRequest(
       }),
     );
 
-    if (result.reason === 'ERROR') {
+    if (result.reason === "ERROR") {
       return jsonResponse(result, errorStatusForCode(result.errorCode));
     }
     return jsonResponse(result, 200);
   }
 
   // Bulk evaluation: check If-None-Match against the immutable store ETag.
-  const ifNoneMatch = request.headers.get('if-none-match');
+  const ifNoneMatch = request.headers.get("if-none-match");
   if (matchesIfNoneMatch(ifNoneMatch, store.etag)) {
     return new Response(null, {
       status: 304,
       headers: {
         etag: store.etag,
-        'cache-control': 'no-store',
+        "cache-control": "no-store",
       },
     });
   }
 
   const bulkResult = evaluateBulk(store, parsedContext.context);
-  if (typeof options.onEvaluate === 'function') {
+  if (typeof options.onEvaluate === "function") {
     try {
       const events = formatBulkEvaluationEvents(bulkResult.flags, {
         providerName: options.providerName,

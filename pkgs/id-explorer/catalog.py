@@ -76,10 +76,20 @@ if metadata_path.is_file():
         if icon_dir.is_dir() and not icon_file.is_file():
             raise ValueError(f"missing cabinet icon SVG for {row['id']}: {icon_file}")
         for field in (
-            "category", "genres", "tags", "playStyle", "era", "players",
-            "mechanics", "hasReplayOverlay", "hasProgression",
-            "graphIntegrated", "qualityTier", "qualityScore",
-            "cabinetIcon", "screenshot",
+            "category",
+            "genres",
+            "tags",
+            "playStyle",
+            "era",
+            "players",
+            "mechanics",
+            "hasReplayOverlay",
+            "hasProgression",
+            "graphIntegrated",
+            "qualityTier",
+            "qualityScore",
+            "cabinetIcon",
+            "screenshot",
         ):
             if field in meta:
                 row[field] = meta[field]
