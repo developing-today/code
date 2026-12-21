@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 17,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -130,6 +130,16 @@
       },
       "status": "mapped",
       "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
+      "id": "id.gui.study-slint-parity",
+      "paths": [
+        "pkgs/id/examples/roc-slint/tests/study_parity.rs"
+      ],
+      "invocation": "nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --command bash -c 'bash pkgs/id/apps/study/verify.sh && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml --test study_parity -- --ignored --nocapture'",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "The optional Slint presenter is verified by a Fleet dispatch on the task branch; no existing workflow builds this standalone GUI package. Continuous CI qualification is a later decision on #22770, outside this software-renderer slice."
     },
     {
       "id": "id.meeting-planner.python",
@@ -503,7 +513,9 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [26131],
+      "related_issues": [
+        26131
+      ],
       "notes": "Builds program, browser and stdio adapters from the same Roc core, compares their fixture records and snapshots, then runs the named Playwright browser fixture across desktop, phone and narrow-dark viewports."
     },
     {
@@ -1762,7 +1774,9 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [1990],
+      "related_issues": [
+        1990
+      ],
       "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page change-event result visible in a browser snapshot is the oracle for the browser_select_option tool leg."
     },
     {
@@ -5760,7 +5774,9 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [13669],
+      "related_issues": [
+        13669
+      ],
       "notes": "Pilot-only remote checks; the workload and pre-registered decision remain scoped to issue #13669, with no production cutover."
     },
     {
