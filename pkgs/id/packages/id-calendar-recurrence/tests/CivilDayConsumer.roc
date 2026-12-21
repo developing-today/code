@@ -100,3 +100,40 @@ expect match (
         ceiling.year == 9999 and ceiling.month == 12 and ceiling.day == 1
     _ => Bool.False
 }
+
+gregorian_month_length : U64, U64 -> U64
+gregorian_month_length = |year, month| match month {
+    2 =>
+        if year % 400 == 0 or (year % 4 == 0 and year % 100 != 0) { 29 } else { 28 }
+    4 | 6 | 9 | 11 => 30
+    _ => 31
+}
+
+month_projection_matches : U64, U64 -> Bool
+month_projection_matches = |year, month| {
+    jan_first = { year, month: 1, day: 31 }
+    dec_last = { year, month: 12, day: 31 }
+    target = U64.to_i64_wrap(month)
+    expected_day = gregorian_month_length(year, month)
+    match (
+        CivilDay.shift_months(jan_first, target - 1, CivilDay.MissingDay.LastDay),
+        CivilDay.shift_months(dec_last, target - 12, CivilDay.MissingDay.LastDay),
+    ) {
+        (Ok(forward), Ok(reverse)) =>
+            forward.year == year and forward.month == month and forward.day == expected_day
+            and reverse.year == year and reverse.month == month and reverse.day == expected_day
+            and match CivilDay.shift_months(jan_first, target - 1, CivilDay.MissingDay.Reject) {
+                Ok(unchanged_day) => expected_day == 31
+                    and unchanged_day.year == year and unchanged_day.month == month and unchanged_day.day == 31
+                Err(MissingTargetDay) => expected_day < 31
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect {
+    cycle = List.map_with_index(List.repeat(Bool.True, 400), |_, at| 2000 + at)
+    months = [1.U64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    List.all(cycle, |year| List.all(months, |month| month_projection_matches(year, month)))
+}
