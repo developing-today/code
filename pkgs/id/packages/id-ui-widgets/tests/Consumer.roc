@@ -49,3 +49,25 @@ expect match Meter.project(1, 1_000_000_000_000, thresholds, 128) {
     }
     _ => Bool.False
 }
+
+expect {
+    capacity = 257.U64
+    values = List.map_with_index(List.repeat(Bool.True, capacity + 1), |_, index| index)
+    List.all([1.U64, 3, 7, 64, 128], |segments| List.all(values, |value|
+        match Meter.project(value, capacity, thresholds, segments) {
+            Ok(bar) => bar.whole_segments * 10_000 + bar.partial_bps == (value * segments * 10_000) / capacity
+                and bar.partial_bps < 10_000 and bar.overflow == 0
+                and bar.basis_points == (value * 10_000) / capacity
+            _ => Bool.False
+        }
+    ))
+}
+
+expect match Meter.project(999_999_999_999, 1_000_000_000_000, thresholds, 128) {
+    Ok(bar) => match bar.band {
+        Meter.Band.Normal => bar.whole_segments == 127 and bar.partial_bps == 9999
+            and bar.basis_points == 9999 and bar.overflow == 0
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
