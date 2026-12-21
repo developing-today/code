@@ -61,6 +61,18 @@ OrderedLog := {}.{
             }
         }
     }
+
+    ## True when an entry with the given identity key is present in the log.
+    contains_key : List(entry), (entry -> Str), Str -> Bool
+    contains_key = |entries, key, target_id| List.any(entries, |item| key(item) == target_id)
+
+    ## True when adjacent pairs in `entries` satisfy `before`.
+    is_sorted : List(entry), (entry, entry -> Bool) -> Bool
+    is_sorted = |entries, before| is_sorted_at(entries, before, 0)
+
+    ## Number of entries in the log.
+    count : List(entry) -> U64
+    count = |entries| List.len(entries)
 }
 
 # Advance an input on every step. Comparisons do not allocate list slices.
@@ -87,4 +99,33 @@ sorted = |entries, before| {
         right = sorted(List.drop_first(entries, middle), before)
         weave(left, right, before, 0, 0, List.with_capacity(size))
     }
+}
+
+is_sorted_at : List(entry), (entry, entry -> Bool), U64 -> Bool
+is_sorted_at = |entries, before, idx| match (List.get(entries, idx), List.get(entries, idx + 1)) {
+    (Ok(a), Ok(b)) => if before(a, b) { is_sorted_at(entries, before, idx + 1) } else { Bool.False }
+    _ => Bool.True
+}
+
+# Unit expectations for OrderedLog normalization, merge, high_water, and queries.
+expect {
+    a = { id: "a", writer: "w1", seq: 1 }
+    b = { id: "b", writer: "w2", seq: 2 }
+    c = { id: "c", writer: "w1", seq: 3 }
+    b_dup = { id: "b", writer: "w2", seq: 99 }
+    key_fn = |item| item.id
+    before_fn = |x, y| x.seq <= y.seq
+
+    norm = OrderedLog.normalize([c, b, a, b_dup], key_fn, before_fn)
+    merged = OrderedLog.merge([a, c], [b, b_dup], key_fn, before_fn)
+    hw = OrderedLog.high_water(norm, |item| item.writer, |item| item.seq)
+
+    OrderedLog.count(norm) == 3 and
+        OrderedLog.is_sorted(norm, before_fn) == Bool.True and
+        OrderedLog.is_sorted([c, a], before_fn) == Bool.False and
+        OrderedLog.contains_key(norm, key_fn, "b") == Bool.True and
+        OrderedLog.contains_key(norm, key_fn, "z") == Bool.False and
+        OrderedLog.count(merged) == 3 and
+        Dict.get(hw, "w1") == Ok(3) and
+        Dict.get(hw, "w2") == Ok(2)
 }
