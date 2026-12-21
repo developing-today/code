@@ -111,9 +111,29 @@ FrameDelta := {}.{
         } }
     }
 
+    Storage := [Raw, Sparse].{}
+    Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }.{}
+
+    ## Compare payload sizes without allocating edits or a wire buffer.
+    ## This excludes any caller framing. Ties favor the independent raw frame.
+    measure_between : List(U8), List(U8), U64 -> Try(Measurement, Failure)
+    measure_between = |old, next, max_bytes| {
+        limit = budget(max_bytes)
+        raw_bytes = List.len(old)
+        if raw_bytes > limit or List.len(next) > limit { Err(Failure.OverBudget) }
+        else if raw_bytes != List.len(next) { Err(Failure.LengthMismatch) }
+        else {
+            changed = List.fold_with_index(next, 0.U64, |count, byte, index|
+                if (List.get(old, index) ?? byte) != byte { count + 1 } else { count })
+            sparse_bytes = wire_size(changed)
+            smaller = if sparse_bytes < raw_bytes { Storage.Sparse } else { Storage.Raw }
+            Ok({ raw_bytes, sparse_bytes, changed, smaller })
+        }
+    }
+
     ## Wire byte length of an encoded envelope holding `edits`.
     encoded_len : List(Edit) -> U64
-    encoded_len = |edits| 5 + List.len(edits) * 3
+    encoded_len = |edits| wire_size(List.len(edits))
 
     ## True when a delta carries no byte replacements.
     is_noop : List(Edit) -> Bool
@@ -220,3 +240,6 @@ expect match FrameDelta.encode_between([10, 20, 30], [10, 25, 30], 64) {
     }
     Err(_) => Bool.False
 }
+
+wire_size : U64 -> U64
+wire_size = |count| 5 + count * 3
