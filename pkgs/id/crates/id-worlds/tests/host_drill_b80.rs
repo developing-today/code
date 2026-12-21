@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::host_drill::{
-    DEFAULT_DRILL_MAX_AGE_SECS, DRILL_RECORD_FILE_NAME, DrillOutcome, DrillRecord,
-    DrillRecordKind, ReplayFingerprint, WorldTombstone, append_world_tombstone, drill_freshness,
-    drill_record_path, read_drill_records, read_world_tombstones, tombstone_for, tombstone_refusal,
+    DEFAULT_DRILL_MAX_AGE_SECS, DRILL_RECORD_FILE_NAME, DrillOutcome, DrillRecord, DrillRecordKind,
+    ReplayFingerprint, WorldTombstone, append_world_tombstone, drill_freshness, drill_record_path,
+    read_drill_records, read_world_tombstones, tombstone_for, tombstone_refusal,
 };
 
 #[test]
@@ -39,8 +39,16 @@ fn fingerprint_diff_and_tombstone_persistence() {
     assert_eq!(records[0].kind, DrillRecordKind::Tombstone);
     assert_eq!(tombstone_for(&records, "w-del").unwrap().journal_head, 42);
     assert_eq!(read_world_tombstones(dir.path()).unwrap().len(), 1);
-    assert!(tombstone_refusal(dir.path(), "w-del", 40).unwrap().is_some());
-    assert!(tombstone_refusal(dir.path(), "w-del", 50).unwrap().is_none());
+    assert!(
+        tombstone_refusal(dir.path(), "w-del", 40)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        tombstone_refusal(dir.path(), "w-del", 50)
+            .unwrap()
+            .is_none()
+    );
 
     let fresh = drill_freshness(&records, "w-del", 1_500, DEFAULT_DRILL_MAX_AGE_SECS);
     assert!(fresh.deleted);

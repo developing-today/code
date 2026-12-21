@@ -71,12 +71,18 @@ fn widening_already_narrowed_ceiling_or_empty_scope_rejects() {
     input.tenant = Some(LayerOverride {
         name: "tenant:t1".to_owned(),
         behavior: Behavior::default(),
-        ceilings: CeilingOverride { max_bytes: Some(2_048), ..CeilingOverride::default() },
+        ceilings: CeilingOverride {
+            max_bytes: Some(2_048),
+            ..CeilingOverride::default()
+        },
     });
     input.peer = Some(LayerOverride {
         name: "peer:p1".to_owned(),
         behavior: Behavior::default(),
-        ceilings: CeilingOverride { max_bytes: Some(4_096), ..CeilingOverride::default() },
+        ceilings: CeilingOverride {
+            max_bytes: Some(4_096),
+            ..CeilingOverride::default()
+        },
     });
     assert_eq!(
         resolve(&input).unwrap_err(),

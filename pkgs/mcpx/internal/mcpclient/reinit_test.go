@@ -27,15 +27,38 @@ type reinitUpstream struct {
 	unrelatedRPC404 bool // use an unrelated application error in that body
 	rejectStatus    int  // reject one tools/call with this status before accepting it
 	rejected        bool
+	logging         bool
 	inits           int
 	initSids        []string // session header each initialize carried
 	callSids        []string // session header each tools/call carried
+	initVersions    []string // MCP-Protocol-Version header each initialize carried
+	callVersions    []string // MCP-Protocol-Version header each tools/call carried
+	rejectVersion   string   // reject an initialize carrying this version header
+	logLevels       []string // session and level from logging/setLevel
+	events          []string // ordered requests that matter to recovery tests
 }
 
 func (u *reinitUpstream) dropSessions() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.live = map[string]bool{}
+}
+
+// restartWithVersion drops every session, as a restart does, and comes
+// back supporting only the given version: an initialize that still
+// carries the version negotiated before the restart is rejected.
+func (u *reinitUpstream) restartWithVersion(version string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.rejectVersion = u.version
+	u.version = version
+	u.live = map[string]bool{}
+}
+
+func (u *reinitUpstream) versions() (initVersions, callVersions []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.initVersions...), append([]string(nil), u.callVersions...)
 }
 
 func (u *reinitUpstream) counts() (inits int, initSids, callSids []string) {
@@ -63,11 +86,18 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := s.header.Get("Mcp-Session-Id")
+	versionHeader := s.header.Get("MCP-Protocol-Version")
 	u.mu.Lock()
 	switch s.method {
 	case "initialize":
 		u.inits++
 		u.initSids = append(u.initSids, sid)
+		u.initVersions = append(u.initVersions, versionHeader)
+		if u.rejectVersion != "" && versionHeader == u.rejectVersion {
+			u.mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if !u.stateless {
 			u.seq++
 			newSid := fmt.Sprintf("sess-%d", u.seq)
@@ -77,10 +107,24 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			u.live[newSid] = true
 			w.Header().Set("Mcp-Session-Id", newSid)
 		}
+		u.events = append(u.events, "initialize:"+sid)
+		caps := map[string]any{"tools": map[string]any{}}
+		if u.logging {
+			caps["logging"] = map[string]any{}
+		}
 		u.mu.Unlock()
-		writeJSON(w, result(s.id, initResult(u.version, map[string]any{"tools": map[string]any{}})))
+		writeJSON(w, result(s.id, initResult(u.version, caps)))
+	case "logging/setLevel":
+		params, _ := s.body["params"].(map[string]any)
+		level, _ := params["level"].(string)
+		u.logLevels = append(u.logLevels, sid+":"+level)
+		u.events = append(u.events, "logging/setLevel:"+sid+":"+level)
+		u.mu.Unlock()
+		writeJSON(w, result(s.id, map[string]any{}))
 	case "tools/call":
 		u.callSids = append(u.callSids, sid)
+		u.events = append(u.events, "tools/call:"+sid)
+		u.callVersions = append(u.callVersions, versionHeader)
 		rejectStatus := 0
 		if u.rejectStatus != 0 && !u.rejected {
 			u.rejected = true
@@ -119,6 +163,12 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		u.mu.Unlock()
 		writeJSON(w, result(s.id, map[string]any{"tools": []any{}}))
 	}
+}
+
+func (u *reinitUpstream) loggingState() (levels, events []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.logLevels...), append([]string(nil), u.events...)
 }
 
 func resumedClient(t *testing.T, srvURL string) *mcpclient.Client {
@@ -347,4 +397,96 @@ func TestLegacySession404Recovery(t *testing.T) {
 			t.Fatalf("initialize posts = %d, want 0", got)
 		}
 	})
+}
+
+func TestLegacySession404RecoveryReplaysAcceptedLogLevel(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25", logging: true}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set initial log level: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if want := []string{"sess-1:warning", "sess-2:warning"}; fmt.Sprint(levels) != fmt.Sprint(want) {
+		t.Fatalf("logging/setLevel requests = %v, want %v", levels, want)
+	}
+	if wantBefore, wantAfter := "logging/setLevel:sess-2:warning", "tools/call:sess-2"; eventIndex(events, wantBefore) < 0 || eventIndex(events, wantAfter) < 0 || eventIndex(events, wantBefore) > eventIndex(events, wantAfter) {
+		t.Fatalf("replacement session events %v, want %q before %q", events, wantBefore, wantAfter)
+	}
+}
+
+func TestLegacySession404RecoveryDoesNotReplayLogLevelWithoutCapability(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25"}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set log level without capability: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if len(levels) != 0 {
+		t.Fatalf("logging/setLevel requests = %v, want none", levels)
+	}
+	for _, event := range events {
+		if strings.HasPrefix(event, "logging/setLevel:") {
+			t.Fatalf("sent logging/setLevel without capability: %v", events)
+		}
+	}
+}
+
+func eventIndex(events []string, event string) int {
+	for i, got := range events {
+		if got == event {
+			return i
+		}
+	}
+	return -1
+}
+
+// #26622: the negotiated version belongs to the session that settled it.
+// A restarted upstream may support a different version and reject the
+// stale MCP-Protocol-Version header, so the recovery initialize must go
+// out without it, and the retried request must use the version the
+// replacement server negotiated.
+func TestLegacySession404RecoveryAcrossVersionChange(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25"}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatal(err)
+	}
+	u.restartWithVersion("2025-06-18") // restart: sessions gone, old version rejected
+	out, err := c.CallTool(ctx5(), "x", nil)
+	if err != nil {
+		t.Fatalf("call after restart with a new version: %v", err)
+	}
+	if !strings.Contains(string(out), "ok") {
+		t.Fatalf("out %s", out)
+	}
+	inits, _, callSids := u.counts()
+	if inits != 2 {
+		t.Fatalf("initializes = %d, want exactly 2 (connect + one recovery)", inits)
+	}
+	initVersions, callVersions := u.versions()
+	if len(initVersions) != 2 || initVersions[1] != "" {
+		t.Fatalf("initialize version headers %v, want the recovery initialize to carry none", initVersions)
+	}
+	if len(callSids) != 3 || callSids[2] != "sess-2" {
+		t.Fatalf("tools/call session ids %v, want [sess-1 sess-1 sess-2]", callSids)
+	}
+	if len(callVersions) != 3 || callVersions[0] != "2025-11-25" || callVersions[2] != "2025-06-18" {
+		t.Fatalf("tools/call version headers %v, want the retry on the newly negotiated 2025-06-18", callVersions)
+	}
 }
