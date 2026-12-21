@@ -172,7 +172,7 @@ apply = |model, words| {
 }
 
 ## Whole numbers of at most `width` digits, with no sign or leading zero.
-whole : Str, U64 -> Result(U64, [Bad])
+whole : Str, U64 -> Try(U64, [Bad])
 whole = |text, width| {
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
@@ -184,7 +184,7 @@ whole = |text, width| {
     }
 }
 
-parse_sig : Str -> Result({ beats : U64, unit : U64 }, [Bad])
+parse_sig : Str -> Try({ beats : U64, unit : U64 }, [Bad])
 parse_sig = |text| {
     parts = Str.split_on(text, "/")
     if List.len(parts) != 2 {
@@ -249,7 +249,7 @@ taps = |model, args| {
     }
 }
 
-add_tap : List(U64), U64 -> Result(List(U64), [Early, Fast])
+add_tap : List(U64), U64 -> Try(List(U64), [Early, Fast])
 add_tap = |run, t| {
     last = last_of(run)
     if List.is_empty(run) {

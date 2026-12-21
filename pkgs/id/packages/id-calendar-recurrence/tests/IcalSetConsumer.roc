@@ -1,5 +1,6 @@
 import cal.Anniversary
 import cal.DateSet
+import cal.Monthly
 import cal.Recurrence
 import cal.Yearly
 
@@ -47,6 +48,33 @@ expect {
         Ok(rrule) => match DateSet.compose(rrule.dates, [extra], [start]) {
             Err(_) => Bool.False
             Ok(dates) => List.map(rrule.dates, key) == [20240229] and List.map(dates, key) == [20250601]
+        }
+    }
+}
+
+# Civil day-31 counterpart to the yearly leap-day vector. February
+# and April do not generate day 31, but their valid explicit dates
+# enter the union before EXDATE. This does not parse RFC properties.
+expect {
+    start = civil(2024, 1, 31)
+    through = civil(2024, 8, 31)
+    rule = {
+        start, interval: 1, month_end: Recurrence.MonthEnd.SkipMonth,
+        ending: Monthly.Ending.Count(4), excluded: [],
+    }
+    february = civil(2024, 2, 29)
+    april = civil(2024, 4, 30)
+    may = civil(2024, 5, 31)
+    july = civil(2024, 7, 31)
+    additions = [through, april, february, july, february]
+    exclusions = [may, start, april, april]
+    match Monthly.preview(rule, start, through, 10) {
+        Err(_) => Bool.False
+        Ok(rrule) => match DateSet.compose(rrule.dates, additions, exclusions) {
+            Err(_) => Bool.False
+            Ok(dates) =>
+                !rrule.truncated and List.map(rrule.dates, key) == [20240131, 20240331, 20240531, 20240731]
+                and List.map(dates, key) == [20240229, 20240331, 20240731, 20240831]
         }
     }
 }

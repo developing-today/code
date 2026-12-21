@@ -221,7 +221,7 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("</form>");
     let _ = write!(
         html,
-        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\"          class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
+        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\" class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
         show_deleted_checked
     );
     html.push_str("</div>");
@@ -919,6 +919,50 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-mech\" data-theme=\"mech\" aria-label=\"Mech theme\" title=\"Mech theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Mech</span></button>\n");
     html.push_str("        </div>\n");
     html.push_str("        \n");
+    html.push_str(r#"
+        <section class="mt-8" aria-labelledby="server-opener-heading">
+            <h3 id="server-opener-heading">Open another ID server</h3>
+            <p class="text-muted mb-4">The other server opens in a new tab. Your drafts and sign-in stay here.</p>
+            <form data-server-opener class="flex flex-wrap gap-2 items-center">
+                <label for="server-opener-origin">Server address</label>
+                <input id="server-opener-origin" data-server-origin inputmode="url" autocomplete="off"
+                    spellcheck="false" required maxlength="512" placeholder="https://id.example"
+                    class="input input-sm input-bordered max-w-full" />
+                <button class="btn btn-sm" type="submit">Review address</button>
+                <a data-server-open target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
+                    class="btn btn-sm" hidden></a>
+                <p data-server-status role="status" class="text-sm break-all"></p>
+            </form>
+        </section>
+    "#);
+
+    // Editor Preferences section (#26267): theme/wrap/cursor controls
+    // wired by initEditorPreferences in main.ts, backed by the
+    // settings-identity.ts storage record. The theme select mirrors the
+    // Theme buttons above (setTheme keeps both in sync).
+    html.push_str("        <h3 class=\"mt-8\">Editor Preferences</h3>\n");
+    html.push_str("        <p class=\"text-muted mb-4\">Editor defaults for this browser. Changes apply immediately and are saved automatically.</p>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <label for=\"editor-pref-theme\">Theme</label>\n");
+    html.push_str("            <select id=\"editor-pref-theme\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"sneak\">Sneak</option>\n");
+    html.push_str("                <option value=\"arch\">Arch</option>\n");
+    html.push_str("                <option value=\"mech\">Mech</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <input type=\"checkbox\" id=\"editor-pref-wrap\" class=\"checkbox checkbox-sm\" />\n");
+    html.push_str("            <label for=\"editor-pref-wrap\">Word wrap in the editor</label>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center\">\n");
+    html.push_str("            <label for=\"editor-pref-cursor\">Cursor</label>\n");
+    html.push_str("            <select id=\"editor-pref-cursor\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"custom\">App cursor</option>\n");
+    html.push_str("                <option value=\"native\">Native caret</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        \n");
+
     html.push_str("        <h3 class=\"mt-8\">Keyboard Shortcuts</h3>\n");
     html.push_str("        <table class=\"table table-xs\">\n");
     html.push_str("            <tr><td><kbd>Alt+T</kbd></td><td>Cycle themes</td></tr>\n");
@@ -1586,6 +1630,26 @@ mod tests {
     }
 
     #[test]
+    fn test_render_settings_has_editor_preferences_controls() {
+        // #26267: the settings page carries the editor-preferences panel
+        // (theme select, wrap checkbox, cursor select) that
+        // initEditorPreferences wires to settings-identity.ts storage.
+        let html = render_settings("node-123");
+        let prefs_pos = html.find("Editor Preferences").unwrap();
+        let theme_pos = html.find("Theme").unwrap();
+        let shortcuts_pos = html.find("Keyboard Shortcuts").unwrap();
+        assert!(theme_pos < prefs_pos && prefs_pos < shortcuts_pos);
+        assert!(html.contains("id=\"editor-pref-theme\""));
+        assert!(html.contains("id=\"editor-pref-wrap\""));
+        assert!(html.contains("id=\"editor-pref-cursor\""));
+        for theme in ["sneak", "arch", "mech"] {
+            assert!(html.contains(&format!("value=\"{theme}\"")));
+        }
+        assert!(html.contains("value=\"custom\""));
+        assert!(html.contains("value=\"native\""));
+    }
+
+    #[test]
     fn test_render_blocks_add_form_button_has_accessible_label() {
         // Palette #14990: the destructive Add-a-block submit is a short-text
         // button like its per-row block/unblock siblings, so it carries the
@@ -1740,6 +1804,29 @@ mod tests {
         };
         let html = render_file_list(&page);
         assert!(html.contains("No files stored yet"));
+        assert!(html.contains("id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""));
+    }
+
+    #[test]
+    fn test_render_file_list_show_deleted_filter_has_accessible_name() {
+        let page = FileListPage {
+            files: vec![],
+            total: 0,
+            page: 1,
+            per_page: 50,
+            search: None,
+            show_deleted: false,
+            sort: None,
+            origin_filter: None,
+        };
+        let html = render_file_list(&page);
+        // Oracle: the named rendering contract is on the show-deleted input itself.
+        assert!(
+            html.contains(
+                "id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""
+            ),
+            "show-deleted filter should expose its accessible name: {html}"
+        );
     }
 
     #[test]
@@ -2096,15 +2183,22 @@ mod tests {
             sort: None,
             origin_filter: None,
         };
-        let html = render_file_list_content(&page);
-        assert!(
-            html.contains("aria-label=\"Add bulk tag\""),
-            "bulk tag button should have aria-label"
-        );
-        assert!(
-            html.contains("aria-label=\"Clear file selection\""),
-            "clear selection button should have aria-label"
-        );
+        // The bulk toolbar is part of the stable page wrapper, not the
+        // replaceable rows returned by /api/files for search/pagination.
+        let html = render_file_list(&page);
+        assert_eq!(html.matches("id=\"bulk-action-bar\"").count(), 1);
+        for label in [
+            "Add bulk tag",
+            "Clear file selection",
+            "Send selected files to server",
+        ] {
+            assert!(
+                html.contains(&format!("aria-label=\"{label}\"")),
+                "bulk action should have the accessible label {label:?}"
+            );
+        }
+        let partial = render_file_list_content(&page);
+        assert!(!partial.contains("id=\"bulk-action-bar\""));
     }
 
     #[test]

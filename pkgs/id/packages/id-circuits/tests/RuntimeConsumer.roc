@@ -1,0 +1,44 @@
+import circuits.Runtime
+
+RuntimeConsumer := {}.{}
+
+expect match (Runtime.minutes(100_000, 50_000, 10_000), Runtime.minutes(100_000, 50_000, 8_000)) {
+    (Ok(120), Ok(96)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Runtime.minutes(1, 100, 10_000), Runtime.minutes(0, 1, 1)) {
+    (Ok(0), Ok(0)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Runtime.energy_for(1, 61, 10_000), Runtime.energy_for(0, 10, 8_000)) {
+    (Ok(2), Ok(0)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Runtime.energy_for(17, 123_456, 7_333) {
+    Ok(required) => match (Runtime.minutes(required, 123_456, 7_333), Runtime.minutes(required - 1, 123_456, 7_333)) {
+        (Ok(17), Ok(16)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Runtime.minutes(10, 0, 10_000), Runtime.energy_for(10, 1_000_000_001, 1),
+    Runtime.minutes(10, 1, 0), Runtime.energy_for(10, 1, 10_001)) {
+    (Err(Runtime.Failure.LoadOutOfRange), Err(Runtime.Failure.LoadOutOfRange),
+        Err(Runtime.Failure.FractionOutOfRange), Err(Runtime.Failure.FractionOutOfRange)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Runtime.minutes(1_000_000_000_001, 1, 10_000),
+    Runtime.energy_for(1_000_001, 1, 10_000), Runtime.energy_for(1_000_000, 1_000_000_000, 1)) {
+    (Err(Runtime.Failure.EnergyOutOfRange), Err(Runtime.Failure.DurationOutOfRange), Err(Runtime.Failure.EnergyOutOfRange)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (Runtime.minutes(1_000_000_000_000, 1, 10_000), Runtime.energy_for(60_000, 1_000_000_000, 10_000)) {
+    (Ok(60_000_000_000_000), Ok(1_000_000_000_000)) => Bool.True
+    _ => Bool.False
+}

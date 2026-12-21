@@ -5,6 +5,50 @@ Kinematics := {}.{
     Vec2 := { x : Fixed, y : Fixed }.{}
     Body := { position : Vec2, velocity : Vec2 }.{}
 
+    ## Additive identity vector (0, 0) in Q16.16.
+    zero : Vec2
+    zero = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
+
+    ## Checked component-wise vector addition in Q16.16.
+    add : Vec2, Vec2 -> Try(Vec2, [Overflow])
+    add = |left, right| match Fixed.add(left.x, right.x) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.add(left.y, right.y) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
+    ## Checked component-wise vector subtraction in Q16.16.
+    sub : Vec2, Vec2 -> Try(Vec2, [Overflow])
+    sub = |left, right| match Fixed.sub(left.x, right.x) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.sub(left.y, right.y) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
+    ## Checked component-wise vector negation in Q16.16.
+    negate : Vec2 -> Try(Vec2, [Overflow])
+    negate = |vector| match Fixed.negate(vector.x) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.negate(vector.y) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
+    ## Checked scalar multiplication in Q16.16, truncating each axis toward zero.
+    scale : Vec2, Fixed -> Try(Vec2, [Overflow])
+    scale = |vector, factor| match Fixed.mul(vector.x, factor) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.mul(vector.y, factor) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
     ## Euclidean vector magnitude in Q16.16; checked without narrowing the squares.
     magnitude : Vec2 -> Try(Fixed, [Overflow])
     magnitude = |vector| Fixed.hypot(vector.x, vector.y)
@@ -58,6 +102,36 @@ Kinematics := {}.{
         }
     }
 
+    ## Inclusive L1 radius for orthogonal movement. Widen before
+    ## subtracting so the two maximum raw distances still fit in I64.
+    within_manhattan_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_manhattan_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            x_distance = if dx < 0 { 0 - dx } else { dx }
+            y_distance = if dy < 0 { 0 - dy } else { dy }
+            Ok(x_distance + y_distance <= limit)
+        }
+    }
+
+    ## Inclusive L-infinity radius: diagonals cost one step on an
+    ## eight-direction grid with equal move costs. This ignores obstacles.
+    within_chebyshev_radius : Vec2, Vec2, Fixed -> Try(Bool, [NegativeRadius])
+    within_chebyshev_radius = |left, right, radius| {
+        limit = I32.to_i64(Fixed.to_raw(radius))
+        if limit < 0 {
+            Err(NegativeRadius)
+        } else {
+            dx = I32.to_i64(Fixed.to_raw(left.x)) - I32.to_i64(Fixed.to_raw(right.x))
+            dy = I32.to_i64(Fixed.to_raw(left.y)) - I32.to_i64(Fixed.to_raw(right.y))
+            Ok(dx >= 0 - limit and dx <= limit and dy >= 0 - limit and dy <= limit)
+        }
+    }
+
     ## Inclusive intersection of two axis-aligned closed boxes.
     ## Degenerate boxes are valid; inverted bounds are not normalized.
     ## Compare Q16.16 endpoints directly, without subtracting extremes.
@@ -78,6 +152,43 @@ Kinematics := {}.{
         }
     }
 
+    ## Return the exact overlap rectangle. Closed boxes may touch on an
+    ## edge or at a single point. Select endpoints without arithmetic.
+    box_intersection : Vec2, Vec2, Vec2, Vec2 -> Try([Disjoint, Intersection({ lower : Vec2, upper : Vec2 })], [InvalidBounds])
+    box_intersection = |a_lower, a_upper, b_lower, b_upper| match boxes_overlap(a_lower, a_upper, b_lower, b_upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(Bool.False) => Ok(Disjoint)
+        Ok(Bool.True) =>
+            Ok(Intersection({
+                lower: {
+                    x: if Fixed.to_raw(a_lower.x) >= Fixed.to_raw(b_lower.x) { a_lower.x } else { b_lower.x },
+                    y: if Fixed.to_raw(a_lower.y) >= Fixed.to_raw(b_lower.y) { a_lower.y } else { b_lower.y },
+                },
+                upper: {
+                    x: if Fixed.to_raw(a_upper.x) <= Fixed.to_raw(b_upper.x) { a_upper.x } else { b_upper.x },
+                    y: if Fixed.to_raw(a_upper.y) <= Fixed.to_raw(b_upper.y) { a_upper.y } else { b_upper.y },
+                },
+            }))
+    }
+
+    ## Smallest closed axis-aligned box containing both input boxes.
+    ## This is an enclosure, not an intersection or a collision decision.
+    ## Select input endpoints directly, including at fixed-point extremes.
+    box_enclosure : Vec2, Vec2, Vec2, Vec2 -> Try({ lower : Vec2, upper : Vec2 }, [InvalidBounds])
+    box_enclosure = |a_lower, a_upper, b_lower, b_upper| match boxes_overlap(a_lower, a_upper, b_lower, b_upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(_) => Ok({
+            lower: {
+                x: if Fixed.to_raw(a_lower.x) <= Fixed.to_raw(b_lower.x) { a_lower.x } else { b_lower.x },
+                y: if Fixed.to_raw(a_lower.y) <= Fixed.to_raw(b_lower.y) { a_lower.y } else { b_lower.y },
+            },
+            upper: {
+                x: if Fixed.to_raw(a_upper.x) >= Fixed.to_raw(b_upper.x) { a_upper.x } else { b_upper.x },
+                y: if Fixed.to_raw(a_upper.y) >= Fixed.to_raw(b_upper.y) { a_upper.y } else { b_upper.y },
+            },
+        })
+    }
+
     ## Nearest point in a closed box, keeping interior points unchanged.
     ## Degenerate boxes are valid; inverted bounds are never normalized.
     nearest_box_point : Vec2, Vec2, Vec2 -> Try(Vec2, [InvalidBounds])
@@ -94,6 +205,15 @@ Kinematics := {}.{
                 y: Fixed.from_raw(clamp_raw(Fixed.to_raw(point.y), lo_y, hi_y)),
             })
         }
+    }
+
+    ## Exact closed-box hit test, including corners and degenerate boxes.
+    ## Reuse checked bounds and compare raw axes without subtracting extremes.
+    box_contains_point : Vec2, Vec2, Vec2 -> Try(Bool, [InvalidBounds])
+    box_contains_point = |point, lower, upper| match nearest_box_point(point, lower, upper) {
+        Err(InvalidBounds) => Err(InvalidBounds)
+        Ok(nearest) => Ok(Fixed.to_raw(nearest.x) == Fixed.to_raw(point.x) and
+            Fixed.to_raw(nearest.y) == Fixed.to_raw(point.y))
     }
 
     ## Inclusive circle intersection with an axis-aligned closed box.

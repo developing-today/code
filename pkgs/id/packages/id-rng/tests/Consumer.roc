@@ -224,3 +224,56 @@ expect {
 expect Rng.balanced_deal_prefix(0, ["kept"], 0) == Ok({ state: 0, cards: [], remaining: ["kept"] })
 expect Rng.balanced_deal_prefix(0, ["a"], 2) == Err(TooManyDraws)
 expect Rng.balanced_deal_prefix(1, List.repeat(0.U8, 257), 0) == Err(TooManyCards)
+
+expect Rng.advance_steps(0, 0) == Ok(0.U64)
+expect Rng.advance_steps(0, 1) == Ok(8748534153485358512.U64)
+expect Rng.advance_steps(42, 4096) == Ok(3256314879451204307.U64)
+expect Rng.advance_steps(42, 4097) == Err(TooManySteps)
+expect {
+    start = Rng.initialize(3)
+    after = Rng.advance_steps(start, 5) ?? crash "five transitions"
+    tail = Rng.advance_steps(after, 7) ?? crash "seven transitions"
+    tail == replay(start, 12).state and tail == 2218958084732182517.U64
+}
+
+# Independent integer golden vectors for the existing 48271 stream.
+park_miller_replay : U64, U64 -> List(U64)
+park_miller_replay = |seed, count| {
+    out = List.fold(List.repeat(0.U8, count), { state: seed, states: [] }, |acc, _| {
+        next = Rng.park_miller_step(acc.state)
+        { state: next, states: List.append(acc.states, next) }
+    })
+    out.states
+}
+
+expect park_miller_replay(1, 6) == [48271, 182605794, 1291394886, 1914720637, 2078669041, 407355683]
+expect park_miller_replay(42, 6) == [2027382, 1226992407, 551494037, 961371815, 1404753842, 2076553157]
+expect park_miller_replay(2147483646, 3) == [2147435376, 1964877853, 856088761]
+expect park_miller_replay(18446744073709551615.U64, 3) == [144813, 547817382, 1726701011]
+expect Rng.park_miller_step(0) == 0 and Rng.park_miller_step(2147483647) == 0
+expect {
+    first = park_miller_replay(42, 3)
+    resumed = park_miller_replay(551494037, 3)
+    List.concat(first, resumed) == park_miller_replay(42, 6)
+}
+
+expect Rng.advance_park_miller_steps(42, 6) == Ok(2076553157.U64)
+expect Rng.advance_park_miller_steps(551494037, 3) == Ok(2076553157.U64)
+expect Rng.advance_park_miller_steps(18446744073709551615.U64, 0) == Ok(18446744073709551615.U64)
+expect Rng.advance_park_miller_steps(0, 4096) == Ok(0.U64)
+expect Rng.advance_park_miller_steps(42, 4097) == Err(TooManySteps)
+
+expect Rng.balanced_deal_order(0, []) == Ok({ state: 0, cards: [] })
+expect Rng.balanced_deal_order(1, ["solo"]) == Ok({ state: 1082269761, cards: ["solo"] })
+expect Rng.balanced_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
+
+expect {
+    symbols = ["a", "b", "c", "d", "e"]
+    match (Rng.balanced_deal_order(42, symbols), Rng.balanced_deal_prefix(42, symbols, 5)) {
+        (Ok(full), Ok(pref)) =>
+            full.state == pref.state and
+            full.cards == pref.cards and
+            List.is_empty(pref.remaining)
+        _ => Bool.False
+    }
+}

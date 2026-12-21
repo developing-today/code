@@ -62,8 +62,32 @@ final class AppUpdates {
         render();
     }
 
+    static boolean isUpdateAvailable(UpdateRelease latest, long installedCode) {
+        return latest != null && latest.code > installedCode;
+    }
+
+    static String badgeLabel(UpdateRelease latest, long installedCode) {
+        return isUpdateAvailable(latest, installedCode) ? "↑ Update" : "Updates";
+    }
+
+    static String badgeDescription(UpdateRelease latest, long installedCode) {
+        return isUpdateAvailable(latest, installedCode)
+                ? "Update Launchpad to " + latest.version : "App updates";
+    }
+
     private boolean available() {
-        return latest != null && latest.code > archive.installed;
+        return archive != null && isUpdateAvailable(latest, archive.installed);
+    }
+
+    /** The check outcome's user-facing message, pure so JVM tests can pin
+     * every branch of the state machine. A failed check outranks any cached
+     * release state; a malformed cached release parses to null upstream and
+     * lands on the no-release branch. */
+    static String outcomeMessage(boolean failed, UpdateRelease latest, long installedCode) {
+        if (failed) return "Couldn't check for updates. Try again when connected.";
+        if (latest == null) return "Check for a newer release.";
+        return isUpdateAvailable(latest, installedCode)
+                ? "Version " + latest.version + " available." : "You're up to date.";
     }
 
     void open() {
@@ -106,13 +130,12 @@ final class AppUpdates {
 
     private void render() {
         boolean update = available();
-        badge.setText(update ? "↑ Update" : "Updates");
+        badge.setText(badgeLabel(latest, archive.installed));
         badge.setTextColor(update ? 0xff70e1c2 : 0xfff2f6fa);
         NativeAppearance.applyRow(host, badge);
-        badge.setContentDescription(update ? "Update Launchpad to " + latest.version : "App updates");
+        badge.setContentDescription(badgeDescription(latest, archive.installed));
         if (dialog == null) return;
-        String description = update ? "Version " + latest.version + " available." :
-                latest == null ? "Check for a newer release." : "You're up to date.";
+        String description = outcomeMessage(false, latest, archive.installed);
         long success = prefs.getLong("success", 0);
         if (success > 0 && status.isEmpty()) {
             DateFormat format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
@@ -156,7 +179,7 @@ final class AppUpdates {
     }
 
     private void refresh() {
-        if (busy) return;
+        if (busy || closed || io.isShutdown()) return;
         long now = System.currentTimeMillis();
         prefs.edit().putLong("attempt", now).apply();
         begin("Checking GitHub for updates…", false);
@@ -169,13 +192,14 @@ final class AppUpdates {
                     finish("");
                 });
             } catch (IOException | JSONException | RuntimeException failure) {
-                post(() -> finish("Couldn't check for updates. Try again when connected."));
+                post(() -> finish(outcomeMessage(true, null, 0)));
             }
         });
     }
 
     private void download() {
         UpdateRelease release = latest;
+        if (release == null || busy || closed || io.isShutdown()) return;
         begin("Downloading " + release.version + "…", true);
         io.execute(() -> {
             try {
@@ -190,6 +214,7 @@ final class AppUpdates {
     }
 
     private void install(boolean returning) {
+        if (latest == null || closed || io.isShutdown()) return;
         if (!archive.cached(latest)) {
             finish("The saved update is missing. Download it again.");
             return;
@@ -230,11 +255,13 @@ final class AppUpdates {
     }
 
     void save(Bundle state) {
+        if (state == null) return;
         state.putBoolean("showUpdates", dialog != null);
         state.putString("updatePermission", waiting);
     }
 
     void resume() {
+        if (closed) return;
         resumed = true;
         if (archive == null || busy) return;
         if (waiting != null) {

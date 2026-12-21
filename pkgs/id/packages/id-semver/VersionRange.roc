@@ -7,6 +7,8 @@ Comparator : { comparison : Comparison, bound : Bound }
 Rule : [Exact(Bound), Prefix(Bound), AtLeast(Bound, U64), Between(Bound, Bound), Intersection(List(Comparator))]
 Failure : [InvalidRange, InvalidVersion]
 Selection : [Found(Str), NoMatch]
+Partition : { matching : List(Str), excluded : List(Str) }
+CandidateBudgetFailure : [InvalidRange, InvalidVersion, CandidateBudgetExceeded]
 Best : [Chosen({ text : Str, version : Version }), Unchosen]
 
 ## Supported single npm-style expressions; see the package README for limits.
@@ -48,17 +50,26 @@ VersionRange := {}.{
 
     ## Partition once for callers displaying both results and exclusions.
     ## Preserve source order, duplicates and original build spelling.
-    partition_any : Str, List(Str) -> Try({ matching : List(Str), excluded : List(Str) }, Failure)
+    partition_any : Str, List(Str) -> Try(Partition, Failure)
     partition_any = |range, candidates| match parse_alternatives(range) {
         Err(_) => Err(InvalidRange)
-        Ok(rules) => List.fold(candidates, Ok({ matching: [], excluded: [] }), |acc, candidate| match acc {
-            Err(problem) => Err(problem)
-            Ok(groups) => match evaluate_any(rules, candidate) {
-                Err(problem) => Err(problem)
-                Ok(Bool.True) => Ok({ ..groups, matching: List.append(groups.matching, candidate) })
-                Ok(Bool.False) => Ok({ ..groups, excluded: List.append(groups.excluded, candidate) })
+        Ok(rules) => partition_candidates(rules, candidates)
+    }
+
+    ## Validate the range first. An over-budget list is refused before
+    ## parsing candidates or constructing either output list.
+    partition_bounded : Str, List(Str), U64 -> Try(Partition, CandidateBudgetFailure)
+    partition_bounded = |range, candidates, maximum| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => if List.len(candidates) > maximum {
+            Err(CandidateBudgetExceeded)
+        } else {
+            match partition_candidates(rules, candidates) {
+                Ok(groups) => Ok(groups)
+                Err(InvalidRange) => Err(InvalidRange)
+                Err(InvalidVersion) => Err(InvalidVersion)
             }
-        })
+        }
     }
 
     highest_any : Str, List(Str) -> Try(Selection, Failure)
@@ -67,7 +78,27 @@ VersionRange := {}.{
     ## Select the lowest matching input, retaining the first input on a tie.
     lowest_any : Str, List(Str) -> Try(Selection, Failure)
     lowest_any = |range, candidates| select_any(range, candidates, Bool.True)
+    ## Inspect at most the caller's candidate budget before choosing.
+    ## As with partition_bounded, validate every range alternative first.
+    highest_bounded : Str, List(Str), U64 -> Try(Selection, CandidateBudgetFailure)
+    highest_bounded = |range, candidates, maximum| select_bounded(range, candidates, maximum, Bool.False)
+
+    lowest_bounded : Str, List(Str), U64 -> Try(Selection, CandidateBudgetFailure)
+    lowest_bounded = |range, candidates, maximum| select_bounded(range, candidates, maximum, Bool.True)
+
+
 }
+
+partition_candidates : List(Rule), List(Str) -> Try(Partition, Failure)
+partition_candidates = |rules, candidates|
+    List.fold_until(candidates, Ok({ matching: [], excluded: [] }), |acc, candidate| match acc {
+        Err(problem) => Break(Err(problem))
+        Ok(groups) => match evaluate_any(rules, candidate) {
+            Err(problem) => Break(Err(problem))
+            Ok(Bool.True) => Continue(Ok({ ..groups, matching: List.append(groups.matching, candidate) }))
+            Ok(Bool.False) => Continue(Ok({ ..groups, excluded: List.append(groups.excluded, candidate) }))
+        }
+    })
 
 wildcard : Str -> Bool
 wildcard = |text| text == "*" or text == "x" or text == "X"
@@ -266,6 +297,20 @@ select_any : Str, List(Str), Bool -> Try(Selection, Failure)
 select_any = |range, candidates, prefer_older| match parse_alternatives(range) {
     Err(_) => Err(InvalidRange)
     Ok(rules) => select_matching(rules, candidates, prefer_older)
+}
+
+select_bounded : Str, List(Str), U64, Bool -> Try(Selection, CandidateBudgetFailure)
+select_bounded = |range, candidates, maximum, prefer_older| match parse_alternatives(range) {
+    Err(_) => Err(InvalidRange)
+    Ok(rules) => if List.len(candidates) > maximum {
+        Err(CandidateBudgetExceeded)
+    } else {
+        match select_matching(rules, candidates, prefer_older) {
+            Ok(found) => Ok(found)
+            Err(InvalidRange) => Err(InvalidRange)
+            Err(InvalidVersion) => Err(InvalidVersion)
+        }
+    }
 }
 
 select_matching : List(Rule), List(Str), Bool -> Try(Selection, Failure)

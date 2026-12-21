@@ -2,7 +2,7 @@ import Radix
 import Word32
 
 ## A bounded single-operation calculator expression. Binary operators and
-## unary "~" and "popcnt" must be their own ASCII-space-delimited tokens. Words use the
+## unary "~", "popcnt" and "bswap" must be their own ASCII-space-delimited tokens. Words use the
 ## chosen radix; shift and rotate counts are always decimal.
 WordExpr := {}.{
     Result := { word : U32, rendered : Str, signed : I64 }.{}
@@ -22,7 +22,7 @@ WordExpr := {}.{
             match List.len(words) {
                 1 => {
                     raw = List.get(words, 0) ?? ""
-                    if raw == "~" { Err(Failure.InvalidShape) }
+                    if raw == "~" or raw == "bswap" { Err(Failure.InvalidShape) }
                     else { show(base, read_word(base, raw, 1)) }
                 }
                 2 => {
@@ -30,6 +30,7 @@ WordExpr := {}.{
                     match List.get(words, 0) ?? "" {
                         "~" => unary(base, operand, Word32.invert)
                         "popcnt" => unary(base, operand, Word32.count_ones)
+                        "bswap" => unary(base, operand, Word32.swap_bytes)
                         _ => Err(Failure.InvalidShape)
                     }
                 }
@@ -62,6 +63,7 @@ binary : Radix.Base, Str, Str, Str -> Try(U32, WordExpr.Failure)
 binary = |base, lhs, op, rhs| match op {
     "+" => apply_operator(base, lhs, rhs, Word32.Operation.Add)
     "-" => apply_operator(base, lhs, rhs, Word32.Operation.Subtract)
+    "*" => apply_transform(base, lhs, rhs, Word32.multiply)
     "&" => apply_operator(base, lhs, rhs, Word32.Operation.And)
     "|" => apply_operator(base, lhs, rhs, Word32.Operation.Or)
     "^" => apply_operator(base, lhs, rhs, Word32.Operation.Xor)
@@ -74,11 +76,14 @@ binary = |base, lhs, op, rhs| match op {
 }
 
 apply_operator : Radix.Base, Str, Str, Word32.Operation -> Try(U32, WordExpr.Failure)
-apply_operator = |base, lhs, rhs, op| match read_word(base, lhs, 1) {
+apply_operator = |base, lhs, rhs, op| apply_transform(base, lhs, rhs, |left, right| Word32.apply(op, left, right))
+
+apply_transform : Radix.Base, Str, Str, (U32, U32 -> U32) -> Try(U32, WordExpr.Failure)
+apply_transform = |base, lhs, rhs, transform| match read_word(base, lhs, 1) {
     Err(reason) => Err(reason)
     Ok(left) => match read_word(base, rhs, 2) {
         Err(reason) => Err(reason)
-        Ok(right) => Ok(Word32.apply(op, left, right))
+        Ok(right) => Ok(transform(left, right))
     }
 }
 
@@ -129,7 +134,7 @@ expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "  ~  ") {
     Err(WordExpr.Failure.InvalidShape) => Bool.True
     _ => Bool.False
 }
-expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "10 * 2") {
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "10 / 2") {
     Err(WordExpr.Failure.UnsupportedOperator) => Bool.True
     _ => Bool.False
 }

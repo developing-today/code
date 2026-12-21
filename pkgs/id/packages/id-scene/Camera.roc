@@ -34,4 +34,48 @@ Camera := {}.{
         end = if object.end < view.end { object.end } else { view.end }
         if start >= end { Err(Invisible) } else { Ok({ start, end }) }
     }
+
+    ## Length of a half-open span; returns 0 for empty or inverted spans.
+    width : Span -> U64
+    width = |span| if span.end > span.start { span.end - span.start } else { 0 }
+
+    ## True when `point` falls inside the half-open interval `[span.start, span.end)`.
+    contains : Span, U64 -> Bool
+    contains = |span, point| point >= span.start and point < span.end
+
+    ## True when two half-open spans share at least one coordinate.
+    overlaps : Span, Span -> Bool
+    overlaps = |a, b| {
+        start = if a.start > b.start { a.start } else { b.start }
+        end = if a.end < b.end { a.end } else { b.end }
+        start < end
+    }
+
+    ## Convert a world coordinate to a view-relative offset if inside `[view.start, view.end)`.
+    to_local : Span, U64 -> Try(U64, [Invisible])
+    to_local = |view, point| {
+        if contains(view, point) {
+            Ok(point - view.start)
+        } else {
+            Err(Invisible)
+        }
+    }
 }
+
+expect Camera.width({ start: 10, end: 25 }) == 15 and
+    Camera.width({ start: 10, end: 10 }) == 0 and
+    Camera.width({ start: 25, end: 10 }) == 0
+
+expect Camera.contains({ start: 10, end: 20 }, 10) and
+    Camera.contains({ start: 10, end: 20 }, 19) and
+    !Camera.contains({ start: 10, end: 20 }, 9) and
+    !Camera.contains({ start: 10, end: 20 }, 20)
+
+expect Camera.overlaps({ start: 0, end: 10 }, { start: 9, end: 20 }) and
+    !Camera.overlaps({ start: 0, end: 10 }, { start: 10, end: 20 }) and
+    !Camera.overlaps({ start: 5, end: 5 }, { start: 0, end: 10 })
+
+expect Camera.to_local({ start: 71, end: 101 }, 71) == Ok(0) and
+    Camera.to_local({ start: 71, end: 101 }, 100) == Ok(29) and
+    Camera.to_local({ start: 71, end: 101 }, 70) == Err(Invisible) and
+    Camera.to_local({ start: 71, end: 101 }, 101) == Err(Invisible)

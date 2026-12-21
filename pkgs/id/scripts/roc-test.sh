@@ -73,10 +73,14 @@ echo "=== Starter witness: cross-package consumer behaviors (#26133) ==="
 roc test packages/id-starter-witness/package.roc
 echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
 roc test packages/id-journal/tests/package.roc
+echo "=== id-ui: typed embed-slot kinds and layout modes (#21988) ==="
+roc test packages/id-ui/tests/package.roc
 echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
 roc test packages/id-semver/tests/package.roc
+echo "=== SemVer Range Calculator app (#26055) ==="
+roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
 echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
@@ -84,19 +88,44 @@ roc test packages/id-cards/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
+echo "=== Base encodings: hex, base32, base58 and base64 vectors (#26058) ==="
+roc test packages/id-encoding/package.roc
+roc test packages/id-encoding/tests/package.roc
+echo "=== Hashes: MD5, SHA-1, SHA-256, BLAKE3 and CRC-32 vectors (#26050) ==="
+roc test packages/id-hash/package.roc
+roc test packages/id-hash/tests/package.roc
+echo "=== JSON text: format, members and string escapes (#26061) ==="
+roc test packages/id-json/package.roc
+roc test packages/id-json/tests/package.roc
+echo "=== Shared pure kits: codec, color, text, ratios, circuits, finance and spatial ==="
+roc test packages/id-codec/tests/package.roc
+roc test packages/id-color/tests/package.roc
+roc test packages/id-text-tools/tests/package.roc
+roc test packages/id-ratio-recipe/tests/package.roc
+roc test packages/id-circuits/tests/package.roc
+roc test packages/id-finance/tests/package.roc
+roc test packages/id-odds/tests/package.roc
+roc test packages/id-schedule/tests/package.roc
+roc test packages/id-audio-mml/tests/package.roc
+roc test packages/id-archivists-conspiracy/tests/package.roc
+roc test packages/id-spatial/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== 5-host app compatibility matrix guard ==="
+python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
-for app in bill-split bookmarks compound-growth concrete-gravel-calc drive-time floor-pack focus-blocks gear-pulley-ratio \
-    lumber-boardfoot mortgage-refinance paint-plan power-cost print-fit reading-pace recipe-scaler sale-price \
-    savings-goal seed-germination-planner shift-hours trip-cost unit-price ups-runtime password-entropy; do
+for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
+    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
+    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan password-entropy power-cost print-fit \
+    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
+    stitch-row-counter trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -108,16 +137,28 @@ echo "=== LoRa Link-Budget Calculator (#26020) ==="
 roc test apps/lora-link-budget/core/main.roc
 echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
+echo "=== Twin-Stick Arena (#26060) ==="
+roc test apps/twinstick-arena/game/main.roc
+echo "=== Rhythm Lanes (#26012) ==="
+roc test apps/rhythm-lanes/game/main.roc
+echo "=== Ant Colony (#26072) ==="
+roc test apps/ant-colony-sim/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== Moving Load Estimator (#26194) ==="
+roc test apps/moving-load-estimator/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
 roc test apps/pwm-frequency/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="
 roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
 roc test apps/http-status-ref/core/main.roc
+echo "=== Diff & Patch Hunk Viewer (#26070) ==="
+roc test apps/diff-patch-view/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
+echo "=== Mirror Lasers deterministic optics core and replay (#26000) ==="
+roc test apps/mirror-lasers/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
 echo "=== sudoku deals, unique-solution carving and moves (#26159) ==="
@@ -142,6 +183,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== koi-koi month matching, yaku, koi-koi calls, hidden hands and restore (#26277) ==="
+roc test apps/koi-koi/core/main.roc
 echo "=== skat auction, skat exchange, contracts, scoring, hidden hands and restore (#26265) ==="
 roc test apps/skat/core/main.roc
 echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
@@ -215,4 +258,4 @@ if command -v cargo >/dev/null 2>&1; then
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
-echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"
+echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote, id-journal, id-ui package consumers)"

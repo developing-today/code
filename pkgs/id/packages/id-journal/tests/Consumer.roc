@@ -229,3 +229,101 @@ expect match Journal.reopen_to_expected_head(handle, [first_receipt, second_rece
     Err(StalePredecessorAt(0)) => handle.latest_id == Ok("existing-head")
     _ => Bool.False
 }
+
+expect {
+    start_handle = Journal.open("r", Err(Genesis), |value| [value])
+    receipts = [
+        receipt("r", Err(Genesis), "é"),
+        receipt("r", Ok("é"), "final"),
+    ]
+    match (Journal.reopen_with_limits(start_handle, receipts, { receipts: 2, id_bytes: 11 }),
+        Journal.reopen_with_limits(start_handle, receipts, { receipts: 2, id_bytes: 10 }),
+        Journal.reopen_with_limits(start_handle, receipts, { receipts: 1, id_bytes: 0 })) {
+        (Ok(last), Err(IdentifierBudgetExceeded), Err(TooManyReceipts)) =>
+            last.latest_id == Ok("final") and (Journal.append(last, 42.U8)).entry_cbor == [42]
+        _ => Bool.False
+    }
+}
+
+expect {
+    start = Journal.open("r", Err(Genesis), |value| [value])
+    receipts = [receipt("r", Err(Genesis), "é"), receipt("r", Ok("é"), "final")]
+    good = { receipts: 2, id_bytes: 11 }
+    match (
+        Journal.reopen_to_expected_head_with_limits(start, receipts, good, Ok("final")),
+        Journal.reopen_to_expected_head_with_limits(start, receipts, good, Ok("other")),
+        Journal.reopen_to_expected_head_with_limits(start, receipts, { ..good, id_bytes: 10 }, Ok("final"))
+    ) {
+        (Ok(last), Err(UnexpectedHead), Err(IdentifierBudgetExceeded)) =>
+            (Journal.append(last, 42.U8)).entry_cbor == [42] and start.latest_id == Err(Genesis)
+        _ => Bool.False
+    }
+}
+
+expect {
+    start = Journal.open("r", Err(Genesis), |value| [value])
+    wrong = [receipt("other", Err(Genesis), "next")]
+    match (
+        Journal.reopen_to_expected_head_with_limits(start, wrong, { receipts: 0, id_bytes: 0 }, Ok("next")),
+        Journal.reopen_to_expected_head_with_limits(start, wrong, { receipts: 1, id_bytes: 0 }, Ok("next")),
+        Journal.reopen_to_expected_head_with_limits(start, wrong, { receipts: 1, id_bytes: 9 }, Ok("next"))
+    ) {
+        (Err(TooManyReceipts), Err(IdentifierBudgetExceeded), Err(DifferentJournalAt(0))) =>
+            (Journal.append(start, 0.U8)).previous_id == Err(Genesis)
+        _ => Bool.False
+    }
+}
+
+expect {
+    start = Journal.open("r", Err(Genesis), |value| [value])
+    prefix = [receipt("r", Err(Genesis), "aa"), receipt("r", Ok("aa"), "bb")]
+    suffix = [receipt("r", Ok("bb"), "cc"), receipt("r", Ok("cc"), "dd")]
+    stale = [receipt("r", Ok("bb"), "cc"), receipt("r", Ok("xx"), "dd")]
+    good = Journal.reopen_to_expected_head_with_limits(start, List.concat(prefix, suffix),
+        { receipts: 4, id_bytes: 18 }, Ok("dd")) ?? crash "complete receipt chain"
+    first = Journal.reopen_to_expected_head_with_limits(start, prefix,
+        { receipts: 2, id_bytes: 8 }, Ok("bb")) ?? crash "first checkpoint"
+    second = Journal.reopen_to_expected_head_with_limits(first, suffix,
+        { receipts: 2, id_bytes: 10 }, Ok("dd")) ?? crash "second checkpoint"
+    from_whole = Journal.append(good, 8.U8)
+    from_chunks = Journal.append(second, 8.U8)
+    relative = match Journal.reopen_to_expected_head_with_limits(first, stale,
+            { receipts: 2, id_bytes: 10 }, Ok("dd")) {
+        Err(StalePredecessorAt(1)) => Bool.True
+        _ => Bool.False
+    }
+    absolute = match Journal.reopen_to_expected_head_with_limits(start, List.concat(prefix, stale),
+            { receipts: 4, id_bytes: 18 }, Ok("dd")) {
+        Err(StalePredecessorAt(3)) => Bool.True
+        _ => Bool.False
+    }
+    relative and absolute and start.latest_id == Err(Genesis) and first.latest_id == Ok("bb")
+        and from_chunks.previous_id == Ok("dd") and from_chunks.previous_id == from_whole.previous_id
+        and from_chunks.starting_id == from_whole.starting_id and from_chunks.entry_cbor == from_whole.entry_cbor
+}
+
+expect Journal.is_genesis(genesis) and !Journal.is_genesis(handle)
+
+expect {
+    r1 = receipt("r", Err(Genesis), "é")
+    r2 = receipt("r", Ok("é"), "final")
+    Journal.receipt_id_bytes(r1) == 3 and
+        Journal.receipt_id_bytes(r2) == 8 and
+        Journal.receipt_id_bytes(r1) + Journal.receipt_id_bytes(r2) == 11
+}
+
+expect {
+    empty_handle : Journal.JournalHandle(U8)
+    empty_handle = Journal.open("another-root", Err(Genesis), |_| [])
+    match (
+        Journal.append_checked(empty_handle, 0.U8, 16),
+        Journal.append_checked(handle, { title: "Café", ordinal: 9 }, 6),
+        Journal.append_checked(handle, { title: "Café", ordinal: 9 }, 5)
+    ) {
+        (Err(EmptyEntry), Ok(req), Err(EntryTooLarge(6))) =>
+            req.previous_id == Ok("existing-head") and
+                req.entry_cbor == [67, 97, 102, 195, 169, 9] and
+                handle.latest_id == Ok("existing-head")
+        _ => Bool.False
+    }
+}

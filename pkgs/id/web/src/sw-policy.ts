@@ -237,20 +237,35 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     }
   }
 
+  async function readOptionalCache(name: string, key: string) {
+    try {
+      const cache = await caches.open(name);
+      const cached = await cache.match(key);
+      return { cache, cached };
+    } catch {
+      // A browser that denies CacheStorage can still serve live resources.
+      return { cache: undefined, cached: undefined };
+    }
+  }
+
   async function assetCacheFirst(manifest: ShellManifest, request: Request): Promise<Response> {
-    const shell = await caches.open(shellCacheName(manifest));
-    const cached = await shell.match(request.url);
+    const { cache: shell, cached } = await readOptionalCache(shellCacheName(manifest), request.url);
     if (cached) return cached;
     const response = await fetchFn(request);
-    if (response.ok) await shell.put(request.url, response.clone());
+    if (shell && response.ok) {
+      try {
+        await shell.put(request.url, response.clone());
+      } catch {
+        // The live response is still usable when optional caching fails.
+      }
+    }
     return response;
   }
 
   async function blobCacheFirst(request: Request): Promise<Response> {
     // The query (`?filename=`) selects the served headers, so it stays in the key.
     const key = pageCacheKey(request.url);
-    const blobs = await caches.open(BLOBS_CACHE_NAME);
-    const cached = await blobs.match(key);
+    const { cache: blobs, cached } = await readOptionalCache(BLOBS_CACHE_NAME, key);
     if (cached) return cached;
     let response: Response;
     try {
@@ -258,9 +273,13 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     } catch {
       return offlineBlobResponse();
     }
-    if (isCacheableBlobResponse(response)) {
-      await blobs.put(key, response.clone());
-      await trimCache(blobs, MAX_CACHED_BLOBS);
+    if (blobs && isCacheableBlobResponse(response)) {
+      try {
+        await blobs.put(key, response.clone());
+        await trimCache(blobs, MAX_CACHED_BLOBS);
+      } catch {
+        // Storage upkeep is optional; the verified live blob remains usable.
+      }
     }
     return response;
   }
@@ -271,8 +290,8 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     try {
       response = await fetchFn(request);
     } catch {
-      const pages = await caches.open(pagesCacheName(manifest));
-      return (await pages.match(key)) ?? offlineResponse();
+      const { cached } = await readOptionalCache(pagesCacheName(manifest), key);
+      return cached ?? offlineResponse();
     }
     if (forbidsStorage(response)) {
       // The origin withdrew offline storage for this URL. A former visit

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planOfflineWorkingSet, type OfflineWorkingSetObject } from "./offline-working-set";
+import { parseStoredOfflineWorkingSet, planOfflineWorkingSet, type OfflineWorkingSetObject } from "./offline-working-set";
 
 describe("bounded offline working sets", () => {
   it("reports each readiness state in request order without returning object metadata", () => {
@@ -87,5 +87,29 @@ describe("bounded offline working sets", () => {
       ]),
     ).toThrow(RangeError);
     expect(() => planOfflineWorkingSet({ ids: ["a", "a"], maxObjects: 1, maxBytes: 1 }, [])).toThrow(RangeError);
+  });
+});
+
+describe("saved working-set request bounds", () => {
+  const caps = { version: 1, maxObjects: 64, maxBytes: 786432, savedRecords: {} };
+
+  it("restores a v1 selection at the exact request limits", () => {
+    const ids = ["é".repeat(128), ...Array.from({ length: 63 }, (_, index) => `object-${index}`)];
+    const saved = { ...caps, ids };
+    expect(parseStoredOfflineWorkingSet(JSON.stringify(saved))).toEqual(saved);
+  });
+
+  it("rejects saved selections the live request cannot replay even when no records are stored", () => {
+    for (const request of [
+      { ids: [] },
+      { ids: ["", "other"] },
+      { ids: ["repeated", "repeated"] },
+      { ids: Array.from({ length: 65 }, (_, index) => `object-${index}`) },
+      { ids: ["é".repeat(129)] },
+      { ids: ["within-limit"], maxObjects: 65 },
+      { ids: ["within-limit"], maxBytes: 786433 },
+    ]) {
+      expect(parseStoredOfflineWorkingSet(JSON.stringify({ ...caps, ...request }))).toBeNull();
+    }
   });
 });

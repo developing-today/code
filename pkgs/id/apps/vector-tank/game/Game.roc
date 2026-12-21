@@ -325,13 +325,13 @@ hit = |m, o, owner| {
 
 action_of : Str -> U64
 action_of = |word| {
-    if word == "w" or word == "f" or word == "fwd" or word == "forward" {
+    if word == "w" or word == "f" or word == "fwd" or word == "forward" or word == "\u(1b)[a" {
         forward
-    } else if word == "s" or word == "b" or word == "back" {
+    } else if word == "s" or word == "b" or word == "back" or word == "\u(1b)[b" {
         back
-    } else if word == "a" or word == "l" or word == "left" {
+    } else if word == "a" or word == "l" or word == "left" or word == "\u(1b)[d" {
         turn_left
-    } else if word == "d" or word == "r" or word == "right" {
+    } else if word == "d" or word == "r" or word == "right" or word == "\u(1b)[c" {
         turn_right
     } else if word == "x" or word == "fire" or word == "p" {
         fire_shell
@@ -344,25 +344,29 @@ action_of = |word| {
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
-    text = Str.trim(raw)
-    if Str.contains(text, "{") {
-        update_event(model, text)
+    if raw == " " and model.phase == "play" {
+        act(model, fire_shell)
     } else {
-        args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
-        count = List.len(args)
-        action = action_of(command)
-        if count == 1 and action != 99 and model.phase == "play" {
-            act(model, action)
-        } else if count == 1 and command == "restart" and model.tick > 0 {
-            init(model.seed)
-        } else if count == 2 and command == "new" {
-            match U64.from_str(List.get(args, 1) ?? "") {
-                Ok(seed) => if seed < 1000000 { init(seed) } else { model }
-                Err(_) => model
-            }
+        text = Str.trim(raw)
+        if Str.contains(text, "{") {
+            update_event(model, text)
         } else {
-            model
+            args = List.keep_if(Str.split_on(text, " "), |part| part != "")
+            command = lower(List.get(args, 0) ?? "")
+            count = List.len(args)
+            action = action_of(command)
+            if count == 1 and action != 99 and model.phase == "play" {
+                act(model, action)
+            } else if count == 1 and command == "restart" and model.tick > 0 {
+                init(model.seed)
+            } else if count == 2 and command == "new" {
+                match U64.from_str(List.get(args, 1) ?? "") {
+                    Ok(seed) => if seed < 1000000 { init(seed) } else { model }
+                    Err(_) => model
+                }
+            } else {
+                model
+            }
         }
     }
 }
@@ -760,6 +764,10 @@ expect {
 expect {
     typed = play(init(0), ["a", "LEFT", "w", "fwd", "x", "fire", ".", "d", "back"])
     typed.log == [2, 2, 0, 0, 4, 4, 5, 3, 1] and typed.player.h == 23 and List.len(typed.shells) == 1
+}
+expect {
+    arrows = play(init(0), ["\u(1b)[D", "\u(1b)[A", " ", "\u(1b)[C", "\u(1b)[B"])
+    arrows.log == [2, 0, 4, 3, 1] and arrows.player.h == 24 and List.len(arrows.shells) == 1
 }
 expect {
     m = play(init(0), [click("primary", 3, 2), click("primary", 30, 9), click("primary", 20, 2), click("primary", 20, 9), click("primary", 20, 6), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 41, 2), click("middle", 20, 6)])
