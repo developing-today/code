@@ -183,3 +183,29 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    endpoint_grid = Layout.solve(Layout.preset_quarters, { x: 5, y: 7, width: 40, height: 24 })
+    match endpoint_grid {
+        [first_slot, middle_slot, _, last_slot] => match (
+            Layout.focus_endpoint(endpoint_grid, Layout.FocusEndpoint.First),
+            Layout.focus_endpoint(endpoint_grid, Layout.FocusEndpoint.Last),
+            Layout.focus_endpoint([{ ..first_slot, active: Bool.False }, middle_slot,
+                { ..last_slot, rect: { ..last_slot.rect, width: 0 } }], Layout.FocusEndpoint.Last),
+        ) {
+            (Ok(first_focus), Ok(last_focus), Ok(filtered_focus)) =>
+                first_focus.slot_id == first_slot.slot_id and last_focus.slot_id == last_slot.slot_id
+                and filtered_focus.slot_id == middle_slot.slot_id
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Layout.focus_endpoint([], Layout.FocusEndpoint.First),
+    Layout.focus_endpoint([], Layout.FocusEndpoint.Last),
+) {
+    (Err(NotFound), Err(NotFound)) => Bool.True
+    _ => Bool.False
+}

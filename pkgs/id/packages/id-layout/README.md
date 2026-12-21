@@ -58,3 +58,8 @@ or stale focus starts at the first eligible slot, and no eligible
 slot returns `NotFound`. Pass viewport-clipped slots to limit
 navigation to the visible region. This selects a slot only; the host
 owns key handling and moving actual focus.
+
+`Layout.focus_endpoint(slots, Layout.FocusEndpoint.First)` selects
+the first eligible slot; `Last` selects the last. This gives clients
+a Home/End-style target without requiring previous focus. It uses
+the same eligibility and `NotFound` result as `focus_step`.

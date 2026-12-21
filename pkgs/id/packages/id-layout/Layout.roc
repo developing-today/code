@@ -724,11 +724,25 @@ Layout := {}.{
 
     FocusDirection := [Forward, Backward].{}
 
+    focus_eligible : ResolvedSlot -> Bool
+    focus_eligible = |slot| slot.active and slot.rect.width > 0 and slot.rect.height > 0
+
+    ## First or last eligible slot for host Home/End-style navigation.
+    FocusEndpoint := [First, Last].{}
+
+    focus_endpoint : List(ResolvedSlot), FocusEndpoint -> Try(ResolvedSlot, [NotFound])
+    focus_endpoint = |slots, endpoint| match endpoint {
+        FocusEndpoint.First => List.fold_until(slots, Err(NotFound), |prior, slot|
+            if focus_eligible(slot) { Break(Ok(slot)) } else { Continue(prior) })
+        FocusEndpoint.Last => List.fold(slots, Err(NotFound), |prior, slot|
+            if focus_eligible(slot) { Ok(slot) } else { prior })
+    }
+
     ## Navigate in resolved slot order, skipping inactive or empty slots.
     ## Missing focus starts at the first eligible slot in either direction.
     focus_step : List(ResolvedSlot), Str, FocusDirection -> Try(ResolvedSlot, [NotFound])
     focus_step = |slots, current_id, direction| {
-        eligible = List.keep_if(slots, |slot| slot.active and slot.rect.width > 0 and slot.rect.height > 0)
+        eligible = List.keep_if(slots, focus_eligible)
         size = List.len(eligible)
         if size == 0 { Err(NotFound) }
         else {
