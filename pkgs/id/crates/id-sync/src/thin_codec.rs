@@ -123,6 +123,26 @@ pub enum ThinMessage {
 }
 
 impl ThinMessage {
+    /// Stable lowercase metric/log label for this thin wire message variant.
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::SubscribeRoom { .. } => "subscribe_room",
+            Self::UnsubscribeRoom { .. } => "unsubscribe_room",
+            Self::SnapshotJoin { .. } => "snapshot_join",
+            Self::PresenceDelta { .. } => "presence_delta",
+            Self::JournalHead { .. } => "journal_head",
+            Self::ConfirmAct { .. } => "confirm_act",
+            Self::DisplayStrip { .. } => "display_strip",
+        }
+    }
+
+    /// Return `true` when this message carries an RGB565 display strip chunk.
+    #[must_use]
+    pub const fn is_display_strip(&self) -> bool {
+        matches!(self, Self::DisplayStrip { .. })
+    }
+
     /// Room identifier carried by this message.
     #[must_use]
     pub fn room_id(&self) -> &str {
@@ -266,6 +286,31 @@ pub enum ThinCodecError {
     Invalid(String),
 }
 
+impl ThinCodecError {
+    /// Return `true` when rejection was caused by exceeding an MCU byte cap.
+    #[must_use]
+    pub const fn is_oversized(&self) -> bool {
+        matches!(
+            self,
+            Self::Oversized(_)
+                | Self::Frame(FrameError::Oversized(_) | FrameError::OversizedCarrier { .. })
+        )
+    }
+
+    /// Stable lowercase metric/log label for this codec refusal class.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Frame(_) => "frame",
+            Self::Metadata(_) => "metadata",
+            Self::Oversized(_) => "oversized",
+            Self::Trailing(_) => "trailing",
+            Self::NonCanonical => "non_canonical",
+            Self::Invalid(_) => "invalid",
+        }
+    }
+}
+
 /// Encode a [`ThinMessage`] inside a canonical [`FrameV1`] tagged for [`WireProfile::Thin`].
 pub fn encode_thin_frame(
     sender: [u8; 32],
@@ -405,4 +450,80 @@ pub fn decode_thin_frame(
         }
     }
     Ok((frame, meta, msg))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thin_frame_roundtrip_and_kind_labels() {
+        let sender = [0x42_u8; 32];
+        let msg = ThinMessage::JournalHead {
+            room_id: "lobby".to_owned(),
+            epoch: 3,
+            head_seq: 99,
+            sync_state: SyncState::Live.wire(),
+        };
+        assert_eq!(msg.kind_name(), "journal_head");
+        assert!(!msg.is_display_strip());
+
+        let encoded = encode_thin_frame(
+            sender,
+            1,
+            7,
+            1_700_000_000_000,
+            QosTier::Interactive,
+            SyncState::Live,
+            &msg,
+        )
+        .unwrap();
+        assert!(encoded.len() <= THIN_MAX_FRAME_BYTES);
+
+        let (frame, meta, decoded) = decode_thin_frame(&encoded).unwrap();
+        assert_eq!(frame.sender, sender);
+        assert_eq!(meta.profile, WireProfile::Thin);
+        assert_eq!(decoded, msg);
+    }
+
+    #[test]
+    fn thin_codec_rejects_oversized_bulk_backfill_and_bad_strip_dims() {
+        let sender = [0x11_u8; 32];
+        let strip = ThinMessage::DisplayStrip {
+            room_id: "lobby".to_owned(),
+            frame_id: 1,
+            strip_index: 0,
+            strip_count: 1,
+            y_offset: 0,
+            width: 4,
+            height: 2,
+            rgb565_bytes: vec![0_u8; 10], // expected 4 * 2 * 2 = 16
+        };
+        assert_eq!(strip.kind_name(), "display_strip");
+        assert!(strip.is_display_strip());
+        let dim_err = strip.validate().unwrap_err();
+        assert_eq!(dim_err.label(), "invalid");
+        assert!(!dim_err.is_oversized());
+
+        let head = ThinMessage::UnsubscribeRoom {
+            room_id: "lobby".to_owned(),
+        };
+        let qos_err = encode_thin_frame(
+            sender,
+            0,
+            0,
+            0,
+            QosTier::BulkBackfill,
+            SyncState::Live,
+            &head,
+        )
+        .unwrap_err();
+        assert_eq!(qos_err.label(), "invalid");
+
+        let too_big = vec![0_u8; THIN_MAX_FRAME_BYTES + 1];
+        let size_err = decode_thin_frame(&too_big).unwrap_err();
+        assert!(size_err.is_oversized());
+        assert_eq!(size_err.label(), "oversized");
+    }
 }
