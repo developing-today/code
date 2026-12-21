@@ -47,6 +47,7 @@ pub mod host;
 pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
+pub mod negative_cache;
 pub mod pio;
 pub mod profile_negotiation;
 pub mod protocol;
