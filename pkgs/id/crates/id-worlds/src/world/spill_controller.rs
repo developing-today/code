@@ -97,6 +97,30 @@ impl SignedCursorAuthenticator {
     pub fn pin(&mut self, holder: impl Into<String>, key: VerifyingKey) {
         self.pinned.insert(holder.into(), key);
     }
+
+    /// Remove `holder`'s pinned verifying key from the roster, returning it
+    /// if present.
+    pub fn unpin(&mut self, holder: &str) -> Option<VerifyingKey> {
+        self.pinned.remove(holder)
+    }
+
+    /// Whether `holder` currently has a pinned verifying key.
+    #[must_use]
+    pub fn is_pinned(&self, holder: &str) -> bool {
+        self.pinned.contains_key(holder)
+    }
+
+    /// Number of holders currently pinned in this authenticator.
+    #[must_use]
+    pub fn pinned_count(&self) -> usize {
+        self.pinned.len()
+    }
+
+    /// Whether no holders are currently pinned.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pinned.is_empty()
+    }
 }
 
 impl CursorAuthenticator for SignedCursorAuthenticator {
@@ -222,6 +246,36 @@ pub enum SpillDispatchRefusal {
     /// grant/handoff boundary, expired or foreign-held lease). Carries
     /// the actor's refusal text, which names the gate reason.
     Authority(String),
+}
+
+impl SpillDispatchRefusal {
+    /// Stable low-cardinality metric label for the refusal stage.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::UnauthenticatedCursor { .. } => "unauthenticated_cursor",
+            Self::Residency(_) => "residency",
+            Self::Authority(_) => "authority",
+        }
+    }
+
+    /// Whether the dispatch was refused at cursor authentication.
+    #[must_use]
+    pub const fn is_unauthenticated(&self) -> bool {
+        matches!(self, Self::UnauthenticatedCursor { .. })
+    }
+
+    /// Whether the dispatch was refused at the residency gate.
+    #[must_use]
+    pub const fn is_residency(&self) -> bool {
+        matches!(self, Self::Residency(_))
+    }
+
+    /// Whether the dispatch was refused at the serialized authority actor.
+    #[must_use]
+    pub const fn is_authority(&self) -> bool {
+        matches!(self, Self::Authority(_))
+    }
 }
 
 /// The spill host controller: owns the deployment's
@@ -467,5 +521,39 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn signed_cursor_authenticator_pin_management_and_refusal_classification() {
+        let key = SigningKey::from_bytes(&[19_u8; 32]);
+        let mut auth = SignedCursorAuthenticator::new();
+        assert!(auth.is_empty());
+        assert_eq!(auth.pinned_count(), 0);
+        assert!(!auth.is_pinned("native-3"));
+
+        auth.pin("native-3", key.verifying_key());
+        assert!(!auth.is_empty());
+        assert_eq!(auth.pinned_count(), 1);
+        assert!(auth.is_pinned("native-3"));
+
+        let proof = sign_cursor_proof(&key, "native-3", 5, 11);
+        assert!(AuthenticatedReplayCursor::authenticate(&auth, "native-3", 5, 11, &proof).is_ok());
+
+        assert!(auth.unpin("native-3").is_some());
+        assert!(auth.is_empty());
+        let refusal =
+            AuthenticatedReplayCursor::authenticate(&auth, "native-3", 5, 11, &proof).unwrap_err();
+        assert_eq!(refusal.kind(), "unauthenticated_cursor");
+        assert!(refusal.is_unauthenticated());
+        assert!(!refusal.is_residency());
+        assert!(!refusal.is_authority());
+
+        let residency = SpillDispatchRefusal::Residency(Vec::new());
+        assert_eq!(residency.kind(), "residency");
+        assert!(residency.is_residency());
+
+        let authority = SpillDispatchRefusal::Authority("stale epoch".to_owned());
+        assert_eq!(authority.kind(), "authority");
+        assert!(authority.is_authority());
     }
 }
