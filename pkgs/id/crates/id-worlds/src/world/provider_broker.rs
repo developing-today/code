@@ -583,6 +583,44 @@ impl ProviderBroker {
         inner.pending.len()
     }
 
+    /// How many in-flight requests are currently pending for one provider
+    /// name (against [`MAX_PROVIDER_IN_FLIGHT`]).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn pending_count_for_provider(&self, provider: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .pending
+            .values()
+            .filter(|entry| entry.provider == provider)
+            .count()
+    }
+
+    /// Number of connected sessions currently advertising at least one
+    /// client-side provider offer.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn offered_session_count(&self) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.offers.len()
+    }
+
+    /// Number of terminal completions currently queued and awaiting
+    /// [`drain_completions`](Self::drain_completions).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn queued_completion_count(&self) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.completions.len()
+    }
+
+    /// Configured per-request provider deadline for this broker.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) const fn deadline(&self) -> Duration {
+        self.deadline
+    }
+
     fn audit(&self, entry: &PendingEntry, outcome: &str, reason: Option<&str>) {
         let ctx = AuditCtx {
             provider: &entry.provider,
@@ -1341,6 +1379,40 @@ mod tests {
             !record.parameters.to_string().contains("notes/readme.txt"),
             "audit carries the args digest, never argument values: {record:?}"
         );
+    }
+
+    #[test]
+    fn observability_accessors_track_offers_pending_and_completions() {
+        let (broker, _audit) = broker();
+        assert_eq!(
+            broker.deadline(),
+            Duration::from_millis(DEFAULT_PROVIDER_DEADLINE_MS)
+        );
+        assert_eq!(broker.offered_session_count(), 0);
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.pending_count_for_provider("client.file.read"), 0);
+        assert_eq!(broker.queued_completion_count(), 0);
+
+        let adapter = FakeAdapter {
+            session: SESSION_A,
+            behaviour: FakeBehaviour::Ok(b"payload".to_vec()),
+        };
+        adapter.offer(&broker);
+        assert_eq!(broker.offered_session_count(), 1);
+
+        let frame = begin_ok(&broker);
+        assert_eq!(broker.pending_count(), 1);
+        assert_eq!(broker.pending_count_for_provider("client.file.read"), 1);
+        assert_eq!(broker.pending_count_for_provider("client.other"), 0);
+        assert_eq!(broker.queued_completion_count(), 0);
+
+        adapter.handle(&broker, &frame).expect("reply handled");
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.pending_count_for_provider("client.file.read"), 0);
+        assert_eq!(broker.queued_completion_count(), 1);
+
+        let _ = drain_one(&broker);
+        assert_eq!(broker.queued_completion_count(), 0);
     }
 }
 
