@@ -7,11 +7,10 @@ name: ready-for-agent tests
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "pm-stack/ready-for-agent/**"
-      - ".github/workflows/ready-for-agent-tests.yml"
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "17 7 * * *"
 
 permissions:
   contents: read
@@ -26,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Test ready-for-agent install and config suites
         run: |

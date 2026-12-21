@@ -699,6 +699,49 @@ class TestValidateCrawlUrl(unittest.TestCase):
                 "http://example.com/",
             )
 
+    def test_contextj_joiners_judged_by_rfc5892_appendix_a(self):
+        # ZWNJ / ZWJ are CONTEXTJ codepoints (RFC 5892 Appendix A):
+        # valid inside their joining contexts, disallowed outside
+        # them. #530's blanket refusal of both codepoints also
+        # refused the contexts the Worker's WHATWG domain-to-ASCII
+        # accepts — Arabic-script ZWNJ and Indic virama + ZWJ
+        # (#531). The container now judges them per label.
+        # (Accepted hosts return in A-label form, #659.)
+        # ZWJ immediately after a virama (Canonical_Combining_Class
+        # 230), Appendix A.2: क्‍य (ka + virama + ZWJ + ya).
+        self.assertEqual(
+            validate_crawl_url("http://\u0915\u094d\u200d\u092f.com/"),
+            "http://xn--11b6c9d222i.com/",
+        )
+        # ZWNJ between dual-joining and right-joining Arabic-script
+        # letters, Appendix A.1: می‌خواهم (Persian ZWNJ).
+        self.assertEqual(
+            validate_crawl_url(
+                "http://\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.com/"
+            ),
+            "http://xn--mgbn2ecje63gr19l.com/",
+        )
+        # ZWNJ between two beh (Joining_Type D before, D after).
+        self.assertEqual(
+            validate_crawl_url("http://\u0628\u200c\u0628.com/"),
+            "http://xn--ngba799q.com/",
+        )
+        # Their A-label spellings are accepted too.
+        self.assertAccepted("http://xn--11b6c9d222i.com/")
+        self.assertAccepted("http://xn--mgbn2ecje63gr19l.com/")
+        self.assertAccepted("http://xn--ngba799q.com/")
+        # Outside the Appendix A contexts the joiners stay refused:
+        # ZWNJ between Latin letters (also pinned by the disallowed
+        # set test above), at a label start, and between alefs (a
+        # right-joining preceding character fails Appendix A.1's
+        # {L, D} requirement); ZWJ after a non-virama letter and
+        # after a Latin letter (Appendix A.2).
+        self.assertRefused("http://exam\u200cple.com/")
+        self.assertRefused("http://\u200c\u0628.com/")
+        self.assertRefused("http://\u0627\u200c\u0627.com/")
+        self.assertRefused("http://\u0915\u200d\u092f.com/")
+        self.assertRefused("http://a\u200db.com/")
+
     def test_refuses_arabic_indic_digit_hosts(self):
         # WHATWG's domain-to-ASCII rejects an Arabic-Indic digit
         # (U+0660-U+0669) outside a right-to-left label — even one
@@ -1015,8 +1058,12 @@ class TestValidateCrawlUrl(unittest.TestCase):
     def test_a_label_must_be_its_uts46_mapped_form_and_disallowed_free(self):
         # #588 residual: a decoded A-label that is not its own UTS-46
         # mapped form, or that carries an IDNA-disallowed punctuation /
-        # symbol / separator character, is refused — the punycode
-        # round-trip alone certifies all of these.
+        # separator / modifier-symbol character, is refused — the
+        # punycode round-trip alone certifies all of these. The Sc
+        # cases #588 originally listed here (cent sign, euro sign)
+        # moved to the accepted controls under the #8428 WHATWG
+        # parity decision: domainToASCII accepts them, so the Worker
+        # certifies these hosts and the container must too.
         # Mapped-form class (the issue's headline hosts):
         self.assertRefused("http://xn--example-yoa.com/")  # ex\u00c0ample (uppercase)
         self.assertRefused(
@@ -1038,12 +1085,8 @@ class TestValidateCrawlUrl(unittest.TestCase):
         self.assertRefused(
             "http://xn--example-f9e.com/"
         )  # ex\u037eample (Greek question mark, Po)
-        self.assertRefused(
-            "http://xn--example-3ha.com/"
-        )  # ex\u00a2ample (cent sign, Sc)
-        self.assertRefused(
-            "http://xn--example-u17c.com/"
-        )  # ex\u20acample (euro sign, Sc)
+        # (The cent-sign and euro-sign A-labels that stood here as
+        # refusals are accepted controls below since #8428.)
         # The raw spellings of the DISALLOWED class are refused too
         # (the check sits in the shared label judge):
         self.assertRefused("http://ex\u00a8ample.com/")
@@ -1057,6 +1100,32 @@ class TestValidateCrawlUrl(unittest.TestCase):
         self.assertAccepted("http://xn--bcher-kva.de/")  # b\u00fccher.de
         self.assertAccepted("http://xn--fsq.com/")  # \u4f8b.com
         self.assertAccepted("http://xn--al-0ea.com/")  # a\u00b7l (Catalan middle dot)
+        # #8428 parity controls: Sc symbols are WHATWG-accepted.
+        self.assertEqual(
+            validate_crawl_url("http://xn--example-3ha.com/"),
+            "http://xn--example-3ha.com/",
+        )  # ex\u00a2ample (cent sign, Sc)
+        self.assertAccepted(
+            "http://xn--example-u17c.com/"
+        )  # ex\u20acample (euro sign, Sc)
+
+    def test_accepts_uppercase_cherokee_a_label(self):
+        # #24047 (Codex review of PR #3774): UTS-46 preserves the
+        # Cherokee uppercase letters U+13A0-U+13F4 and the Worker's
+        # WHATWG validator accepts them, but Python's lower() maps
+        # them to the Cherokee lowercase block, so the mapped-form
+        # check above refused this A-label even though its decoded
+        # label is its own UTS-46 mapped form.
+        self.assertEqual(
+            validate_crawl_url("http://xn--ab-y8l.com/"),
+            "http://xn--ab-y8l.com/",
+        )  # a\u13a0b (uppercase Cherokee, U+13A0)
+        # Control: the lowercase Cherokee spelling is its own mapped
+        # form too and stays accepted.
+        self.assertAccepted("http://xn--ab-5f1i.com/")  # a\U0000ab70b
+        # Guard: the mapped-form refusals from #588 stand — an
+        # uppercase letter UTS-46 does map away is still refused.
+        self.assertRefused("http://xn--example-yoa.com/")  # ex\u00c0ample
 
     def test_judges_length_and_blocked_names_on_the_mapped_form(self):
         # UTS-46 mapping deletes the "ignored" codepoints before any
@@ -1463,6 +1532,41 @@ class TestValidateCrawlUrl(unittest.TestCase):
         for raw, expected in cases.items():
             self.assertEqual(validate_crawl_url(raw), expected, raw)
 
+    def test_symbol_hosts_match_whatwg_parity(self):
+        # #8428: the #588 category check refused every P/S/Z-category
+        # character, but the Worker judges the WHATWG-parsed host and
+        # domainToASCII ACCEPTS the So/Sc/Sm symbols — the two copies
+        # disagreed and this suite failed on clean main. Parity rule:
+        # So/Sc/Sm accepted (values below are Node domainToASCII
+        # returns, re-verified with the fix); Sk modifier symbols and
+        # punctuation/separators stay refused, in raw form (they map
+        # to space + combining mark under UTS-46) and as decoded
+        # A-labels (judged unmapped by _judge_a_label).
+        accepted = {
+            "http://\U0001f600.com/": "http://xn--e28h.com/",
+            "http://\u00a4.com/": "http://xn--bba.com/",
+            "http://\u00d7.com/": "http://xn--rca.com/",
+            "http://\u20ac.com/": "http://xn--lzg.com/",
+            "http://a\U0001f600b.com/": "http://xn--ab-no82a.com/",
+            "http://xn--e28h.com/": "http://xn--e28h.com/",
+        }
+        for raw, expected in accepted.items():
+            self.assertEqual(validate_crawl_url(raw), expected, raw)
+        refused = [
+            # Raw Sk / Po spellings (U+00A8, U+00B4, U+203E).
+            "http://\u00a8.com/",
+            "http://\u00b4.com/",
+            "http://\u203e.com/",
+            # A-labels decoding to U+00A8, U+00B4, U+203E, U+037E.
+            "http://xn--fba.com/",
+            "http://xn--rba.com/",
+            "http://xn--gwg.com/",
+            "http://xn--5va.com/",
+        ]
+        for raw in refused:
+            with self.assertRaises(ValueError, msg=raw):
+                validate_crawl_url(raw)
+
     def test_returns_alabel_derived_from_original_spelling(self):
         # Codex review of PR #3781: deriving the returned A-label
         # from the NFKC-mapped judged label changes the DOMAIN for
@@ -1831,6 +1935,68 @@ class TestValidateCrawlUrl(unittest.TestCase):
             self.assertEqual(followed.full_url, "http://example.org/plain", target)
             self.assertIsNone(followed.get_header("Authorization"), target)
 
+    def test_redirect_handler_relative_location_inherits_base_userinfo(self):
+        # #23203: with the real Location header present, a relative
+        # Location resolves against the credentialed request URL, so
+        # the followed request keeps the base's credentials; an
+        # absolute Location (same- or cross-origin) without userinfo
+        # inherits nothing, and a target with its own userinfo uses
+        # its own — the Worker's new URL(location, current) semantics.
+        import base64
+        import urllib.request
+
+        def basic(credentials):
+            return "Basic " + base64.b64encode(credentials).decode("ascii")
+
+        handler = app._ValidatingRedirectHandler()
+        req = urllib.request.Request("http://first:secret@example.com/start")
+        app._apply_userinfo_auth(req)
+        self.assertEqual(req.full_url, "http://example.com/start")
+
+        followed = handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {"location": "/landing"},
+            "http://example.com/landing",
+        )
+        self.assertEqual(followed.full_url, "http://example.com/landing")
+        self.assertEqual(followed.get_header("Authorization"), basic(b"first:secret"))
+
+        # A second relative hop inherits again (chain state is kept).
+        followed2 = handler.redirect_request(
+            followed,
+            None,
+            302,
+            "Found",
+            {"location": "/next"},
+            "http://example.com/next",
+        )
+        self.assertEqual(followed2.get_header("Authorization"), basic(b"first:secret"))
+
+        for location, target in (
+            ("http://example.com/plain", "http://example.com/plain"),
+            ("http://example.org/plain", "http://example.org/plain"),
+            ("//example.org/plain", "http://example.org/plain"),
+        ):
+            followed = handler.redirect_request(
+                req, None, 302, "Found", {"location": location}, target
+            )
+            self.assertEqual(followed.full_url, target, location)
+            self.assertIsNone(followed.get_header("Authorization"), location)
+
+        followed = handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {"location": "http://user:pass@example.org/land"},
+            "http://user:pass@example.org/land",
+        )
+        self.assertEqual(followed.full_url, "http://example.org/land")
+        self.assertEqual(followed.get_header("Authorization"), basic(b"user:pass"))
+
 
 class TestFetchCrawl(unittest.TestCase):
     # _fetch_crawl fetches an already-validated URL (validation is
@@ -2059,7 +2225,11 @@ class TestFetchCrawl(unittest.TestCase):
     def test_redirect_to_userinfo_target_fetches_with_its_auth(self):
         # #622: redirect targets carrying userinfo fetch the same way
         # as userinfo start URLs, and a credentialed start URL's
-        # Authorization is not carried onto a plain redirect target.
+        # Authorization is not carried onto a plain ABSOLUTE redirect
+        # target. A RELATIVE target is a different case (#23203): the
+        # Worker resolves it against the credentialed URL and the
+        # credentials carry — pinned by the last block below and by
+        # test_relative_redirect_from_credentialed_start_keeps_auth.
         # The validating handler refuses 127.0.0.1 targets by design,
         # so validation is stubbed to isolate the redirect/auth
         # mechanics (the same reason the #576 test uses a plain
@@ -2090,7 +2260,38 @@ class TestFetchCrawl(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(
                 self.seen,
-                [("/to-plain", basic(b"first:secret")), ("/landing", None)],
+                [
+                    ("/to-plain", basic(b"first:secret")),
+                    ("/landing", basic(b"first:secret")),
+                ],
+            )
+
+    def test_relative_redirect_from_credentialed_start_keeps_auth(self):
+        # #23203: the acceptance shape — a credentialed start URL
+        # whose response is a same-origin relative redirect
+        # (Location: /landing) delivers exactly the start URL's Basic
+        # credentials to /landing, matching the Worker path, which
+        # resolves the Location against the credentialed URL.
+        import base64
+        import urllib.request
+        from unittest import mock
+
+        def basic(credentials):
+            return "Basic " + base64.b64encode(credentials).decode("ascii")
+
+        opener = urllib.request.build_opener(app._ValidatingRedirectHandler)
+        with (
+            mock.patch.object(app, "_OPENER", opener),
+            mock.patch.object(app, "validate_crawl_url", lambda url: url),
+        ):
+            self.seen.clear()
+            status, _ = app._fetch_crawl(
+                f"http://user:pass@127.0.0.1:{self.port}/to-plain"
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                self.seen,
+                [("/to-plain", basic(b"user:pass")), ("/landing", basic(b"user:pass"))],
             )
 
     def test_ascii_punctuation_percent_encoded_per_component(self):

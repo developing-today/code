@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/artifacts"
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
@@ -105,20 +106,47 @@ func (r *Registry) repairAutonomy(ctx context.Context) string {
 // a sentence -- which is also what a repair step needs to start from.
 type CallErrorBody struct {
 	Error string `json:"error"`
+	// ClientFaultCode is a JSON-RPC code detected locally before reaching an
+	// upstream server. It is carried separately from Code, which names policy
+	// refusals, so callers can reconstruct protocol-level client errors.
+	ClientFaultCode int `json:"clientFaultCode,omitempty"`
 	// Code is the machine-readable kind of a daemon-side refusal
 	// (#6116): "confirmation_required" when the confirmation gate
 	// refused a call nobody confirmed, "write_policy_denied" when
 	// the write policy refused it. Empty for every other failure --
 	// a tool that ran and failed carries Upstream instead -- so a
 	// caller can branch on the gate without parsing Error's text.
-	Code        string                `json:"code,omitempty"`
+	Code string `json:"code,omitempty"`
+	// RefusalCode is the structured reason a gate refusal happened
+	// (#1927 item 6): the elicit.RefusalCode of the ErrNotConfirmed
+	// behind Code "confirmation_required" -- e.g.
+	// "confirmation_unanswered" vs "elicitation_declined" -- so a
+	// caller can branch on why it was refused, not just that it was.
+	// Empty for every non-refusal failure and for allowed calls.
+	RefusalCode string                `json:"refusalCode,omitempty"`
 	Diagnostics []diagnose.Diagnostic `json:"diagnostics,omitempty"`
+	// RepairProposal is a validated script artifact produced by the propose
+	// rung, or after consent at ask. Its bytes are available only through the
+	// artifact API; this field alone never means the script was executed.
+	RepairProposal *CallRepairProposal `json:"repairProposal,omitempty"`
+	// RepairRetried reports that run autonomy made its single guarded retry
+	// and that retry also failed; Error and Diagnostics remain the original
+	// deterministic failure.
+	RepairRetried bool `json:"repairRetried,omitempty"`
+	// RepairRetryError reports why the one retry failed, including an unknown
+	// outcome, without replacing the original deterministic diagnostic.
+	RepairRetryError string `json:"repairRetryError,omitempty"`
 	// Upstream is the JSON-RPC error the server answered with, when the
 	// failure was one. A relay needs the code and data, not the sentence:
 	// a pass-through's -32021 has to reach its client as -32021 with the
 	// server's requiredCapabilities, or the client cannot tell what to
 	// declare.
 	Upstream *UpstreamError `json:"upstream,omitempty"`
+}
+
+// CallRepairProposal is a reviewable repair script for a failed direct call.
+type CallRepairProposal struct {
+	Artifact artifacts.Meta `json:"artifact"`
 }
 
 // UpstreamError is a server's JSON-RPC error as it arrived.
@@ -139,9 +167,31 @@ const ClientCapsHeader = "X-Mcpx-Client-Capabilities"
 // mcpclient.WithCallerVersion.
 const CallerVersionHeader = "X-Mcpx-Caller-Protocol"
 
+// TaskExecutionHeader carries, on /v1/call and /v1/ask, that the call is
+// the inner call of a protocol task (SEP-2663); see
+// mcpclient.WithTaskExecution.
+const TaskExecutionHeader = "X-Mcpx-Task-Execution"
+
+// withFleetCtx applies the fleet queue-task headers to ctx, so a call
+// arriving at the daemon with its originating queue task rides on to the
+// upstream MCP server in the request's _meta and headers (build 4/5,
+// #14190). Absence is representable: no headers stamp nothing, and the
+// client's env fallback (FLEET_CTX_*, sibling build #14188) still covers
+// a daemon whose own process environment carries the contract.
+func withFleetCtx(ctx context.Context, r *http.Request) context.Context {
+	f := mcpclient.FleetCtx{
+		TaskID:   r.Header.Get(mcpclient.FleetHeaderTaskID),
+		TaskName: r.Header.Get(mcpclient.FleetHeaderTaskName),
+	}
+	return mcpclient.WithFleetCtx(ctx, f)
+}
+
 // withClientCaps applies ClientCapsHeader and CallerVersionHeader to ctx.
 func withClientCaps(ctx context.Context, r *http.Request) context.Context {
 	ctx = mcpclient.WithCallerVersion(ctx, r.Header.Get(CallerVersionHeader))
+	if r.Header.Get(TaskExecutionHeader) != "" {
+		ctx = mcpclient.WithTaskExecution(ctx)
+	}
 	raw := r.Header.Get(ClientCapsHeader)
 	if raw == "" || !json.Valid([]byte(raw)) {
 		return ctx
@@ -239,8 +289,16 @@ func callErrorBody(err error) CallErrorBody {
 	switch {
 	case errors.As(err, &notConfirmed):
 		body.Code = "confirmation_required"
+		body.RefusalCode = string(notConfirmed.Code)
 	case errors.As(err, &writeDenied):
 		body.Code = "write_policy_denied"
+	}
+	// An upstream CodedError also exposes RPCCode; only classify the code as
+	// local when no server answer was received.
+	if _, _, upstream := upstreamFault(err); !upstream {
+		if code, _, ok := clientFault(err); ok {
+			body.ClientFaultCode = code
+		}
 	}
 	if code, msg, ok := upstreamFault(err); ok {
 		body.Upstream = &UpstreamError{Code: code, Message: msg, Data: upstreamData(err)}

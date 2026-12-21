@@ -515,10 +515,22 @@ func TestTheSinkIsNeverCalledConcurrently(t *testing.T) {
 	needRuntime(t)
 	svc := service(t, store(t))
 	var inFlight, overlaps, emits, stdouts atomic.Int32
+	// The premise -- stdout split over several frames -- is established
+	// by construction, not timing. The script writes ~200 KB of stdout
+	// (200 lines padded to ~1 KB each), and os/exec delivers a child's
+	// stdout to the sink writer in writes of at most 32 KB, so stdout
+	// cannot arrive as a single frame no matter how the two processes
+	// are scheduled. The earlier shape of this test wrote ~1.6 KB,
+	// which a loaded builder could deliver in one read (darwin-nix
+	// system build: 200 emit, 1 stdout), failing the premise without
+	// testing anything. Retrying until the premise held is not an
+	// option (internal/AGENTS.md: never retry to get green), so the
+	// fixture makes the premise unavoidable instead.
 	_, err := svc.RunWith(context.Background(), runner.Options{
 		Source: `
 import { emit } from "./mcpx-client.ts";
-for (let i = 0; i < 200; i++) { console.log("out " + i); emit({ i }); }
+const pad = "x".repeat(1000);
+for (let i = 0; i < 200; i++) { console.log("out " + i + " " + pad); emit({ i }); }
 `,
 		ClientSource: minimalClient,
 		Permissions:  "all",
@@ -708,7 +720,16 @@ func TestSearchFindsRecipesAlongsideTools(t *testing.T) {
 // runner preflight -- here a frozen install whose npm never finishes --
 // is a timeout even though the script never started.
 func TestFailureKindPreflightTimeout(t *testing.T) {
-	needRuntime(t)
+	// The run below pins Runtime: "node" (its frozen-install preflight
+	// is npm), so the guard is node specifically, not needRuntime's
+	// any-runtime check: on a venue with only bun/deno the run dies
+	// not_started ("node not found") before the preflight can time
+	// out, and the test fails for a missing binary instead of
+	// exercising the timeout (#13481). Same guard as
+	// TestCheckWarnDiagnosticReachesSuccessResult above.
+	if _, err := runner.Resolve("node", "", runner.Setup{}); err != nil {
+		t.Skip("no node runtime:", err)
+	}
 	binDir := t.TempDir()
 	stub := "#!/bin/sh\nexec sleep 30\n"
 	if err := os.WriteFile(filepath.Join(binDir, "npm"), []byte(stub), 0o755); err != nil {
@@ -820,7 +841,7 @@ func TestNamedExportKeepsItsResult(t *testing.T) {
 	module := codegen.Module(nil, "http://127.0.0.1:1", "")
 	svc := service(t, store(t))
 	res, err := svc.RunWith(context.Background(), runner.Options{
-		Source: "export function main() { return 42; }\n1",
+		Source:       "export function main() { return 42; }\n1",
 		ClientSource: module, Permissions: "all", Export: "main",
 	}, execsvc.Options{Output: execsvc.OutputStructured}, func(execsvc.Frame) error { return nil })
 	if err != nil {
@@ -884,7 +905,7 @@ func TestLauncherNoneSkipsFinalRewrite(t *testing.T) {
 	module := codegen.Module(nil, "http://127.0.0.1:1", "")
 	svc := service(t, store(t))
 	res, err := svc.RunWith(context.Background(), runner.Options{
-		Source: `console.log(JSON.stringify({ ok: true }));`,
+		Source:       `console.log(JSON.stringify({ ok: true }));`,
 		ClientSource: module, Permissions: "all", Launcher: runner.LauncherNone,
 	}, execsvc.Options{Output: execsvc.OutputStructured}, func(execsvc.Frame) error { return nil })
 	if err != nil {

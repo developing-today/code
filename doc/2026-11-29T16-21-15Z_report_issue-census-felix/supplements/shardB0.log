@@ -1,0 +1,10 @@
+total=9 already_done=99
+#10187 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=0 cand=False err=[]
+#9963 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=1 cand=False err=[]
+#9576 done prio+=0 chg=None kind=0 status=0 edges=1 unblk=0 det=1 cand=False err=[]
+#9569 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=1 cand=False err=[]
+#9539 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=1 cand=False err=[]
+#9517 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=0 cand=False err=[]
+#9513 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=0 cand=False err=[]
+#9508 done prio+=0 chg=None kind=0 status=0 edges=0 unblk=0 det=0 cand=False err=[]
+#9502 done prio+=0 chg=None kind=0 status=1 edges=0 unblk=0 det=0 cand=False err=[]

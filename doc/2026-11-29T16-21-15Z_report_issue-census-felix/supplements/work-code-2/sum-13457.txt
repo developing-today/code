@@ -1,0 +1,31 @@
+=== ISSUE 13457 ===
+TITLE: impl(backups): mesh replication — R2 → laptop and R2 → Google Drive restic copies
+STATE: open  ID: 6563979706
+LABELS: kind/feature, task/small-fix, priority/normal, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+The replication legs that make it a mesh rather than a single backup: `restic copy` of the `restic-turso-mesh` snapshots from R2 to (a) the laptop-local restic repository and (b) the Google Drive restic repository — the same three-backend shape repo-archive-backup and laptop-state-backup already run. After this leg, every store (R2, laptop, Drive) holds the full mesh snapshot set and any one of them can rebuild the others.
+
+## Terms (from the design)
+- Replication runs after each night's Turso→R2 cohort completes; a replication failure never blocks the next night's ingest leg, but is named in the run record and the watchdog.
+- Retention is a property of the snapshot set, applied identically in all three repos (keep-daily 7 / keep-weekly 8 / keep-monthly 12); forget/prune runs in R2 first, then copies propagate the thinned set — a store must never prune independently.
+- Drive bandwidth is the known constraint (the #10300 drill measured the Drive leg at ~8 KB/s for bulk byte download): replication to Drive is incremental restic copy (changed packs only), and the first-seed copy is a named, separately scheduled operation, not part of the nightly window.
+
+## Acceptance
+- [ ] All three repos list the same snapshot set for the mesh (listing diff recorded on this issue).
+- [ ] **Rebuild verification:** with the R2 repo made unavailable to the test (credentials withheld), one mesh snapshot is restored using only the laptop repo, and one using only the Drive repo; row counts match the export manifest. Recorded on this issue.
+- [ ] First-seed Drive copy measured (bytes, wall time) and recorded; nightly incremental copy time recorded for one week of runs.
+- [ ] Watchdog: per-store mesh freshness visible to the #1841 laptop-backups watchdog, or the gap is filed as its own issue.
+- [ ] Schedule registry rows updated in the implementation PR.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T20:20:49Z dezren39: Triage record — task 21373, lane DG (Archer), 2026-11-26.  Scope confirmed: replication legs only — `restic copy` of `restic-turso-mesh` snapshots from R2 to (a) the laptop-local restic repo and (b) the Google Drive rest
+2026-11-26T22:54:38Z developing-today-fleet[bot]: Triage refresh (oc-code-05, 2026-11-26): #13457 remains OPEN and its replication acceptance is still unmet. The read-only three-repository snapshot-set verifier is merged in #14687, but there is no R2 snapshot set to cop
+2026-11-28T14:41:58Z dezren39: Lane 0837-D (alpha DRIVE 2026-11-28) re-check: gate NOT met — #14250 still OPEN (verified firsthand this run), so R2 restic-turso-mesh source is not yet populated and there are no snapshots to replicate to laptop/Drive. 
+2026-11-28T15:46:14Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=0937-D state=verified-park task=24466 at=2026-11-28 -->  Lane 0937-D (alpha DRIVE 2026-11-28) fresh re-check, concurring with 0837-D one hour earlier: gate NOT met. #14250 verified OP
+--- BLOCKED_BY ---

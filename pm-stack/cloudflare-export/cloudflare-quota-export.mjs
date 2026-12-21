@@ -44,7 +44,6 @@
  */
 import fs from "node:fs";
 import { appendFile, mkdir, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -618,10 +617,24 @@ export async function run({ token, accountId, now = new Date() } = {}) {
 // beside the independent storage total.
 const R2_BUCKETS_PER_PAGE = 100;
 
+// #26322: pagination must not trust the server-supplied total_pages
+// without bound — a huge, lying, or ever-increasing total_pages would
+// otherwise keep this recurring export fetching (and hammering the
+// Cloudflare API) indefinitely. 100 pages at 100 buckets per page is
+// 10,000 buckets, far beyond any plausible account; needing more pages
+// than that degrades enumeration to unknown instead of looping.
+export const R2_BUCKETS_MAX_PAGES = 100;
+
 export async function listR2Buckets(acct, token) {
   const names = [];
   let page = 1;
   for (;;) {
+    if (page > R2_BUCKETS_MAX_PAGES) {
+      return {
+        buckets: null,
+        detail: `GET r2/buckets: pagination exceeded ${R2_BUCKETS_MAX_PAGES} pages without reaching the reported total_pages — enumeration unknown, GraphQL storage total unaffected`,
+      };
+    }
     const res = await apiJson(`/accounts/${acct}/r2/buckets?per_page=${R2_BUCKETS_PER_PAGE}&page=${page}`, token);
     if (res.status === 401 || res.status === 403) throw scopeError("GET r2/buckets", res.status);
     if (res.status !== 200) {
@@ -637,8 +650,18 @@ export async function listR2Buckets(acct, token) {
         detail: `GET r2/buckets page ${page}: result.buckets missing or malformed — enumeration unknown`,
       };
     }
-    for (const b of list) {
-      if (typeof b?.name === "string" && b.name) names.push(b.name);
+    for (let i = 0; i < list.length; i += 1) {
+      const b = list[i];
+      // #26322: a nameless entry must degrade enumeration to unknown,
+      // like a malformed result.buckets — silently dropping it would
+      // publish a partial list as complete, the #2574 failure mode.
+      if (typeof b?.name !== "string" || !b.name) {
+        return {
+          buckets: null,
+          detail: `GET r2/buckets page ${page}: bucket entry ${i} has a missing, empty, or non-string name — enumeration unknown`,
+        };
+      }
+      names.push(b.name);
     }
     const totalPages = res.body?.result_info?.total_pages;
     if (Number.isInteger(totalPages) && totalPages >= 1) {
@@ -681,6 +704,20 @@ function usageError(message) {
   throw new ExportError("usage", 2, message);
 }
 
+/** HOME for the default --out-dir, per the #5762 home-resolution contract
+ * (#8220): an unset or empty HOME is a usage error (nothing is written),
+ * never os.homedir's silent passwd fallback; a set HOME is unchanged. */
+function requireHome() {
+  const home = process.env.HOME;
+  if (home === undefined || home.trim() === "") {
+    usageError(
+      `HOME is ${home === undefined ? "unset" : "empty"}, so the default --out-dir cannot be derived; ` +
+        "set HOME or pass --out-dir (home-resolution contract #5762: no passwd fallback)",
+    );
+  }
+  return home;
+}
+
 export function parseArgs(argv) {
   const values = {};
   for (let i = 0; i < argv.length; i++) {
@@ -695,11 +732,14 @@ export function parseArgs(argv) {
         `${token} requires a value that is not another flag (got ${value === undefined ? "nothing" : JSON.stringify(value)})`,
       );
     }
+    if (Object.hasOwn(values, token)) {
+      usageError(`${token} was passed more than once; pass it once with the value to use`);
+    }
     values[token] = value;
     i++; // consume the value: no token is read twice
   }
   return {
-    outDir: values["--out-dir"] ?? join(homedir(), "atlas", "cloudflare-export"),
+    outDir: values["--out-dir"] ?? join(requireHome(), "atlas", "cloudflare-export"),
     accountId: values["--account-id"],
   };
 }

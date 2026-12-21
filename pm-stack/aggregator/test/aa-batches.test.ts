@@ -236,13 +236,34 @@ describe("batch summaries", () => {
     const out = summarizeBatches(rows, new Map());
     expect(out).toHaveLength(2);
     expect(out.every((b) => b.fingerprint === null)).toBe(true);
+    expect(out.map((b) => b.label)).toEqual([
+      `${batchLabel(rows[0])} · 2026-10-31T15:00:00.000Z`,
+      `${batchLabel(rows[1])} · 2026-10-31T14:00:00.000Z`,
+    ]);
   });
 
-  test("cache entries may carry a numeric sql revision (#8817)", () => {
+  test("identical import metadata still yields distinct picker labels", () => {
+    const at = "2026-10-31T15:00:00Z";
+    const extra = { insertedCounts: { sheet_rows: 12 } };
+    const rows = parseBatchIndex([rawRow(B1, at, extra), rawRow(B2, at, extra)]);
+    const out = summarizeBatches(rows, new Map());
+    expect(out.map((b) => b.importBatch)).toEqual([B1, B2]);
+    expect(out.every((b) => b.label.includes("sheet_rows: 12"))).toBe(true);
+    expect(new Set(out.map((b) => b.label)).size).toBe(2);
+    const reversed = summarizeBatches([...rows].reverse(), new Map());
+    expect(reversed.map((b) => b.importBatch)).toEqual([B2, B1]);
+    expect(reversed[0].latest).toBe(true);
+    expect(reversed.map((b) => b.label)).toEqual([out[1].label, out[0].label]);
+  });
+
+  test("cache entries validate measurement scope and fingerprint (#10042)", () => {
     const base = { batch: B1, configFingerprint: "c", fingerprint: "f", builtAt: "t", section: {} };
     expect(isAaBatchCacheEntry(base)).toBe(true);
     expect(isAaBatchCacheEntry({ ...base, sqlRevision: 1 })).toBe(true);
     expect(isAaBatchCacheEntry({ ...base, sqlRevision: "1" })).toBe(false);
+    expect(isAaBatchCacheEntry({ ...base, measurementsScope: "current", measurementsFingerprint: "m" })).toBe(true);
+    expect(isAaBatchCacheEntry({ ...base, measurementsScope: "latest" })).toBe(false);
+    expect(isAaBatchCacheEntry({ ...base, measurementsFingerprint: 42 })).toBe(false);
   });
 
   test("cache names are uuid-only and label is human-readable", () => {
@@ -312,6 +333,16 @@ describe("/aa selector", () => {
     expect(html).toContain("current-price overlay");
   });
 
+  test("provider multi-select ships in the explorer filter state (#9852 item 4)", () => {
+    const html = renderAa(section, PROV);
+    // The chip container, the filter-state fields, and the catalog
+    // predicate that filters by the selected provider set.
+    expect(html).toContain('id="xf-providers"');
+    expect(html).toContain("providerAny: false");
+    expect(html).toContain("S.providerAny && !S.providers[e.provider]");
+    expect(html).toContain("buildProviderOptions");
+  });
+
   test("latest default keeps the plain API link", () => {
     const html = renderAa({ ...section, batch: B1 }, PROV);
     expect(html).toContain(`value="${B1}" selected`);
@@ -379,11 +410,14 @@ describe("live AA batch selection", () => {
     );
 
     const source = liveSource(loadConfig({ PM_AGG_SOURCE: "live", PM_AGG_FEED_FILE: feedFile }));
-    expect((await source.aa())?.batch).toBe(B1);
+    const current = await source.aa();
+    if (current?.status !== "ok") throw new Error("expected an ok AA section");
+    expect(current.batch).toBe(B1);
     const selected = await source.aa(B3);
     expect(selected?.status).toBe("ok");
-    expect(selected?.batch).toBe(B3);
-    expect(selected?.batches?.map((batch) => batch.importBatch)).toEqual([B1, B3]);
+    if (selected?.status !== "ok") throw new Error("expected an ok AA section");
+    expect(selected.batch).toBe(B3);
+    expect(selected.batches?.map((batch) => batch.importBatch)).toEqual([B1, B3]);
     expect((await source.aa("44444444-4444-4444-8444-444444444444"))?.status).toBe("absent");
   });
 
@@ -435,8 +469,9 @@ describe("live AA batch selection", () => {
     const source = liveSource(loadConfig({ PM_AGG_SOURCE: "live", PM_AGG_FEED_FILE: feedFile }));
     const selected = await source.aa(B3);
     expect(selected?.status).toBe("ok");
-    expect(selected?.stale).toBe(true);
-    expect(selected?.staleReason).toContain("rebuilding");
+    if (selected?.status !== "ok") throw new Error("expected an ok AA section");
+    expect(selected.stale).toBe(true);
+    expect(selected.staleReason).toContain("rebuilding");
     const html = renderAa(selected ?? null, new Proxy({}, { get: () => "live" }) as Provenance);
     expect(html).toContain("The latest collection failed");
     expect(html).toContain("rebuilding");

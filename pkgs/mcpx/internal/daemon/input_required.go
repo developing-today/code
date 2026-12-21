@@ -75,6 +75,9 @@ func (r *Registry) CallReporting(ctx context.Context, id, server, tool string, c
 	} else if handled {
 		return r.CallReporting(ctx, id, target, targetTool, cc, merged)
 	}
+	if err := r.authorizeToolCall(ctx, server, tool); err != nil {
+		return nil, err
+	}
 	p, ok := r.Pool(server)
 	if !ok {
 		return nil, UnknownServer{Name: server}
@@ -144,6 +147,8 @@ func (s *Server) handleCallReporting(w http.ResponseWriter, r *http.Request, req
 			var err error
 			if syn, ok := s.dryRunResult(callCtx, req.Server, req.Tool); ok {
 				res = syn
+			} else if req.LazyLanguage != "" {
+				res, err = s.reg.CallGenerated(callCtx, id, req.LazyLanguage, req.Server, req.Tool, cc, args, req.LazySelector)
 			} else {
 				res, err = s.reg.CallReporting(callCtx, id, req.Server, req.Tool, cc, args)
 			}
@@ -151,7 +156,7 @@ func (s *Server) handleCallReporting(w http.ResponseWriter, r *http.Request, req
 			// report the completed call here: an exec run whose calls
 			// ask questions is still a run whose calls belong in its
 			// stream.
-			s.reportCallFrame(callCtx, req.Server, req.Tool, args, start, res, err)
+			s.reportCallFrame(callCtx, req.Server, req.Tool, cc.SessionID, args, start, res, err)
 			done <- outcome{res, err}
 			if err != nil {
 				return nil, &tasks.Fault{Code: failureStatus(err), Message: err.Error()}

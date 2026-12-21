@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: workstream 1 (config validation) is DONE (2026-10-24, loads clean under OpenCode v2); workstream 2's state is honestly recorded — not started, and the first slice packet was parked twice for packet-scope repair (tasks 25977), most recently re-verified 2026-11-28. This issue is also the native blocker for #2841 (edge verified in place).
+GAPS: carried THREE status labels (status/in-review, status/parked, status/triaged); nothing is in review — the parked state is operative.
+FIXES I APPLIED: removed status/in-review; status/parked + status/triaged stand.
+REMAINS: repair the slice-1 packet scope (the mcpx dogfood-plugin sync conflict recorded in-thread), then the plugin ports in dependency order (mcpx bridge first); also the workstream-1 remainder — the accepted-but-ignored v1 fields listing with keep/drop decisions. No Drewry decision needed.

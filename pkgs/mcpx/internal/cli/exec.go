@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -9,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"io"
 	"net/http"
 	"net/url"
@@ -175,24 +173,30 @@ func (a *App) localStore() (*artifacts.Store, error) {
 // has launchers, phases and a typecheck mode that the wire Options
 // deliberately do not mirror. Everything after the process starts is the
 // shared implementation.
-func (a *App) localService(store *artifacts.Store, socket string, cfg *config.Config) *execsvc.Service {
+func (a *App) localService(store *artifacts.Store, c *Client, cfg *config.Config) *execsvc.Service {
 	set := a.Settings()
 	lim := execsvc.DefaultLimits()
 	lim.Interpreter = set.String("script.interpreter")
 	lim.CwdPolicy = set.String("script.cwd")
+	lim.Devshell = set.String("script.devshell")
+	lim.Language = set.String("script.language")
 	lim.Delivery = set.String("artifacts.delivery")
 	lim.InlineMaxBytes = set.Bytes("artifacts.inlineMaxBytes")
 	lim.ChunkBytes = set.Bytes("artifacts.chunkBytes")
 	lim.InterceptImages = set.Bool("artifacts.interceptImages")
 	lim.StdoutLimit = set.Bytes("exec.maxOutputBytes")
+	lim.ResultBudget = set.Bytes("script.resultBudget")
 	svc := &execsvc.Service{
 		Store: store,
 		// The script runs in this process's machine, and the daemon whose
 		// store it is has to be the same one for a path to mean anything to
 		// both. A socket is the evidence for that: a remote endpoint has
 		// none, and then artifact({path}) sends bytes instead.
-		Local:  socket != "",
-		Limits: lim,
+		Local: c.Socket() != "",
+		// Tool calls made by this local script execute in the daemon process.
+		// Bridge their hashed call history back before outcome hooks run.
+		CallHistory: c,
+		Limits:      lim,
 	}
 	// Prompt hooks (#5276) on a local run resolve through the same
 	// configured model layer the daemon uses, minus the broker samplers
@@ -219,6 +223,7 @@ func (a *App) localService(store *artifacts.Store, socket string, cfg *config.Co
 	// The configured default model, for a prompt hook that names
 	// none of its own (see execsvc.Service.ModelDefault).
 	svc.ModelDefault = set.String("model.default")
+	svc.PromptModel = strings.TrimSpace(set.String("prompt.model"))
 	// Config-declared hooks apply to local runs exactly as they do
 	// to daemon runs: without this the service's Hooks stayed empty
 	// and a prompt (or script) entry in script.hooks was silently
@@ -232,6 +237,39 @@ func (a *App) localService(store *artifacts.Store, socket string, cfg *config.Co
 		}
 	}
 	return svc
+}
+
+// Begin registers a local CLI run's cross-process call history with the
+// daemon before its generated client starts making calls.
+func (c *Client) Begin(ctx context.Context, runID string) error {
+	_, err := c.do(ctx, http.MethodPost, "/v1/calls/"+url.PathEscape(runID), nil)
+	return err
+}
+
+// Snapshot fetches the hashed-only call history collected by the daemon.
+func (c *Client) Snapshot(ctx context.Context, runID string) ([]execsvc.CallInfo, error) {
+	body, err := c.do(ctx, http.MethodGet, "/v1/calls/"+url.PathEscape(runID), nil)
+	if err != nil {
+		return nil, err
+	}
+	var rep struct {
+		Available bool               `json:"available"`
+		Truncated bool               `json:"truncated"`
+		Calls     []execsvc.CallInfo `json:"calls"`
+	}
+	if err := json.Unmarshal(body, &rep); err != nil {
+		return nil, err
+	}
+	if !rep.Available {
+		return nil, errors.New("daemon reported call history unavailable")
+	}
+	if rep.Truncated {
+		return nil, errors.New("daemon call history exceeded its retention limit")
+	}
+	if rep.Calls == nil {
+		rep.Calls = []execsvc.CallInfo{}
+	}
+	return rep.Calls, nil
 }
 
 // ---- the remote path ----
@@ -263,10 +301,10 @@ func (a *App) execRemoteStream(ctx context.Context, c *Client, req map[string]an
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	sc := bufio.NewScanner(resp.Body)
-	// The same ceiling the daemon writes with, rather than a second number
-	// that happens to be larger today.
-	sc.Buffer(make([]byte, 0, int(defaults.HTTPStreamBufferInit)), int(defaults.HTTPStreamBufferMax))
+	// The configured stream line ceiling (http.streamBufferInit and
+	// http.streamBufferMax), the same one `mcpx events` reads with, rather
+	// than the built-in default whatever the setting says.
+	sc := newStreamScanner(resp.Body, c.set.Bytes("http.streamBufferInit"), c.set.Bytes("http.streamBufferMax"))
 	var res execsvc.Result
 	pending := map[string]*os.File{}
 	defer func() {
@@ -446,6 +484,16 @@ func (a *App) renderExecResult(res *execsvc.Result, eo execOptions) error {
 // print nothing at all, and a result that merely repeats the
 // stdout parse must not be printed twice.
 func (a *App) reportFinalResult(res *execsvc.Result) {
+	if res.Runtime != "" && a.showRuntimeNotice() {
+		// A progress notice, not part of the answer: keep it out of
+		// the way of anything parsing the output, the same gate every
+		// other notice goes through (bare/json callers read the
+		// record stream, not stderr hints). The terminal check keeps it
+		// off piped stderr too: the e2e harness captures stderr together
+		// with stdout, so an unconditional line breaks bare-output
+		// assertions and JSON parses (run 46042116668).
+		a.notice("JavaScript runtime: " + res.Runtime)
+	}
 	if !res.ResultPresent && res.Result == nil {
 		return
 	}
@@ -469,6 +517,22 @@ func (a *App) reportFinalResult(res *execsvc.Result) {
 	}
 	_, _ = fmt.Fprintln(os.Stdout, string(b))
 }
+
+// showRuntimeNotice says whether the resolved-runtime line may print. It
+// names the runtime for a person at a terminal in the default text
+// rendering; anywhere else -- a pipe or redirect, --json, or a
+// machine-readable log format -- the line is stderr noise that breaks
+// callers parsing combined output (every e2e run captures stderr together
+// with stdout), and the structured forms already carry the runtime.
+func (a *App) showRuntimeNotice() bool {
+	if a.JSON || a.machineOutput {
+		return false
+	}
+	return stderrIsTerminal()
+}
+
+// stderrIsTerminal is a seam for tests: the ioctl answer for os.Stderr.
+var stderrIsTerminal = func() bool { return isTerminal(os.Stderr) }
 
 // fetchArtifacts pulls bodies the daemon did not place for us.
 //
@@ -632,6 +696,7 @@ func (c *Client) stream(ctx context.Context, method, path string, body any, acce
 type execRemoteFlags struct {
 	timeout     time.Duration
 	runtime     string
+	language    string
 	permissions string
 	export      string
 	session     string
@@ -694,6 +759,7 @@ func (a *App) execOnDaemon(ctx context.Context, c *Client, fs *flag.FlagSet, inl
 	}
 	opts := execsvc.Options{
 		Runtime:     rf.runtime,
+		Language:    rf.language,
 		Permissions: rf.permissions,
 		// From the resolved set, so --interpreter/--shell, the env and
 		// config files reach local and remote exec the same way.
@@ -703,6 +769,7 @@ func (a *App) execOnDaemon(ctx context.Context, c *Client, fs *flag.FlagSet, inl
 		// none. Without this a caller's --script-cwd (or env/config
 		// value) was silently ignored by remote runs.
 		CwdPolicy: a.Settings().String("script.cwd"),
+		Devshell:  a.Settings().String("script.devshell"),
 		Session:   session,
 		// The caller's context, not the daemon's. A remote daemon has a
 		// different working directory and a different environment, and a
@@ -718,8 +785,11 @@ func (a *App) execOnDaemon(ctx context.Context, c *Client, fs *flag.FlagSet, inl
 		DryRun:                 rf.dryRun,
 		Env:                    withInputReport(sh.env, a.stdoutOverride == nil),
 		TypeCheck:              sh.typecheck,
+		Compile:                sh.compile,
+		TypeCheckDefaulted:     sh.checkDefaulted,
 		TypeCheckOnError:       sh.checkOnError,
 		TypeCheckOnUnsupported: sh.checkOnUnsupported,
+		CheckJs:                &sh.checkJs,
 		Imports:                sh.imports,
 		ImportsOnDynamic:       sh.importsOnDynamic,
 		ImportsOnMissing:       sh.importsOnMissing,

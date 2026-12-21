@@ -1,0 +1,17 @@
+Macaly Cloud	app-platforms	agents-and-devtools	Permanent Free $0, no card: 1 published app, 1M credits/mo, 100 Cloud actions/mo via ChatGPT & Claude	Mixed
+Sprites	app-platforms	agents-and-devtools, cloud-and-data	No free tier; new accounts get $1 trial credit for 7 days, no card (replaced the old $30 credit)	High
+Drops	app-platforms		UNVERIFIED — name ambiguous; best-fit candidate drops.sh has a permanent Free plan (1 site, 100 MB, 10 GB bandwidth)	Low
+Neon	app-platforms	cloud-and-data	Permanent Free, no card: 100 projects, 100 CU-hours/mo + 1 GB storage per project	High
+Vercel / v0	app-platforms	agents-and-devtools	Vercel Hobby free forever (non-commercial only, capped); v0 Free $0 with 7 messages/day + $5 one-time credits for new users	Mixed
+OCI	app-platforms	cloud-and-data	$300 credit for 30 days + permanent Always Free (2 AMD Micro VMs, ~2 OCPU/12 GB Arm, 200 GB storage, 10 TB egress/mo)	High
+Supabase	app-platforms	cloud-and-data	Permanent Free plan (Nano compute $0, 500 MB DB verified from docs; fuller limits UNVERIFIED — pricing page unopenable)	High
+Airtable	app-platforms	cloud-and-data	Permanent Free plan (1,000 records/base, 100 automation runs/mo) plus automatic 14-day Team trial on first workspace	Mixed
+PlanetScale	app-platforms	cloud-and-data	None found — no free tier/trial on pricing page; entry is $5/mo single-node Postgres	Mixed
+DigitalOcean	app-platforms	cloud-and-data	UNVERIFIED/conflicting: $200 for 60 days (own trial page) vs $5 credit (recent sources/opened blog); 3 free App Platform static sites reported	High
+Sheets Super	app-platforms	cloud-and-data	UNVERIFIED — unidentified; candidates: Superjoin free Starter + 21-day trial, Supermetrics 14-day trial only	Low
+WorkOS	app-platforms	agents-and-devtools	AuthKit free up to 1M monthly active users; staging free; no card until production	High
+Railway	app-platforms	cloud-and-data	Permanent Free plan $0 with $1/mo usage credit, no card; new accounts get a 30-day trial with a one-time $5 credit	High
+Netlify	app-platforms	cloud-and-data	Free plan $0 forever with hard 300-credit/month limit that cannot incur charges; no separate trial	Mixed
+Lovable	app-platforms	agents-and-devtools	Free plan $0, no card, never expires: 5 build credits/day (max 30/mo) plus 20 Cloud credits/mo	Mixed
+Base44	app-platforms		Free plan $0: 25 message credits/mo + 100 integration credits/mo, up to 5 apps with auth and database	Mixed
+Replit	app-platforms	agents-and-devtools	No free plan for new accounts (Starter closed Nov 2026); eligible new builders get a 3-day Core trial, payment method required	Mixed

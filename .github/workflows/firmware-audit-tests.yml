@@ -1,0 +1,40 @@
+name: firmware audit tests
+
+# Manual-only focused evidence for the offline comparator (#1081/#1102).
+# No hardware access, firmware updates, or automatic CI/merge gate.
+# Trigger policy: .github/ci-policy.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-audit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Verify test discovery is nonempty
+        run: |
+          test -f scripts/tests/test_firmware_audit.py
+          python3 -I - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover(
+              "scripts/tests", pattern="test_firmware_audit.py"
+          )
+          count = suite.countTestCases()
+          if count == 0:
+              raise SystemExit("firmware audit suite discovered zero tests")
+          print(f"Discovered {count} firmware audit tests")
+          PY
+      - name: Run offline firmware audit tests
+        run: python3 -I -m unittest discover -s scripts/tests -p test_firmware_audit.py -v

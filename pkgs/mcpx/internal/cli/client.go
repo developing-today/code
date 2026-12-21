@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -133,12 +132,20 @@ func callHeader(set *settings.Set) string {
 // authorize attaches the configured daemon bearer token to a request
 // (#1975): the same transport.bearerToken setting the daemon checks,
 // resolved from this client's own settings (environment or config), so
-// a caller and its daemon agree by construction. Unset, no header --
-// the request is byte-for-byte what it was before the setting existed.
+// a caller and its daemon agree by construction. A daemon-authenticated
+// /mcp request can carry its validated key for a nested local call, keeping
+// the caller's ceiling across that boundary. Unset, no header -- the
+// request is byte-for-byte what it was before the setting existed.
 func (c *Client) authorize(req *http.Request) {
 	tok := daemon.BearerToken(c.set)
 	if c.authResolved {
 		tok = c.authToken
+	}
+	if delegated, ok := daemon.KeyCredentialFrom(req.Context()); ok {
+		// A keyed /mcp request that calls back through this local daemon
+		// client must keep the same identity; otherwise the nested /v1
+		// request would inherit the daemon's broader transport token.
+		tok = delegated
 	}
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -235,7 +242,12 @@ func NewClient(paths daemon.Paths, configPath string) *Client {
 // so pointing it at a real address costs nothing in code and was only ever
 // prevented by the dialler being hardcoded.
 func NewClientAt(paths daemon.Paths, configPath, endpoint string) *Client {
-	set := clientSettings()
+	return NewClientAtWithSettings(paths, configPath, endpoint, clientSettings())
+}
+
+// NewClientAtWithSettings targets a specific daemon with an explicit setting
+// view. It is also the seam for callers that already resolved client settings.
+func NewClientAtWithSettings(paths daemon.Paths, configPath, endpoint string, set *settings.Set) *Client {
 	c := &Client{paths: paths, cfg: configPath, set: set,
 		callSettings: callHeader(set),
 		endpoint:     strings.TrimRight(endpoint, "/")}
@@ -329,7 +341,7 @@ func NewClientAt(paths daemon.Paths, configPath, endpoint string) *Client {
 	// no address to fall back to, and the dialer says so when it cannot
 	// join (no TS_AUTHKEY) instead of retrying the name as plain TCP.
 	if host, port, isTSNet, perr := daemon.ParseTSNetEndpoint(c.endpoint); isTSNet {
-		dialer := daemon.NewTSNetDialer("mcpx-client")
+		dialer := daemon.NewTSNetDialer("mcpx-client", set.Duration("daemon.tsnetUpTimeout"))
 		dial := dialer.DialContext
 		if perr != nil {
 			dial = func(context.Context, string, string) (net.Conn, error) { return nil, perr }
@@ -477,6 +489,9 @@ func (c *Client) open(ctx context.Context, method, path string, body []byte, con
 		req.Header.Set(daemon.CallerVersionHeader, v)
 	}
 	c.authorize(req)
+	if mcpclient.TaskExecutionFrom(ctx) {
+		req.Header.Set(daemon.TaskExecutionHeader, "1")
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		if isDialErr(err) {
@@ -497,10 +512,11 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e struct {
-			Error     string `json:"error"`
-			Code      string `json:"code"`
-			Message   string `json:"message"`
-			RequestID string `json:"requestId"`
+			Error           string `json:"error"`
+			Code            string `json:"code"`
+			Message         string `json:"message"`
+			RequestID       string `json:"requestId"`
+			ClientFaultCode int    `json:"clientFaultCode"`
 		}
 		msg := fmt.Sprintf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 		if json.Unmarshal(b, &e) == nil {
@@ -513,7 +529,7 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 				msg = e.Message + " (request " + e.RequestID + ")"
 			}
 		}
-		return nil, resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: b, Msg: msg}
+		return nil, resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: b, Msg: msg, ClientFaultCode: e.ClientFaultCode}
 	}
 	return b, resp.StatusCode, nil
 }
@@ -524,9 +540,10 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 // recipe that could not be filled in is telling the caller what it needed,
 // and collapsing that to a string would throw the useful half away.
 type HTTPError struct {
-	Status int
-	Body   []byte
-	Msg    string
+	Status          int
+	Body            []byte
+	Msg             string
+	ClientFaultCode int
 }
 
 func (e *HTTPError) Error() string { return e.Msg }
@@ -534,6 +551,10 @@ func (e *HTTPError) Error() string { return e.Msg }
 // HTTPStatus lets a caller one hop further -- /v1/tools, relaying a tool
 // that made a daemon call -- answer with the status the daemon gave.
 func (e *HTTPError) HTTPStatus() int { return e.Status }
+
+// RPCCode lets protocol callers preserve a local validation failure that
+// crossed the daemon HTTP boundary. Zero means this was not such a failure.
+func (e *HTTPError) RPCCode() int { return e.ClientFaultCode }
 
 func isDialErr(err error) bool {
 	var oe *net.OpError
@@ -655,15 +676,36 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// The log is append-only across daemons in this state directory, so
+	// remember where this spawn's output begins: the fast-fail below may
+	// only act on lines this child wrote, never a predecessor's.
+	var logOffset int64
+	if st, err := logFile.Stat(); err == nil {
+		logOffset = st.Size()
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start daemon: %w", err)
 	}
+	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 
 	deadline := time.Now().Add(c.set.Duration("autostart.connectTimeout"))
 	for time.Now().Before(deadline) {
 		if c.Ping(ctx) {
 			return nil
+		}
+		// A daemon that has already exited can never become ready, and
+		// when it said why on its way out (an invalid config, a refused
+		// collision) the whole connect timeout is pure wait: the two
+		// e2e config-rejection tests each paid the full 20s for this
+		// (#10471). Fail fast on that evidence. A child that exited
+		// silently proves nothing — a wrapper may have handed the
+		// daemon to a grandchild that is still starting — so with no
+		// new log output the wait runs to the deadline as before.
+		if !daemon.ProcessAlive(pid) {
+			if tail := c.logTailSince(logPath, logOffset); tail != "" && !strings.Contains(tail, "a daemon is already listening on") {
+				return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, tail)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -678,11 +720,23 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tail, _ := os.ReadFile(logPath)
+	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
+}
+
+// logTailSince returns the daemon log's content from byte offset on,
+// trimmed and capped at the autostart.logTail setting. EnsureDaemon's
+// fast-fail passes the offset recorded at spawn so it only ever acts on
+// (or quotes) lines the child it started wrote.
+func (c *Client) logTailSince(logPath string, offset int64) string {
+	b, err := os.ReadFile(logPath)
+	if err != nil || int64(len(b)) <= offset {
+		return ""
+	}
+	tail := b[offset:]
 	if max := c.set.Bytes("autostart.logTail"); int64(len(tail)) > max {
 		tail = tail[int64(len(tail))-max:]
 	}
-	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, strings.TrimSpace(string(tail)))
+	return strings.TrimSpace(string(tail))
 }
 
 // Profile is the caller's profile selection, threaded onto every discovery
@@ -989,6 +1043,16 @@ func (c *Client) ReleaseCaller(ctx context.Context, callID string) error {
 	return err
 }
 
+// KillCaller ends the instances a session created, even when they are busy
+// (#1931 slice 2). Release detaches and stops only what is already idle;
+// kill is the force path for the same session handle. The operation is
+// declared destructive, so MCP clients scope it through destructiveHint and
+// the caller's confirmation policy like every other destructive operation.
+func (c *Client) KillCaller(ctx context.Context, callID string) error {
+	_, err := c.do(ctx, http.MethodPost, "/v1/session/kill", map[string]string{"session": callID})
+	return err
+}
+
 // Status returns the daemon status document.
 func (c *Client) Status(ctx context.Context) (map[string]any, error) {
 	b, err := c.do(ctx, http.MethodGet, "/v1/status", nil)
@@ -1268,16 +1332,12 @@ func (c *Client) Stream(ctx context.Context, f events.Filter, fn func(events.Eve
 		streamClient := &http.Client{Transport: c.hc.Transport}
 		resp, err := streamClient.Do(req)
 		if err != nil {
-			select {
-			case <-ctx.Done():
+			if !waitForEventReconnect(ctx, c.set.Duration("events.reconnect")) {
 				return ctx.Err()
-			case <-time.After(c.set.Duration("events.reconnect")):
 			}
 			continue
 		}
-		sc := bufio.NewScanner(resp.Body)
-		sc.Buffer(make([]byte, 0, c.set.Bytes("http.streamBufferInit")),
-			int(c.set.Bytes("http.streamBufferMax")))
+		sc := newStreamScanner(resp.Body, c.set.Bytes("http.streamBufferInit"), c.set.Bytes("http.streamBufferMax"))
 		var data strings.Builder
 		for sc.Scan() {
 			line := sc.Text()
@@ -1298,6 +1358,20 @@ func (c *Client) Stream(ctx context.Context, f events.Filter, fn func(events.Eve
 			}
 		}
 		_ = resp.Body.Close()
+		if !waitForEventReconnect(ctx, c.set.Duration("events.reconnect")) {
+			return ctx.Err()
+		}
 	}
 	return ctx.Err()
+}
+
+func waitForEventReconnect(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }

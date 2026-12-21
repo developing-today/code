@@ -35,9 +35,13 @@
 #     pointing at ./bin/cf. npmInstallHook creates both.
 #   * To update: bump version, update `hash`, regenerate package-lock.json
 #     as above, then set npmDepsHash from the build failure message.
+#
+# Dependabot policy (#14164): this dir is excluded from Dependabot npm
+# updates (see .github/dependabot.yml exclude-paths). The tarball `src`
+# is fixed, so a lockfile-only bump cannot build -- update manually.
 
 let
-  version = "1.0.0-beta.20";
+  version = "1.0.0-rc.6";
 in
 buildNpmPackage {
   pname = "cf";
@@ -45,10 +49,11 @@ buildNpmPackage {
 
   src = fetchurl {
     url = "https://registry.npmjs.org/cf/-/cf-${version}.tgz";
-    hash = "sha256-ITv9lUJXSut0qeOU2cfXkxq1dFxJQorMj18bqLUlMzE=";
+    hash = "sha256-IHdDn1toqes0iRHCaO7GzkmuUp0RTJjj+r8caEtLTlA=";
   };
 
   postPatch = ''
+    cp ${./package.json} package.json
     cp ${./package-lock.json} package-lock.json
     chmod +w package.json package-lock.json
 
@@ -62,7 +67,14 @@ buildNpmPackage {
     '
   '';
 
-  npmDepsHash = "sha256-PX7yp2bL1C+bqA5B2lKXe9b0NyCsJ9SicMLbefZQy00=";
+  # npmDepsFetcherVersion 2 caches packuments: required because the
+  # undici override below forces `npm ci` to re-resolve metadata offline.
+  # ws is overridden to 8.23.0 in ./package.json (security fix; miniflare
+  # pins 8.21.0, #20538). The override reaches the build because postPatch
+  # copies ./package.json over the tarball's; drop it once miniflare
+  # depends on ws >= 8.23.0.
+  npmDepsFetcherVersion = 2;
+  npmDepsHash = "sha256-H4LP57wUzKSneBWJJ6Y+YLWPuyEYsJzd9AoEOlJOjNc=";
 
   npmFlags = [
     "--ignore-scripts"

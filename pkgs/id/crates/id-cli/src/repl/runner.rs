@@ -67,7 +67,7 @@ use crate::{
 /// ```text
 /// $ id repl
 /// id repl (local-serve)
-/// commands: list, put, get, cat, gethash, help, quit
+/// commands: list, put, get, cat, gethash, delete, rename, copy, send, find, search, show, peek, tag, tags, peers, migrate-tags, help, quit
 /// input: $(...), `...`, |>, <<<, <<EOF supported
 /// > list
 /// abc123...  config.json
@@ -90,7 +90,9 @@ use crate::{
 pub async fn run_repl(target_node: Option<String>) -> Result<()> {
     let mut ctx = ReplContext::new(target_node).await?;
     println!("id repl ({})", ctx.mode_str());
-    println!("commands: list, put, get, cat, gethash, peers, help, quit");
+    println!(
+        "commands: list, put, get, cat, gethash, delete, rename, copy, send, find, search, show, peek, tag, tags, peers, migrate-tags, help, quit"
+    );
     println!("input: $(...), `...`, |>, <<<, <<EOF supported");
 
     let mut rl = DefaultEditor::new()?;
@@ -222,6 +224,7 @@ pub enum ReplAction {
 /// - `delete`, `rm <NAME>`: Delete a file
 /// - `rename <FROM> <TO>`: Rename a file
 /// - `copy`, `cp <FROM> <TO>`: Copy a file
+/// - `send [--replace] <NAME> <DEST_NODE> [DEST_NAME]`: Copy a file to another server
 ///
 /// ## Discovery Commands
 /// - `peers`: List discovered peers
@@ -333,6 +336,22 @@ async fn execute_repl_command(
         }
         (None, ["rename", from, to]) => {
             ctx.rename(from, to).await?;
+            Ok(ReplAction::Continue)
+        }
+        (None, ["send", name, dest]) => {
+            ctx.send(name, dest, None, false).await?;
+            Ok(ReplAction::Continue)
+        }
+        (None, ["send", name, dest, dest_name]) => {
+            ctx.send(name, dest, Some(dest_name), false).await?;
+            Ok(ReplAction::Continue)
+        }
+        (None, ["send", "--replace", name, dest]) => {
+            ctx.send(name, dest, None, true).await?;
+            Ok(ReplAction::Continue)
+        }
+        (None, ["send", "--replace", name, dest, dest_name]) => {
+            ctx.send(name, dest, Some(dest_name), true).await?;
             Ok(ReplAction::Continue)
         }
         (None, ["copy" | "cp", from, to]) => {
@@ -519,6 +538,7 @@ fn print_help() {
     println!("  gethash <HASH> <OUTPUT> - Retrieve by hash (- for stdout)");
     println!("  delete <NAME>          - Delete a file (alias: rm)");
     println!("  rename <FROM> <TO>     - Rename a file");
+    println!("  send [--replace] <NAME> <DEST_NODE> [DEST_NAME] - Copy a file to another server");
     println!("  copy <FROM> <TO>       - Copy a file (alias: cp)");
     println!("  peers                  - List discovered peers");
     println!("  find <QUERY>...        - Find & output matches");
@@ -549,6 +569,9 @@ fn print_help() {
     println!("  --exclude PAT          - Exclude matches containing PAT (repeatable)");
     println!("  --dir <DIR>            - Save matches to directory");
     println!("  --file, >FILE          - Save to file");
+    println!(
+        "  --format tag|group|union - Output format (default: union; the command line defaults to tag)"
+    );
     println!();
     println!("peek flags:");
     println!("  --all                  - Peek all matches (excerpt of each)");

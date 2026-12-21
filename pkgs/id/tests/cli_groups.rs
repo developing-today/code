@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::str::FromStr;
 
+/// Resolves the `id` binary under test: a runtime `CARGO_BIN_EXE_id`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn id_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_id")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+}
+
 use id::groups::log::GroupLog;
 use id::groups::{Event, GroupView, Outcome, Refusal, Role};
 use iroh_base::{EndpointAddr, SecretKey, TransportAddr};
@@ -26,7 +35,7 @@ struct Node {
 impl Node {
     /// Runs `id` as this node, with the shared group log.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        Command::new(id_bin())
             .arg("--data-dir")
             .arg(&self.dir)
             .arg("--groups-log")
@@ -222,7 +231,7 @@ fn test_admins_on_create_is_for_friendships_only() {
     assert!(!attempt.status.success());
     let stderr = String::from_utf8_lossy(&attempt.stderr);
     assert!(stderr.contains("friendships"), "stderr: {stderr}");
-    assert!(GroupLog::open(&log).unwrap().events().is_empty());
+    assert_eq!(GroupLog::open(&log).unwrap().events(), [] as [Event; 0]);
 }
 
 #[test]
@@ -333,5 +342,5 @@ fn test_group_join_refuses_a_valid_invitation_and_records_nothing() {
         "stderr: {stderr}"
     );
     assert!(stderr.contains("not implemented yet"), "stderr: {stderr}");
-    assert!(GroupLog::open(&log).unwrap().events().is_empty());
+    assert_eq!(GroupLog::open(&log).unwrap().events(), [] as [Event; 0]);
 }

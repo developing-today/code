@@ -774,6 +774,8 @@ pub fn sign_rotation(
             rotation: Some(rotation.clone()),
 
             chat: None,
+            anchor: None,
+            thread: None,
         },
     )?)
 }
@@ -815,6 +817,8 @@ impl std::error::Error for SignError {}
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::test_runner::Config as ProptestConfig;
+
     use crate::issuer_rotation::{author_id, issuer_id};
 
     fn gen0_key() -> SigningKey {
@@ -920,7 +924,7 @@ mod tests {
         assert_eq!(chain.active_generation(), 1);
         assert_eq!(chain.active_key(), &issuer_id(&gen1_key()));
         assert_eq!(chain.key_for_generation(0), Some(&issuer_id(&gen0_key())));
-        assert!(chain.recoveries.is_empty());
+        assert_eq!(chain.recoveries, [] as [RecoveryStep; 0]);
     }
 
     #[test]
@@ -1232,7 +1236,7 @@ mod tests {
             &[(issuer_id(&gen0_key()), event(1), recovery)],
         );
         assert_eq!(chain.active_generation(), 0);
-        assert!(chain.recoveries.is_empty());
+        assert_eq!(chain.recoveries, [] as [RecoveryStep; 0]);
     }
 
     #[test]
@@ -1274,7 +1278,7 @@ mod tests {
             &[(issuer_id(&recovery_key()), event(1), recovery)],
         );
         assert_eq!(chain.active_generation(), 0);
-        assert!(chain.recoveries.is_empty());
+        assert_eq!(chain.recoveries, [] as [RecoveryStep; 0]);
         assert_eq!(chain.status, ChainStatus::Settled);
     }
 
@@ -1383,7 +1387,7 @@ mod tests {
         );
         assert_eq!(chain.active_generation(), 0);
         assert!(matches!(chain.status, ChainStatus::Conflicted { .. }));
-        assert!(chain.voided_transitions.is_empty());
+        assert_eq!(chain.voided_transitions, [] as [Hash; 0]);
     }
 
     #[test]
@@ -1484,6 +1488,92 @@ mod tests {
         match sign_rotation(&recovery, 0, None, &rotation, vec![]) {
             Ok(_) => {}
             Err(err) => panic!("recovery self-install refused at sign time: {err}"),
+        }
+    }
+
+    // #6487: whatever sign_rotation signs, the receiving side accepts.
+    // A run of routine rotations, each signed by the current generation
+    // key at that key's own next log position, decodes to the same
+    // body, validates against its verified author, and advances the
+    // folded chain by exactly one generation. sign_rotation's only
+    // routine refusal (a self-rotation) is one validate refuses too,
+    // so signer and receiver never disagree. Key seeds are drawn from
+    // a small set so self-rotations and reused keys occur often.
+    proptest::proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        // #15142: 64 cases, not the 256 default — each case pays a
+        // sign + verify bundle per rotation in a debug build
+        // (measured 22.9s at 256 cases in isolation, run 46325434537);
+        // the workspace's crypto-heavy proptests use 64 for this reason.
+        // Chains are capped at 4 rotations (2..5 keys), not 6: the case
+        // re-folds after every rotation, so the sign + verify bundle is
+        // paid quadratically in chain length, and a 4-rotation chain
+        // exercises the same transition, reuse and self-rotation paths
+        // as a 6-rotation one (measured 9.897s at 2..7 in isolation,
+        // run 46452215176).
+        #[test]
+        fn every_signed_routine_rotation_is_accepted_by_the_fold(
+            seeds in proptest::collection::vec(0u8..4, 2..5),
+        ) {
+            let keys: Vec<SigningKey> = seeds
+                .iter()
+                .map(|seed| SigningKey::from_bytes(&[seed + 1; 32]))
+                .collect();
+            let issuer = issuer_id(&keys[0]);
+            let mut logs: std::collections::HashMap<IssuerId, (SeqNum, Hash)> =
+                std::collections::HashMap::new();
+            let mut folded: Vec<(IssuerId, Hash, IssuerRotation)> = Vec::new();
+            let mut current = 0usize;
+            for next in 1..keys.len() {
+                let author = &keys[current];
+                let generation = folded.len() as u64;
+                let previous = folded.last().map(|(_, id, _)| *id);
+                let mut body = IssuerRotation::unsigned(
+                    RotationMode::Routine,
+                    issuer,
+                    currency(),
+                    generation,
+                    previous,
+                    issuer_id(&keys[next]),
+                    None,
+                );
+                body.prove_successor(&keys[next]).expect("prove successor");
+                let (seq_num, backlink) = match logs.get(&issuer_id(author)) {
+                    Some((seq, last)) => (seq + 1, Some(*last)),
+                    None => (0, None),
+                };
+                match sign_rotation(author, seq_num, backlink, &body, vec![]) {
+                    Ok(signed) => {
+                        let decoded = chain::decode(&signed.bytes).expect("decode rotation");
+                        proptest::prop_assert_eq!(author_id(&decoded), issuer_id(author));
+                        let carried = decoded
+                            .header
+                            .extensions
+                            .rotation
+                            .clone()
+                            .expect("rotation in extension");
+                        proptest::prop_assert_eq!(&carried, &body);
+                        proptest::prop_assert_eq!(carried.validate(&author_id(&decoded), None), Ok(()));
+                        logs.insert(issuer_id(author), (seq_num, signed.id));
+                        folded.push((author_id(&decoded), signed.id, carried));
+                        let chain = fold_rotation_chain(&issuer, &currency(), None, &folded);
+                        proptest::prop_assert_eq!(chain.status.clone(), ChainStatus::Settled);
+                        proptest::prop_assert_eq!(chain.active_generation(), folded.len() as u64);
+                        proptest::prop_assert_eq!(chain.active_key(), &issuer_id(&keys[next]));
+                        current = next;
+                    }
+                    Err(SignError::Rotation(RotationError::RoutineSuccessorIsAuthor)) => {
+                        proptest::prop_assert_eq!(issuer_id(&keys[next]), issuer_id(author));
+                        proptest::prop_assert_eq!(
+                            body.validate(&issuer_id(author), None),
+                            Err(RotationError::RoutineSuccessorIsAuthor)
+                        );
+                    }
+                    Err(other) => {
+                        proptest::prop_assert!(false, "unexpected sign refusal: {other}");
+                    }
+                }
+            }
         }
     }
 }

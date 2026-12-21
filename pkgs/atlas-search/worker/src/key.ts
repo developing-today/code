@@ -3,14 +3,38 @@
  *
  * One DO per distinct (normalized query, effective config). The
  * key material pins everything that changes what a correct answer
- * is — ceiling, embedding space (model revision + vector table),
- * result depth — so a cached entry can never be served across a
- * different ceiling or space (the same rule the search service
- * applies to its job dedupe).
+ * is — ceiling, disclosure context (#12622), embedding space
+ * (model revision + vector table), result depth — so a cached
+ * entry can never be served across a different ceiling, context,
+ * or space (the same rule the search service applies to its job
+ * dedupe).
+ *
+ * KEY_SCHEMA 3 (#8625 slice: ceilings): the material gains the
+ * per-agent ceiling. Keys change, so entries cached under v2
+ * names are orphaned — never served again, retained per the
+ * no-eviction policy (cache_do.ts).
+ *
+ * KEY_SCHEMA 4 (#16880): the material gains the corpus scope, in
+ * canonical (sorted, deduplicated) form — a result computed for
+ * a wider scope can never be served to a caller scoped narrower.
+ * Same orphaning rule as v3.
+ *
+ * TENANT_KEY_SCHEMA 5 (#10166, contract #10154): a request that
+ * carries a resolved cache authorization (tenant + the policy epoch
+ * its authorization ran at) keys under material that also binds the
+ * tenant and the policy epoch. The authorization scope is already
+ * bound by the ceiling, disclosure context and corpus scope, so two
+ * tenants, two scopes or two epochs can never share an entry, and a
+ * raised epoch (a revocation) moves every request to fresh entries.
+ * Material without an authorization is byte-identical to v4, so the
+ * unthreaded path keeps its keys.
  */
-import { CEILING, MODEL_REV, VEC_TABLE } from "./space";
+import { isCeiling, MODEL_REV, normalizeCorpora, VEC_TABLE, type Ceiling, type DisclosureContext } from "./space";
 
-export const KEY_SCHEMA = 1;
+export const KEY_SCHEMA = 4;
+
+/** Key schema for tenant-bound material (#10166). */
+export const TENANT_KEY_SCHEMA = 5;
 
 /** Trim, NFC, and collapse every whitespace run to one space. */
 export function normalizeQuery(q: string): string {
@@ -19,15 +43,56 @@ export function normalizeQuery(q: string): string {
 
 export interface KeyParts {
   q: string;
+  /** The ceiling this answer was computed under — part of the key so a
+   * result can never be served to a caller with a lower ceiling. */
+  ceiling: Ceiling;
+  /** The resolved disclosure context the answer is bound for. */
+  context: DisclosureContext;
+  /** The corpus scope the answer was computed under (#16880), in
+   * canonical form; empty = unscoped. Part of the key so a result
+   * can never be served across scopes. */
+  corpora: readonly string[];
   k: number;
+  /** The tenant a cache-authorized request is bound to (#10166).
+   * Given only together with `policyEpoch`. */
+  tenant?: string;
+  /** The policy epoch the request's authorization ran at (#10166).
+   * Given only together with `tenant`. */
+  policyEpoch?: number;
 }
 
 /** The canonical key material (field order is part of the key). */
 export function keyMaterial(parts: KeyParts): string {
+  if (!isCeiling(parts.ceiling)) throw new Error(`unknown ceiling ${JSON.stringify(parts.ceiling)}`);
+  if (parts.tenant !== undefined || parts.policyEpoch !== undefined) {
+    // Both halves or neither: a half-bound key could collide with
+    // another tenant's or another epoch's entry.
+    if (typeof parts.tenant !== "string" || parts.tenant.length === 0) {
+      throw new Error("tenant must be a non-empty string when the key binds a tenant");
+    }
+    const epoch = parts.policyEpoch;
+    if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
+      throw new Error("policyEpoch must be a non-negative integer when the key binds a tenant");
+    }
+    return JSON.stringify({
+      v: TENANT_KEY_SCHEMA,
+      tenant: parts.tenant,
+      policy_epoch: epoch,
+      q: parts.q,
+      ceiling: parts.ceiling,
+      context: parts.context,
+      corpora: normalizeCorpora(parts.corpora),
+      model_rev: MODEL_REV,
+      vec_table: VEC_TABLE,
+      k: parts.k,
+    });
+  }
   return JSON.stringify({
     v: KEY_SCHEMA,
     q: parts.q,
-    ceiling: CEILING,
+    ceiling: parts.ceiling,
+    context: parts.context,
+    corpora: normalizeCorpora(parts.corpora),
     model_rev: MODEL_REV,
     vec_table: VEC_TABLE,
     k: parts.k,

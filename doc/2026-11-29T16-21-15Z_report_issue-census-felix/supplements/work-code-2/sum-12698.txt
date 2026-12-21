@@ -1,0 +1,27 @@
+=== ISSUE 12698 ===
+TITLE: impl(quota-plane): stage-3 S4 — live forecast-driven admission: pace_hold from projected exhaustion
+STATE: open  ID: 6548704092
+LABELS: status:in-review, kind/feature, priority/normal, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Stage-3 epic #12694, slice S4. Design record: `doc/2026-11-22T22-35-00Z_design_quota-plane-stage-3/` (issue #1177; hub copy `files/stage-3-design-2026-11-22.md` in the usage-billing-hub goal files).
+
+Gate: work starts after Drew's review of the Stage-3 design doc (per #1177's method).
+
+Scope: Let the existing admission verdict path (quota-admission pace_hold) take the forecast as an input: a window projected to wall before its reset by more than the configured margin yields pace_hold for new placement on that pool, before the >=85% caution zone is reached. One pool first (named in the implementation PR), behind a backend-style flag with the file/current behaviour as the default-and-rollback, same posture as PM_AGG_STORE_BACKEND.
+
+## Acceptance criteria
+- The named pool runs live on forecast admission for at least one week with the flag on; realized wall/pace outcomes are scored via S2 and reported on this issue.
+- Rollback is the flag alone (no deploy) and is exercised once in the period.
+- No placement decision is ever taken on a stale or honesty-flagged forecast (stale forecast = current behaviour, per the stale-read doctrine).
+
+
+Refs #12694
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T18:15:05Z dezren39: ### S4 entry window and live trial  Fleet #13272 readback on AMD, 2026-11-23. The 18:00 UTC cutoff in the running gatherer's `quota-shadow-placement-history.jsonl` contains 64 distinct decision timestamps with populated 
+2026-11-24T08:27:41Z dezren39: Related program: #12694 (epic remainder). This slice S4 is the open follow-up for #12694; its implementation PR #13271 is merged and the live trial is gated on shadow depth.
+2026-11-24T10:32:43Z developing-today-fleet[bot]: agent-note:v1 event: triage verdict — implementation resolved in substance; live acceptance legs remain, time-gated on the S3 shadow week by: agent archer (kind muse, Muse sandbox seat, lane ITEM-WORK-47, queue task 2223
+2026-11-29T14:59:35Z developing-today-fleet[bot]: Issue census — 2026-11-29  Audited live on 2026-11-29 against the house label taxonomy: details, labels, blockers, priority.  **Gaps found:** none **Strengths found:** detailed body with scope and context a picker-up can
+--- BLOCKED_BY ---

@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: remainder is pinned precisely — acceptance item 2 is DONE (relay kit tunnel mode on a real host, 2026-11-16: Cloudflare Tunnel poc-794-relay, /ping 200, /generate_204 204, KillSignal=SIGINT clean stop, full cleanup recorded).
+GAPS: the remaining live matrix depends on the #1826/#795 two-network work (named in triage), but no native blocked_by edge existed.
+FIXES I APPLIED: added the native blocked_by edge to #795 (verified open; #1826 is #795's own plan parent and is named here for the pickup lane).
+REMAINS: item 1 (owner inputs) and item 3 (the C2 matrix on real networks) — FOR DREWRY when the phone leg is run; the code-side harness stays ready and must not be marked passed without the live run.

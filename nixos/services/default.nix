@@ -1,4 +1,4 @@
-{ pkgs, inputs, ... }:
+{ pkgs, ... }:
 {
   # solaar module was upstreamed into nixpkgs (programs.solaar); flake input removed
   services = {
@@ -6,10 +6,9 @@
     gvfs.enable = true;
 
     # Removable-media mounting (needed by gvfs/MTP phone mounting).
-    # Mirrors modules/shared.nix, which is only imported by the clan machine
-    # path (machines/user/configuration.nix) and so does not reach this host.
-    # NB: shared.nix writes `programs.gvfs.enable`; the real option is
-    # `services.gvfs.enable`, set above.
+    # modules/shared.nix sets the same `services.gvfs.enable` for the clan
+    # machine path (machines/user/configuration.nix), which does not reach
+    # this host; keep both in sync.
     udisks2.enable = true;
 
     # mDNS / service discovery on the local network.
@@ -90,6 +89,26 @@
       enable = true;
       package = pkgs.plocate;
       interval = "hourly";
+      # Restates the option default (nixos/modules/misc/locate.nix) because
+      # assigning prunePaths replaces it, and adds the generated fleet tree:
+      # git worktrees and the watcher-bench fixture corpora (e.g.
+      # watcher-bench-195/fixtures/manydirs) have no locate value and are
+      # enormous. updatedb exhausted its fd limit scanning manydirs, exited
+      # 1, and the coincidentally-failed unit made an otherwise-healthy
+      # `nixos-rebuild switch` report failure (#10589). Prune it instead.
+      prunePaths = [
+        "/tmp"
+        "/var/tmp"
+        "/var/cache"
+        "/var/lock"
+        "/var/run"
+        "/var/spool"
+        "/nix/store"
+        "/nix/var/log/nix"
+        "/home/user/git/fleet"
+        # Persistent home is the backing path for the bind-mounted git tree.
+        "/nix/persistent/home/user/git/fleet"
+      ];
       #localuser = null;
     };
     displayManager = {

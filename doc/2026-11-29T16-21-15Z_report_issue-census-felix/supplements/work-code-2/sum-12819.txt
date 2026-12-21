@@ -1,0 +1,18 @@
+=== ISSUE 12819 ===
+TITLE: id(phase-14): shells v2 slice 3 — native GA packaging, distribution, and release gate (#6297)
+STATE: open  ID: 6551554116
+LABELS: kind/feature, priority/normal, epic/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+Follow-on slice 3 of the More shells v2 outline ([#6297](https://github.com/developing-today/code/issues/6297); record `doc/2026-11-23T03-17-14Z_design_more_shells_v2/`, PR #12816).
+
+Installable artifacts per native target platform, built and released through the fleet's normal channels. The conformance suite and behavioral completion checks run in the release path and block it. The GA support bar is Drew's ruling Q3 on #6297. Blocked by v2 slice 1 (second native target) and v1 slice #10928.
+
+--- COMMENTS (last 4) ---
+2026-11-26T02:43:54Z dezren39: Progress (lane 7): the Linux leg landed in #15322 (squash ee5070d6).  - `pkgs/id` now exposes `packages.x86_64-linux.id-native-shell` (Linux only; not in the darwin set). Built remotely in run 45714829159; `--help` print
+2026-11-26T23:19:37Z developing-today-fleet[bot]: Triage verdict (lane oc-code-03, 2026-11-26): keep open; this remains a multi-platform GA feature, not a small fix. The Linux packaging/release leg landed in #15322, but the issue still calls for remaining native platfor
+2026-11-26T23:59:57Z developing-today-fleet[bot]: Triage verdict (lane oc-code-07, 2026-11-27): keep open; not a small fix. Re-verified today: #15322 MERGED (Linux native-shell package + per-platform release snapshot leg), blockers #12817 and #10928 both CLOSED, parent 
+2026-11-27T01:49:09Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=code-j state=verdict task=25889 origin=openchamber-scheduled-lane -->  **Triage verdict (task 25889, 2026-11-27): keep open; Linux leg landed, macOS/Android legs + tag-publi
+--- BLOCKED_BY ---
+12817 closed id(phase-14): shells v2 slice 1 — second native target on the shared frame layer (#6297)
+10928 closed id(phase-14): shells v1 slice 2 — first native shell (Linux desktop) on the shared frame layer (#6296)

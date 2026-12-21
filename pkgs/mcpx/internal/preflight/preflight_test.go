@@ -224,6 +224,41 @@ func TestUnsupportedRuntimePolicies(t *testing.T) {
 	}
 }
 
+// TestJSCheckGateSuppressesJavaScriptChecking is #1911 slice 2:
+// script.checkJs=false suppresses checking of JavaScript entries without
+// changing TypeScript checking. Oracle: the gate's truth table over
+// entry extensions — only .js/.mjs/.cjs entries skip, and only when
+// checkJs is off.
+func TestJSCheckGateSuppressesJavaScriptChecking(t *testing.T) {
+	for _, tc := range []struct {
+		entry   string
+		checkJs bool
+		want    bool
+	}{
+		{"main.js", true, false},
+		{"main.mjs", true, false},
+		{"main.cjs", true, false},
+		{"main.JS", true, false},
+		{"main.ts", true, false},
+		{"main.mts", true, false},
+		{"main.py", true, false},
+		{"main", true, false},
+		{"main.js", false, true},
+		{"main.mjs", false, true},
+		{"main.cjs", false, true},
+		{"main.JS", false, true},
+		{"main.ts", false, false},
+		{"main.mts", false, false},
+		{"main.py", false, false},
+		{"main", false, false},
+	} {
+		if got := preflight.ShouldSkipJSCheck(tc.entry, tc.checkJs); got != tc.want {
+			t.Errorf("ShouldSkipJSCheck(%q, checkJs=%v) = %v, want %v",
+				tc.entry, tc.checkJs, got, tc.want)
+		}
+	}
+}
+
 func TestMergeCombinesReports(t *testing.T) {
 	a := preflight.CheckEnvPairs([]string{"BROKEN"}, "--env")
 	b := preflight.CheckPaths([]preflight.PathCheck{
@@ -267,5 +302,42 @@ func TestTypeCheckRunsInExecutionWorkingDirectory(t *testing.T) {
 	if strings.TrimSpace(string(got)) != want {
 		t.Fatalf("type check ran in %q, want the execution directory %q",
 			strings.TrimSpace(string(got)), want)
+	}
+}
+
+// TestUnsupportedWarnNeedsAnExplicitCheck is #1868 point 4: the
+// Deno-only notice under the warn policy is shown only when the check
+// was explicitly requested. A check switched on by a per-command
+// default (run, with nothing given) is quiet on a runtime that strips
+// types. Oracle: the explicit case must produce exactly the one
+// problem the pre-change code produced for every caller.
+func TestUnsupportedWarnNeedsAnExplicitCheck(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "main.ts")
+	if err := os.WriteFile(entry, []byte("export {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		explicit bool
+		problems int
+	}{
+		{name: "explicit", explicit: true, problems: 1},
+		{name: "defaulted", explicit: false, problems: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := preflight.TypeCheckWithPolicyExplicit(context.Background(), "/usr/bin/node", entry,
+				preflight.TypeCheckTypes, 0, nil, dir, "fail", "warn", tc.explicit)
+			if len(rep.Problems) != tc.problems || rep.Err() != nil {
+				t.Fatalf("report = %+v, err = %v; want %d problems", rep, rep.Err(), tc.problems)
+			}
+		})
+	}
+	// The legacy entry point keeps its old behaviour: its callers set
+	// the mode themselves, so they are treated as explicit.
+	rep := preflight.TypeCheckWithPolicy(context.Background(), "/usr/bin/node", entry,
+		preflight.TypeCheckTypes, 0, nil, dir, "fail", "warn")
+	if len(rep.Problems) != 1 {
+		t.Fatalf("TypeCheckWithPolicy problems = %v, want 1", rep.Problems)
 	}
 }

@@ -91,6 +91,10 @@ func (c *Client) SaveRecipe(ctx context.Context, name, source string, overwrite 
 		map[string]any{"source": source, "overwrite": overwrite})
 }
 
+func (c *Client) RemoveRecipe(ctx context.Context, name string) (json.RawMessage, error) {
+	return c.do(ctx, "DELETE", "/v1/recipes/"+url.PathEscape(name), nil)
+}
+
 // Resolution is the answer shape recipe_run and intent share.
 type Resolution struct {
 	Autonomy     string                `json:"autonomy"`
@@ -111,7 +115,10 @@ type Resolution struct {
 	Generated  bool                `json:"generated,omitempty"`
 	Model      string              `json:"model,omitempty"`
 	Message    string              `json:"message,omitempty"`
-	Save       *struct {
+	// Reason is the machine-readable cause when Model is "none": today
+	// provider_payment_required for a provider's HTTP 402 (#13610).
+	Reason string `json:"reason,omitempty"`
+	Save   *struct {
 		SuggestedName string `json:"suggestedName"`
 		How           string `json:"how"`
 	} `json:"save,omitempty"`
@@ -371,6 +378,20 @@ func (a *App) CmdRecipes(ctx context.Context, args []string) error {
 		fmt.Printf("Saved %s\nRun it with: mcpx recipes run %s\n", doc.Path, fs.Arg(0))
 		return nil
 
+	case "remove":
+		if fs.NArg() != 1 {
+			return errors.New("usage: mcpx recipes remove <name>")
+		}
+		raw, rerr := c.RemoveRecipe(ctx, fs.Arg(0))
+		if rerr != nil {
+			return rerr
+		}
+		if a.JSON {
+			return a.out(json.RawMessage(raw))
+		}
+		fmt.Printf("Removed recipe %s\n", fs.Arg(0))
+		return nil
+
 	case "run":
 		if fs.NArg() == 0 {
 			return errors.New("usage: mcpx recipes run <name> [key=value...]")
@@ -389,7 +410,7 @@ func (a *App) CmdRecipes(ctx context.Context, args []string) error {
 		}
 		return a.showResolution(res)
 	}
-	return fmt.Errorf("unknown subcommand %q; try list, show, match, save or run", sub)
+	return fmt.Errorf("unknown subcommand %q; try list, show, match, save, remove or run", sub)
 }
 
 func placeholderNames(r recipes.Recipe) string {
@@ -433,8 +454,8 @@ func (a *App) CmdPrompt(ctx context.Context, args []string) error {
 	run := fs.Bool("run", false, "run the script instead of returning it, the same as --autonomy run")
 	autonomy := fs.String("autonomy", "", "propose returns the script; run executes it (default: prompt.autonomy)")
 	session := fs.String("session", "", "session key")
-	provider := fs.String("provider", "", "model provider to generate with, overriding the daemon's repair.provider for this request")
-	model := fs.String("model", "", "model to generate with, overriding the daemon's repair.model for this request")
+	provider := fs.String("provider", "", "model provider to generate with, overriding legacy repair.provider for this request")
+	model := fs.String("model", "", "model or profile for this prompt, overriding prompt.model/model.default; repair.model may override script repair")
 	set := newRepeatable()
 	fs.Var(set, "set", "placeholder value for a matched recipe, key=value; repeatable")
 	if err := parseFlags(a, fs, args); err != nil {

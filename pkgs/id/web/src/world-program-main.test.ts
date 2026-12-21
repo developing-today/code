@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 /** The program page markup, read from the Rust template so the test cannot drift from it. */
 function programPageMarkup(world: string): string {
-  const source = readFileSync(resolve(here, "../../src/web/templates.rs"), "utf8");
+  const source = readFileSync(resolve(here, "../../crates/id-web/src/templates.rs"), "utf8");
   const start = source.indexOf("pub fn render_program_page");
   const open = source.indexOf('r#"', start);
   const close = source.indexOf('"#;', open);
@@ -76,5 +76,22 @@ describe("program surface entry point (#2146 phase 2)", () => {
     // The world presenter still initialized on the same page.
     const root = document.querySelector<HTMLElement>("[data-world-app]");
     expect(root?.dataset.initialized).toBe("true");
+  });
+
+  it("shows the browser ticket preflight before join without enabling or starting a connection", () => {
+    const root = document.querySelector<HTMLElement>("[data-world-app]");
+    const joinSurface = root?.querySelector<HTMLElement>('[aria-label="Join world"]');
+    const disclosure = joinSurface?.querySelector<HTMLElement>('[aria-label="Ticket join compatibility"]');
+    const joinButton = joinSurface?.querySelector<HTMLButtonElement>("[data-world-join]");
+
+    expect(disclosure).not.toBeNull();
+    expect(disclosure?.textContent).toContain("Browser WASM cannot join this ticket directly");
+    expect(disclosure?.textContent).toContain("performance has not been measured");
+    expect(disclosure?.querySelector("button")?.disabled).toBe(true);
+    expect(joinSurface).not.toBeNull();
+    expect(joinButton).not.toBeNull();
+    expect(joinSurface!.compareDocumentPosition(joinButton!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(FakeSocket.all).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

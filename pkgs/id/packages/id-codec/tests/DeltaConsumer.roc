@@ -1,0 +1,124 @@
+import codec.FrameDelta
+
+DeltaConsumer := {}.{}
+
+no_edits : List(U8), List(U8), U64 -> Bool
+no_edits = |old, next, limit| match FrameDelta.between(old, next, limit) {
+    Ok(edits) => List.len(edits) == 0
+    Err(_) => Bool.False
+}
+
+applies : List(U8), List(FrameDelta.Edit), U64, List(U8) -> Bool
+applies = |old, edits, limit, expected| match FrameDelta.apply(old, edits, limit) {
+    Ok(next) => next == expected
+    Err(_) => Bool.False
+}
+
+expect no_edits([], [], 0)
+expect no_edits([1, 2, 3], [1, 2, 3], 3)
+expect applies([1, 2, 3], [], 3, [1, 2, 3])
+expect {
+    old = [3.U8, 5, 7, 9]
+    next = [0.U8, 5, 10, 255]
+    match FrameDelta.between(old, next, 4) {
+        Ok(edits) => List.map(edits, |e| e.index) == [0, 2, 3] and applies(old, edits, 4, next)
+        _ => Bool.False
+    }
+}
+expect match FrameDelta.between([0], [0, 1], 2) {
+    Err(FrameDelta.Failure.LengthMismatch) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.between([0, 1], [0, 1], 1) {
+    Err(FrameDelta.Failure.OverBudget) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.apply([0, 1], [{ index: 0, byte: 7 }, { index: 0, byte: 8 }], 2) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.apply([0, 1], [{ index: 1, byte: 7 }, { index: 0, byte: 8 }], 2) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match (FrameDelta.apply([0, 1], [{ index: 2, byte: 7 }], 2),
+    FrameDelta.apply([0, 1], [{ index: 1, byte: 1 }], 2)) {
+    (Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed)) => Bool.True
+    _ => Bool.False
+}
+expect {
+    exact = List.repeat(0.U8, 4096)
+    above = List.append(exact, 0)
+    match FrameDelta.between(above, above, 10000) {
+        Err(FrameDelta.Failure.OverBudget) => applies(exact, [{ index: 4095, byte: 1 }], 10000,
+            List.append(List.take_first(exact, 4095), 1))
+        _ => Bool.False
+    }
+}
+
+wire_is : FrameDelta.Envelope, U64, List(U8) -> Bool
+wire_is = |frame, limit, expected| match FrameDelta.encode(frame, limit) {
+    Ok(bytes) => bytes == expected
+    Err(_) => Bool.False
+}
+
+small : FrameDelta.Envelope
+small = { size: 4, edits: [{ index: 0, byte: 3 }, { index: 3, byte: 255 }] }
+
+expect wire_is({ size: 0, edits: [] }, 0, [1, 0, 0, 0, 0])
+expect wire_is(small, 4, [1, 4, 0, 2, 0, 0, 0, 3, 3, 0, 255])
+expect wire_is({ size: 258, edits: [{ index: 257, byte: 42 }] }, 300, [1, 2, 1, 1, 0, 1, 1, 42])
+expect match FrameDelta.decode([1, 4, 0, 2, 0, 0, 0, 3, 3, 0, 255], 4) {
+    Ok(frame) => frame.size == 4 and applies([0, 1, 2, 3], frame.edits, 4, [3, 1, 2, 255])
+    _ => Bool.False
+}
+expect match (FrameDelta.decode([1, 4, 0, 1, 0, 0, 0], 4), FrameDelta.decode([1, 4, 0, 0, 0, 7], 4)) {
+    (Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed)) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.decode([2, 0, 0, 0, 0], 0) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.decode([1, 0, 16, 0, 0], 4095) {
+    Err(FrameDelta.Failure.OverBudget) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.decode([1, 4, 0, 2, 0, 3, 0, 5, 0, 0, 6], 4) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.encode({ size: 2, edits: [{ index: 0, byte: 0 }, { index: 0, byte: 1 }] }, 2) {
+    Err(FrameDelta.Failure.Malformed) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.decode(List.repeat(1, 12294), 10000) {
+    Err(FrameDelta.Failure.OverBudget) => Bool.True
+    _ => Bool.False
+}
+
+expect match FrameDelta.apply_envelope([0, 1, 2, 3], small, 4) {
+    Ok(next) => next == [3, 1, 2, 255]
+    _ => Bool.False
+}
+expect match FrameDelta.apply_envelope([0, 1, 2, 3, 4], small, 5) {
+    Err(FrameDelta.Failure.LengthMismatch) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.apply_envelope([0, 1, 2], { size: 4, edits: [] }, 4) {
+    Err(FrameDelta.Failure.LengthMismatch) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.apply_envelope([0, 1, 2, 3], small, 3) {
+    Err(FrameDelta.Failure.OverBudget) => Bool.True
+    _ => Bool.False
+}
+expect match FrameDelta.decode_and_apply([0, 1, 2, 3], [1, 4, 0, 2, 0, 0, 0, 3, 3, 0, 255], 4) {
+    Ok(next) => next == [3, 1, 2, 255]
+    _ => Bool.False
+}
+expect match (FrameDelta.decode_and_apply([0, 1], [1, 2, 0, 1, 0, 1, 0, 1], 2),
+    FrameDelta.decode_and_apply([0, 1], [1, 2, 0, 0, 0, 0], 2)) {
+    (Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed)) => Bool.True
+    _ => Bool.False
+}

@@ -4,11 +4,16 @@
 //! concatenation the Python's f-strings use (including the double
 //! space the empty Turso `sens_join` leaves in two statements): the
 //! strings are the contract with the database, and the parity
-//! fixtures record them byte-for-byte.
+//! fixtures record them byte-for-byte. One named exception to
+//! the byte-for-byte claim: the topics/projects LIKE clauses
+//! escape `%`, `_`, `\` and carry `ESCAPE '\'` where the Python
+//! emits a bare `LIKE ?` (#5375) — see the fixtures README's
+//! "Intentional parity deviation" section and #13280.
 
 use serde_json::{Map, Value as Json};
 
 use crate::error::{Error, Result};
+use crate::manifest::{Semantics, generic_list_filter};
 use crate::types::{Stmt, Value};
 
 /// The sensitivity ladder, least to most restricted (Python
@@ -16,27 +21,67 @@ use crate::types::{Stmt, Value};
 /// below it.
 pub const SENS_ORDER: [&str; 4] = ["shareable", "personal", "local-only", "secret-bearing"];
 
+/// The canonical ladder names (#13506), rung for rung with
+/// [`SENS_ORDER`]. Accepted as ceiling input everywhere a ceiling is
+/// read. Stored labels and SQL parameters keep legacy spellings;
+/// `Filters::describe` emits canonical `max_sensitivity` metadata as
+/// the first stage-4 output cutover.
+pub const CANONICAL_SENS_ORDER: [&str; 4] = ["public", "internal", "private", "sensitive"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sensitivity {
-    Shareable,
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    Public,
+    Internal,
+    Private,
+    Sensitive,
 }
 
 impl Sensitivity {
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
 
+    /// Parse a caller-supplied ceiling (#13506): the legacy spellings
+    /// in [`SENS_ORDER`] or the canonical ladder names in
+    /// [`CANONICAL_SENS_ORDER`]. Only ceilings take this path. Stored
+    /// labels go through the strict [`Sensitivity::from_name`],
+    /// because a staging database also stores the corpus-tier word
+    /// `internal`, which must never read as a ceiling rung.
+    pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
+        Sensitivity::from_name(name).or(match name {
+            "public" => Some(Sensitivity::Public),
+            "internal" => Some(Sensitivity::Internal),
+            "private" => Some(Sensitivity::Private),
+            "sensitive" => Some(Sensitivity::Sensitive),
+            _ => None,
+        })
+    }
+
+    /// Parse an explicitly rung-typed published label (#13506 stage 2):
+    /// the legacy ceiling spellings or the canonical ladder names.
+    /// Only `chunks` / `session_labels` (and rung-typed record fields
+    /// derived from them) take this path. Staging tier fields keep the
+    /// strict [`Sensitivity::from_name`] (via `Tier`), so the unversioned
+    /// staging tier word `internal` never reads as the canonical rung.
+    pub fn from_published_name(name: &str) -> Option<Sensitivity> {
+        Sensitivity::from_ceiling_name(name)
+    }
+
     pub fn name(self) -> &'static str {
         SENS_ORDER[self as usize]
+    }
+
+    /// The canonical ladder name for this rung (#13506). Output fields
+    /// are switched over independently; SQL bindings and stored-label
+    /// parsing continue to use [`Sensitivity::name`].
+    pub fn canonical_name(self) -> &'static str {
+        CANONICAL_SENS_ORDER[self as usize]
     }
 
     /// Every level a ceiling admits, in ladder order (the Python's
@@ -44,12 +89,24 @@ impl Sensitivity {
     pub fn allowed(self) -> Vec<&'static str> {
         SENS_ORDER[..=self as usize].to_vec()
     }
+
+    /// Every stored spelling a ceiling admits from explicitly rung-typed
+    /// published labels (#13506 stage 2): legacy + canonical per rung.
+    /// SQL `IN` sets bind this; emitted-value cutover is separate.
+    pub fn allowed_published(self) -> Vec<&'static str> {
+        let mut out = Vec::with_capacity(2 * (self as usize + 1));
+        for i in 0..=self as usize {
+            out.push(SENS_ORDER[i]);
+            out.push(CANONICAL_SENS_ORDER[i]);
+        }
+        out
+    }
 }
 
 impl Default for Sensitivity {
     /// The production default ceiling.
     fn default() -> Self {
-        Sensitivity::Personal
+        Sensitivity::Internal
     }
 }
 
@@ -87,6 +144,20 @@ pub fn split_csv(v: Option<&str>) -> Vec<String> {
     }
 }
 
+/// One manifest-defined `generic_list` filter (#6228 Phase 3,
+/// slice 2): the dimension name and match semantics are resolved
+/// against the effective manifest by the caller (the serve path
+/// validates before scheduling; see `server.rs`), and the values
+/// are applied through [`generic_list_filter`] — decoded-element
+/// matching over the generic label store, never string matching
+/// over the serialized list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericFilter {
+    pub name: String,
+    pub semantics: Semantics,
+    pub values: Vec<String>,
+}
+
 /// Classification + ceiling filters (the Python's `Filters`).
 #[derive(Debug, Clone, Default)]
 pub struct Filters {
@@ -100,6 +171,17 @@ pub struct Filters {
     pub until: Option<String>,
     /// `until` + 1 day, the exclusive SQL bound.
     pub until_exclusive: Option<String>,
+    /// Manifest-defined `generic_list` dimension filters (#6228
+    /// Phase 3, slice 2), in dimension-name order. Empty for every
+    /// pre-generic caller, so named-field result sets are unchanged.
+    pub generic: Vec<GenericFilter>,
+    /// Corpus scope (#16880): the corpora (staging-unit ids) this
+    /// query may draw from. Empty = unscoped, the pre-corpus
+    /// behavior. Non-empty is enforced at shard selection in the
+    /// fan-out (pre-ranking, beside the ceiling); branch paths that
+    /// cannot scope by corpus fail closed on a non-empty scope
+    /// rather than serving unscoped results.
+    pub corpora: Vec<String>,
 }
 
 impl Filters {
@@ -115,7 +197,7 @@ impl Filters {
         since: Option<String>,
         until: Option<String>,
     ) -> Result<Filters> {
-        let ceiling = Sensitivity::from_name(max_sensitivity).ok_or_else(|| {
+        let ceiling = Sensitivity::from_ceiling_name(max_sensitivity).ok_or_else(|| {
             Error::fatal(
                 "--max-sensitivity must be one of \
                  ['shareable', 'personal', 'local-only', 'secret-bearing']",
@@ -161,11 +243,20 @@ impl Filters {
             since,
             until,
             until_exclusive,
+            generic: Vec::new(),
+            corpora: Vec::new(),
         })
     }
 
     pub fn allowed_sens(&self) -> Vec<&'static str> {
         self.max_sensitivity.allowed()
+    }
+
+    /// Stored spellings admitted from published labels (#13506 stage 2).
+    /// All corpus query builders bind this; `allowed_sens` stays legacy
+    /// for parity checks. Staging tier reads never take this path.
+    pub fn allowed_published_sens(&self) -> Vec<&'static str> {
+        self.max_sensitivity.allowed_published()
     }
 
     fn joins(&self, shape: BackendShape) -> String {
@@ -182,7 +273,7 @@ impl Filters {
     pub fn where_clause(&self, shape: BackendShape) -> (String, Vec<Value>) {
         let mut clauses: Vec<String> = Vec::new();
         let mut params: Vec<Value> = Vec::new();
-        let allowed = self.allowed_sens();
+        let allowed = self.allowed_published_sens();
         clauses.push(format!(
             "{} IN ({})",
             shape.sens_expr,
@@ -208,6 +299,14 @@ impl Filters {
         if let Some(u) = &self.until_exclusive {
             clauses.push("s.created_at < ?".to_string());
             params.push(Value::text(u.clone()));
+        }
+        for g in &self.generic {
+            if g.values.is_empty() {
+                continue;
+            }
+            let (frag, frag_params) = generic_list_filter(&g.name, g.semantics, &g.values, "s.id");
+            clauses.push(frag);
+            params.extend(frag_params.into_iter().map(Value::text));
         }
         (clauses.join(" AND "), params)
     }
@@ -244,15 +343,27 @@ impl Filters {
             clauses.push(format!("{s_alias}.created_at < ?"));
             params.push(Value::text(u.clone()));
         }
+        for g in &self.generic {
+            if g.values.is_empty() {
+                continue;
+            }
+            let session_expr = format!("{s_alias}.id");
+            let (frag, frag_params) =
+                generic_list_filter(&g.name, g.semantics, &g.values, &session_expr);
+            clauses.push(frag);
+            params.extend(frag_params.into_iter().map(Value::text));
+        }
         (clauses, params)
     }
 
-    /// The Python's `Filters.describe` (field order preserved).
+    /// The search-envelope filter summary. `max_sensitivity` is a
+    /// public ceiling value, so it uses the canonical spelling; stored
+    /// labels and SQL parameters keep their legacy spellings.
     pub fn describe(&self) -> Json {
         let mut d = Map::new();
         d.insert(
             "max_sensitivity".to_string(),
-            Json::from(self.max_sensitivity.name()),
+            Json::from(self.max_sensitivity.canonical_name()),
         );
         let mut list = |key: &str, vals: &Vec<String>| {
             if !vals.is_empty() {
@@ -268,6 +379,11 @@ impl Filters {
         }
         if let Some(u) = &self.until {
             d.insert("until".to_string(), Json::from(u.clone()));
+        }
+        for g in &self.generic {
+            if !g.values.is_empty() {
+                d.insert(g.name.clone(), Json::from(g.values.clone()));
+            }
         }
         Json::Object(d)
     }
@@ -326,7 +442,7 @@ pub fn turso_vector_scan_stmt(
     qvec_json: &str,
     pool: usize,
 ) -> Stmt {
-    let allowed = filters.allowed_sens();
+    let allowed = filters.allowed_published_sens();
     let mut sql = format!(
         "SELECT v.chunk_id AS cid, vector_distance_cos(v.vec, vector32(?)) AS dist \
          FROM {vec_table} v JOIN chunks c ON c.id = v.chunk_id \
@@ -387,7 +503,7 @@ pub fn local_allowed_stmt(shape: BackendShape, filters: &Filters) -> Stmt {
 
 /// Sensitivity half of the Python's `turso_allowed_ids`.
 pub fn turso_allowed_sens_stmt(filters: &Filters) -> Stmt {
-    let allowed = filters.allowed_sens();
+    let allowed = filters.allowed_published_sens();
     Stmt::new(
         format!(
             "SELECT c.id AS cid FROM chunks c WHERE c.sensitivity IN ({})",
@@ -465,6 +581,12 @@ pub fn details_sql(shape: BackendShape, n_ids: usize) -> String {
 
 pub const NEIGHBORS_SQL: &str = "SELECT id, chunk_idx, text FROM chunks \
     WHERE message_id = ? AND chunk_idx BETWEEN ? AND ? ORDER BY chunk_idx";
+
+/// Every chunk row of one message, ordered by chunk_idx — the
+/// enumeration the full-content span filter (#12624) classifies
+/// before a message payload may cross the output boundary.
+pub const MESSAGE_CHUNKS_SQL: &str = "SELECT id, chunk_idx, text FROM chunks \
+    WHERE message_id = ? ORDER BY chunk_idx";
 
 pub const MESSAGE_SQL: &str = "SELECT id, role, text FROM messages WHERE id = ?";
 
@@ -552,13 +674,109 @@ mod tests {
 
     #[test]
     fn ceiling_prefixes() {
-        assert_eq!(Sensitivity::Shareable.allowed(), vec!["shareable"]);
+        assert_eq!(Sensitivity::Public.allowed(), vec!["shareable"]);
         assert_eq!(
-            Sensitivity::Personal.allowed(),
+            Sensitivity::Internal.allowed(),
             vec!["shareable", "personal"]
         );
-        assert_eq!(Sensitivity::SecretBearing.allowed(), SENS_ORDER.to_vec());
+        assert_eq!(Sensitivity::Sensitive.allowed(), SENS_ORDER.to_vec());
         assert!(Sensitivity::from_name("bogus").is_none());
+    }
+
+    #[test]
+    fn sensitivity_debug_names_match_the_canonical_ladder() {
+        // Oracle: a golden map of Rust Debug output to the public
+        // identifier names. Separate parser and serde tests pin the
+        // persisted and wire spellings.
+        let expected = [
+            (Sensitivity::Public, "Public"),
+            (Sensitivity::Internal, "Internal"),
+            (Sensitivity::Private, "Private"),
+            (Sensitivity::Sensitive, "Sensitive"),
+        ];
+        for (sensitivity, expected) in expected {
+            assert_eq!(format!("{sensitivity:?}"), expected);
+        }
+    }
+
+    #[test]
+    fn published_labels_dual_read_without_reinterpreting_staging_tiers() {
+        for (legacy, canonical) in SENS_ORDER.iter().zip(CANONICAL_SENS_ORDER) {
+            let rung = Sensitivity::from_name(legacy).expect("legacy spelling");
+            assert_eq!(Sensitivity::from_published_name(legacy), Some(rung));
+            assert_eq!(Sensitivity::from_published_name(canonical), Some(rung));
+            assert_eq!(Sensitivity::from_name(canonical), None);
+        }
+        // The corpus-tier word is not accepted as a strict sensitivity label.
+        assert_eq!(Sensitivity::from_name("internal"), None);
+        assert_eq!(Sensitivity::from_published_name("secret"), None);
+        assert_eq!(
+            crate::shards::Tier::parse("internal"),
+            Some(crate::shards::Tier::Internal)
+        );
+        assert_eq!(crate::shards::Tier::parse("personal"), None);
+    }
+
+    #[test]
+    fn published_filter_spellings_stop_at_each_ceiling_boundary() {
+        let expected = [
+            vec!["shareable", "public"],
+            vec!["shareable", "public", "personal", "internal"],
+            vec![
+                "shareable",
+                "public",
+                "personal",
+                "internal",
+                "local-only",
+                "private",
+            ],
+            vec![
+                "shareable",
+                "public",
+                "personal",
+                "internal",
+                "local-only",
+                "private",
+                "secret-bearing",
+                "sensitive",
+            ],
+        ];
+        for (rung, expected) in [
+            Sensitivity::Public,
+            Sensitivity::Internal,
+            Sensitivity::Private,
+            Sensitivity::Sensitive,
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            assert_eq!(rung.allowed_published(), expected);
+        }
+    }
+
+    #[test]
+    fn canonical_names_are_ceilings_but_not_stored_labels() {
+        for (legacy, canonical) in SENS_ORDER.iter().zip(CANONICAL_SENS_ORDER) {
+            let rung = Sensitivity::from_name(legacy).expect("legacy name");
+            assert_eq!(Sensitivity::from_ceiling_name(legacy), Some(rung));
+            assert_eq!(Sensitivity::from_ceiling_name(canonical), Some(rung));
+            assert_eq!(rung.canonical_name(), canonical);
+            // Stored labels stay strict: the tier word `internal` in a
+            // staging database must not parse as a ceiling rung.
+            assert_eq!(Sensitivity::from_name(canonical), None);
+        }
+        assert_eq!(Sensitivity::from_ceiling_name("secret"), None);
+        // A canonical ceiling filters on both spellings of rung-typed
+        // published labels. Its internal legacy name is unchanged.
+        let filters =
+            Filters::new(vec![], vec![], vec![], vec![], "internal", None, None).expect("filters");
+        assert_eq!(filters.max_sensitivity, Sensitivity::Internal);
+        assert_eq!(
+            filters.max_sensitivity.allowed(),
+            vec!["shareable", "personal"]
+        );
+        assert_eq!(filters.max_sensitivity.name(), "personal");
+        assert_eq!(filters.describe()["max_sensitivity"], "internal");
     }
 
     #[test]
@@ -639,10 +857,15 @@ mod tests {
     fn where_clause_default_ceiling() {
         let f = default_filters();
         let (sql, params) = f.where_clause(TURSO_SHAPE);
-        assert_eq!(sql, "c.sensitivity IN (?,?)");
+        assert_eq!(sql, "c.sensitivity IN (?,?,?,?)");
         assert_eq!(
             params,
-            vec![Value::text("shareable"), Value::text("personal")]
+            vec![
+                Value::text("shareable"),
+                Value::text("public"),
+                Value::text("personal"),
+                Value::text("internal"),
+            ]
         );
     }
 
@@ -698,7 +921,7 @@ mod tests {
                 .any(|sql| sql == "l2.projects LIKE ? ESCAPE '\\'")
         );
         assert_eq!(
-            &where_params[2..],
+            &where_params[4..],
             &[Value::text(r#"%"my\_topic"%"#), Value::text(r#"%"\%"%"#)]
         );
         assert_eq!(
@@ -729,7 +952,7 @@ mod tests {
         let f = default_filters();
         assert_eq!(
             f.describe(),
-            serde_json::json!({"max_sensitivity": "personal"})
+            serde_json::json!({"max_sensitivity": "internal"})
         );
         let f = Filters::new(
             vec!["code".into()],
@@ -743,8 +966,29 @@ mod tests {
         .unwrap();
         assert_eq!(
             f.describe().to_string(),
-            "{\"max_sensitivity\":\"personal\",\"kind\":[\"code\"],\"since\":\"2026-10-01\"}"
+            "{\"max_sensitivity\":\"internal\",\"kind\":[\"code\"],\"since\":\"2026-10-01\"}"
         );
+    }
+
+    #[test]
+    fn describe_emits_canonical_max_sensitivity_for_every_rung() {
+        // Golden oracle: the public ladder contract recorded in #13506 is
+        // public < internal < private < sensitive. Legacy ceiling inputs
+        // remain accepted, but emitted filter metadata uses those names.
+        for (legacy, canonical) in [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+        ] {
+            let filters = Filters::new(vec![], vec![], vec![], vec![], legacy, None, None)
+                .expect("legacy ceiling spelling remains accepted");
+            assert_eq!(
+                filters.describe()["max_sensitivity"].as_str(),
+                Some(canonical),
+                "legacy ceiling {legacy} must emit canonical name {canonical}"
+            );
+        }
     }
 
     #[test]
@@ -782,6 +1026,88 @@ mod tests {
             dashed.session_clauses("s2", "l2")
         );
         assert_eq!(basic.describe(), dashed.describe());
+    }
+
+    #[test]
+    fn generic_list_filter_changes_result_set_to_fixture_oracle() {
+        // #6228 Phase 3 slice 2, oracle: an explicit fixture.
+        // Sessions s1/s2/s3 carry chunks 1/2/3; the generic label
+        // store says source_app = [mail] for s1, [chat] for s2 and
+        // [mail, chat] for s3. A generic_list filter for `mail`
+        // must return exactly chunks {1, 3} through BOTH builders
+        // (where_clause and session_clauses), and `chat` exactly
+        // {2, 3}; the unfiltered set is {1, 2, 3}.
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT NOT NULL, sensitivity TEXT NOT NULL);
+             CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
+             CREATE TABLE sessions (id TEXT PRIMARY KEY, client TEXT, created_at TEXT);
+             CREATE TABLE session_labels (session_id TEXT PRIMARY KEY, kind TEXT, topics TEXT, projects TEXT);
+             CREATE TABLE generic_labels (session_id TEXT NOT NULL, dimension TEXT NOT NULL, values_json TEXT NOT NULL, PRIMARY KEY (session_id, dimension));
+             INSERT INTO sessions VALUES ('s1', 'cli', '2026-01-01'), ('s2', 'cli', '2026-01-01'), ('s3', 'cli', '2026-01-01');
+             INSERT INTO messages VALUES ('m1', 's1'), ('m2', 's2'), ('m3', 's3');
+             INSERT INTO chunks VALUES (1, 'm1', 'personal'), (2, 'm2', 'personal'), (3, 'm3', 'personal');
+             INSERT INTO session_labels VALUES ('s1', 'chat', '[]', '[]'), ('s2', 'chat', '[]', '[]'), ('s3', 'chat', '[]', '[]');
+             INSERT INTO generic_labels VALUES ('s1', 'source_app', '[\"mail\"]'), ('s2', 'source_app', '[\"chat\"]'), ('s3', 'source_app', '[\"mail\", \"chat\"]');",
+        )
+        .unwrap();
+        let run_where = |f: &Filters| -> Vec<i64> {
+            let (where_sql, params) = f.where_clause(TURSO_SHAPE);
+            let sql = format!(
+                "SELECT c.id FROM chunks c JOIN messages m ON m.id = c.message_id \
+                 JOIN sessions s ON s.id = m.session_id \
+                 LEFT JOIN session_labels l ON l.session_id = s.id WHERE {where_sql} ORDER BY c.id"
+            );
+            let mut stmt = db.prepare(&sql).unwrap();
+            let rows = stmt
+                .query_map(
+                    rusqlite::params_from_iter(params.iter().map(|v| match v {
+                        Value::Text(t) => rusqlite::types::Value::Text(t.clone()),
+                        Value::Integer(i) => rusqlite::types::Value::Integer(*i),
+                        _ => panic!("unexpected param"),
+                    })),
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        let run_session = |f: &Filters| -> Vec<String> {
+            let (clauses, params) = f.session_clauses("s", "l");
+            let sql = format!(
+                "SELECT s.id FROM sessions s LEFT JOIN session_labels l ON l.session_id = s.id WHERE {} ORDER BY s.id",
+                clauses.join(" AND ")
+            );
+            let mut stmt = db.prepare(&sql).unwrap();
+            let rows = stmt
+                .query_map(
+                    rusqlite::params_from_iter(params.iter().map(|v| match v {
+                        Value::Text(t) => rusqlite::types::Value::Text(t.clone()),
+                        Value::Integer(i) => rusqlite::types::Value::Integer(*i),
+                        _ => panic!("unexpected param"),
+                    })),
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        let mut mail = default_filters();
+        mail.generic = vec![GenericFilter {
+            name: "source_app".to_string(),
+            semantics: Semantics::Exact,
+            values: vec!["mail".to_string()],
+        }];
+        assert_eq!(run_where(&mail), vec![1, 3]);
+        assert_eq!(run_session(&mail), vec!["s1".to_string(), "s3".to_string()]);
+        let mut chat = default_filters();
+        chat.generic = vec![GenericFilter {
+            name: "source_app".to_string(),
+            semantics: Semantics::Exact,
+            values: vec!["chat".to_string()],
+        }];
+        assert_eq!(run_where(&chat), vec![2, 3]);
+        // No generic filter: the fixture's full set, unchanged.
+        assert_eq!(run_where(&default_filters()), vec![1, 2, 3]);
+        assert!(default_filters().session_clauses("s", "l").0.is_empty());
     }
 
     #[test]

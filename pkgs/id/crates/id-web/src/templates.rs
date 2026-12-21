@@ -9,7 +9,7 @@
 
 use std::fmt::Write;
 
-use super::content_mode::MediaType;
+use super::content_mode::{ContentMode, MediaType};
 use super::routes::{FileKind, FileListPage};
 use id_events::event_store::{Block, BlockKind};
 
@@ -146,10 +146,13 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("<form id=\"new-file-form\" onsubmit=\"window.idApp?.createFile?.(event); return false;\" class=\"contents\">");
     html.push_str("<input type=\"text\" id=\"new-file-name\" name=\"name\" aria-label=\"New file name\" placeholder=\"filename.md\" required class=\"input input-bordered input-xs flex-1 bg-base-100\" />");
     html.push_str(
-        "<button type=\"submit\" class=\"btn btn-ghost btn-xs font-mono\">create</button>",
+        "<button type=\"submit\" disabled class=\"btn btn-ghost btn-xs font-mono\">create</button>",
     );
     html.push_str("</form>");
     html.push_str("</div>");
+    html.push_str(
+        "<p id=\"new-file-status\" role=\"status\" class=\"px-3 text-xs text-error\"></p>",
+    );
     html.push_str("</div>");
 
     // File list card
@@ -218,10 +221,35 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("</form>");
     let _ = write!(
         html,
-        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\"          class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
+        "<label class=\"flex items-center gap-1 text-xs whitespace-nowrap cursor-pointer\"><input type=\"checkbox\" id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\" class=\"checkbox checkbox-xs\"{} /> show deleted</label>",
         show_deleted_checked
     );
     html.push_str("</div>");
+
+    // Keep the form and its live status outside the volatile list. Search,
+    // pagination and tag notifications replace only the rows below.
+    html.push_str(
+        r#"<div id="bulk-action-bar" role="group" aria-label="Selected file actions" hidden>
+          <div class="bulk-heading">
+            <strong id="bulk-count">0 selected</strong>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Clear file selection" onclick="window.idApp?.bulkClearSelection?.()">Clear</button>
+          </div>
+          <div class="bulk-fields">
+            <input type="text" id="bulk-tag-key" aria-label="Bulk tag key" class="input input-sm bg-base-100" placeholder="Tag key" />
+            <input type="text" id="bulk-tag-value" aria-label="Bulk tag value" class="input input-sm bg-base-100" placeholder="Value (optional)" />
+            <button type="button" class="btn btn-sm btn-outline" aria-label="Add bulk tag" onclick="window.idApp?.bulkAddTag?.()">Add tag</button>
+          </div>
+          <div class="bulk-fields">
+            <input type="text" id="bulk-send-dest" aria-label="Destination server node ID" class="input input-sm bg-base-100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Destination node ID" />
+            <button type="button" class="btn btn-sm btn-outline" aria-label="Send selected files to server" onclick="window.idApp?.bulkSendToServer?.()">Send to server</button>
+          </div>
+        </div>
+        <div id="bulk-feedback">
+          <p id="bulk-status" role="status" aria-atomic="true"></p>
+          <button type="button" id="bulk-stop" class="btn btn-sm btn-outline" hidden>Stop after current file</button>
+          <details id="bulk-receipts" hidden><summary>File results</summary><ol></ol></details>
+        </div>"#,
+    );
 
     // Inner content (list + pagination) — replaceable via SPA navigation
     html.push_str("<div id=\"file-list-content\">");
@@ -248,17 +276,6 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
             html.push_str("<p class=\"text-muted p-4\">No files stored yet.</p>");
         }
     } else {
-        // Bulk action bar (hidden by default, shown when files are selected)
-        html.push_str(
-            "<div class=\"flex items-center gap-2 px-3 py-2 border-b border-base-300 text-xs\" id=\"bulk-action-bar\" style=\"display:none;\">",
-        );
-        html.push_str("<span class=\"font-bold\" id=\"bulk-count\">0 selected</span>");
-        html.push_str("<input type=\"text\" id=\"bulk-tag-key\" aria-label=\"Bulk tag key\" class=\"input input-bordered input-xs w-24 bg-base-100\" placeholder=\"key\" />");
-        html.push_str("<input type=\"text\" id=\"bulk-tag-value\" aria-label=\"Bulk tag value\" class=\"input input-bordered input-xs w-24 bg-base-100\" placeholder=\"value (optional)\" />");
-        html.push_str("<button class=\"btn btn-ghost btn-xs font-mono\" aria-label=\"Add bulk tag\" onclick=\"window.idApp?.bulkAddTag?.()\">+ add tag</button>");
-        html.push_str("<button class=\"btn btn-ghost btn-xs font-mono text-base-content/50\" aria-label=\"Clear file selection\" onclick=\"window.idApp?.bulkClearSelection?.()\">clear</button>");
-        html.push_str("</div>");
-
         html.push_str("<ul class=\"list-none m-0 p-0\">");
         for file in files {
             let name_escaped = html_escape(&file.name);
@@ -343,17 +360,25 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
             };
 
             // Origin + upload time (#4973): origin is the node that first
-            // wrote the file (`unknown` when unrecorded); uploaded is the
-            // `created` stamp. Refs only — bytes never travel in a surface.
+            // wrote the file (`unknown` when unrecorded). A locally created
+            // file carries the full ~60-char node id here; rendering it in
+            // full leaves no flex space and the filename link — the row's
+            // only shrinkable item via min-w-0 — collapses to zero width
+            // (#15146). Show the same 12-char short form as the content
+            // hash; the full id stays in `title`. The span itself is
+            // shrinkable (min-w-0 truncate) so no metadata combination can
+            // zero the link again.
             let origin_str = file.origin_node.as_deref().unwrap_or("unknown");
+            let short_origin: String = origin_str.chars().take(12).collect();
             let uploaded_str = file
                 .created_at
                 .map(format_unix_timestamp)
                 .filter(|d| !d.is_empty())
                 .unwrap_or_else(|| "unknown".to_owned());
             let origin_html = format!(
-                "<span class=\"text-base-content/40 whitespace-nowrap text-xs\">origin {} \u{00b7} uploaded {}</span>",
+                "<span class=\"text-base-content/40 whitespace-nowrap text-xs min-w-0 truncate\" title=\"{}\">origin {} \u{00b7} uploaded {}</span>",
                 html_escape(origin_str),
+                html_escape(&short_origin),
                 uploaded_str
             );
 
@@ -380,7 +405,7 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
                 "<li class=\"file-item flex items-center gap-2 px-3 py-1.5 border-b border-base-300 hover:bg-base-200 text-xs{}\" data-kind=\"{}\" data-name=\"{}\">\
                     <input type=\"checkbox\" class=\"file-select checkbox checkbox-xs\" aria-label=\"Select file {}\" data-name=\"{}\" />\
                     <span class=\"text-primary/50\">[F]</span>\
-                    <a class=\"font-bold hover:text-primary truncate\" href=\"{}\" data-nav>{}</a>\
+                    <a class=\"font-bold hover:text-primary truncate flex-auto min-w-0\" href=\"{}\" data-nav>{}</a>\
                     {}{}{}{}{}\
                     <code class=\"font-mono text-base-content/40\">{}</code>\
                 </li>",
@@ -499,6 +524,46 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
     html
 }
 
+/// Whether the download menu may offer the ProseMirror JSON action.
+///
+/// Plain-text and raw documents have no ProseMirror document to serialise,
+/// so the action is absent rather than producing an unrelated payload.
+#[must_use]
+pub const fn render_editor_offers_json(mode: ContentMode) -> bool {
+    matches!(mode, ContentMode::Rich | ContentMode::Markdown)
+}
+
+/// The download menu items, in menu order.
+///
+/// The three downloads are distinct by construction: the saved copy is a
+/// blob link carrying the saved hash and no API format, the current buffer
+/// is the `raw` API format with no link, and the ProseMirror JSON action is
+/// the `json` API format offered only where a ProseMirror document exists.
+#[must_use]
+fn download_menu_items(hash_escaped: &str, name_escaped: &str, include_json: bool) -> String {
+    const ITEM: &str =
+        "px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap";
+    let mut html = String::with_capacity(512);
+
+    if !hash_escaped.is_empty() {
+        let _ = writeln!(
+            html,
+            "                    <a class=\"{ITEM} block\" data-dl-action=\"saved\" href=\"/blob/{hash_escaped}\" download=\"{name_escaped}\">saved ({hash_escaped})</a>"
+        );
+    }
+    let _ = writeln!(
+        html,
+        "                    <button class=\"{ITEM}\" data-dl-format=\"raw\">current</button>"
+    );
+    if include_json {
+        let _ = writeln!(
+            html,
+            "                    <button class=\"{ITEM}\" data-dl-format=\"json\">pm json</button>"
+        );
+    }
+    html
+}
+
 /// Render the editor view for a document.
 ///
 /// # Arguments
@@ -511,6 +576,18 @@ pub fn render_file_list_content(page: &FileListPage) -> String {
 ///
 /// HTML fragment for the editor.
 pub fn render_editor(doc_id: &str, name: &str, content: &str, hash: &str) -> String {
+    render_editor_mode(doc_id, name, content, hash, ContentMode::Rich)
+}
+
+/// Render the editor with the document's content mode, so the download menu
+/// offers only actions the document can honour.
+pub fn render_editor_mode(
+    doc_id: &str,
+    name: &str,
+    content: &str,
+    hash: &str,
+    mode: ContentMode,
+) -> String {
     let doc_id_escaped = html_escape(doc_id);
     let hash_escaped = html_escape(hash);
     let name_escaped = html_escape(name);
@@ -536,17 +613,13 @@ pub fn render_editor(doc_id: &str, name: &str, content: &str, hash: &str) -> Str
     html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" id=\"save-btn\" title=\"Save (Ctrl+S)\" aria-label=\"Save document\" onclick=\"window.idApp?.triggerSave?.()\" disabled>save</button>\n");
     // Download dropdown
     html.push_str("            <span class=\"relative\" id=\"download-dropdown\">\n");
-    html.push_str("                <button class=\"btn btn-ghost btn-xs font-mono\" id=\"download-btn\" title=\"Download\" aria-label=\"Download\">dl</button>\n");
+    html.push_str("                <button class=\"btn btn-ghost btn-xs font-mono\" id=\"download-btn\" title=\"Download\" aria-label=\"Download\" aria-haspopup=\"true\" aria-expanded=\"false\" aria-controls=\"download-menu\">dl</button>\n");
     html.push_str("                <span class=\"dropdown-menu\" id=\"download-menu\">\n");
-    html.push_str(
-        "                    <button class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap\" data-dl-format=\"raw\">raw</button>\n",
-    );
-    html.push_str("                    <button class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap\" data-dl-format=\"json\">pm json</button>\n");
-    let _ = write!(
-        html,
-        "                    <a class=\"px-3 py-1 text-xs hover:bg-base-300 cursor-pointer text-left whitespace-nowrap block\" href=\"/blob/{}\" download=\"{}\">original</a>\n",
-        hash_escaped, name_escaped
-    );
+    html.push_str(&download_menu_items(
+        &hash_escaped,
+        &name_escaped,
+        render_editor_offers_json(mode),
+    ));
     html.push_str("                </span>\n");
     html.push_str("            </span>\n");
     // Rename button
@@ -574,7 +647,7 @@ pub fn render_editor(doc_id: &str, name: &str, content: &str, hash: &str) -> Str
     html.push_str("        <span class=\"flex items-center gap-1\" id=\"tag-add-inline\">\n");
     html.push_str("            <input type=\"text\" id=\"tag-add-key\" aria-label=\"Tag key\" class=\"input input-bordered input-xs w-20 bg-base-100\" placeholder=\"key\" />\n");
     html.push_str("            <input type=\"text\" id=\"tag-add-value\" aria-label=\"Tag value\" class=\"input input-bordered input-xs w-20 bg-base-100\" placeholder=\"value\" />\n");
-    html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" aria-label=\"Add tag\" onclick=\"window.idApp?.addTagInline?.()\">+</button>\n");
+    html.push_str("            <button class=\"btn btn-ghost btn-xs font-mono\" title=\"Add tag\" aria-label=\"Add tag\" onclick=\"window.idApp?.addTagInline?.()\">+</button>\n");
     html.push_str("        </span>\n");
     html.push_str("    </div>\n");
 
@@ -627,8 +700,20 @@ pub fn render_editor_page(
     hash: &str,
     assets: &AssetUrls,
 ) -> String {
+    render_editor_page_mode(doc_id, name, content, hash, ContentMode::Rich, assets)
+}
+
+/// Render a complete editor page with the document's content mode.
+pub fn render_editor_page_mode(
+    doc_id: &str,
+    name: &str,
+    content: &str,
+    hash: &str,
+    mode: ContentMode,
+    assets: &AssetUrls,
+) -> String {
     let name_escaped = html_escape(name);
-    let editor_content = render_editor(doc_id, name, content, hash);
+    let editor_content = render_editor_mode(doc_id, name, content, hash, mode);
 
     let mut html = String::with_capacity(4096);
 
@@ -822,7 +907,7 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("        <p class=\"text-muted mb-4\">Your node ID is used by peers to connect to you.</p>\n");
     let _ = write!(
         html,
-        "        <code class=\"font-mono text-base-content/40 break-all\">{}</code>\n",
+        "        <code id=\"node-id\" class=\"font-mono text-base-content/40 break-all\">{}</code>\n",
         node_id_escaped
     );
     html.push_str("        \n");
@@ -834,6 +919,50 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("            <button class=\"theme-btn theme-choice theme-choice-mech\" data-theme=\"mech\" aria-label=\"Mech theme\" title=\"Mech theme\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span class=\"theme-label\">Mech</span></button>\n");
     html.push_str("        </div>\n");
     html.push_str("        \n");
+    html.push_str(r#"
+        <section class="mt-8" aria-labelledby="server-opener-heading">
+            <h3 id="server-opener-heading">Open another ID server</h3>
+            <p class="text-muted mb-4">The other server opens in a new tab. Your drafts and sign-in stay here.</p>
+            <form data-server-opener class="flex flex-wrap gap-2 items-center">
+                <label for="server-opener-origin">Server address</label>
+                <input id="server-opener-origin" data-server-origin inputmode="url" autocomplete="off"
+                    spellcheck="false" required maxlength="512" placeholder="https://id.example"
+                    class="input input-sm input-bordered max-w-full" />
+                <button class="btn btn-sm" type="submit">Review address</button>
+                <a data-server-open target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
+                    class="btn btn-sm" hidden></a>
+                <p data-server-status role="status" class="text-sm break-all"></p>
+            </form>
+        </section>
+    "#);
+
+    // Editor Preferences section (#26267): theme/wrap/cursor controls
+    // wired by initEditorPreferences in main.ts, backed by the
+    // settings-identity.ts storage record. The theme select mirrors the
+    // Theme buttons above (setTheme keeps both in sync).
+    html.push_str("        <h3 class=\"mt-8\">Editor Preferences</h3>\n");
+    html.push_str("        <p class=\"text-muted mb-4\">Editor defaults for this browser. Changes apply immediately and are saved automatically.</p>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <label for=\"editor-pref-theme\">Theme</label>\n");
+    html.push_str("            <select id=\"editor-pref-theme\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"sneak\">Sneak</option>\n");
+    html.push_str("                <option value=\"arch\">Arch</option>\n");
+    html.push_str("                <option value=\"mech\">Mech</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center mb-2\">\n");
+    html.push_str("            <input type=\"checkbox\" id=\"editor-pref-wrap\" class=\"checkbox checkbox-sm\" />\n");
+    html.push_str("            <label for=\"editor-pref-wrap\">Word wrap in the editor</label>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        <div class=\"flex gap-2 items-center\">\n");
+    html.push_str("            <label for=\"editor-pref-cursor\">Cursor</label>\n");
+    html.push_str("            <select id=\"editor-pref-cursor\" class=\"select select-sm select-bordered w-48\">\n");
+    html.push_str("                <option value=\"custom\">App cursor</option>\n");
+    html.push_str("                <option value=\"native\">Native caret</option>\n");
+    html.push_str("            </select>\n");
+    html.push_str("        </div>\n");
+    html.push_str("        \n");
+
     html.push_str("        <h3 class=\"mt-8\">Keyboard Shortcuts</h3>\n");
     html.push_str("        <table class=\"table table-xs\">\n");
     html.push_str("            <tr><td><kbd>Alt+T</kbd></td><td>Cycle themes</td></tr>\n");
@@ -916,8 +1045,15 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
     </section>
   </section>
 
-  <section class="grid gap-4 md:grid-cols-2">
-    <div class="card border border-base-300 bg-base-100 p-4 space-y-3">
+  <details data-world-grant-page class="card border border-base-300 bg-base-100 p-4 space-y-3">
+    <summary class="cursor-pointer font-bold">My remembered permissions</summary>
+    <p data-world-grant-page-status role="status" class="text-sm opacity-70">Expand to review permissions remembered for this client identity.</p>
+    <div data-world-grant-page-list class="space-y-3"></div>
+    <button data-world-grant-page-refresh class="btn btn-ghost btn-sm self-start" type="button">Refresh</button>
+  </details>
+
+  <section class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div class="card min-w-0 border border-base-300 bg-base-100 p-4 space-y-3">
       <h2 class="font-bold">World view</h2>
       <div data-world-view tabindex="0" aria-label="World screen. Focus here to send keyboard input." class="min-h-32 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded bg-base-200 p-4 font-mono text-lg leading-none" aria-live="polite">Waiting for a world view…</div>
       <p class="text-xs opacity-60">Rendered by the host's world program; clients do not decide authoritative state.</p>
@@ -926,10 +1062,40 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
         <button data-world-records-refresh class="btn btn-ghost btn-xs" type="button">Refresh</button>
       </div>
       <pre data-world-records class="h-40 overflow-auto rounded bg-base-200 p-3 font-mono text-xs" aria-live="polite">{}</pre>
+      <section data-world-working-set class="rounded border border-base-300 p-3 space-y-3" aria-label="Offline working set">
+        <h3 class="font-bold">Offline working-set readiness</h3>
+        <p class="text-xs opacity-70">While connected, select records to check which authorized records are already saved locally and fit your limits. Offline snapshots remain read-only.</p>
+        <label class="form-control">
+          <span class="label-text">Record IDs, comma or space separated</span>
+          <input data-world-working-set-ids class="input input-bordered input-sm font-mono" type="text" autocomplete="off" aria-label="Offline working-set record IDs" placeholder="note-1 board-2">
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <label class="form-control w-36">
+            <span class="label-text">Maximum objects</span>
+            <input data-world-working-set-max-objects class="input input-bordered input-sm" type="number" min="0" step="1" value="20" aria-label="Maximum offline working-set objects">
+          </label>
+          <label class="form-control w-40">
+            <span class="label-text">Maximum bytes</span>
+            <input data-world-working-set-max-bytes class="input input-bordered input-sm" type="number" min="0" max="786432" step="1" value="786432" aria-label="Maximum offline working-set bytes">
+          </label>
+          <button data-world-working-set-plan class="btn btn-secondary btn-sm self-end" type="button" disabled>Check readiness</button>
+          <button data-world-working-set-forget class="btn btn-ghost btn-sm self-end" type="button">Forget saved working set</button>
+        </div>
+        <output data-world-working-set-status role="status" aria-live="polite" class="text-sm opacity-70">Join to check current authorization and local availability.</output>
+        <ol data-world-working-set-results class="space-y-1 text-sm" aria-live="polite"></ol>
+      </section>
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold">Documents</h2>
+        <button data-world-documents-refresh class="btn btn-ghost btn-xs" type="button">Refresh</button>
+      </div>
+      <input data-world-documents-prefix class="input input-bordered input-xs font-mono" type="text" aria-label="Document name prefix" placeholder="Prefix">
+      <div data-world-documents class="space-y-1" aria-live="polite"></div>
+      <pre data-world-document class="h-40 overflow-auto rounded bg-base-200 p-3 font-mono text-xs" aria-live="polite"></pre>
+      <p class="text-xs opacity-60">Public documents are read-only.</p>
       <p class="text-xs opacity-60">Structured data the program publishes. Mirrors peer-to-peer with
         <code>id world mirror</code>.</p>
     </div>
-    <div class="card border border-base-300 bg-base-100 p-4 space-y-3">
+    <div class="card min-w-0 border border-base-300 bg-base-100 p-4 space-y-3">
       <h2 class="font-bold">Participants</h2>
       <div data-world-participants class="min-h-8" aria-live="polite"></div>
       <h2 class="font-bold">Chat &amp; events</h2>
@@ -1028,6 +1194,14 @@ pub fn render_program_page(
         <button data-world-records-refresh class="btn btn-ghost btn-xs" type="button">Refresh</button>
       </div>
       <pre data-world-records class="h-40 overflow-auto rounded bg-base-200 p-3 font-mono text-xs" aria-live="polite">{}</pre>
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold">Documents</h2>
+        <button data-world-documents-refresh class="btn btn-ghost btn-xs" type="button">Refresh</button>
+      </div>
+      <input data-world-documents-prefix class="input input-bordered input-xs font-mono" type="text" aria-label="Document name prefix" placeholder="Prefix">
+      <div data-world-documents class="space-y-1" aria-live="polite"></div>
+      <pre data-world-document class="h-40 overflow-auto rounded bg-base-200 p-3 font-mono text-xs" aria-live="polite"></pre>
+      <p class="text-xs opacity-60">Public documents are read-only.</p>
       <p class="text-xs opacity-60">Structured data the program publishes. Mirrors peer-to-peer with
         <code>id world mirror</code>.</p>
     </div>
@@ -1329,7 +1503,7 @@ pub fn render_blocks(blocks: &[Block]) -> String {
     html.push_str("            <input type=\"text\" name=\"expires_at_ms\" class=\"input input-bordered input-xs\"/></label>\n");
     html.push_str("            <input type=\"hidden\" name=\"return_to\" value=\"/blocks\"/>\n");
     html.push_str(
-        "            <button type=\"submit\" class=\"btn btn-warning btn-xs\">block</button>\n",
+        "            <button type=\"submit\" class=\"btn btn-warning btn-xs\" title=\"Add block\" aria-label=\"Add block\">block</button>\n",
     );
     html.push_str("        </form>\n");
     html.push_str("    </div>\n");
@@ -1432,7 +1606,6 @@ fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    use crate::content_mode::MediaType;
     use crate::routes::FileInfo;
 
     #[test]
@@ -1454,6 +1627,37 @@ mod tests {
         assert!(html.contains("class=\"theme-dot\""));
         assert!(html.contains("class=\"theme-label\">Sneak</span>"));
         assert!(!html.contains("btn-outline btn-primary\" data-theme"));
+    }
+
+    #[test]
+    fn test_render_settings_has_editor_preferences_controls() {
+        // #26267: the settings page carries the editor-preferences panel
+        // (theme select, wrap checkbox, cursor select) that
+        // initEditorPreferences wires to settings-identity.ts storage.
+        let html = render_settings("node-123");
+        let prefs_pos = html.find("Editor Preferences").unwrap();
+        let theme_pos = html.find("Theme").unwrap();
+        let shortcuts_pos = html.find("Keyboard Shortcuts").unwrap();
+        assert!(theme_pos < prefs_pos && prefs_pos < shortcuts_pos);
+        assert!(html.contains("id=\"editor-pref-theme\""));
+        assert!(html.contains("id=\"editor-pref-wrap\""));
+        assert!(html.contains("id=\"editor-pref-cursor\""));
+        for theme in ["sneak", "arch", "mech"] {
+            assert!(html.contains(&format!("value=\"{theme}\"")));
+        }
+        assert!(html.contains("value=\"custom\""));
+        assert!(html.contains("value=\"native\""));
+    }
+
+    #[test]
+    fn test_render_blocks_add_form_button_has_accessible_label() {
+        // Palette #14990: the destructive Add-a-block submit is a short-text
+        // button like its per-row block/unblock siblings, so it carries the
+        // same title/aria-label pair for tooltip and screen-reader users.
+        let html = render_blocks(&[]);
+        assert!(html.contains(
+            "<button type=\"submit\" class=\"btn btn-warning btn-xs\" title=\"Add block\" aria-label=\"Add block\">block</button>",
+        ));
     }
 
     #[test]
@@ -1569,6 +1773,8 @@ mod tests {
         assert!(html.contains("aria-label=\"Display name\""));
         assert!(html.contains("aria-label=\"World name\""));
         assert!(html.contains("aria-label=\"Guest capability\""));
+        assert!(html.contains("data-world-grant-page"));
+        assert!(html.contains("data-world-grant-page-list"));
     }
 
     #[test]
@@ -1598,6 +1804,29 @@ mod tests {
         };
         let html = render_file_list(&page);
         assert!(html.contains("No files stored yet"));
+        assert!(html.contains("id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""));
+    }
+
+    #[test]
+    fn test_render_file_list_show_deleted_filter_has_accessible_name() {
+        let page = FileListPage {
+            files: vec![],
+            total: 0,
+            page: 1,
+            per_page: 50,
+            search: None,
+            show_deleted: false,
+            sort: None,
+            origin_filter: None,
+        };
+        let html = render_file_list(&page);
+        // Oracle: the named rendering contract is on the show-deleted input itself.
+        assert!(
+            html.contains(
+                "id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""
+            ),
+            "show-deleted filter should expose its accessible name: {html}"
+        );
     }
 
     #[test]
@@ -1630,6 +1859,56 @@ mod tests {
         assert!(html.contains("test.txt"));
         assert!(html.contains("abc123def456"));
         assert!(html.contains("aria-label=\"Select file test.txt\""));
+        // The filename anchor must keep flex space and shrink below content
+        // width (#15146): with min-w-0 it is the row's only shrinkable item,
+        // so unbounded nowrap metadata (a full ~60-char origin node id)
+        // collapses the link to zero width and Playwright reports it hidden.
+        // The origin display is shortened to the 12-char short-id form and
+        // the metadata span itself is shrinkable as a backstop.
+        assert!(html.contains("truncate flex-auto min-w-0"));
+        assert!(html.contains("whitespace-nowrap text-xs min-w-0 truncate"));
+    }
+
+    #[test]
+    fn test_render_file_list_shortens_long_origin_node_id() {
+        // A locally created file carries the full node id as origin
+        // (#15146): the list shows the 12-char short form (same convention
+        // as the content hash) with the full id retained in `title`.
+        let long_origin = "78a4e309e09a24b096db41edc0fd7295f2d7fd8b9c0ffee11";
+        assert!(long_origin.len() > 12);
+        let files = vec![FileInfo {
+            name: "test.txt".to_owned(),
+            display_name: None,
+            hash: "abc123def456".to_owned(),
+            size: 1024,
+            kind: FileKind::Primary,
+            parent_name: None,
+            timestamp: None,
+            created_at: None,
+            modified_at: None,
+            tags: vec![],
+            origin_node: Some(long_origin.to_owned()),
+            is_deleted: false,
+        }];
+        let page = FileListPage {
+            total: files.len(),
+            files,
+            page: 1,
+            per_page: 50,
+            search: None,
+            show_deleted: false,
+            sort: None,
+            origin_filter: None,
+        };
+        let html = render_file_list(&page);
+        assert!(
+            html.contains("origin 78a4e309e09a"),
+            "short origin shown, html: {html}"
+        );
+        assert!(
+            html.contains(&format!("title=\"{long_origin}\"")),
+            "full origin retained in title, html: {html}"
+        );
     }
 
     #[test]
@@ -1813,6 +2092,56 @@ mod tests {
     // ========================================================================
 
     #[test]
+    fn test_render_editor_download_actions_are_distinct() {
+        let html = render_editor_mode(
+            "abc123",
+            "test.md",
+            "<p>hello</p>",
+            "testhash123",
+            ContentMode::Rich,
+        );
+        assert!(
+            html.contains("data-dl-action=\"saved\""),
+            "saved action should be distinct"
+        );
+        assert!(
+            html.contains("saved (testhash123)"),
+            "saved action should name the saved hash"
+        );
+        assert!(
+            !html.contains("href=\"/blob/testhash123\" download=\"test.md\">original</a>"),
+            "saved copy must not be labelled original"
+        );
+        assert!(
+            html.contains("data-dl-format=\"raw\">current"),
+            "current action should be labelled current"
+        );
+        assert!(
+            html.contains("data-dl-format=\"json\">pm json"),
+            "ProseMirror JSON action should be offered for rich documents"
+        );
+    }
+
+    #[test]
+    fn test_render_editor_hides_json_action_for_plain_text() {
+        let html = render_editor_mode(
+            "abc123",
+            "notes.txt",
+            "<p>hello</p>",
+            "testhash123",
+            ContentMode::Plain,
+        );
+        assert!(
+            !html.contains("data-dl-format=\"json\""),
+            "plain-text documents must not offer the ProseMirror JSON action"
+        );
+        assert!(
+            html.contains("data-dl-format=\"raw\">current"),
+            "plain-text documents still offer the current buffered copy"
+        );
+    }
+
+    #[test]
     fn test_render_editor_action_buttons_have_aria_labels() {
         let html = render_editor("abc123", "test.md", "<p>hello</p>", "testhash123");
         assert!(
@@ -1854,15 +2183,22 @@ mod tests {
             sort: None,
             origin_filter: None,
         };
-        let html = render_file_list_content(&page);
-        assert!(
-            html.contains("aria-label=\"Add bulk tag\""),
-            "bulk tag button should have aria-label"
-        );
-        assert!(
-            html.contains("aria-label=\"Clear file selection\""),
-            "clear selection button should have aria-label"
-        );
+        // The bulk toolbar is part of the stable page wrapper, not the
+        // replaceable rows returned by /api/files for search/pagination.
+        let html = render_file_list(&page);
+        assert_eq!(html.matches("id=\"bulk-action-bar\"").count(), 1);
+        for label in [
+            "Add bulk tag",
+            "Clear file selection",
+            "Send selected files to server",
+        ] {
+            assert!(
+                html.contains(&format!("aria-label=\"{label}\"")),
+                "bulk action should have the accessible label {label:?}"
+            );
+        }
+        let partial = render_file_list_content(&page);
+        assert!(!partial.contains("id=\"bulk-action-bar\""));
     }
 
     #[test]

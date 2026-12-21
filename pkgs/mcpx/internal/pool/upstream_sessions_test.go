@@ -1,6 +1,7 @@
 package pool_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -426,10 +427,12 @@ func TestAnAdoptedSessionIsPersistedByTheAdoptingPool(t *testing.T) {
 // which protocol state a save paired with the replacement session id.
 type reinitUpstream struct {
 	*httptest.Server
-	mu      sync.Mutex
-	live    map[string]bool
-	issued  int
-	version string
+	mu            sync.Mutex
+	live          map[string]bool
+	issued        int
+	version       string
+	subscriptions []struct{ session, uri string }
+	rejectSubs    map[string]bool
 }
 
 func newReinitUpstream(t *testing.T) *reinitUpstream {
@@ -463,6 +466,9 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params struct {
+				URI string `json:"uri"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch {
@@ -473,13 +479,20 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Mcp-Session-Id", sid)
 			rpcReply(w, req.ID, map[string]any{
 				"protocolVersion": u.version,
-				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{"subscribe": true}},
 				"serverInfo":      map[string]any{"name": "upstream", "version": "1"},
 			})
 		case req.Method == "notifications/initialized":
 			w.WriteHeader(http.StatusAccepted)
 		case req.Method == "server/discover":
 			rpcError(w, req.ID, -32601, "method not found")
+		case req.Method == "resources/subscribe":
+			u.subscriptions = append(u.subscriptions, struct{ session, uri string }{sid, req.Params.URI})
+			if u.rejectSubs[sid] {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			rpcReply(w, req.ID, map[string]any{})
 		case !u.live[sid]:
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -487,6 +500,80 @@ func (u *reinitUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func TestWatchResubscribesAfterLegacySessionRecovery(t *testing.T) {
+	up := newReinitUpstream(t)
+	p := sessionPool(t, httpServerCfg(up.URL), nil)
+
+	ctx := context.Background()
+	first, err := p.Watch(ctx, config.ResolvedScope{Key: "k"}, "resource://first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	second, err := p.Watch(ctx, config.ResolvedScope{Key: "k"}, "resource://second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second()
+
+	up.expireAll("2025-06-18")
+	pingThrough(t, p, "k") // recovers the expired session before retrying ping
+
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if len(up.subscriptions) != 4 {
+		t.Fatalf("resources/subscribe calls = %v, want both URIs on the initial and recovered sessions", up.subscriptions)
+	}
+	seen := map[string]map[string]bool{}
+	for _, sub := range up.subscriptions {
+		if seen[sub.session] == nil {
+			seen[sub.session] = map[string]bool{}
+		}
+		seen[sub.session][sub.uri] = true
+	}
+	for _, session := range []string{"sess-1", "sess-2"} {
+		for _, uri := range []string{"resource://first", "resource://second"} {
+			if !seen[session][uri] {
+				t.Errorf("session %s did not receive resources/subscribe for %s; all calls: %v", session, uri, up.subscriptions)
+			}
+		}
+	}
+}
+
+func TestRecoverySubscription404DoesNotReinitializeRecursively(t *testing.T) {
+	up := newReinitUpstream(t)
+	p := sessionPool(t, httpServerCfg(up.URL), nil)
+
+	first, err := p.Watch(context.Background(), config.ResolvedScope{Key: "k"}, "resource://first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	second, err := p.Watch(context.Background(), config.ResolvedScope{Key: "k"}, "resource://second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second()
+
+	up.mu.Lock()
+	up.rejectSubs = map[string]bool{"sess-2": true}
+	up.mu.Unlock()
+	up.expireAll("2025-06-18")
+	pingThrough(t, p, "k")
+
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.issued != 2 {
+		t.Fatalf("recovery initialized %d sessions, want only the replacement session", up.issued)
+	}
+	if len(up.subscriptions) < 2 {
+		t.Fatalf("subscription attempts = %v, want failed attempts for both URIs on sess-2", up.subscriptions)
+	}
+	if got := up.subscriptions[len(up.subscriptions)-2:]; got[0].session != "sess-2" || got[1].session != "sess-2" {
+		t.Fatalf("replacement subscription attempts = %v, want one failed attempt for each URI on sess-2", got)
 	}
 }
 
@@ -525,5 +612,65 @@ func TestARecoveredSessionIsPersistedWithItsOwnProtocolState(t *testing.T) {
 		if rec.SessionID != "sess-2" || rec.Negotiated != "2025-06-18" {
 			t.Fatalf("persisted record = session %q negotiated %q; want sess-2 with its own 2025-06-18", rec.SessionID, rec.Negotiated)
 		}
+	}
+}
+
+// #1414, ruling shutdown-delete-1414: the daemon's restart path closes the
+// pool without an upstream DELETE, so the successor process resumes the very
+// session the restart kept alive instead of reinitialising.
+func TestARestartIntentShutdownKeepsTheUpstreamSession(t *testing.T) {
+	up := newSessionUpstream(t)
+	path := filepath.Join(t.TempDir(), pool.UpstreamSessionsFile)
+
+	first := sessionPool(t, httpServerCfg(up.URL), pool.OpenSessionFile(path))
+	pingThrough(t, first, "k")
+	first.CloseDrainedWithinForRestart(pool.ExecDrainTimeout)
+	first.WaitDrained()
+
+	up.mu.Lock()
+	deletes := up.deletes
+	up.mu.Unlock()
+	if deletes != 0 {
+		t.Fatalf("a restart-intent shutdown ended the upstream session with %d DELETE(s); the successor would have nothing to resume", deletes)
+	}
+
+	second := sessionPool(t, httpServerCfg(up.URL), pool.OpenSessionFile(path))
+	pingThrough(t, second, "k")
+
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.issued != 1 {
+		t.Fatalf("the successor issued %d sessions, want 1: it should resume the session the restart kept alive", up.issued)
+	}
+	if up.deletes != 0 {
+		t.Fatalf("the resumed session was ended with %d DELETE(s)", up.deletes)
+	}
+}
+
+// The other half of #1414: an explicit shutdown still ends the upstream
+// session, so the successor initialises a fresh one.
+func TestAnExplicitShutdownEndsTheUpstreamSession(t *testing.T) {
+	up := newSessionUpstream(t)
+	path := filepath.Join(t.TempDir(), pool.UpstreamSessionsFile)
+
+	first := sessionPool(t, httpServerCfg(up.URL), pool.OpenSessionFile(path))
+	pingThrough(t, first, "k")
+	first.CloseDrainedWithin(pool.ExecDrainTimeout)
+	first.WaitDrained()
+
+	up.mu.Lock()
+	deletes := up.deletes
+	up.mu.Unlock()
+	if deletes != 1 {
+		t.Fatalf("an explicit shutdown sent %d DELETE(s), want 1", deletes)
+	}
+
+	second := sessionPool(t, httpServerCfg(up.URL), pool.OpenSessionFile(path))
+	pingThrough(t, second, "k")
+
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if up.issued != 2 {
+		t.Fatalf("the successor issued %d sessions, want 2: a session ended by an explicit shutdown must not resume", up.issued)
 	}
 }

@@ -1,4 +1,4 @@
-// The test child environment: an allowlist, not an inheritance.
+// Package testsupport provides the test child environment: an allowlist, not an inheritance.
 //
 // Every end-to-end test starts a real mcpx binary as a child process. That
 // child used to inherit the developer's whole environment minus MCPX_*
@@ -33,6 +33,12 @@ import (
 //   - PATH, so the child finds its runtimes (deno, bun, node) and sh;
 //   - TMPDIR (TEMP/TMP), LANG, LANGUAGE, LC_* and TERM, so locale-aware
 //     output and the temp directory behave as on the caller's machine;
+//   - TZ, so the child reads dates in the test's zone. Without it a child
+//     falls back to /etc/localtime while the test keeps its TZ: nixpkgs'
+//     stdenv sets TZ=UTC, so in a nix build on a UTC-6 machine the test and
+//     the child disagreed on the date from 18:00 to midnight, and
+//     TestLoggingMaxAgeRotatesAnAgedFile found the child's log under the
+//     other day's name;
 //   - SYSTEMROOT, so the same builder stays correct if the suite ever runs
 //     on Windows (#136);
 //   - the runtime-cache passthroughs DENO_DIR, BUN_INSTALL_CACHE_DIR and
@@ -71,6 +77,15 @@ func ChildEnv(parent []string, dir string, extra ...string) []string {
 		"XDG_CACHE_HOME="+filepath.Join(dir, ".cache"),
 		"XDG_RUNTIME_DIR="+filepath.Join(dir, "run"),
 	)
+	// Coverage for the cover-built suite binary (#1980 stage 3): once
+	// MCPXBinary has established the cover dir, every child gets
+	// GOCOVERDIR so its executions of the binary (and the daemon it
+	// autostarts, which inherits the environment) write coverage there.
+	// A child that is not a cover build ignores the variable. It sits
+	// before extra, so a test that sets GOCOVERDIR itself still wins.
+	if cover := MCPXCoverDir(); cover != "" {
+		out = append(out, "GOCOVERDIR="+cover)
+	}
 	out = append(out, extra...)
 	return out
 }
@@ -81,7 +96,7 @@ func ChildEnv(parent []string, dir string, extra ...string) []string {
 func inheritedFromParent(name string) bool {
 	switch name {
 	case "PATH", "TMPDIR", "TEMP", "TMP",
-		"LANG", "LANGUAGE", "TERM",
+		"LANG", "LANGUAGE", "TERM", "TZ",
 		"DENO_DIR", "BUN_INSTALL_CACHE_DIR", "NPM_CONFIG_CACHE",
 		"SYSTEMROOT":
 		return true

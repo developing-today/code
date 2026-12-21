@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 const els={};
-const context=vm.createContext({console,URL,crypto:webcrypto,structuredClone,window:{},document:{querySelector:s=>els[s]??=( {innerHTML:'',textContent:''}),addEventListener:()=>{},querySelectorAll:()=>[]},localStorage:{getItem:()=>null,setItem:()=>{}},fetch:async()=>({ok:true,json:async()=>({user:{id:'x',email:'test@example.test'},stores:[],invitations:[],settings:{}})})});
+const dialogError={hidden:true,textContent:'',focused:false,focus(){this.focused=true}};
+const element=()=>({innerHTML:'',textContent:'',open:false,showModal(){this.open=true},close(){this.open=false},querySelector:s=>s==='#dialog-error'?dialogError:null});
+class FormData{*[Symbol.iterator](){}}
+const context=vm.createContext({console,URL,FormData,crypto:webcrypto,structuredClone,window:{},document:{querySelector:s=>els[s]??=element(),addEventListener:()=>{},querySelectorAll:()=>[]},localStorage:{getItem:()=>null,setItem:()=>{}},fetch:async()=>({ok:true,json:async()=>({user:{id:'x',email:'test@example.test'},stores:[],invitations:[],settings:{}})})});
 vm.runInContext(fs.readFileSync('public/seed.js','utf8'),context);
 let src=fs.readFileSync('public/app.js','utf8');
 assert(context.window.SEED.items.length>=3);
@@ -14,9 +17,26 @@ vm.runInContext(src,context);
 await new Promise(r=>setTimeout(r,20));
 assert.match(els['#app'].innerHTML,/Build a buying guide/);
 assert.match(els['#storebar'].innerHTML,/New store/);
+assert.match(fs.readFileSync('public/index.html','utf8'),/id="modal" aria-labelledby="dialog-title"/);
+for (const title of ['First dialog','Second dialog']) {
+  context.title=title;
+  vm.runInContext("dlg(title,'',()=>{})",context);
+  assert.match(els['#dialogform'].innerHTML,new RegExp('<h2 id="dialog-title">'+title+'</h2>'));
+}
+vm.runInContext('restore()',context);
+assert.match(els['#dialogform'].innerHTML,/<h2 id="dialog-title">Restore a tracker backup<\/h2>/);
+context.validationMessage='Name is required.';
+vm.runInContext("dlg('Validate','',()=>{throw Error(validationMessage)})",context);
+els['#dialogform'].onsubmit({preventDefault(){}});
+assert.equal(dialogError.textContent,'Name is required.');
+assert.equal(dialogError.hidden,false);
+assert.equal(dialogError.focused,true);
+for (const file of ['app.js','decision.js','evidence.js']) assert.doesNotMatch(fs.readFileSync('public/'+file,'utf8'),/alert\(/);
+console.log('Passed: dialog errors are announced and focused inline beside the form.');
 const evalJSON=s=>JSON.parse(vm.runInContext('JSON.stringify('+s+')',context));
 assert.equal(evalJSON("key('https://www.amazon.com/gp/product/b01ckmp24e/ref=test?tag=foo')"),'asin:B01CKMP24E');
 assert.equal(evalJSON("tidy('日本語\u200d\u0001 Привет')"),'日本語 Привет');
+assert.equal(evalJSON("tidy(' Kids \u{1F468}\u200d\u{1F469}\u200d\u{1F467}\u200b ')"),'Kids \u{1F468}\u200d\u{1F469}\u200d\u{1F467}');
 assert.deepEqual(evalJSON("attr('{\"Ports\":3,\"Fast\":true}')"),[['Ports',3],['Fast',true]]);
 assert.deepEqual(evalJSON("patch(['new'],['old'],['old','historic'],true,'tags')"),['new','old','historic']);
 assert.equal(evalJSON("analyze('a | https://www.amazon.com/dp/B01CKMP24E\\nb | https://www.amazon.com/gp/product/B01CKMP24E')[1].kind"),'duplicate');

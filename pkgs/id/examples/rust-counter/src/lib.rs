@@ -12,7 +12,7 @@
 //!   `restore(snapshot(m))` behaves exactly like `m`.
 
 use plaza_sdk::screen::{Screen, Style};
-use plaza_sdk::{text, World};
+use plaza_sdk::{World, text};
 
 pub struct Counter {
     pub count: i64,
@@ -62,7 +62,7 @@ impl World for CounterWorld {
     fn restore(snapshot: &[u8]) -> Counter {
         let text = String::from_utf8_lossy(snapshot);
         Counter {
-            count: text.trim().parse::<i64>().unwrap_or(0),
+            count: text::trim(&text).parse::<i64>().unwrap_or(0),
         }
     }
 }
@@ -92,10 +92,7 @@ mod tests {
         assert_eq!(m.count, 2);
         let view = String::from_utf8(CounterWorld::view(&m)).unwrap();
         assert!(view.contains("count=2"), "view: {view}");
-        assert_eq!(
-            CounterWorld::records(&m),
-            Some(b"{\"count\":2}".to_vec())
-        );
+        assert_eq!(CounterWorld::records(&m), Some(b"{\"count\":2}".to_vec()));
         // Snapshot/restore round-trips byte-identically, and restore is
         // total on invalid text.
         let snap = CounterWorld::snapshot(&m).unwrap();
@@ -103,6 +100,9 @@ mod tests {
         let restored = CounterWorld::restore(&snap);
         assert_eq!(CounterWorld::snapshot(&restored).unwrap(), snap);
         assert_eq!(CounterWorld::restore(b"junk").count, 0);
+        // Oracle: ASCII trim matches zig-counter and RocText.trim (does not strip NBSP).
+        assert_eq!(CounterWorld::restore(b" 2 ").count, 2);
+        assert_eq!(CounterWorld::restore("\u{00a0}2".as_bytes()).count, 0);
     }
 
     #[test]

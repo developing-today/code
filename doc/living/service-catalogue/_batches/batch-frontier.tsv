@@ -1,0 +1,19 @@
+service	primary-group	also-fits-groups	free/trial/eval summary	value rating
+MolmoAct2	frontier-models	model-labs	Fully free: Apache-2.0 weights, code, training data and evals public	High
+π0.5 (pi-zero-point-five)	frontier-models	model-labs	Fully free: open checkpoints (base/LIBERO/DROID) via openpi, Apache 2.0	High
+Rho	frontier-models	model-labs	Fully free: open weights, code and data on HF/GitHub, MIT license	Mixed
+Isaac 0.5	frontier-models	model-labs	No product by this name; closest match GR00T N1.5 weights free for non-commercial use only	Mixed
+Xiaomi Robotics 1	frontier-models	model-labs	Fully free: Apache-2.0 weights plus full training/deployment/benchmark code	High
+FLUX 3 Action	frontier-models	model-labs	Weights free to download; commercial use only under $5M revenue (FLUX Kommunity License)	Mixed
+Verne V0.5	frontier-models	model-labs, ai-inference-and-apis	Weights gated behind manual HF approval; research use free, commercial capped at $5M revenue	Mixed
+Praxis-1	frontier-models	model-labs	Fully free: Apache-2.0 weights and code, commercial use included	High
+Celeris-1.1 Decision	frontier-models	ai-inference-and-apis	None found: no free tier; card + $5 minimum credit purchase, early access	Mixed
+Qwen3.7 Flash	frontier-models	ai-inference-and-apis, model-labs	No standing free tier verified (possible Model Studio new-user quota UNVERIFIED); API from $0.03/M input	Mixed
+Qwen4	frontier-models	model-labs, ai-inference-and-apis	Qwen4-Max API-only (Token Plan/API); promised open-weight small models not yet released	Mixed
+Nemotron	frontier-models	model-labs, ai-inference-and-apis	Fully free: open weights, training data and recipes, commercial licenses (Nemotron Open / OpenMDW 1.1)	High
+Dots-3 Note	frontier-models	model-labs, ai-inference-and-apis	Apache-2.0 weights free; free hosted variant on OpenRouter (FP8, text+image) until 2026-12-31	Mixed
+Runway	frontier-models	model-labs, app-platforms	Free plan: 125 one-time credits, no card, watermarked output, no Gen-4.5	Mixed
+Abstract.inc	frontier-models	ai-inference-and-apis, cloud-and-data	$1,000 free inference credits by DM via abstract.inc (manual launch offer)	Mixed
+Runnable (Runable)	frontier-models	agents-and-devtools, app-platforms	Freemium free plan exists; exact free allowance UNVERIFIED	Mixed
+Hinoki Security	frontier-models	agents-and-devtools	None found: no public pricing or trial; Offensive One agent model described as open-access (UNVERIFIED)	Mixed
+ZRO	frontier-models	ai-inference-and-apis, agents-and-devtools	Free plan $0 with daily Flash-model usage; $5 usage packs; Pro $20/mo, Max $60/mo	Mixed

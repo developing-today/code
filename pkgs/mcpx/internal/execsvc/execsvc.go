@@ -109,6 +109,11 @@ type TaskOptions struct {
 // identical everywhere.
 type Options struct {
 	Runtime string `json:"runtime,omitempty"`
+	// Language is the caller's explicit script-language selection for
+	// this run (auto, typescript, javascript, python); empty takes the
+	// service's detection (shebang, then extension), as before. It is
+	// the /v1/exec spelling of script.language / --language (#1917).
+	Language string `json:"language,omitempty"`
 	// Interpreter is the script.interpreter command line for this run;
 	// empty takes the service's configured one. A shebang in the source
 	// or file beats it, as it beats every configuration surface.
@@ -118,7 +123,10 @@ type Options struct {
 	// (flag aliases, env, config) and forwards the result, so a remote
 	// run honours the caller's policy instead of silently substituting
 	// the daemon's.
-	CwdPolicy    string         `json:"cwdPolicy,omitempty"`
+	CwdPolicy string `json:"cwdPolicy,omitempty"`
+	// Devshell is the caller's script.devshell for this run; empty
+	// takes the service's configured one.
+	Devshell     string         `json:"devshell,omitempty"`
 	Timeout      string         `json:"timeout,omitempty"`
 	Permissions  string         `json:"permissions,omitempty"`
 	Placeholders map[string]any `json:"placeholders,omitempty"`
@@ -167,6 +175,14 @@ type Options struct {
 	// TypeCheckOnError and TypeCheckOnUnsupported carry the caller's preflight policies.
 	TypeCheckOnError       string `json:"checkOnError,omitempty"`
 	TypeCheckOnUnsupported string `json:"checkOnUnsupported,omitempty"`
+	// CheckJs false suppresses JavaScript checking; absent takes the default.
+	CheckJs *bool `json:"checkJs,omitempty"`
+	// TypeCheckDefaulted says TypeCheck is on only because the
+	// caller's per-command default switched it on (#1868 point 4):
+	// the Deno-only notice is suppressed for a defaulted check.
+	TypeCheckDefaulted bool `json:"typecheckDefaulted,omitempty"`
+	// Compile is off, auto or always; empty takes the daemon's setting.
+	Compile string `json:"compile,omitempty"`
 	// Imports is off, report or prepare; empty takes the daemon's default.
 	Imports string `json:"imports,omitempty"`
 	// ImportsOnDynamic is warn, fail or ignore; empty takes the daemon's.
@@ -367,14 +383,36 @@ func ArgsHash(args any) string {
 // is reported to the sink as a call frame. Calls for runs nobody here
 // is executing are dropped, by design: there is no stream to join.
 type CallRegistry struct {
-	mu    sync.Mutex
-	sinks map[string]*callSink
+	mu      sync.Mutex
+	sinks   map[string]*callSink
+	history map[string]*callHistory
 	// dryRuns are the runs whose calls are intercepted rather than
 	// executed (#1927 dry run). The daemon's call path consults
 	// IsDryRun before dispatching; the exec service marks the run
 	// for the length of the run.
 	dryRuns map[string]bool
 }
+
+// callHistory is retained briefly so a CLI-side run can fetch calls made by
+// its generated client in the daemon process. It contains CallInfo only: raw
+// arguments are never retained.
+type callHistory struct {
+	started   time.Time
+	updated   time.Time
+	active    bool
+	truncated bool
+	calls     []CallInfo
+}
+
+var callHistoryTTL = defaults.ExecCallHistoryTTL
+
+const (
+	// callHistoryIdleTTL bounds a history that never completes: a local CLI
+	// that exits before its snapshot leaves its entry active forever.
+	callHistoryIdleTTL   = time.Hour
+	callHistoryMaxRuns   = 1024
+	callHistoryMaxPerRun = 1000
+)
 
 // callSink is one run's registered sink plus its delivery lifetime:
 // closed stops new reports, and wg counts the reports in flight, so
@@ -387,7 +425,65 @@ type callSink struct {
 
 // NewCallRegistry builds an empty registry.
 func NewCallRegistry() *CallRegistry {
-	return &CallRegistry{sinks: map[string]*callSink{}, dryRuns: map[string]bool{}}
+	return &CallRegistry{sinks: map[string]*callSink{}, history: map[string]*callHistory{}, dryRuns: map[string]bool{}}
+}
+
+// BeginHistory marks runID as actively collecting calls. The entry is bounded
+// by a TTL and global run cap; an existing entry is replaced to avoid mixing
+// two runs that accidentally reuse an id.
+func (r *CallRegistry) BeginHistory(runID string) {
+	r.beginHistory(runID)
+}
+
+func (r *CallRegistry) beginHistory(runID string) *callHistory {
+	if runID == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneHistoryLocked(time.Now())
+	if len(r.history) >= callHistoryMaxRuns {
+		var oldestID string
+		var oldest time.Time
+		for id, h := range r.history {
+			if oldestID == "" || h.started.Before(oldest) {
+				oldestID, oldest = id, h.started
+			}
+		}
+		delete(r.history, oldestID)
+	}
+	now := time.Now()
+	h := &callHistory{started: now, updated: now, active: true, calls: []CallInfo{}}
+	r.history[runID] = h
+	return h
+}
+
+// History returns a copy of a collected run's calls and whether the run was
+// registered. A missing entry is deliberately distinct from an empty history.
+func (r *CallRegistry) History(runID string) ([]CallInfo, bool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneHistoryLocked(time.Now())
+	h, ok := r.history[runID]
+	if !ok {
+		return nil, false, false
+	}
+	if h.active {
+		h.active = false
+		h.updated = time.Now()
+	}
+	calls := make([]CallInfo, len(h.calls))
+	copy(calls, h.calls)
+	return calls, true, h.truncated
+}
+
+func (r *CallRegistry) pruneHistoryLocked(now time.Time) {
+	for id, h := range r.history {
+		idle := now.Sub(h.updated)
+		if (!h.active && idle > callHistoryTTL) || idle > callHistoryIdleTTL {
+			delete(r.history, id)
+		}
+	}
 }
 
 // RegisterDryRun marks runID as a dry run until the returned
@@ -423,6 +519,7 @@ func (r *CallRegistry) IsDryRun(runID string) bool {
 // its terminal frames with a guarantee that no call frame lands
 // after them — or after the stream's handler has returned.
 func (r *CallRegistry) Register(runID string, sink func(Frame)) (unregister func()) {
+	hist := r.beginHistory(runID)
 	entry := &callSink{sink: sink}
 	r.mu.Lock()
 	r.sinks[runID] = entry
@@ -437,6 +534,14 @@ func (r *CallRegistry) Register(runID string, sink func(Frame)) (unregister func
 			entry.closed = true
 			r.mu.Unlock()
 			entry.wg.Wait()
+			// The run is over: start its history's expiry, unless a
+			// later run reusing the id has replaced it.
+			r.mu.Lock()
+			if hist != nil && r.history[runID] == hist && hist.active {
+				hist.active = false
+				hist.updated = time.Now()
+			}
+			r.mu.Unlock()
 		})
 	}
 }
@@ -452,13 +557,16 @@ func (r *CallRegistry) ReportCall(runID, server, tool string, args any, dur time
 		// Wait once the entry is closed.
 		entry.wg.Add(1)
 	} else {
-		ok = false
+		entry = nil
 	}
+	hist := r.history[runID]
 	r.mu.Unlock()
-	if !ok {
+	if entry == nil && hist == nil {
 		return false
 	}
-	defer entry.wg.Done()
+	if entry != nil {
+		defer entry.wg.Done()
+	}
 	info := &CallInfo{
 		Server: server, Tool: tool, ArgsHash: ArgsHash(args),
 		DurationMs: dur.Milliseconds(), OK: callErr == nil,
@@ -466,6 +574,24 @@ func (r *CallRegistry) ReportCall(runID, server, tool string, args any, dur time
 	}
 	if callErr != nil {
 		info.Error = callErr.Error()
+	}
+	r.mu.Lock()
+	// Only the history that admitted this report gets it: a run that
+	// reuses the id in the meantime starts clean.
+	if h := hist; h != nil && r.history[runID] == h {
+		if len(h.calls) < callHistoryMaxPerRun {
+			h.calls = append(h.calls, *info)
+		} else {
+			h.truncated = true
+		}
+		h.updated = time.Now()
+	}
+	r.mu.Unlock()
+	if entry == nil {
+		// A CLI-local run has registered history without owning a daemon-side
+		// exec stream. Its call is collected for the outcome hook, but there
+		// is no frame sink to report delivery to.
+		return false
 	}
 	entry.sink(Frame{Type: FrameCall, RunID: runID, Call: info})
 	return true
@@ -589,11 +715,22 @@ type Source interface {
 type Limits struct {
 	Timeout     time.Duration
 	Runtime     string
+	Compile     string
 	Permissions string
 	// Interpreter is the configured script.interpreter command line.
 	Interpreter string
 	// CwdPolicy is the configured script.cwd policy.
 	CwdPolicy string
+	// Devshell is the configured script.devshell.
+	Devshell string
+	// Language is the configured script.language default, resolved by
+	// whoever built this service (the daemon's execSettings, the CLI's
+	// resolved set). A request's own Options.Language overrides it for
+	// that run -- an explicit "auto" included, which firstNonEmpty
+	// keeps ahead of this default and NormalizeLanguage then reads as
+	// "no selection". Empty means detection decides, as before
+	// (Codex review, PR #7818).
+	Language string
 	// Setup holds declared runtimes, the auto order and user profiles.
 	Setup runner.Setup
 	// SetupErr is why Setup could not be read; every run reports it.
@@ -602,6 +739,7 @@ type Limits struct {
 	Typecheck              string
 	TypeCheckOnError       string
 	TypeCheckOnUnsupported string
+	CheckJs                bool
 	Imports                string
 	ImportsOnDynamic       string
 	ImportsOnMissing       string
@@ -613,6 +751,10 @@ type Limits struct {
 	InterceptImages        bool
 	// StdoutLimit caps the stdout a Result returns (bytes); <= 0 is no cap.
 	StdoutLimit int64
+	// ResultBudget is script.resultBudget (#21058): an emitted or final
+	// value whose JSON is larger than this many bytes is spilled to an
+	// artifact and replaced by a SpilledResult envelope; <= 0 is off.
+	ResultBudget int64
 }
 
 // DefaultLimits are the built-in values, before any configuration.
@@ -620,6 +762,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		Timeout:         defaults.ExecTimeout,
 		Runtime:         "auto",
+		Compile:         "off",
 		Permissions:     defaults.Permissions,
 		CaptureConsole:  defaults.CaptureConsole,
 		Delivery:        defaults.ExecDelivery,
@@ -696,6 +839,17 @@ type Service struct {
 	// (daemon policy, CLI settings) stamps it here, the same way
 	// ModelMaxTokens is stamped.
 	ModelDefault string
+	// PromptModel is the prompt.model override (#1925): the model or
+	// profile a prompt hook that names no model asks for, ahead of
+	// ModelDefault. Stamped the same way ModelDefault is.
+	PromptModel string
+	// PromptAsk is the elicitation broker an ask prompt hook's
+	// question is raised through (#15809): it returns true only when
+	// the question was answered with approval. Nil means no broker
+	// is configured, and an ask question then goes unanswered —
+	// which refuses the run, fail-closed, the
+	// elicit.confirmDestructive precedent (unanswered refuses).
+	PromptAsk func(ctx context.Context, question string) (bool, error)
 	// Logs, when set, receives every record the script produced, for the
 	// durable log.
 	Logs func(logging.Record)
@@ -705,6 +859,11 @@ type Service struct {
 	// shares one registry between the services it builds and its call
 	// handlers.
 	Calls *CallRegistry
+	// CallHistory bridges a CLI-local run to the daemon that executes its
+	// generated client's tool calls. Begin is called before the script starts;
+	// Snapshot is called before outcome hooks. A failed snapshot is exposed to
+	// hooks as an unavailable @calls value rather than an empty call list.
+	CallHistory CallHistory
 
 	// Scripts resolves a Request's File when it names a script rather than
 	// a path (#2168). The zero value resolves against the process working
@@ -713,6 +872,12 @@ type Service struct {
 	// resolved paths.scripts setting — the same setting the CLI reads,
 	// not a daemon-specific one.
 	Scripts scriptresolve.Resolver
+}
+
+// CallHistory is the cross-process half of call collection for local CLI runs.
+type CallHistory interface {
+	Begin(context.Context, string) error
+	Snapshot(context.Context, string) ([]CallInfo, error)
 }
 
 // Request is one execution.
@@ -789,6 +954,20 @@ func (s *Service) resolveFile(req Request) (string, error) {
 }
 
 func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, error) {
+	return s.RunWithOutputWriters(ctx, req, sink, nil, nil)
+}
+
+// RunWithOutputWriters executes the same request as Run while mirroring the
+// runner's raw stdout and stderr to local writers. The daemon's legacy recipe
+// result still exposes those streams separately; they are not added to the
+// /v1/exec response schema.
+func (s *Service) RunWithOutputWriters(
+	ctx context.Context,
+	req Request,
+	sink Sink,
+	stdout io.Writer,
+	stderr io.Writer,
+) (*Result, error) {
 	if req.Source == "" && req.File == "" {
 		return nil, errors.New("exec: need source or a file")
 	}
@@ -826,7 +1005,14 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 	// runner will treat as Python is exactly the request that fetches the
 	// Python client.
 	clients := map[string]runner.Client{}
-	if runner.ScriptLanguage(firstNonEmpty(req.File, req.SourceName), req.Source) == codegen.Python.Name {
+	effectiveLanguage := firstNonEmpty(opts.Language, s.Limits.Language)
+	clientLanguage := runner.ClientScriptLanguage(firstNonEmpty(req.File, req.SourceName), req.Source, effectiveLanguage)
+	if clientLanguage == codegen.Roc.Name {
+		if module, rocGlobals, cerr := s.Src.ClientModuleFor(ctx, codegen.Roc.Name, opts.NS); cerr == nil {
+			clients[codegen.Roc.Name] = runner.Client{Module: module, Globals: rocGlobals}
+		}
+	}
+	if clientLanguage == codegen.Python.Name {
 		if module, pyGlobals, cerr := s.Src.ClientModuleFor(ctx, codegen.Python.Name, opts.NS); cerr == nil {
 			clients[codegen.Python.Name] = runner.Client{Module: module, Globals: pyGlobals}
 		}
@@ -835,6 +1021,10 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 	capture := s.Limits.CaptureConsole
 	if opts.CaptureConsole != nil {
 		capture = *opts.CaptureConsole
+	}
+	checkJs := s.Limits.CheckJs
+	if opts.CheckJs != nil {
+		checkJs = *opts.CheckJs
 	}
 	ropts := runner.Options{
 		Source:                 req.Source,
@@ -846,16 +1036,21 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 		WorkDir:                s.WorkDir,
 		WorkRoot:               s.WorkRoot,
 		Runtime:                firstNonEmpty(opts.Runtime, s.Limits.Runtime),
+		Language:               effectiveLanguage,
 		Interpreter:            firstNonEmpty(opts.Interpreter, s.Limits.Interpreter),
 		CwdPolicy:              firstNonEmpty(opts.CwdPolicy, s.Limits.CwdPolicy),
+		Devshell:               firstNonEmpty(opts.Devshell, s.Limits.Devshell),
 		ConfigDir:              s.ConfigDir,
 		Setup:                  s.Limits.Setup,
 		Timeout:                timeout,
 		Permissions:            firstNonEmpty(opts.Permissions, s.Limits.Permissions),
 		CaptureConsole:         capture,
 		TypeCheck:              firstNonEmpty(opts.TypeCheck, s.Limits.Typecheck),
+		Compile:                firstNonEmpty(opts.Compile, s.Limits.Compile),
 		TypeCheckOnError:       firstNonEmpty(opts.TypeCheckOnError, s.Limits.TypeCheckOnError),
 		TypeCheckOnUnsupported: firstNonEmpty(opts.TypeCheckOnUnsupported, s.Limits.TypeCheckOnUnsupported),
+		CheckJs:                checkJs,
+		TypeCheckDefaulted:     opts.TypeCheck != "" && opts.TypeCheckDefaulted,
 		Imports:                firstNonEmpty(opts.Imports, s.Limits.Imports),
 		ImportsOnDynamic:       firstNonEmpty(opts.ImportsOnDynamic, s.Limits.ImportsOnDynamic),
 		ImportsOnMissing:       firstNonEmpty(opts.ImportsOnMissing, s.Limits.ImportsOnMissing),
@@ -870,7 +1065,9 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 		// Explicitly not the daemon's standard input. A script run on
 		// somebody else's behalf reading the daemon's stdin would be reading
 		// whatever started the daemon.
-		Stdin: strings.NewReader(opts.Stdin),
+		Stdin:  strings.NewReader(opts.Stdin),
+		Stdout: stdout,
+		Stderr: stderr,
 	}
 	if req.RunID != "" || req.CallSettings != "" {
 		ropts.Env = map[string]string{}
@@ -1001,6 +1198,12 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	// wherever the write happened to fail.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var callHistoryErr string
+	if s.CallHistory != nil {
+		if err := s.CallHistory.Begin(runCtx, runID); err != nil {
+			callHistoryErr = err.Error()
+		}
+	}
 	//
 	// Serialised: the runner calls the stdout writer and the stderr record
 	// hooks from separate goroutines, and an HTTP sink writing two frames at
@@ -1031,10 +1234,23 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	// hashed-arguments CallInfo is kept, never the arguments.
 	var callsMu sync.Mutex
 	var runCalls []CallInfo
-	snapshotCalls := func() []CallInfo {
+	snapshotCalls := func() ([]CallInfo, string) {
+		if s.CallHistory != nil && s.Calls == nil {
+			callsMu.Lock()
+			historyErr := callHistoryErr
+			callsMu.Unlock()
+			if historyErr != "" {
+				return nil, historyErr
+			}
+			calls, err := s.CallHistory.Snapshot(runCtx, runID)
+			if err != nil {
+				return nil, err.Error()
+			}
+			return calls, ""
+		}
 		callsMu.Lock()
 		defer callsMu.Unlock()
-		return append([]CallInfo(nil), runCalls...)
+		return append([]CallInfo(nil), runCalls...), ""
 	}
 	if s.Calls != nil {
 		unregisterCalls = s.Calls.Register(runID, func(f Frame) {
@@ -1084,14 +1300,16 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 		// parsed. Discarding the rendering is right for a caller that wants
 		// the records as data.
 		ropts.Log = logging.NewWriter(io.Discard, logging.FormatText, slog.LevelDebug)
+		// Keep an error tail even when an internal caller also asks for the
+		// raw stream. A script that exits non-zero is not an error to the
+		// runner, so discarding stderr would leave its caller without the
+		// reason; mirroring preserves both the legacy stream and this
+		// service's bounded diagnostic.
+		stderr = &tailBuffer{limit: defaults.ExecStderrLimit}
 		if ropts.Stderr == nil {
-			// Kept, not discarded. A script that runs and exits non-zero is
-			// not an error to the runner, so nothing else fills in Error:
-			// discarding stderr left a caller with exitCode 1 and no way at
-			// all to find out why -- which is most of what /v1/exec exists
-			// to tell an agent.
-			stderr = &tailBuffer{limit: defaults.ExecStderrLimit}
 			ropts.Stderr = stderr
+		} else {
+			ropts.Stderr = io.MultiWriter(ropts.Stderr, stderr)
 		}
 	}
 
@@ -1121,8 +1339,27 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 			priorFinal(v)
 		}
 	}
+	// script.resultBudget (#21058): an emitted or final value over the
+	// budget is stored as an artifact and replaced by its envelope, so
+	// both the frame and the Result carry the small form.
+	spill := func(v json.RawMessage, name string) json.RawMessage {
+		out, meta, err := spillResult(s.Store, s.Limits.ResultBudget, v, name, runID, session)
+		if err != nil {
+			rec := LogRecord{Time: time.Now().Format(time.RFC3339Nano), Level: "warn", Message: err.Error()}
+			res.Logs = append(res.Logs, rec)
+			emitFrame(Frame{Type: FrameLog, Level: rec.Level, Message: rec.Message})
+		}
+		if meta != nil {
+			art := Artifact{Meta: *meta}
+			res.Artifacts = append(res.Artifacts, art)
+			frameArt := art
+			emitFrame(Frame{Type: FrameArtifact, Artifact: &frameArt})
+		}
+		return out
+	}
 	priorResult := ropts.OnResult
 	ropts.OnResult = func(v logging.Streamed) {
+		v.Value = spill(v.Value, fmt.Sprintf("emit-%d.json", len(res.Emits)+1))
 		res.Emits = append(res.Emits, v.Value)
 		emitFrame(Frame{Type: FrameEmit, Value: v.Value})
 		if priorResult != nil {
@@ -1131,9 +1368,14 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	}
 	// `before` hooks run once the run's own writers are in place, so a hook
 	// that logs or emits reaches the same stream the script would.
+	var beforeRefusal string
 	if before := phaseHooks(hooks, HookBefore); len(before) > 0 {
 		hookCtx.Phase = HookBefore
-		s.runHooks(runCtx, HookBefore, before, hookCtx, ropts, res, emitFrame)
+		for _, run := range s.runHooks(runCtx, HookBefore, before, hookCtx, ropts, res, emitFrame) {
+			if run.Refusal != "" && beforeRefusal == "" {
+				beforeRefusal = run.Refusal
+			}
+		}
 	}
 	// A before hook is a snippet too, and the runner rewrote its
 	// final expression like any other: its capture must not become
@@ -1184,6 +1426,27 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 			_ = s.Release(relCtx, session)
 			relCancel()
 		}
+	}
+	if beforeRefusal != "" {
+		// An ask prompt hook refused this run (#15809): the script
+		// never starts, so there is no result frame and no calls —
+		// the refusal reason is the run's error. Suffix hooks still
+		// run, as on the never-started path below.
+		res.Error = beforeRefusal
+		res.ErrorKind = FailureNotStarted
+		res.ExitCode = 1
+		emitFrame(Frame{Type: FrameError, Error: beforeRefusal})
+		if hs := phaseHooks(hooks, HookSuffix); len(hs) > 0 {
+			hookCtx.Phase = HookSuffix
+			hookCtx.Error = res.Error
+			hookCtx.Diagnostic = hookDiagnostic(res.Error)
+			hookCtx.ExitCode = res.ExitCode
+			s.runHooks(runCtx, HookSuffix, hs, hookCtx, ropts, res, emitFrame)
+		}
+		release()
+		code := res.ExitCode
+		emitFrame(Frame{Type: FrameEnd, ExitCode: &code})
+		return res, errors.New(beforeRefusal)
 	}
 	rres, rerr := runner.Run(runCtx, ropts)
 	// Close call-frame delivery before the terminal frames below:
@@ -1293,6 +1556,7 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	// script printed along the way. The outcome hooks below still
 	// see (and may replace) this result.
 	if finalCaptured {
+		finalValue = spill(finalValue, "result.json")
 		var v any
 		if err := json.Unmarshal(finalValue, &v); err == nil {
 			res.Result = v
@@ -1308,7 +1572,7 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	hookCtx.Diagnostic = hookDiagnostic(res.Error)
 	hookCtx.ExitCode, hookCtx.DurationMs = res.ExitCode, res.DurationMs
 	hookCtx.Artifacts = res.Artifacts
-	hookCtx.Calls = snapshotCalls()
+	hookCtx.Calls, hookCtx.CallsError = snapshotCalls()
 	phase := HookOnSuccess
 	if res.Error != "" {
 		phase = HookOnError
@@ -1359,7 +1623,7 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	if hs := phaseHooks(hooks, HookSuffix); len(hs) > 0 {
 		hookCtx.Phase = HookSuffix
 		hookCtx.Result, hookCtx.Error = res.Result, res.Error
-		hookCtx.Calls = snapshotCalls()
+		hookCtx.Calls, hookCtx.CallsError = snapshotCalls()
 		s.runHooks(runCtx, HookSuffix, hs, hookCtx, ropts, res, emitFrame)
 	}
 

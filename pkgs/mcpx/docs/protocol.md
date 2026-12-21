@@ -15,7 +15,7 @@ mcpx speaks all five revisions of MCP and sits in the middle of two of
 everything: two eras, two directions, two mechanisms for the same question.
 The rules that hold it together are short, and this document is mostly the
 table that falls out of them. The per-revision detail and its tests are in
-[`spec/`](spec/README.md); what the specification itself asks, independent of
+[`spec/`](spec/); what the specification itself asks, independent of
 mcpx, is [`spec/server-obligations.md`](spec/server-obligations.md) and
 [`spec/client-obligations.md`](spec/client-obligations.md).
 
@@ -807,7 +807,7 @@ era has.
   that subscribe before they know (the official suite's
   `server-resources-subscribe` and `-unsubscribe` among them). The reason is
   not lost: the daemon publishes a `server.log` event at level `warning`
-  ("no updates will be delivered for <uri>: <reason>"), visible on
+  ("no updates will be delivered for &lt;uri&gt;: &lt;reason&gt;"), visible on
   `/v1/events`. Honesty stays where the protocol has a mechanism for it, the
   listen acknowledgement. Only agreed URIs' updates are ever sent on a stream.
 - **Absolute-path URIs.** A listing drops a leading `/` when it namespaces

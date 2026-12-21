@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"github.com/developing-today/code/pkgs/mcpx/internal/openapi"
 )
 
@@ -64,6 +66,47 @@ func names(api *openapi.API) []string {
 		out = append(out, tool.Name)
 	}
 	return out
+}
+
+// Oracle: a valid OpenAPI description stays valid UTF-8 in the public tool
+// description; truncation keeps complete runes and the existing byte budget.
+func TestToolDescriptionTruncationPreservesUTF8(t *testing.T) {
+	for _, glyph := range []string{"x", "é", "—", "𝄞"} {
+		for offset := 0; offset < len(glyph); offset++ {
+			prefix := strings.Repeat("a", 297-offset)
+			description := prefix + glyph + strings.Repeat("z", 20)
+			doc := map[string]any{
+				"openapi": "3.0.0",
+				"info":    map[string]any{"title": "Unicode", "version": "1"},
+				"servers": []map[string]any{{"url": "https://example.invalid"}},
+				"paths": map[string]any{"/probe": map[string]any{"get": map[string]any{
+					"operationId": "probe", "description": description,
+				}}},
+			}
+			encoded, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, err := openapi.Parse(encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api, err := openapi.Build(spec, openapi.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(api.Tools) != 1 {
+				t.Fatal("positive control: expected one generated tool")
+			}
+			got := api.Tools[0].Description
+			if !utf8.ValidString(got) {
+				t.Fatalf("glyph %q offset %d split in tool description: %q", glyph, offset, got)
+			}
+			if want := prefix + "... (GET /probe)"; got != want {
+				t.Fatalf("glyph %q offset %d: got %q; want %q", glyph, offset, got, want)
+			}
+		}
+	}
 }
 
 func TestOperationsBecomeTools(t *testing.T) {
@@ -569,5 +612,60 @@ func TestSameNameTwoLocationsIsABuildError(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error must name %s, got: %v", want, err)
 		}
+	}
+}
+
+func TestLoadRefusesASpecPastTheCap(t *testing.T) {
+	// #8271 / contract decision 2 (#4375): a fetched spec is refused
+	// past defaults.OpenAPISpecBodyLimit, never silently truncated
+	// into a shorter document that parses wrong downstream.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", int(defaults.OpenAPISpecBodyLimit)+1)))
+	}))
+	defer srv.Close()
+
+	_, err := openapi.Load(context.Background(), srv.URL+"/openapi.json", 0)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("an over-cap spec must fail the fetch with an exceeds error, got: %v", err)
+	}
+}
+
+func TestLoadReadsASpecAtExactlyTheCap(t *testing.T) {
+	// The cap+1 pattern's boundary: exactly-at-cap is read whole
+	// (and then fails as the invalid document it is), not refused
+	// as over-cap.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", int(defaults.OpenAPISpecBodyLimit))))
+	}))
+	defer srv.Close()
+
+	_, err := openapi.Load(context.Background(), srv.URL+"/openapi.json", 0)
+	if err == nil {
+		t.Fatal("a cap-sized body of non-spec bytes must fail to parse")
+	}
+	if strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("an exactly-at-cap body must not be refused as over-cap: %v", err)
+	}
+}
+
+func TestCallRefusesAResponsePastTheCap(t *testing.T) {
+	// #8271 / contract decision 2 (#4375): a tool call's buffered
+	// response body is refused past the same named cap, never
+	// silently truncated into a shorter result.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", int(defaults.OpenAPISpecBodyLimit)+1)))
+	}))
+	defer srv.Close()
+
+	api := build(t, openapi.Options{BaseURL: srv.URL})
+	var tool string
+	for _, tl := range api.Tools {
+		if strings.HasSuffix(tl.Name, "getpet") {
+			tool = tl.Name
+		}
+	}
+	_, err := api.Call(context.Background(), tool, map[string]any{"petId": "123"})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("an over-cap response must fail the call with an exceeds error, got: %v", err)
 	}
 }

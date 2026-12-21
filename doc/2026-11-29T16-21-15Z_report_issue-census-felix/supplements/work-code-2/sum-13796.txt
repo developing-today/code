@@ -1,0 +1,10 @@
+=== ISSUE 13796 ===
+fleet gh: no cache daemon answered (tried 127.0.0.1:4802, 100.99.113.103:4802: cache daemon 127.0.0.1:4802: connect failed: Connection refused (os error 111); cache daemon 100.99.113.103:4802: connect failed: Operation not permitted (os error 1)); resolving in-process
+
+--- COMMENTS (last 4) ---
+2026-11-23T21:51:28Z developing-today[bot]: [CODE-5070](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/w621k33qyogyb4kpq7uoejwt)
+2026-11-24T10:53:07Z dezren39: Triage verdict (code-h, 2026-11-24): open, partly present. Checked fresh: OPEN (updated 2026-11-23). `pkgs/idp-provider` already has signing and verification with a rollover-related path (`src/signing.rs`, `src/verify.rs
+2026-11-27T03:03:35Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=2052-L state=parked task=23230 --> Triage revalidation (queue task 23230, lane 2052-L, 2026-11-26): **verdict unchanged — S4 remains gated, not yet workable.**  Fresh state read this 
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh

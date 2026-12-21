@@ -67,12 +67,15 @@ _UTS46_IGNORED = frozenset(
 # nor any later check catches them, while the Worker's WHATWG parser
 # rejects the URL outright (#516): the Ogham space mark, the line /
 # paragraph separators, Arabic format marks, the bidi marks, embedding
-# / override / isolate controls, ZWNJ / ZWJ outside their joining
-# context, and the replacement character. (The Unicode space
+# / override / isolate controls, and the replacement character.
+# (ZWNJ / ZWJ are absent from this set on purpose: they are CONTEXTJ
+# codepoints, valid inside their RFC 5892 Appendix A joining
+# contexts, and are judged per label by _judge_idna_label (#531).)
+# (The Unicode space
 # separators U+2000-200A, U+202F, U+205F and U+3000 need no entry here:
 # NFKC maps them to an ordinary space, refused by the first arm.)
 _IDNA_DISALLOWED = frozenset(
-    [0x0600, 0x061C, 0x1680, 0x200C, 0x200D, 0x200E, 0x200F, 0x2028, 0x2029, 0xFFFD]
+    [0x0600, 0x061C, 0x1680, 0x200E, 0x200F, 0x2028, 0x2029, 0xFFFD]
     + list(range(0x202A, 0x202F))
     + list(range(0x2066, 0x206A))
 )
@@ -686,7 +689,26 @@ def _judge_a_label(label, host):
     # fullwidth solidus U+FF0F, a space-class character such as
     # U+2000, or an ignored codepoint) passed every check while the
     # Worker's WHATWG validator refuses the label outright (#588).
-    mapped = unicodedata.normalize("NFKC", decoded).lower()
+    normalized = unicodedata.normalize("NFKC", decoded)
+    lowered = normalized.lower()
+    # UTS-46 preserves the Cherokee uppercase letters U+13A0-U+13F4:
+    # they are PVALID there and the Worker's WHATWG validator accepts
+    # a label carrying one, but Python's lower() maps each of them to
+    # the Cherokee lowercase block (U+AB70-U+ABC4), so the plain
+    # lower() above would refuse every such label (#24047, from the
+    # Codex review of PR #3774). Restore each Cherokee uppercase
+    # letter the full-string lower() folded, walking the two strings
+    # in step (a character's lower() can expand, e.g. U+0130, so the
+    # spans are aligned per character, not by index).
+    mapped_chars = []
+    pos = 0
+    for c in normalized:
+        span = lowered[pos : pos + len(c.lower())]
+        pos += len(span)
+        if 0x13A0 <= ord(c) <= 0x13F4:
+            span = c
+        mapped_chars.append(span)
+    mapped = "".join(mapped_chars)
     mapped = mapped.translate({cp: None for cp in _UTS46_IGNORED})
     if mapped != decoded:
         raise ValueError(
@@ -717,8 +739,19 @@ def _judge_idna_label(label, host):
     # - it carries an unassigned codepoint (category Cn — UTS-46
     #   marks it disallowed, but the raw punycode codec happily
     #   encodes it) or a format character (category Cf — IDNA
-    #   disallows them all; the CONTEXTJ pair ZWNJ/ZWJ is refused by
-    #   the forbidden-character checks before this helper runs);
+    #   disallows them all, with the single CONTEXTJ exception
+    #   judged by the next rule);
+    # - it carries a ZWNJ / ZWJ outside its RFC 5892 Appendix A
+    #   context (#531): a ZWNJ (Appendix A.1) needs a preceding
+    #   character of Joining_Type L or D and a following one of
+    #   Joining_Type R or D, Transparent characters skipped; a ZWJ
+    #   (Appendix A.2) needs an immediately preceding character
+    #   with Canonical_Combining_Class 230 (a virama). Inside those
+    #   contexts — Arabic-script ZWNJ, Indic virama + ZWJ — the
+    #   Worker accepts the label, so the blanket refusal #530
+    #   shipped over-refused it. The judgement is delegated to the
+    #   pinned idna library's valid_contextj, which carries the
+    #   full Unicode joining tables;
     # - it begins with a combining mark (UTS-46 requires a label to
     #   start with a non-mark);
     # - it violates the bidi rule (RFC 5893): a label may not mix
@@ -762,7 +795,7 @@ def _judge_idna_label(label, host):
     # violation the Worker refuses, while at label start the mapped
     # letter is an ordinary first character, closing the former
     # leading-mark over-refusal (#596).
-    # IDNA2008/UTS-46 marks every punctuation, symbol, separator,
+    # IDNA2008/UTS-46 marks every punctuation, separator,
     # private-use and surrogate codepoint DISALLOWED (the CONTEXTO /
     # CONTEXTJ exceptions below are judged by their own rules: the
     # Catalan middle dot and Hebrew punctuation are context-judged
@@ -772,21 +805,36 @@ def _judge_idna_label(label, host):
     # (not Cn), not format characters (not Cf), NFKC leaves most of
     # them unchanged, and the stdlib IDNA-2003 codec's stringprep
     # tables do not prohibit them — so a decoded label carrying
-    # U+00A8, U+00B4, U+037E or a currency/math symbol passed while
-    # the Worker refuses it (#588). Category-based, not an enumerated
-    # table, so it carries no unicodedata version skew of its own.
+    # U+00A8, U+00B4 or U+037E passed while the Worker refuses it
+    # (#588). Category-based, not an enumerated table, so it carries
+    # no unicodedata version skew of its own.
+    # The symbol categories are NOT refused wholesale (#8428): the
+    # Worker judges the WHATWG-parsed host, and WHATWG domainToASCII
+    # accepts the So/Sc/Sm symbols (U+1F600 -> xn--e28h, U+00A4 ->
+    # xn--bba, U+00D7 -> xn--rca, U+20AC -> xn--lzg, all verified
+    # against Node) — #588's premise that the Worker refuses
+    # currency/math symbols does not hold for the URL-parser path.
+    # Parity therefore refuses only what WHATWG refuses in this
+    # family: punctuation and separators as above, and the Sk
+    # modifier symbols (U+00A8/U+00B4 map to space + combining mark
+    # under UTS-46 and domainToASCII returns empty for them).
+    # Accepting So/Sc/Sm is not an SSRF weakening: these labels
+    # resolve through ordinary public DNS to the same A-label form
+    # the Worker certifies, and the private/loopback/link-local
+    # refusals live in the address checks, not in this category rule.
     if any(
         ord(c) > 0x7F
         and ord(c) not in (0x00B7, 0x05F3, 0x05F4, 0x066B, 0x066C, 0x203F, 0x2040)
         and (
-            unicodedata.category(c)[0] in "PSZ"
+            unicodedata.category(c)[0] in "PZ"
+            or unicodedata.category(c) == "Sk"
             or unicodedata.category(c) in ("Co", "Cs")
         )
         for c in label
     ):
         raise ValueError(
             f"refusing to crawl host {host}: label {label!r} "
-            "contains an IDNA-disallowed punctuation, symbol or separator character"
+            "contains an IDNA-disallowed punctuation, separator or modifier-symbol character"
         )
     label = label.translate({0x0345: "ι"})
     if any(_maps_to_label_separator(c) for c in label if ord(c) > 0x7F):
@@ -796,11 +844,21 @@ def _judge_idna_label(label, host):
             f"refusing to crawl host {host}: label {label!r} "
             "contains a character that maps to a label separator"
         )
-    if any(unicodedata.category(c) in ("Cn", "Cf") for c in label):
+    if any(
+        unicodedata.category(c) in ("Cn", "Cf") and ord(c) not in (0x200C, 0x200D)
+        for c in label
+    ):
         raise ValueError(
             f"refusing to crawl host {host}: label {label!r} "
             "contains an unassigned or format character"
         )
+    for pos, c in enumerate(label):
+        if ord(c) in (0x200C, 0x200D) and not idna.core.valid_contextj(label, pos):
+            raise ValueError(
+                f"refusing to crawl host {host}: label {label!r} "
+                "carries a zero-width joiner outside its RFC 5892 "
+                "Appendix A joining context"
+            )
     if unicodedata.category(label[0]).startswith("M"):
         raise ValueError(
             f"refusing to crawl host {host}: label {label!r} "
@@ -1304,7 +1362,7 @@ def _split_userinfo(url):
     return stripped, f"Basic {token.decode('ascii')}"
 
 
-def _apply_userinfo_auth(req):
+def _apply_userinfo_auth(req, relative_base=None):
     # Point a Request at its userinfo-stripped URL and (re)derive its
     # Authorization header from that URL's own userinfo (#622).
     # Redirect handling needs the re-derivation, not just the strip:
@@ -1313,7 +1371,30 @@ def _apply_userinfo_auth(req):
     # Authorization would leak to a redirect target that carries no
     # credentials of its own, and a credentialed target would be
     # fetched with the previous hop's credentials (or none).
+    # The request's credentialed form is remembered on the request
+    # itself: urllib resolves a relative Location against full_url —
+    # the stripped form — while the Worker resolves it against the
+    # credentialed URL (new URL(location, current) in src/lib.ts),
+    # whose userinfo a relative reference retains (#23203). A target
+    # reached by a relative reference from a credentialed same-origin
+    # URL therefore inherits that URL's credentials; an absolute
+    # target (relative_base=None) inherits nothing.
+    req._credentialed_url = req.full_url
     stripped, auth = _split_userinfo(req.full_url)
+    if auth is None and relative_base is not None:
+        base_stripped, base_auth = _split_userinfo(relative_base)
+        base_parts = urlsplit(base_stripped)
+        parts = urlsplit(stripped)
+        if (
+            base_auth is not None
+            and parts.scheme == base_parts.scheme
+            and parts.netloc == base_parts.netloc
+        ):
+            auth = base_auth
+            base_userinfo = urlparse(relative_base).netloc.rpartition("@")[0]
+            req._credentialed_url = parts._replace(
+                netloc=f"{base_userinfo}@{parts.netloc}"
+            ).geturl()
     if stripped != req.full_url:
         req.full_url = stripped
     if req.has_header("Authorization"):
@@ -1321,6 +1402,23 @@ def _apply_userinfo_auth(req):
     if auth is not None:
         req.add_header("Authorization", auth)
     return req
+
+
+def _relative_redirect_base(req, headers):
+    # The credentialed URL a redirect's Location resolves against when
+    # the Location is a relative reference (no scheme, no authority):
+    # WHATWG resolution retains the base's userinfo for such targets
+    # (#23203). An absolute or protocol-relative Location carries its
+    # own authority and inherits nothing — None.
+    if not headers:
+        return None
+    location = headers.get("location") or headers.get("uri")
+    if not location:
+        return None
+    parts = urlsplit(location)
+    if parts.scheme or parts.netloc:
+        return None
+    return getattr(req, "_credentialed_url", req.full_url)
 
 
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -1338,8 +1436,11 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         followed = super().redirect_request(req, fp, code, msg, headers, newurl)
         if followed is not None:
             # A redirect target carrying userinfo fetches the same way
-            # as a start URL with userinfo (#622).
-            _apply_userinfo_auth(followed)
+            # as a start URL with userinfo (#622); a target reached by
+            # a relative Location from a credentialed URL inherits
+            # that URL's credentials, as the Worker's resolution
+            # against the credentialed URL does (#23203).
+            _apply_userinfo_auth(followed, _relative_redirect_base(req, headers))
         return followed
 
 

@@ -1744,14 +1744,8 @@ async fn save_registry(path: &Path, registry: &Registry) -> Result<()> {
             .await
             .context("creating registry parent directory")?;
     }
-    // Atomic write: temp file then rename.
     let tmp = path.with_extension("json.tmp");
-    tokio::fs::write(&tmp, &json)
-        .await
-        .context("writing registry temp file")?;
-    tokio::fs::rename(&tmp, path)
-        .await
-        .context("renaming registry temp to final")?;
+    id_core::durable_write::write_durable(path, &tmp, &json).context("writing registry")?;
     Ok(())
 }
 
@@ -2124,6 +2118,45 @@ mod tests {
         let err = decode_omega_key(&raw).unwrap_err();
         assert!(
             err.to_string().contains("expected 3"),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// Build a tag key with one field containing a tuple deeper than the
+    /// decoder's accepted nesting limit. The terminators unwind each nested
+    /// tuple; the remaining fields keep the outer alpha/omega key well-formed.
+    fn encode_overdepth_tag_key(deep_field_first: bool) -> Vec<u8> {
+        use id_core::tuple::MAX_TUPLE_NESTING_DEPTH;
+
+        let mut raw = vec![0x05; MAX_TUPLE_NESTING_DEPTH + 1];
+        raw.extend_from_slice(&[0x02, b'x', 0x00, 0x00]);
+        raw.resize(raw.len() + MAX_TUPLE_NESTING_DEPTH + 1, 0x00);
+        if deep_field_first {
+            // α: (subject, key, value)
+            raw.extend_from_slice(&[0x02, b'k', 0x00, 0x00, 0x00]);
+        } else {
+            // Ω: (value, key, subject)
+            raw.extend_from_slice(&[0x02, b'k', 0x00, 0x00, 0x02, b's', 0x00, 0x00]);
+        }
+        raw
+    }
+
+    #[test]
+    fn test_decode_alpha_key_rejects_overdepth_nested_field() {
+        let raw = encode_overdepth_tag_key(true);
+        let err = decode_alpha_key(&raw).unwrap_err();
+        assert!(
+            err.to_string().contains("maximum decode depth"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_decode_omega_key_rejects_overdepth_nested_field() {
+        let raw = encode_overdepth_tag_key(false);
+        let err = decode_omega_key(&raw).unwrap_err();
+        assert!(
+            err.to_string().contains("maximum decode depth"),
             "unexpected error: {err}"
         );
     }
@@ -2615,8 +2648,8 @@ mod tests {
 
     #[test]
     fn test_parse_search_empty() {
-        assert!(parse_search_query("").unwrap().is_empty());
-        assert!(parse_search_query("   ").unwrap().is_empty());
+        assert_eq!(parse_search_query("").unwrap(), [] as [SearchTerm; 0]);
+        assert_eq!(parse_search_query("   ").unwrap(), [] as [SearchTerm; 0]);
     }
 
     #[test]

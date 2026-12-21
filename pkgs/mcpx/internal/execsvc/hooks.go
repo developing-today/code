@@ -71,16 +71,21 @@ var hookTimeout = defaults.ExecHookTimeout
 // exists is a file; anything else is source.
 //
 // `Prompt` is prompt text with @placeholders, sent to the configured model
-// provider (prompt_hooks.go). Its only implemented effect is advise.
+// provider (prompt_hooks.go). Its implemented effects are advise (any
+// phase), propose (the outcome phases only; #11141), ask (the
+// before phase only, fail-closed; #15809) and apply (the outcome
+// phases only; #15845).
 type Hook struct {
 	Phase  string `json:"phase"`
 	Script string `json:"script"`
 	// Prompt is the prompt action's text. Mutually exclusive with Script.
 	Prompt string `json:"prompt,omitempty"`
 	// Effect declares what the hook's output may do. For a prompt hook it
-	// must be empty or advise in this version; for a script hook it must
-	// agree with the phase's fixed effect when set. Anything else is
-	// refused at validation rather than silently ignored.
+	// must be empty (advise), advise, propose or apply at an outcome
+	// phase, or ask at the before phase;
+	// for a script hook it must agree with the phase's fixed effect when
+	// set. Anything else is refused at validation rather than silently
+	// ignored.
 	Effect string `json:"effect,omitempty"`
 	// Model selects the model a prompt hook asks, in the provider/model
 	// namespace; empty takes the configured default. Script hooks ignore it.
@@ -104,11 +109,20 @@ type HookFrame struct {
 	DurationMs int64           `json:"durationMs,omitempty"`
 	Changed    bool            `json:"changed"`
 	Original   json.RawMessage `json:"original,omitempty"`
-	// Dropped names the keys an output carried that its phase may not
+	// Dropped names the keys an output carried that its action or phase may not
 	// honour. Reported rather than silently ignored.
 	Dropped []string `json:"dropped,omitempty"`
 	Advice  string   `json:"advice,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	// Propose is a prompt hook's proposed replacement (effect
+	// propose), carried beside the original result or error and
+	// never applied by mcpx (0002). Empty for every other hook.
+	Propose json.RawMessage `json:"propose,omitempty"`
+	// Ask is an ask prompt hook's question, raised through the
+	// broker (effect ask, #15809). Refuse is its structured refusal
+	// reason. Empty for every other hook.
+	Ask    string `json:"ask,omitempty"`
+	Refuse string `json:"refuse,omitempty"`
+	Error  string `json:"error,omitempty"`
 	// Model and Provider name what answered a prompt hook, as the model
 	// layer reports them. Empty for script hooks.
 	Model    string `json:"model,omitempty"`
@@ -131,6 +145,11 @@ type hookContext struct {
 	// Calls are the tool calls the script made before this hook ran, in
 	// the same hashed-arguments shape call frames carry.
 	Calls []CallInfo `json:"calls,omitempty"`
+	// CallsError is non-empty when the run could not collect its tool-call
+	// history. In that case @calls is an explicit unavailable object, not [];
+	// scripts can branch on this field rather than mistaking missing history
+	// for a run that made no calls.
+	CallsError string `json:"callsError,omitempty"`
 }
 
 // hookOutput is what a hook may return: one JSON object on stdout.
@@ -170,8 +189,24 @@ func validateHooks(hooks []Hook, origin string) error {
 		case !hasScript && !hasPrompt:
 			return fmt.Errorf("exec: %s hook %d (%s): declares neither script nor prompt", origin, i, h.Phase)
 		}
-		if hasPrompt && h.Effect != "" && h.Effect != hookEffectAdvise {
-			return fmt.Errorf("exec: %s hook %d (%s): prompt effect %q is not implemented (only %q in this slice; the other dial levels stay with #1929)", origin, i, h.Phase, h.Effect, hookEffectAdvise)
+		if hasPrompt {
+			switch h.Effect {
+			case "", hookEffectAdvise:
+			case hookEffectAsk:
+				if h.Phase != HookBefore {
+					return fmt.Errorf("exec: %s hook %d (%s): prompt effect %q is only available at %s: asking is a gate on an operation that has not run, and at %s the operation is already complete (0002)", origin, i, h.Phase, h.Effect, HookBefore, h.Phase)
+				}
+			case hookEffectPropose:
+				if h.Phase != HookOnSuccess && h.Phase != HookOnError {
+					return fmt.Errorf("exec: %s hook %d (%s): prompt effect %q is only available at %s and %s: a proposal needs a result or an error to propose against, and %s is clamped to at most %q (0001)", origin, i, h.Phase, h.Effect, HookOnSuccess, HookOnError, h.Phase, hookEffectAdvise)
+				}
+			case hookEffectApply:
+				if h.Phase != HookOnSuccess && h.Phase != HookOnError {
+					return fmt.Errorf("exec: %s hook %d (%s): prompt effect %q is only available at %s and %s: a replacement needs a result or an error to replace, and %s is clamped to at most %q (0001)", origin, i, h.Phase, h.Effect, HookOnSuccess, HookOnError, h.Phase, hookEffectAdvise)
+				}
+			default:
+				return fmt.Errorf("exec: %s hook %d (%s): prompt effect %q is not implemented (only %q, %q, %q and %q are implemented for prompt hooks; the other dial levels stay with #1929)", origin, i, h.Phase, h.Effect, hookEffectAdvise, hookEffectPropose, hookEffectAsk, hookEffectApply)
+			}
 		}
 		if hasScript && h.Effect != "" && h.Effect != effectFor(h.Phase) {
 			return fmt.Errorf("exec: %s hook %d (%s): script effect %q conflicts with the phase's fixed effect %q", origin, i, h.Phase, h.Effect, effectFor(h.Phase))
@@ -214,6 +249,10 @@ type hookRun struct {
 	// Failed is true when the hook itself did not run or did not produce a
 	// JSON object. It is a result, not an error: the run carries on.
 	Failed bool
+	// Refusal is non-empty only for an ask prompt hook that refused
+	// the run (#15809): RunWith honours it at the before phase by
+	// never starting the script, with this text as the run's error.
+	Refusal string
 }
 
 // runHooks executes every hook of one phase and returns what they produced.
@@ -240,10 +279,22 @@ func (s *Service) runHooks(ctx context.Context, phase string, hooks []Hook, hctx
 		// hook carrying one must still run its script (Codex
 		// review, PR #9021).
 		if strings.TrimSpace(h.Prompt) != "" {
-			// A prompt hook only advises: its frame carries the advice,
-			// and applyHookResult is never consulted for it, so it cannot
-			// change the outcome whatever phase it runs in.
+			// Advise and propose prompt hooks never transform the
+			// outcome: both ride in the frame. Apply is the one
+			// prompt effect that may transform, and only through
+			// the shared honouring path: runPromptHook places the
+			// reply's apply value on the run's Out, and it is
+			// honoured here by applyHookResult exactly as a script
+			// hook's output is — so the context refresh above makes
+			// an apply prompt hook after a script hook see the
+			// script hook's transformed value. An ask hook's
+			// refusal rides on the hookRun instead: RunWith honours
+			// it at the before phase by never starting the script.
 			run = s.runPromptHook(ctx, phase, h, hctx, ropts, res)
+			if promptEffect(h) == hookEffectApply {
+				run.Frame.Original = applyHookResult(&run, phase, res)
+				run.Frame.Changed = run.Frame.Original != nil
+			}
 		} else {
 			run = s.runOneHook(ctx, phase, h, hctx, ropts, res, emit)
 			run.Frame.Effect = effectFor(phase)
@@ -375,19 +426,33 @@ func (s *Service) runOneHook(ctx context.Context, phase string, h Hook, hctx hoo
 		out.Frame.Error = "the hook timed out"
 	}
 
+	out.readScriptOutput(stdout.String())
+	return out
+}
+
+// readScriptOutput decodes only a successfully completed script/module hook.
+func (out *hookRun) readScriptOutput(stdout string) {
 	if !out.Failed {
-		text := strings.TrimSpace(stdout.String())
+		text := strings.TrimSpace(stdout)
 		if text != "" {
 			if err := json.Unmarshal([]byte(text), &out.Out); err != nil {
-				// Not an object is not a failure: a hook that printed a
-				// sentence advised, and saying so is more useful than
-				// refusing the answer it did give.
+				// Preserve the existing advice fallback for non-object or invalid output.
 				out.Out = hookOutput{Advise: text}
+			} else {
+				// These effect keys have no script/module implementation. Report
+				// exact top-level presence in fixed order; never interpret values.
+				var fields map[string]json.RawMessage
+				if json.Unmarshal([]byte(text), &fields) == nil {
+					for _, key := range []string{"ask", "refuse", "propose", "run"} {
+						if _, present := fields[key]; present {
+							out.Frame.Dropped = append(out.Frame.Dropped, key)
+						}
+					}
+				}
 			}
 		}
 		out.Frame.Advice = out.Out.Advise
 	}
-	return out
 }
 
 // applyHookResult honours what a hook may change in its phase.

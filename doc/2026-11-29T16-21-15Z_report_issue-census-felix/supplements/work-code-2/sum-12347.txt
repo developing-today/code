@@ -1,0 +1,26 @@
+=== ISSUE 12347 ===
+TITLE: ruleset: verify protection for dezren39/FightGame
+STATE: open  ID: 6537785829
+LABELS: priority/low, kind/infrastructure, epic/github-dynamic-compute, primary-parent/github-dynamic-compute, stray-work
+ASSIGNEES: 
+BODY:
+Per-repository follow-up from #8445 / audit #7010.
+
+## Scope
+Only `dezren39/FightGame`. Add separate active `non_fast_forward` and `deletion` rulesets targeting `~DEFAULT_BRANCH`, with admins exempt via bypass actors; preserve existing settings and read back exact post-state.
+
+## Fresh pre-state (2026-11-22)
+- Repository is public, active, user-owned (`dezren39`), default branch `master`; acting identity has admin permission.
+- Rulesets GET returned an empty list.
+- Classic branch-protection GET returned HTTP 403 “Resource not accessible by integration”; state unknown, not changed.
+
+## Queue disposition
+Parent task 20281 handles #8445 one repository at a time. This follow-up is being processed under that claimed task; no second task will be claimed.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:27:33Z dezren39: ## Fresh verification (2026-11-24, triage task 22173)  Probed fresh via `gh api`; no settings changed.  - **Repository:** `dezren39/FightGame` is **public**, user-owned (owner type `User`), active (not archived/disabled)
+2026-11-24T11:48:26Z dezren39: Lane code-j triage verdict (queue task 23055, 2026-11-24). Fresh read: dezren39/FightGame is public, active, user-owned, default branch master. GET .../rulesets returns [] (no rulesets). Branch protection not changed by 
+2026-11-24T12:23:38Z dezren39: <!-- decision:v1 -->  **Decided: leave the repo unprotected for now.** Drewry, 2026-11-24 06:23 CST (main chat, options widget on the personal-repo protection question).  Context: this repo is public and user-owned, with
+2026-11-29T14:24:45Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **Decided exception — not actionable work:** `dezren39/FightGame` is public and user-owned; its rulesets read back empty and ru
+--- BLOCKED_BY ---

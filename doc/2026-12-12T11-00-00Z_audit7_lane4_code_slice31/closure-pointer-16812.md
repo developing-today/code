@@ -1,0 +1,3 @@
+AUDIT-7 Lane 4 closure pointer — #16811 / PR #16812
+
+Lane 4 did not reopen or edit #16811. PR #16812 replaces the stop-on-empty wake text and its test checks that the prompt contains the keep-scanning instructions. The issue also requires a woken session with an empty draw to demonstrably scan the open-issue pool and pick up work. The only named remote run (46270038401) started after merge and failed at checkout on the deleted branch; the command never ran. No executed test or end-to-end scan evidence appears on the PR or issue. PR #16812 is marked `audit:partial`; please review the closed issue against this acceptance item.

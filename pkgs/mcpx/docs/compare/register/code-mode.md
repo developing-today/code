@@ -19,7 +19,7 @@ the opencode plugin's `mcpx_exec`, pools, credentials) are referred to by that r
 `v1`/`v2` are opencode 1.18.31/2.0.3, `CF` is Cloudflare, and lootbox is the deployed build unless a row says "fork"
 (CODE-01).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID      | Difference                                                             | Labels                                                              | Where it exists                                                                           | mcpx @ 05c78b2                                                                                                                                                                 | Value          | Effort | Risk |
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- | ------ | ---- |
@@ -41,7 +41,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
 | CODE-16 | Cap on the size of returned output                                     | `opencode v1 has` `opencode v2 has` `mcpx has`                      | v1/v2 knob · CF 6,000 tokens · lootbox whole stdout, mcpx capped at `exec.maxOutputBytes` | ✓ — returned stdout capped at the execsvc Result boundary (default 64KiB): head kept, in-band marker names dropped bytes, `stdoutTruncated` set; full record unchanged (#1937) | + high         | S      | med  |
 | CODE-17 | Concurrent tool calls within one program                               | `opencode v1 has`                                                   | v1 8 · v2 unrestricted · lootbox, mcpx, CF no cap                                         | n/a — per-server pool max 4, no per-run cap                                                                                                                                    | + low          | S      | low  |
 | CODE-18 | Upstream call cancelled when the script times out or dies              | `has better replacement`                                            | mcpx ✓ · v1/v2 ✓ · lootbox ✗ · CF unverified                                              | ✓ — context cancel sends `notifications/cancelled`                                                                                                                             | + low          | S      | low  |
-| CODE-19 | Final top-level expression becomes the result                          | `opencode v2 has` `mcpx has`                                    | v2 ✓ · CF ✓ · v1 `null` · lootbox none · mcpx stdout                                      | ✓ — an exec snippet's final top-level expression is its result, beside stdout and `emit()` (#1937)                                                                                                                      | + med          | M      | low  |
+| CODE-19 | Final top-level expression becomes the result                          | `opencode v2 has` `mcpx has`                                        | v2 ✓ · CF ✓ · v1 `null` · lootbox none · mcpx stdout                                      | ✓ — an exec snippet's final top-level expression is its result, beside stdout and `emit()` (#1937)                                                                             | + med          | M      | low  |
 | CODE-20 | What happens to un-awaited calls when the program ends                 | `opencode v1 has` `opencode v2 has`                                 | v1 awaited · v2 interrupted · lootbox, mcpx run on                                        | n/a — the runtime's event loop finishes them                                                                                                                                   | + low          | S      | low  |
 | CODE-21 | Working directory the script runs in                                   | `lootbox has` `has better replacement`                              | lootbox daemon's cwd · mcpx caller's cwd · v1, v2, CF none                                | ✓ — caller's cwd; `/v1/exec` takes `cwd`                                                                                                                                       | + low          | S      | low  |
 | CODE-22 | Caller chooses local or remote execution                               | `mcpx has, others don't`                                            | mcpx ✓ · lootbox always daemon · v1/v2 in-process · CF platform                           | ✓ — `exec.where` auto, local or remote                                                                                                                                         | + med          | S      | low  |
@@ -266,7 +266,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   register's AUTH-25 and AUTH-24.
 - **Sources.** `.lootbox/src/lib/constants.ts:78` `export const DEFAULT_PERMISSION_FLAGS: readonly string[] =
 ["--allow-net"];`; `.lootbox/src/lib/get_config.ts:485`; `internal/runner/runner.go:47` "The default is wide open.";
-  `ASSESSMENT.md:73` "deno run --allow-all --reload=http://localhost:PORT/client.ts --no-check=remote <tmpfile>"
+  `ASSESSMENT.md:73` "deno run --allow-all --reload=http://localhost:PORT/client.ts --no-check=remote &lt;tmpfile&gt;"
 
 ## CODE-09 Cloudflare blocks or proxies all outbound network
 
@@ -560,7 +560,7 @@ input.entry.tool.timeout` (`v1:packages/opencode/src/tool/code-mode.ts:154-158`)
   for writes, which also need a permission.
 - **Sources.** `.lootbox/src/lib/lootbox-cli/exec.ts:40` `ws.send(JSON.stringify({ script, id }));`;
   `.lootbox/src/lib/execute_llm_script.ts:20`; `nix:configuration.nix:742` `WorkingDirectory =
-"/Users/drewry.pope/.config/nix";`
+"/Users/<user>/.config/nix";`
 
 ## CODE-22 Caller chooses local or remote execution
 

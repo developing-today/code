@@ -54,6 +54,12 @@ The script sees `MCPX_RUNTIME` set to the **kind**, not the declared name.
 object, so the nearest file that sets one replaces the whole object from
 files further away, as with any other setting.
 
+## Script environment (`script.devshell`)
+
+The `script.devshell` setting selects the environment a script runs inside. `host` (the default) runs the runtime with the caller's environment, as before. `flake:<ref>` runs it inside the named Nix flake's devshell: the spawn becomes `nix develop <ref> -c <runtime> <args>`, the caller's environment (including `MCPX_*` values and `script.env` pairs) is inherited into the devshell, and the devshell's `PATH` takes precedence for lookups inside. An absent `nix` or an unresolvable ref fails the run loudly, naming the setting — there is no silent fallback to `host`.
+
+A devshell is a reproducible environment, not a security sandbox: it pins tools and libraries, and grants no isolation beyond what the runtime's permission profile already enforces.
+
 ## Capability matrix
 
 What each runtime can actually do for a script, measured rather than
@@ -65,19 +71,20 @@ plus package-resolution and type-check probes run per runtime; if a
 runtime's behaviour changes, the probe test fails and this table must
 be updated in the same change.
 
-| Capability                                                                            | deno               | bun                               | node                              |
-| ------------------------------------------------------------------------------------- | ------------------ | --------------------------------- | --------------------------------- |
-| Environment access (`Deno.env` / `process.env`)                                       | yes                | yes                               | yes                               |
-| `fetch` global                                                                        | yes                | yes                               | yes                               |
-| `node:` builtins (e.g. `node:fs`)                                                     | yes                | yes                               | yes                               |
-| JSON parse/stringify                                                                  | yes                | yes                               | yes                               |
-| Script-chosen exit code (`Deno.exit` / `process.exit`)                                | yes                | yes                               | yes                               |
-| Bare package resolution from `node_modules`                                           | yes                | yes                               | yes                               |
-| Static type checking before run                                                       | yes (`deno check`) | no — types are stripped unchecked | no — types are stripped unchecked |
-| Permission enforcement (profiles below)                                               | full model         | none (`all` only)                 | partial (`--permission`)          |
-| Python runtime ([#1917](https://github.com/developing-today/code/issues/1917))        | pending            | pending                           | pending                           |
-| Flake environments ([#1921](https://github.com/developing-today/code/issues/1921))    | pending            | pending                           | pending                           |
-| Dependency management ([#1913](https://github.com/developing-today/code/issues/1913)) | pending            | pending                           | pending                           |
+| Capability                                                                            | deno                                                      | bun                                                       | node                                                      |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- |
+| Environment access (`Deno.env` / `process.env`)                                       | yes                                                       | yes                                                       | yes                                                       |
+| `fetch` global                                                                        | yes                                                       | yes                                                       | yes                                                       |
+| `node:` builtins (e.g. `node:fs`)                                                     | yes                                                       | yes                                                       | yes                                                       |
+| JSON parse/stringify                                                                  | yes                                                       | yes                                                       | yes                                                       |
+| Script-chosen exit code (`Deno.exit` / `process.exit`)                                | yes                                                       | yes                                                       | yes                                                       |
+| Bare package resolution from `node_modules`                                           | yes                                                       | yes                                                       | yes                                                       |
+| Static type checking before run                                                       | yes (`deno check`)                                        | no — types are stripped unchecked                         | no — types are stripped unchecked                         |
+| Permission enforcement (profiles below)                                               | full model                                                | none (`all` only)                                         | partial (`--permission`)                                  |
+| Python scripts ([#1917](https://github.com/developing-today/code/issues/1917))        | independent Python interpreter; does not use this runtime | independent Python interpreter; does not use this runtime | independent Python interpreter; does not use this runtime |
+| Roc scripts ([#1964](https://github.com/developing-today/code/issues/1964))           | independent `roc run`; basic-cli platform required        | independent `roc run`; basic-cli platform required        | independent `roc run`; basic-cli platform required        |
+| Flake environments ([#1921](https://github.com/developing-today/code/issues/1921))    | pending                                                   | pending                                                   | pending                                                   |
+| Dependency management ([#1913](https://github.com/developing-today/code/issues/1913)) | pending                                                   | pending                                                   | pending                                                   |
 
 ### Which runtime should I choose?
 

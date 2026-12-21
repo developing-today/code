@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercises the real keeper against temporary primary repos: tracked
-# residue must block snapshot commits, while clean trees still snapshot.
+# residue, untracked files beside the edits and the deploy-clone
+# opt-out must block snapshot commits, while clean trees still snapshot.
 # An untracked secret inside a wholly untracked directory (code#2268)
 # must never be swept into a snapshot (status collapses it to `?? dir/`).
 set -uo pipefail
@@ -54,6 +55,11 @@ residue_paths=(
   'residue/.pre-warm-state'
   'residue/resume-build'
   'residue/proxy.mjs.new'
+  # Mid-name forms (code#16014): the warm-up scripts produce names like
+  # codex-proxy.mjs.pre-warm-<date>, where the residue marker sits after
+  # a real basename, not at its start.
+  'bin/codex-proxy.mjs.pre-warm-20261024'
+  'bin/foo.resume-build'
 )
 for path in "${residue_paths[@]}"; do
   mkdir -p "$R1/$(dirname "$path")"
@@ -175,8 +181,10 @@ grep -Fq -- 'untracked file(s)' "$TMP_ROOT/untracked-secret.log" ||
 grep -Fq -- 'secret-shaped path present' "$TMP_ROOT/untracked-secret.log" ||
   fail 'untracked-secret case: report missing secret-shaped-path refusal'
 
-# An ordinary untracked directory does not trip the guard; the regular
-# tracked snapshot still succeeds, without adding untracked files.
+# Untracked files beside tracked edits are usually one change: a
+# tracked-only snapshot would push half of it (code#12162, where
+# server.ts imported a prompts.ts that stayed untracked). The keeper
+# holds the snapshot and leaves both halves on disk.
 H8="$TMP_ROOT/untracked-ordinary-home"
 R8="$H8/code"
 new_repo "$R8"
@@ -184,14 +192,117 @@ printf 'snapshot candidate\n' >>"$R8/tracked.txt"
 mkdir -p "$R8/notes"
 printf 'ordinary fixture\n' >"$R8/notes/readme.txt"
 run_keeper "$H8" "$TMP_ROOT/untracked-ordinary.log"
-check 'untracked-ordinary case: tracked snapshot committed' \
-  '2' "$(git -C "$R8" rev-list --count HEAD)"
-check 'untracked-ordinary case: snapshot includes tracked file only' \
-  'tracked.txt' "$(git -C "$R8" show HEAD --name-only --format='')"
+check 'untracked-ordinary case: no tracked-only snapshot' \
+  '1' "$(git -C "$R8" rev-list --count HEAD)"
+check 'untracked-ordinary case: tracked edit remains dirty' \
+  'tracked.txt' "$(git -C "$R8" diff --name-only)"
 check 'untracked-ordinary case: ordinary file remains untracked' \
   '?? notes/' "$(git -C "$R8" status --porcelain -- notes)"
-grep -Fq -- 'committed 1 tracked entries on main' "$TMP_ROOT/untracked-ordinary.log" ||
-  fail 'untracked-ordinary case: report missing successful snapshot'
+grep -Fq -- 'would push half a change' "$TMP_ROOT/untracked-ordinary.log" ||
+  fail 'untracked-ordinary case: report missing half-change hold'
+
+# Ignored files are not untracked work: the snapshot still commits.
+H9="$TMP_ROOT/ignored-home"
+R9="$H9/code"
+new_repo "$R9"
+printf 'build/\n' >"$R9/.gitignore"
+git -C "$R9" add -- .gitignore
+git -C "$R9" commit -q -m ignore
+mkdir -p "$R9/build"
+printf 'artifact\n' >"$R9/build/out.txt"
+printf 'snapshot candidate\n' >>"$R9/tracked.txt"
+run_keeper "$H9" "$TMP_ROOT/ignored.log"
+check 'ignored case: tracked snapshot committed' '3' "$(git -C "$R9" rev-list --count HEAD)"
+
+# The deploy clone (~/git/code by default) is never snapshotted, even
+# with no untracked files: its changes go through a PR (code#12162).
+H10="$TMP_ROOT/deploy-home"
+R10="$H10/git/code"
+new_repo "$R10"
+printf 'local edit\n' >>"$R10/tracked.txt"
+run_keeper "$H10" "$TMP_ROOT/deploy.log"
+check 'deploy-clone case: no snapshot' '1' "$(git -C "$R10" rev-list --count HEAD)"
+check 'deploy-clone case: edit left on disk' 'tracked.txt' "$(git -C "$R10" diff --name-only)"
+grep -Fq -- 'snapshots are off for this repo' "$TMP_ROOT/deploy.log" ||
+  fail 'deploy-clone case: report missing opt-out reason'
+
+# An empty REPO_KEEPER_NO_SNAPSHOT turns the opt-out off again.
+REPO_KEEPER_NO_SNAPSHOT='' run_keeper "$H10" "$TMP_ROOT/deploy-off.log"
+check 'opt-out disabled: deploy clone snapshots' '2' "$(git -C "$R10" rev-list --count HEAD)"
+
+# code#12520: a CLEAN diverged primary (a rebuild committed a
+# flake.lock change on local main while origin/main moved) hands its
+# local commits to origin on rebuild/<host>-<short hash> WITHOUT
+# moving local main; a second run pushes nothing new; a dirty
+# diverged tree pushes nothing.
+ORIGIN2_BARE="$TMP_ROOT/origin2.git"
+git init -q --bare -b main "$ORIGIN2_BARE"
+ADV2="$TMP_ROOT/advancer2"
+git clone -q "$ORIGIN2_BARE" "$ADV2"
+printf 'lock v1\n' >"$ADV2/flake.lock"
+git -C "$ADV2" add -- flake.lock
+git -C "$ADV2" commit -q -m initial
+git -C "$ADV2" push -q origin main
+
+H11="$TMP_ROOT/diverged-home"
+R11="$H11/code"
+git clone -q "$ORIGIN2_BARE" "$R11"
+printf 'lock v2 (rebuild)\n' >"$R11/flake.lock"
+git -C "$R11" commit -q -am 'rebuild: flake.lock update'
+printf 'upstream\n' >>"$ADV2/flake.lock"
+git -C "$ADV2" commit -q -am upstream
+git -C "$ADV2" push -q origin main
+local_head_before="$(git -C "$R11" rev-parse HEAD)"
+run_keeper "$H11" "$TMP_ROOT/diverged.log"
+# The keeper names the branch rebuild/<host>-<short HEAD> from its OWN
+# hostname lookup (with a 'host' fallback when the lookup fails). This
+# suite must not repeat that lookup to predict the name: the two calls
+# are independent, and under load one can fail while the other
+# succeeds, leaving the suite expecting rebuild/-<hash> for a branch
+# the keeper pushed under a different name (code#17813). Discover the
+# pushed branch from the bare origin instead: exactly one rebuild/*
+# branch may exist, pointing at the local HEAD.
+rbranch="$(git --git-dir="$ORIGIN2_BARE" for-each-ref --format='%(refname:short)' 'refs/heads/rebuild/*')"
+check 'diverged case: exactly one rebuild branch pushed' \
+  "1" "$(git --git-dir="$ORIGIN2_BARE" for-each-ref 'refs/heads/rebuild/*' | wc -l)"
+check 'diverged case: local commits pushed to the rebuild branch' \
+  "$local_head_before" "$(git --git-dir="$ORIGIN2_BARE" rev-parse "$rbranch")"
+check 'diverged case: local main untouched' \
+  "$local_head_before" "$(git -C "$R11" rev-parse main)"
+grep -Fq -- "pushed local commits to origin/$rbranch" "$TMP_ROOT/diverged.log" ||
+  fail 'diverged case: report missing rebuild-branch push line'
+
+run_keeper "$H11" "$TMP_ROOT/diverged2.log"
+check 'diverged case: second run pushes nothing new' \
+  "$local_head_before" "$(git --git-dir="$ORIGIN2_BARE" rev-parse "$rbranch")"
+grep -Fq -- "already on origin/$rbranch" "$TMP_ROOT/diverged2.log" ||
+  fail 'diverged case: second run missing already-pushed line'
+
+H12="$TMP_ROOT/diverged-dirty-home"
+R12="$H12/code"
+git clone -q "$ORIGIN2_BARE" "$R12"
+printf 'lock v3 (rebuild)\n' >"$R12/flake.lock"
+git -C "$R12" commit -q -am 'rebuild: flake.lock update'
+printf 'upstream again\n' >>"$ADV2/flake.lock"
+git -C "$ADV2" commit -q -am 'upstream again'
+git -C "$ADV2" push -q origin main
+printf 'uncommitted edit\n' >>"$R12/flake.lock"
+run_keeper "$H12" "$TMP_ROOT/diverged-dirty.log"
+# Same discovery rule as the clean case (code#17813): the dirty tree's
+# HEAD must not appear on any rebuild/* branch in the bare origin
+# (the one rebuild branch there is the clean case's, at a different
+# commit).
+dirty_head="$(git -C "$R12" rev-parse HEAD)"
+while IFS= read -r ref; do
+  [ -n "$ref" ] || continue
+  if [ "$(git --git-dir="$ORIGIN2_BARE" rev-parse "$ref")" = "$dirty_head" ]; then
+    fail 'diverged-dirty case: dirty tree pushed a rebuild branch'
+  fi
+done <<EOF_REFS
+$(git --git-dir="$ORIGIN2_BARE" for-each-ref --format='%(refname)' 'refs/heads/rebuild/*')
+EOF_REFS
+grep -Fq -- 'DIVERGED' "$TMP_ROOT/diverged-dirty.log" ||
+  fail 'diverged-dirty case: report missing diverged line'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)" >&2

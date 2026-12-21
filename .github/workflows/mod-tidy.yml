@@ -1,11 +1,10 @@
 name: Go Mod Tidy
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/graph/**"
-      - ".github/workflows/mod-tidy.yml"
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "17 7 * * *"
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
@@ -21,10 +20,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/graph/go.mod
           cache-dependency-path: pkgs/graph/go.sum
@@ -43,7 +42,7 @@ jobs:
           fi
 
       - name: Commit tidy changes on main
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'schedule'
         run: |
           if [[ -z "$(git status --short --untracked-files=all -- pkgs/graph/go.mod pkgs/graph/go.sum)" ]]; then
             exit 0

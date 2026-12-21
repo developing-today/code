@@ -3,9 +3,23 @@
 # Use a temporary fixture tree and stub cargo so the oracle is the logged
 # invocation set: valid shards partition every target exactly once; invalid
 # or empty shards never invoke cargo.
+# Usage: test-shard-sandbox-test.sh
+#   Accepts no positional arguments (operator-script argument contract,
+#   #3352 / #10569): extra arguments are rejected before any fixture work.
 set -euo pipefail
 
+usage() {
+  echo "Usage: test-shard-sandbox-test.sh" >&2
+}
+
+if [[ $# -ne 0 ]]; then
+  usage
+  echo "Error: unaccounted argument(s): $*" >&2
+  exit 1
+fi
+
 script="$(cd "$(dirname "$0")" && pwd)/test-shard-sandbox.sh"
+self="$(cd "$(dirname "$0")" && pwd)/test-shard-sandbox-test.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -46,14 +60,14 @@ check_shard() {
 
 # Sorted targets are a,b,c,d,e,f,g,h,nested; the reference partition is
 # index modulo four. Shard zero also retains the existing bins/doc calls.
-check_shard 0 'cargo nextest run --all-features --test a --test e --test nested -E not test(serve_tests)' 3
+check_shard 0 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' 3
 grep -Fqx 'cargo nextest run --all-features --bins -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --bins invocation'
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --doc invocation'
-check_shard 1 'cargo nextest run --all-features --test b --test f -E not test(serve_tests)' 1
-check_shard 2 'cargo nextest run --all-features --test c --test g -E not test(serve_tests)' 1
-check_shard 3 'cargo nextest run --all-features --test d --test h -E not test(serve_tests)' 1
+check_shard 1 'cargo nextest run --all-features --test=b --test=f -E not test(serve_tests)' 1
+check_shard 2 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 1
+check_shard 3 'cargo nextest run --all-features --test=d --test=h -E not test(serve_tests)' 1
 
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
@@ -61,7 +75,7 @@ bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'leading-zero decimal invocation failed'
 }
-grep -Fqx 'cargo nextest run --all-features --test a --test e --test nested -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'leading-zero decimal invocation selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
 [[ ${cargo_calls} -eq 3 ]] ||
@@ -74,7 +88,7 @@ bash ./test-shard-sandbox.sh 0 0009223372036854775807 >"${tmp}/out" 2>"${tmp}/er
   cat "${tmp}/err" >&2
   fail 'maximum signed integer count was rejected'
 }
-grep -Fqx 'cargo nextest run --all-features --test a -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=a -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'maximum signed integer count selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
 [[ ${cargo_calls} -eq 3 ]] ||
@@ -108,6 +122,24 @@ expect_invalid 'SHARD must be less than COUNT' 9223372036854775807 9223372036854
 expect_invalid 'SHARD exceeds the supported integer range' 0009223372036854775808 9223372036854775807
 expect_invalid 'COUNT exceeds the supported integer range' 0 0009223372036854775808
 
+# Own argument contract (#10569): this script takes no arguments either.
+# A copy invoked with an extra argument must be rejected (exit 1, usage
+# + unaccounted-argument on stderr) before any fixture work. TMPDIR is
+# pointed at a fresh dir so a broken preflight would leave its mktemp
+# tree behind as evidence.
+mkdir -p "${tmp}/selfcheck-empty"
+cp "$self" "${tmp}/selfcheck.sh"
+rc=0
+TMPDIR="${tmp}/selfcheck-empty" bash "${tmp}/selfcheck.sh" extra >"${tmp}/selfcheck.out" 2>"${tmp}/selfcheck.err" || rc=$?
+[ "$rc" -eq 1 ] || fail "own extra argument exited $rc instead of 1"
+grep -Fq 'Usage: test-shard-sandbox-test.sh' "${tmp}/selfcheck.err" ||
+  fail 'own extra argument did not print usage'
+grep -Fq 'unaccounted argument' "${tmp}/selfcheck.err" ||
+  fail 'own extra argument did not report unaccounted argument'
+if [ -n "$(ls -A "${tmp}/selfcheck-empty")" ]; then
+  fail 'own extra argument did fixture work before rejection'
+fi
+
 # A valid range can still select no targets (for example a shard count
 # larger than the target set); that must fail safely, never run unfiltered.
 rm -rf tests
@@ -123,5 +155,53 @@ grep -Fq 'no test targets selected for shard 1/4' "${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'empty valid shard did not explain the selection failure'
 }
+
+# An empty target set (no tests/*.rs at all, e.g. invoked from the
+# wrong CWD) must also refuse before cargo: sorting an empty array
+# through printf used to manufacture one empty-string target and
+# invoke cargo with a bogus empty --test argument.
+rm -rf tests
+mkdir -p tests
+: >"${CARGO_LOG}"
+if bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err"; then
+  fail 'empty target set unexpectedly succeeded'
+fi
+[[ ! -s ${CARGO_LOG} ]] ||
+  fail "empty target set reached cargo: $(cat "${CARGO_LOG}")"
+grep -Fq 'no test targets found' "${tmp}/err" || {
+  cat "${tmp}/err" >&2
+  fail 'empty target set did not explain the failure'
+}
+
+# A dash-prefixed target file must reach cargo as a target name
+# (--test=-dash), not be parsed as a flag (--test -dash).
+: >tests/-dash.rs
+: >"${CARGO_LOG}"
+bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err" || {
+  cat "${tmp}/err" >&2
+  fail 'dash-prefixed target invocation failed'
+}
+grep -Fqx 'cargo nextest run --all-features --test=-dash -E not test(serve_tests)' "${CARGO_LOG}" ||
+  fail "dash-prefixed target not passed as --test=-dash (log: $(cat "${CARGO_LOG}"))"
+
+# Boundary (#23834): duplicate target names (foo.rs + foo/main.rs)
+# must refuse before cargo — dealing both breaks the partition.
+: >tests/dup.rs
+mkdir -p tests/dup
+: >tests/dup/main.rs
+expect_invalid 'duplicate test target: dup' 0 1
+rm -rf tests/dup tests/dup.rs
+
+# A newline in a target filename must refuse, not split into two
+# forged targets through the newline-joined sort.
+: >"$(printf 'tests/a\nb.rs')"
+expect_invalid 'invalid test target name' 0 1
+rm "$(printf 'tests/a\nb.rs')"
+
+# A symlinked target entry imports a target from outside the tree;
+# refuse it by name before cargo.
+ln -s /dev/null tests/linked.rs
+expect_invalid 'symlinked test target entry' 0 1
+rm tests/linked.rs
 
 echo 'test-shard-sandbox tests passed'

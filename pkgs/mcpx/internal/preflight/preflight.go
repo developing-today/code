@@ -47,6 +47,9 @@ func (p Problem) String() string {
 // Report is everything found.
 type Report struct {
 	Problems []Problem
+	// Prepared is the dependency environment stage 3 materialised,
+	// set only by the import pipeline in prepare mode (#1915).
+	Prepared *PreparedSet
 }
 
 // Add records a problem.
@@ -178,11 +181,30 @@ func writable(path string, info os.FileInfo) bool {
 type TypeCheckMode string
 
 const (
-	TypeCheckOff    TypeCheckMode = "off"
+	TypeCheckOff TypeCheckMode = "off"
+	// TypeCheckSyntax asks only whether the selected runtime can parse
+	// the program (#1911 slice 3). It resolves no imports and checks no
+	// types: see SyntaxCheck.
+	TypeCheckSyntax TypeCheckMode = "syntax"
 	TypeCheckTypes  TypeCheckMode = "types"
 	TypeCheckOn     TypeCheckMode = TypeCheckTypes // legacy name for callers
 	TypeCheckStrict TypeCheckMode = "strict"
 )
+
+// ShouldSkipJSCheck is the script.checkJs gate (#1911 slice 2): when
+// checkJs is off, a JavaScript entry is not type checked at all —
+// Deno would otherwise still report // @ts-check pragma errors in it.
+// TypeScript entries are never skipped by this gate.
+func ShouldSkipJSCheck(entry string, checkJs bool) bool {
+	if checkJs {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(entry)) {
+	case ".js", ".mjs", ".cjs":
+		return true
+	}
+	return false
+}
 
 // TypeCheck resolves and checks a program without running it.
 //
@@ -224,9 +246,22 @@ func TypeCheckResolved(ctx context.Context, runtimeBin, entry string, mode TypeC
 // for checker errors and runtimes that cannot check. The switch policy uses
 // Deno as a checker only; it does not alter the runtime selected for execution.
 func TypeCheckWithPolicy(ctx context.Context, runtimeBin, entry string, mode TypeCheckMode, timeout time.Duration, configArgs []string, execDir, onError, onUnsupported string) *Report {
+	return TypeCheckWithPolicyExplicit(ctx, runtimeBin, entry, mode, timeout, configArgs, execDir, onError, onUnsupported, true)
+}
+
+// TypeCheckWithPolicyExplicit is TypeCheckWithPolicy with the caller's
+// explicitness: explicit says the check was actually requested (a setting
+// given in any spelling), as opposed to switched on by a per-command
+// default. The Deno-only notice under the warn policy is shown only for
+// an explicit check (#1868 point 4): a default-on run is quiet on
+// runtimes that strip types rather than checking them.
+func TypeCheckWithPolicyExplicit(ctx context.Context, runtimeBin, entry string, mode TypeCheckMode, timeout time.Duration, configArgs []string, execDir, onError, onUnsupported string, explicit bool) *Report {
 	r := &Report{}
 	if mode == TypeCheckOff || mode == "" {
 		return r
+	}
+	if mode == TypeCheckSyntax {
+		return SyntaxCheck(ctx, SyntaxRuntime{Kind: RuntimeKindOf(runtimeBin), Bin: runtimeBin}, entry, timeout, execDir, onError, onUnsupported, explicit)
 	}
 	base := filepath.Base(runtimeBin)
 	checker := runtimeBin
@@ -242,6 +277,13 @@ func TypeCheckWithPolicy(ctx context.Context, runtimeBin, entry string, mode Typ
 			}
 			checker = deno
 		default: // "warn" is also the zero-value policy for direct callers.
+			if !explicit {
+				// Nobody asked for this check: it is on by a
+				// per-command default, so the notice that it
+				// cannot run here would be noise on every
+				// bun/node run. The check is simply skipped.
+				return r
+			}
 			r.Add(Problem{
 				What:  "script checking is only available under Deno; " + base + " strips types rather than checking them",
 				Where: "script.check",

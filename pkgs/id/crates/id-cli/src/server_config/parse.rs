@@ -158,6 +158,14 @@ pub enum ConfigError {
         /// Which `[create]` list held the repetition.
         list: &'static str,
     },
+    /// A `[[boundaries]]` entry or the `[residency]` table is not a usable boundary (#8851).
+    #[error("{place}: {reason}")]
+    Boundary {
+        /// The entry or table at fault.
+        place: String,
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -170,6 +178,9 @@ struct Raw {
     users: Vec<RawUser>,
     #[serde(default)]
     groups: Vec<RawGroup>,
+    #[serde(default)]
+    boundaries: Vec<id_core::boundary::BoundaryDeclarationBody>,
+    residency: Option<super::boundaries::RawResidency>,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +202,8 @@ struct RawBudgets {
     app_outbound_bytes_per_hour: Option<u64>,
     per_peer_bytes_per_hour: Option<u64>,
     per_peer_burst_bytes_per_minute: Option<u64>,
+    per_world_bytes_per_hour: Option<u64>,
+    per_world_burst_bytes_per_minute: Option<u64>,
     per_ip_bytes_per_hour: Option<u64>,
     #[serde(default)]
     counterparty: Vec<RawCounterparty>,
@@ -332,18 +345,22 @@ pub(super) fn parse(text: &str) -> Result<ServerConfig, ConfigError> {
         None => id_core::abuse::BudgetPolicy::default(),
         Some(raw_budgets) => budget_policy(raw_budgets, &names)?,
     };
+    let boundaries = super::boundaries::parse(&raw.boundaries, raw.residency.as_ref(), |key| {
+        matches!(names.get(key), Some(Object::User(_)))
+    })?;
     Ok(ServerConfig {
         users,
         groups,
         create,
         policy,
         budgets,
+        boundaries,
         names,
         aliases,
     })
 }
 
-/// The #2247 budgets from their `[budgets]` table. Every field the
+/// The #2247/#2262 budgets from their `[budgets]` table. Every field the
 /// table leaves unset keeps its code default, so a table that sets
 /// one knob changes only that knob. Counterparty `peer` names a
 /// declared user key or a raw 64-hex public key; each peer may have
@@ -389,6 +406,15 @@ fn budget_policy(
     }
     if let Some(v) = checked("per_peer_bytes_per_hour", raw.per_peer_bytes_per_hour)? {
         policy.per_peer[1] = BudgetLimit::bytes(3_600_000, v);
+    }
+    if let Some(v) = checked(
+        "per_world_burst_bytes_per_minute",
+        raw.per_world_burst_bytes_per_minute,
+    )? {
+        policy.per_world[0] = BudgetLimit::bytes(60_000, v);
+    }
+    if let Some(v) = checked("per_world_bytes_per_hour", raw.per_world_bytes_per_hour)? {
+        policy.per_world[1] = BudgetLimit::bytes(3_600_000, v);
     }
     if let Some(v) = checked("per_ip_bytes_per_hour", raw.per_ip_bytes_per_hour)? {
         policy.per_ip[0] = BudgetLimit::bytes(3_600_000, v);
@@ -1116,7 +1142,29 @@ mod tests {
         let defaults = id_core::abuse::BudgetPolicy::default();
         assert_eq!(budgets.app_inbound, defaults.app_inbound);
         assert_eq!(budgets.per_peer[0], defaults.per_peer[0]);
+        assert_eq!(budgets.per_world, defaults.per_world);
         assert_eq!(budgets.per_ip, defaults.per_ip);
+    }
+
+    #[test]
+    fn test_budgets_table_configures_world_range_windows() {
+        let parsed = config(
+            "[budgets]\nper_world_burst_bytes_per_minute = 1024\nper_world_bytes_per_hour = 4096\n",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.budgets().per_world,
+            vec![
+                id_core::abuse::BudgetLimit::bytes(60_000, 1024),
+                id_core::abuse::BudgetLimit::bytes(3_600_000, 4096),
+            ]
+        );
+        assert!(matches!(
+            config("[budgets]\nper_world_bytes_per_hour = 0\n"),
+            Err(ConfigError::ZeroBudget {
+                field: "per_world_bytes_per_hour"
+            })
+        ));
     }
 
     #[test]

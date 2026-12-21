@@ -34,15 +34,14 @@
 //!
 //! The manager is generic over the two resource seams
 //! ([`ListenerFactory`] and [`MountSink`]) so the apply logic is
-//! testable without sockets: `cmd_serve` supplies the real factory
-//! (its listener tasks, preserving each listener's `WebSecurity`)
-//! and the real Explorer mount sink. Wiring those adapters, the
-//! operator-only meta-protocol control surface, and the CLI
-//! publish/unpublish/list commands is the remaining slice-3 work;
-//! the CLI must drive THIS manager (never edit the registry file
-//! independently, and never fall back to a local-store operation
-//! when no serve process is running — the design's control
-//! decision).
+//! testable without sockets. The serve adapters in
+//! [serve_publications](crate::commands::serve_publications) supply real
+//! listeners with their per-bind web security and mount worlds on the
+//! existing Explorer listener. Slice 3 also wired operator-only
+//! meta-protocol control and the publish, unpublish and publications CLI
+//! commands (#10410). The CLI drives the running manager: it neither
+//! edits the registry file independently nor falls back to a local-store
+//! mutation when no serve process is running.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -114,6 +113,28 @@ pub struct PublicationManager<F: ListenerFactory, M: MountSink> {
     mounts: M,
     listeners: BTreeMap<SocketAddr, Box<dyn LiveListener>>,
     mounted: Vec<String>,
+}
+
+fn durable_write_stage(error: &anyhow::Error) -> Option<id_core::durable_write::WriteStage> {
+    error
+        .downcast_ref::<id_core::durable_write::DurableWriteError>()
+        .map(id_core::durable_write::DurableWriteError::stage)
+}
+
+fn write_failed_after_rename(error: &anyhow::Error) -> bool {
+    durable_write_stage(error) == Some(id_core::durable_write::WriteStage::AfterRename)
+}
+
+fn registry_after_failed_restore(
+    installed: &Registry,
+    restored: Registry,
+    stage: Option<id_core::durable_write::WriteStage>,
+) -> Registry {
+    if stage == Some(id_core::durable_write::WriteStage::AfterRename) {
+        restored
+    } else {
+        installed.clone()
+    }
 }
 
 impl<F: ListenerFactory, M: MountSink> PublicationManager<F, M> {
@@ -202,14 +223,22 @@ impl<F: ListenerFactory, M: MountSink> PublicationManager<F, M> {
             }
         };
 
-        if let Err(error) = candidate.save(&self.registry_path) {
-            // Save failed: close the staged listener without
-            // changing the active set.
-            if let Some(listener) = staged {
-                listener.close();
+        let durability_error = match candidate.save(&self.registry_path) {
+            Ok(()) => None,
+            Err(error) if write_failed_after_rename(&error) => {
+                // The rename installed this candidate, despite the directory
+                // sync failure. Continue applying it so memory, disk and live
+                // resources agree; report the uncertain durability afterward.
+                Some(error)
             }
-            return Err(error).context("persisting the publications registry");
-        }
+            Err(error) => {
+                // A pre-rename save failure leaves the previous set installed.
+                if let Some(listener) = staged {
+                    listener.close();
+                }
+                return Err(error).context("persisting the publications registry");
+            }
+        };
         self.registry = candidate;
 
         match &publication.placement {
@@ -227,13 +256,37 @@ impl<F: ListenerFactory, M: MountSink> PublicationManager<F, M> {
                     // mount in it; revert the persisted set so the
                     // two never silently disagree, and say so.
                     let mut reverted = self.registry.clone();
-                    let _ = reverted.unpublish(&publication.placement);
-                    let _ = reverted.save(&self.registry_path);
-                    self.registry = reverted;
+                    let revert_result = reverted
+                        .unpublish(&publication.placement)
+                        .and_then(|_| reverted.save(&self.registry_path));
+                    match revert_result {
+                        Ok(()) => self.registry = reverted,
+                        Err(revert_error) => {
+                            // AfterRename means rollback installed `reverted`;
+                            // pre-rename (or a different rollback failure) leaves
+                            // the existing candidate installed. Match memory to
+                            // whichever registry is on disk.
+                            self.registry = registry_after_failed_restore(
+                                &self.registry,
+                                reverted,
+                                durable_write_stage(&revert_error),
+                            );
+                            return Err(error)
+                                .context(format!(
+                                    "reverting the persisted publications registry failed: {revert_error:#}"
+                                ))
+                                .context("applying the path mount after persisting it");
+                        }
+                    }
                     return Err(error).context("applying the path mount after persisting it");
                 }
                 self.mounted.push(path.clone());
             }
+        }
+        if let Some(error) = durability_error {
+            return Err(error).context(
+                "publication was applied, but syncing the registry directory failed after rename",
+            );
         }
         Ok(warning)
     }
@@ -254,9 +307,15 @@ impl<F: ListenerFactory, M: MountSink> PublicationManager<F, M> {
         let previous = self.registry.clone();
         let mut candidate = self.registry.clone();
         let removed = candidate.unpublish(placement)?;
-        candidate
-            .save(&self.registry_path)
-            .context("persisting the publications registry")?;
+        let durability_error = match candidate.save(&self.registry_path) {
+            Ok(()) => None,
+            Err(error) if write_failed_after_rename(&error) => {
+                // The candidate is already installed; finish removing its live
+                // resource before returning the durability warning.
+                Some(error)
+            }
+            Err(error) => return Err(error).context("persisting the publications registry"),
+        };
         self.registry = candidate;
 
         // Act on the REMOVED record's placement, never the caller's
@@ -279,21 +338,51 @@ impl<F: ListenerFactory, M: MountSink> PublicationManager<F, M> {
                         // means the route was NOT removed, so the
                         // live set is unchanged: restore the durable
                         // set to match it before propagating.
-                        let restored = previous.save(&self.registry_path).is_ok();
-                        self.registry = previous;
-                        return Err(error).context(format!(
-                            "removing the live mount at {path} failed; the publication \
-                             was restored to the registry{}",
-                            if restored {
-                                ""
-                            } else {
-                                " in memory (restoring it on disk also failed)"
+                        match previous.save(&self.registry_path) {
+                            Ok(()) => {
+                                self.registry = previous;
+                                return Err(error).context(format!(
+                                    "removing the live mount at {path} failed; the publication was restored to the registry"
+                                ));
                             }
-                        ));
+                            Err(restore_error) if write_failed_after_rename(&restore_error) => {
+                                // The restore rename installed `previous`;
+                                // its sync error makes durability uncertain,
+                                // not the in-memory state. Keep memory in sync
+                                // with the file and report both failures.
+                                self.registry = registry_after_failed_restore(
+                                    &self.registry,
+                                    previous,
+                                    durable_write_stage(&restore_error),
+                                );
+                                return Err(error).context(format!(
+                                    "removing the live mount at {path} failed; the publication was restored in memory and on disk, but syncing its directory failed: {restore_error:#}"
+                                ));
+                            }
+                            Err(restore_error) => {
+                                // The restore did not rename, so disk still
+                                // contains the unpublish candidate. Keep memory
+                                // aligned with disk; the live mount remains due
+                                // to MountSink's failure contract.
+                                self.registry = registry_after_failed_restore(
+                                    &self.registry,
+                                    previous,
+                                    durable_write_stage(&restore_error),
+                                );
+                                return Err(error).context(format!(
+                                    "removing the live mount at {path} failed; restoring the registry failed before rename, so memory and disk retain the unpublished candidate while the live mount remains: {restore_error:#}"
+                                ));
+                            }
+                        }
                     }
                     self.mounted.retain(|mounted| mounted != path);
                 }
             }
+        }
+        if let Some(error) = durability_error {
+            return Err(error).context(
+                "publication was removed, but syncing the registry directory failed after rename",
+            );
         }
         Ok(removed)
     }
@@ -484,6 +573,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rollback_registry_tracks_which_state_the_failed_save_installed() {
+        let mut installed = Registry::default();
+        installed
+            .publish(mount_pub("/arena", false), KNOWN_EXPLORER_ROUTES)
+            .unwrap();
+        let restored = Registry::default();
+
+        assert_eq!(
+            registry_after_failed_restore(
+                &installed,
+                restored.clone(),
+                Some(id_core::durable_write::WriteStage::BeforeRename),
+            ),
+            installed,
+            "pre-rename failure leaves the candidate installed"
+        );
+        assert_eq!(
+            registry_after_failed_restore(
+                &installed,
+                restored.clone(),
+                Some(id_core::durable_write::WriteStage::AfterRename),
+            ),
+            restored,
+            "post-rename failure has installed the restored registry"
+        );
+    }
+
     struct Fixture {
         dir: PathBuf,
         file: PathBuf,
@@ -545,7 +662,7 @@ mod tests {
             .unwrap();
         let mut manager = fx.manager(registry, true);
         let warnings = manager.restore().unwrap();
-        assert!(warnings.is_empty());
+        assert_eq!(warnings, [] as [String; 0]);
         let listed = manager.list();
         assert_eq!(listed.len(), 2);
         let actual = listed[0].actual_addr.expect("listener is live");
@@ -611,7 +728,7 @@ mod tests {
             .push("127.0.0.1:4002".parse().unwrap());
         let mut manager = fx.manager(Registry::default(), true);
         assert!(manager.publish(listener_pub("127.0.0.1:4002")).is_err());
-        assert!(manager.registry().publications.is_empty());
+        assert_eq!(manager.registry().publications, [] as [Publication; 0]);
         assert!(!fx.file.exists(), "nothing was persisted");
         fx.cleanup();
     }
@@ -638,7 +755,7 @@ mod tests {
             },
         );
         assert!(manager.publish(listener_pub("127.0.0.1:4001")).is_err());
-        assert!(manager.registry().publications.is_empty());
+        assert_eq!(manager.registry().publications, [] as [Publication; 0]);
         assert_eq!(
             fx.state.lock().unwrap().closed,
             vec!["127.0.0.1:4001".parse::<SocketAddr>().unwrap()],
@@ -654,7 +771,7 @@ mod tests {
         // Unacknowledged shadow: refused by the registry gate,
         // nothing mounted, nothing persisted.
         assert!(manager.publish(mount_pub("/world", false)).is_err());
-        assert!(fx.state.lock().unwrap().mounted.is_empty());
+        assert_eq!(fx.state.lock().unwrap().mounted, [] as [String; 0]);
         // Acknowledged: warns loudly and mounts.
         let warning = manager.publish(mount_pub("/world", true)).unwrap();
         assert!(
@@ -668,7 +785,7 @@ mod tests {
         let fx2 = Fixture::new("publish-mount-no-explorer");
         let mut manager2 = fx2.manager(Registry::default(), false);
         assert!(manager2.publish(mount_pub("/arena", false)).is_err());
-        assert!(manager2.registry().publications.is_empty());
+        assert_eq!(manager2.registry().publications, [] as [Publication; 0]);
         assert!(!fx2.file.exists());
         fx.cleanup();
         fx2.cleanup();
@@ -700,7 +817,7 @@ mod tests {
             fx.state.lock().unwrap().unmounted,
             vec!["/arena".to_string()]
         );
-        assert!(manager.registry().publications.is_empty());
+        assert_eq!(manager.registry().publications, [] as [Publication; 0]);
         assert_eq!(Registry::load(&fx.file).unwrap().publications.len(), 0);
         // A second unpublish of the same placement is an error.
         assert!(
@@ -737,8 +854,8 @@ mod tests {
             fx.state.lock().unwrap().unmounted,
             vec!["/arena".to_string()]
         );
-        assert!(fx.state.lock().unwrap().live_mounts.is_empty());
-        assert!(manager.registry().publications.is_empty());
+        assert_eq!(fx.state.lock().unwrap().live_mounts, [] as [String; 0]);
+        assert_eq!(manager.registry().publications, [] as [Publication; 0]);
         fx.cleanup();
     }
 
@@ -777,8 +894,8 @@ mod tests {
                 path: "/arena".to_string(),
             })
             .unwrap();
-        assert!(manager.registry().publications.is_empty());
-        assert!(fx.state.lock().unwrap().live_mounts.is_empty());
+        assert_eq!(manager.registry().publications, [] as [Publication; 0]);
+        assert_eq!(fx.state.lock().unwrap().live_mounts, [] as [String; 0]);
         fx.cleanup();
     }
 

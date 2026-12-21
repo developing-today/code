@@ -76,6 +76,17 @@ afterEach(() => {
 });
 
 describe("navigateTo supersession", () => {
+  it("moves focus to the main landmark after navigation", async () => {
+    const navigation = nav.navigateTo("/files");
+    pending.get("/files")!.resolve("<p>files page</p>");
+
+    await navigation;
+
+    const main = document.getElementById("main")!;
+    expect(main.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(main);
+  });
+
   it("drops a slow earlier navigation that resolves after the newer one", async () => {
     const first = nav.navigateTo("/files");
     const second = nav.navigateTo("/edit/b.md");
@@ -247,4 +258,19 @@ describe("fetchPartial x navigateTo (page generation, #1578)", () => {
     await navigation;
     expect(listContent()).toBe("new page list");
   });
+});
+
+// Oracle: the URL and the rendered content describe the same latest committed page.
+it("retains the latest page and query for Back without adding a search history entry", async () => {
+  window.history.replaceState(null, "", "/files");
+  const size = window.history.length;
+  const old = nav.fetchPartial("/api/files?page=2", "#file-list-content");
+  const latest = nav.fetchPartial("/api/files?page=3&show_deleted=true", "#file-list-content");
+  pending.get("/api/files?page=3&show_deleted=true")!.resolve("third");
+  await latest;
+  pending.get("/api/files?page=2")!.resolve("second");
+  await old;
+  expect(window.location.search).toBe("?page=3&show_deleted=true");
+  expect(window.history.length).toBe(size);
+  expect(document.getElementById("file-list-content")?.textContent).toBe("third");
 });

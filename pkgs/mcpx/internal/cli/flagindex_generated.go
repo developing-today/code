@@ -31,6 +31,11 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "header", Usage: "a header sent with every operation call, as KEY=VALUE (repeatable)"},
 		{Name: "replace", Usage: "overwrite a declaration of the same name"},
 	},
+	"auth key create": {
+		{Name: "user", Usage: "user or standing machine role that owns the key"},
+		{Name: "label", Usage: "operator-visible name for this key"},
+		{Name: "ceiling", Usage: "named capability ceiling (default: discovery)"},
+	},
 	"batch": {
 		{Name: "session", Usage: "session key for stateful servers"},
 		{Name: "raw", Usage: "print the full JSON response"},
@@ -92,7 +97,8 @@ var handFlagIndex = map[string][]HandFlag{
 	"exec": {
 		{Name: "ns", Usage: "restrict the client to these namespaces (comma separated)"},
 		{Name: "runtime", Usage: "javascript runtime: auto, deno, bun, node, a name from script.runtimes, or a path"},
-		{Name: "timeout", Usage: "kill the script after this long (0 = no limit)"},
+		{Name: "language", Usage: "script language: auto, typescript, javascript, python, or roc (default: script.language)"},
+		{Name: "timeout", Usage: "kill the script after this long (default: exec.timeout; 0 = no limit)"},
 		{Name: "keep", Usage: "keep the generated client and script for inspection"},
 		{Name: "session", Usage: "session key (default: a fresh one per run)"},
 		{Name: "format", Usage: "log rendering: text, json, json-pretty, logfmt, compact, bare"},
@@ -106,7 +112,7 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "on-error", Usage: "line to run when it throws; repeatable"},
 		{Name: "launcher", Usage: "replace the generated launcher with this source or file"},
 		{Name: "no-launcher", Usage: "run the script with no launcher: no globals, no capture, no wrapper"},
-		{Name: "typecheck", Usage: "check the program before running it: off, types, strict (on aliases types)"},
+		{Name: "typecheck", Usage: "check the program before running it: off, syntax (parse only), types, strict (on aliases types)"},
 		{Name: "prompt", Usage: "synthesize and execute a script from a natural language prompt"},
 		{Name: "validate", Usage: "validate script structure, tool signatures, and syntax without executing"},
 		{Name: "repair", Usage: "automatically attempt script repair using configured model if execution fails"},
@@ -186,8 +192,8 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "run", Usage: "run the script instead of returning it, the same as --autonomy run"},
 		{Name: "autonomy", Usage: "propose returns the script; run executes it (default: prompt.autonomy)"},
 		{Name: "session", Usage: "session key"},
-		{Name: "provider", Usage: "model provider to generate with, overriding the daemon's repair.provider for this request"},
-		{Name: "model", Usage: "model to generate with, overriding the daemon's repair.model for this request"},
+		{Name: "provider", Usage: "model provider to generate with, overriding legacy repair.provider for this request"},
+		{Name: "model", Usage: "model or profile for this prompt, overriding prompt.model/model.default; repair.model may override script repair"},
 		{Name: "set", Usage: "placeholder value for a matched recipe, key=value; repeatable"},
 	},
 	"prompts": {
@@ -220,7 +226,8 @@ var handFlagIndex = map[string][]HandFlag{
 	"run": {
 		{Name: "ns", Usage: "restrict the client to these namespaces (comma separated)"},
 		{Name: "runtime", Usage: "javascript runtime: auto, deno, bun, node, a name from script.runtimes, or a path"},
-		{Name: "timeout", Usage: "kill the script after this long (0 = no limit)"},
+		{Name: "language", Usage: "script language: auto, typescript, javascript, python, or roc (default: script.language)"},
+		{Name: "timeout", Usage: "kill the script after this long (default: exec.timeout; 0 = no limit)"},
 		{Name: "keep", Usage: "keep the generated client and script for inspection"},
 		{Name: "session", Usage: "session key (default: a fresh one per run)"},
 		{Name: "format", Usage: "log rendering: text, json, json-pretty, logfmt, compact, bare"},
@@ -234,7 +241,7 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "on-error", Usage: "line to run when it throws; repeatable"},
 		{Name: "launcher", Usage: "replace the generated launcher with this source or file"},
 		{Name: "no-launcher", Usage: "run the script with no launcher: no globals, no capture, no wrapper"},
-		{Name: "typecheck", Usage: "check the program before running it: off, types, strict (on aliases types)"},
+		{Name: "typecheck", Usage: "check the program before running it: off, syntax (parse only), types, strict (on aliases types)"},
 		{Name: "prompt", Usage: "synthesize and execute a script from a natural language prompt"},
 		{Name: "validate", Usage: "validate script structure, tool signatures, and syntax without executing"},
 		{Name: "repair", Usage: "automatically attempt script repair using configured model if execution fails"},
@@ -305,5 +312,9 @@ var handFlagIndex = map[string][]HandFlag{
 	},
 	"types": {
 		{Name: "no-instructions", Usage: "omit the server's own guidance, which can be long"},
+	},
+	"want": {
+		{Name: "kind", Usage: "list only this kind: request or search-miss"},
+		{Name: "limit", Usage: "list at most this many groups (default all)"},
 	},
 }

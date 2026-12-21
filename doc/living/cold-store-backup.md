@@ -33,6 +33,12 @@ doc) → Google Drive filing. The repair filter sits in the Turso export path
 Shipped and operating nightly. Designed 2026-10-25; first recorded failure
 2026-10-27, fixed in place; clean full-house run 2026-10-28.
 
+The nightly set also archives `fleet-platform` from the active D1 Gateway
+binding. Its same-named Turso database is a stale pre-cutover copy and is kept
+in the separate Turso archive stream for lineage. `fleet-mirror` remains on
+Turso and stays in that stream. The D1 Gateway export rebuilds and integrity
+checks the SQLite snapshot before filing it under `db-backups/d1/`.
+
 ## Next steps
 
 - Immediate: none recorded.
@@ -43,6 +49,18 @@ Shipped and operating nightly. Designed 2026-10-25; first recorded failure
   nightly, Supabase DIY backups (X7), fleet-backups provisioning (#8584),
   hash-tree scoping, Backblaze — the register notes backups is the most
   fragmented domain, with no single owning epic.
+
+## Recorded decisions
+
+- The DIY backup `api` transport deliberately excludes the four Supabase
+  platform schemas — `auth`, `storage`, `realtime`, `vault`. The backup
+  config's 12-schema list covers every fleet-owned schema; in the
+  2026-11-06 pgdump the platform schemas' user-facing tables are all
+  empty and only platform bookkeeping (schema_migrations / migrations)
+  is nonzero, so the partial list is a decision, not a gap. Recorded
+  decision: developing-today/code#6935 (filed 2026-11-07 while killing
+  the backup schema-list trap, #5695 / #6619; triage verdict CONFIRMED
+  2026-11-09).
 
 ## Open follow-ups
 

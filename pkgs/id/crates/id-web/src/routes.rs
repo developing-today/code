@@ -2,12 +2,13 @@
 //!
 //! Defines all the Axum routes and their handlers for serving the web UI.
 
+use std::net::SocketAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
     Form, Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -19,17 +20,25 @@ use super::content_mode::{ContentMode, detect_mode, detect_mode_with_content, ge
 use super::markdown::prosemirror_to_markdown;
 use super::security::{self, WebSecurity};
 use super::templates::{
-    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_page,
-    render_file_list, render_file_list_content, render_main_page_wrapper, render_media_viewer,
-    render_page, render_peers, render_peers_content, render_settings,
+    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_mode,
+    render_editor_page, render_editor_page_mode, render_file_list, render_file_list_content,
+    render_main_page_wrapper, render_media_viewer, render_page, render_peers, render_peers_content,
+    render_settings,
 };
 use id_events::event_store::{Block, BlockKind};
 use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
-mod file_handlers;
+pub(crate) mod blob_stream;
+use blob_stream::{blob_handler, blob_upload_handler};
+
+mod discussions;
+pub(crate) mod file_handlers;
 use file_handlers::*;
+
+pub(crate) mod talk_threads;
+use talk_threads::*;
 
 /// Default number of files per page.
 const DEFAULT_PER_PAGE: usize = 50;
@@ -62,6 +71,13 @@ pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_SIZE + UPLOAD_MULTIPART_AL
 /// Request-body limit for the router as a whole (all non-upload routes).
 pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
 
+/// Largest message a JSON WebSocket route takes from a client (#21546):
+/// the `/v1/sessions/{id}/socket` input frames and `/ws/stream` posts carry
+/// the same JSON bodies as their HTTP routes, so a socket takes no more than
+/// [`DEFAULT_BODY_LIMIT`] would let through. Without it, axum's own 64 MiB
+/// default applied, so one message could buffer 64 MiB before any check.
+pub(crate) const MAX_JSON_WS_MESSAGE_BYTES: usize = DEFAULT_BODY_LIMIT;
+
 /// Image MIME types allowed for upload.
 const ALLOWED_IMAGE_TYPES: &[&str] = &[
     "image/png",
@@ -72,6 +88,13 @@ const ALLOWED_IMAGE_TYPES: &[&str] = &[
     "image/bmp",
     "image/x-icon",
 ];
+
+/// Default and maximum number of images returned by one browser request.
+const DEFAULT_IMAGE_PAGE_SIZE: usize = 50;
+const MAX_IMAGE_PAGE_SIZE: usize = 100;
+
+/// Maximum number of concurrent metadata or blob-status reads for image pages.
+const IMAGE_LOOKUP_CONCURRENCY: usize = 16;
 
 /// Map an image MIME type to a file extension.
 fn mime_to_extension(mime: &str) -> &'static str {
@@ -138,7 +161,9 @@ fn decode_utf16_text(data: &[u8]) -> Option<String> {
         return None;
     };
     let units: Vec<u16> = body
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if little_endian {
                 u16::from_le_bytes([c[0], c[1]])
@@ -359,22 +384,11 @@ fn classify_tag(name: &str) -> (FileKind, Option<u64>) {
         }
     }
 
-    // Check for archive: "{name}.archive.{unix_timestamp}"
-    // Only an archive when the suffix actually parses as a unix
-    // timestamp (#2793) — the same rule #809 applied to the "auto-"
-    // prefix above. An ordinary file that merely contains ".archive."
-    // (notes.archive.txt) is Primary. No producer mints a non-numeric
-    // suffix: the archive claim path always formats a u64.
-    if let Some(pos) = name.rfind(".archive.") {
-        let ts_str = &name[pos + ".archive.".len()..];
-        // The producer's Display form is unsigned decimal digits only:
-        // parse::<u64>() would also accept a leading '+', a spelling no
-        // producer mints (#4329).
-        if !ts_str.is_empty() && ts_str.bytes().all(|b| b.is_ascii_digit()) {
-            if let Ok(ts) = ts_str.parse::<u64>() {
-                return (FileKind::Archive, Some(ts));
-            }
-        }
+    // Check for archive: "{name}.archive.{unix_timestamp}". The shared
+    // FileOps rule decides it, so the writer's reservation and this reader
+    // classify every name the same way (#2793, #4329, #11790).
+    if let Some(ts) = id_sync::fileops::archive_tag_timestamp(name) {
+        return (FileKind::Archive, Some(ts));
     }
 
     (FileKind::Primary, None)
@@ -556,9 +570,11 @@ pub fn create_program_router(
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.as_ref().map(|hub| hub.pinned_to(world_name)),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = Router::new()
         .route("/", get(program_page_handler))
+        .route("/sw.js", get(service_worker_handler))
         .route("/assets/{*path}", get(assets_handler))
         .merge(super::world_ws::world_routes_at(&world_socket).with_state(world_state));
     let router = router
@@ -573,6 +589,10 @@ fn create_router_inner(state: AppState) -> Router {
     let router = Router::new()
         // Page routes (return full HTML pages)
         .route("/", get(index_handler))
+        .route(
+            "/.well-known/id-transport-advertisement",
+            get(super::transport_ad::transport_advertisement_handler),
+        )
         .route("/files", get(files_page_handler))
         .route(&world_route, get(world_page_handler))
         .route("/settings", get(settings_handler))
@@ -593,11 +613,34 @@ fn create_router_inner(state: AppState) -> Router {
             get(blocks_partial_handler).post(block_create_handler),
         )
         .route("/api/blocks/remove", post(block_remove_handler))
+        .route(
+            "/api/talk/threads",
+            get(talk_threads_handler).post(talk_thread_step_handler),
+        )
+        .route(
+            "/talk/threads",
+            get(talk_threads_page_handler).post(talk_thread_step_page_handler),
+        )
+        .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
+        .route("/api/talk/object", get(talk_object_handler))
+        .route(
+            "/api/talk/discussions",
+            get(discussions::list)
+                .post(discussions::create)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
+            "/talk/threads/accept",
+            post(talk_thread_accept_page_handler),
+        )
         // File management API routes
         .route("/api/save", post(save_handler))
         .route("/api/new", post(new_file_handler))
         .route("/api/rename", post(rename_handler))
         .route("/api/copy", post(copy_handler))
+        // Server-to-server send (#5346): the browser carries only file
+        // references; this node's server performs the transfer itself.
+        .route("/api/files/send", post(send_file_handler))
         .route("/api/download", post(download_handler))
         .route("/api/delete", post(delete_handler))
         .route("/api/restore", post(restore_handler))
@@ -608,6 +651,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route(
             "/api/upload",
             post(upload_handler).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+        // Generic streaming blob upload API — bypasses DEFAULT_BODY_LIMIT so
+        // arbitrary-size payloads stream directly into the store in O(1) RAM.
+        .route(
+            "/api/blobs/upload",
+            post(blob_upload_handler).layer(DefaultBodyLimit::disable()),
         )
         // Image listing API
         .route("/api/images", get(images_list_handler))
@@ -637,6 +686,8 @@ fn create_router_inner(state: AppState) -> Router {
         .route("/ws/collab/{doc_id}", get(super::collab::ws_collab_handler))
         // WebSocket for live tag updates
         .route("/ws/tags", get(super::tags_ws::ws_tags_handler))
+        // Offline-shell service worker (#13918), root scope
+        .route("/sw.js", get(service_worker_handler))
         // Static assets
         .route("/assets/{*path}", get(assets_handler));
     // Optional authoritative in-memory world session bridge, bound
@@ -647,6 +698,7 @@ fn create_router_inner(state: AppState) -> Router {
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.clone(),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = match &world_socket {
         Some(socket) => {
@@ -654,9 +706,91 @@ fn create_router_inner(state: AppState) -> Router {
         }
         None => router.merge(super::world_ws::world_http_routes().with_state(world_state)),
     };
-    router
+    // The program gallery's read surface (#10003): 404 on every route
+    // unless the serving process wired a gallery in.
+    let router = router.merge(super::gallery::gallery_routes().with_state(state.gallery.clone()));
+    // The public registry endpoint's read surface (#18467): 404 on every
+    // route unless the serving process wired registry lists in.
+    let router =
+        router.merge(super::registry::registry_routes().with_state(state.registry.clone()));
+    // #10392 §6.1 (#14224): `POST /v1/runs` runs one subcommand of this
+    // binary with argv parity, for loopback clients only, checking app
+    // runs against the state's app manifests (#14226; see `super::runs`).
+    // Absent when the running executable cannot be found.
+    let router = match super::runs::RunsConfig::current_exe() {
+        Some(config) => router.merge(super::runs::runs_routes(
+            config.with_apps(state.run_apps.clone()),
+        )),
+        None => router,
+    };
+    let router = router
+        .merge(super::default_home::default_home_routes())
         .layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
-        .with_state(state)
+        .with_state(state.clone());
+    // #2147 slice 3: dynamic publication mounts intercept here --
+    // inside the listener's security guard (applied by the caller
+    // around this router), above every Explorer route, so a mount
+    // overrides the Explorer route it shadows and unmounting
+    // restores it with no router rebuild.
+    router.layer(axum::middleware::from_fn_with_state(
+        state,
+        publication_mount_layer,
+    ))
+}
+
+/// #2147 slice 3: serve a dynamic publication mount. When the
+/// request path falls under a live mount (see
+/// [`PublicationMounts::lookup`]), the request is rewritten to the
+/// mount-relative path and answered by the mounted world's
+/// program-only router (the #2146 phase-2 surface, built on demand
+/// over the same shared state); anything else falls through to the
+/// Explorer routes unchanged.
+///
+/// The listener's own [`WebSecurity`] has already run (this layer
+/// sits inside `security::protect`), so the program router is
+/// built with the default policy -- re-applying the listener
+/// policy here would double-guard the request, not widen it.
+///
+/// WebSocket sessions work under a mount (#11290): the request is
+/// rewritten in place, keeping its extensions, so the connection's
+/// hyper upgrade handle reaches the mounted world's bridge just as it
+/// does on a dedicated publication listener.
+async fn publication_mount_layer(
+    State(state): State<AppState>,
+    req: axum::http::Request<Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = req.uri().path().to_owned();
+    let Some((mount, world)) = state.publication_mounts.lookup(&path) else {
+        return next.run(req).await;
+    };
+    let rest: String = if mount == "/" {
+        path.clone()
+    } else if path.len() == mount.len() {
+        "/".to_owned()
+    } else {
+        path[mount.len()..].to_owned()
+    };
+    let path_and_query = match req.uri().query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest,
+    };
+    let Ok(path_and_query) = path_and_query.parse::<axum::http::uri::PathAndQuery>() else {
+        return next.run(req).await;
+    };
+    let mut uri_parts = req.uri().clone().into_parts();
+    uri_parts.path_and_query = Some(path_and_query);
+    let Ok(new_uri) = axum::http::Uri::from_parts(uri_parts) else {
+        return next.run(req).await;
+    };
+    let (mut parts, body) = req.into_parts();
+    parts.uri = new_uri;
+    let req = axum::http::Request::from_parts(parts, body);
+    let router = create_program_router(state, &world, WebSecurity::default());
+    match tower::ServiceExt::oneshot(router, req).await {
+        Ok(response) => response,
+        Err(error) => match error {},
+    }
 }
 
 /// The program-only surface's root: the program frontend for the
@@ -701,23 +835,35 @@ fn is_partial_request(headers: &HeaderMap) -> bool {
     is_partial
 }
 
-/// Index page handler - discovery home.
-async fn index_handler(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    let worlds = state.world.as_ref().map_or_else(Vec::new, |hub| hub.list());
-    let default_world = state
-        .world
-        .as_ref()
-        .map_or("lobby", |hub| hub.default_world());
-    let content = super::home::render_home(
-        &worlds,
-        default_world,
-        state.world.is_some(),
-        &state.web_route,
-    );
+/// Index page handler - Default `id` Layout View (`id-default-home`) on full
+/// page loads, and SPA discovery fragment when `X-Partial-Request` is set.
+async fn index_handler(
+    State(state): State<AppState>,
+    Query(query): Query<super::default_home::DefaultHomeQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if is_partial_request(&headers) {
+        let worlds = state.world.as_ref().map_or_else(Vec::new, |hub| hub.list());
+        let default_world = state
+            .world
+            .as_ref()
+            .map_or("lobby", |hub| hub.default_world());
+        let content = super::home::render_home(
+            &worlds,
+            default_world,
+            state.world.is_some(),
+            &state.web_route,
+        );
         Html(render_main_page_wrapper(&content))
     } else {
-        Html(render_page("Home", &content, "", &state.assets))
+        let view = super::default_home::normalize_default_view(query.view.as_deref());
+        let zero_js_only = query.mode.as_deref() == Some("zero-js") || query.view.is_some();
+        Html(super::default_home::render_default_home_html_with_doc(
+            &state.default_home,
+            view,
+            zero_js_only,
+            query.doc_id.as_deref(),
+        ))
     }
 }
 
@@ -726,14 +872,17 @@ async fn files_page_handler(
     State(state): State<AppState>,
     Query(query): Query<FileListQuery>,
     headers: HeaderMap,
-) -> impl IntoResponse {
-    let page = get_file_list_page(&state, &query).await;
+) -> Response {
+    let page = match get_file_list_page(&state, &query).await {
+        Ok(page) => page,
+        Err(error) => return file_list_error_response(error),
+    };
     let content = render_file_list(&page);
     if is_partial_request(&headers) {
         // Partial request - return wrapped content with header/footer
-        Html(render_main_page_wrapper(&content))
+        Html(render_main_page_wrapper(&content)).into_response()
     } else {
-        Html(render_page("Files", &content, "", &state.assets))
+        Html(render_page("Files", &content, "", &state.assets)).into_response()
     }
 }
 
@@ -835,9 +984,22 @@ async fn file_by_name_handler(
         let escaped = html_escape_inline(&name);
         let err_html = format!("<p>File not found: {escaped}</p>");
         if is_partial {
-            return Html(render_editor("", &name, &err_html, ""));
+            return Html(render_editor_mode(
+                "",
+                &name,
+                &err_html,
+                "",
+                ContentMode::Plain,
+            ));
         }
-        return Html(render_editor_page("", &name, &err_html, "", &state.assets));
+        return Html(render_editor_page_mode(
+            "",
+            &name,
+            &err_html,
+            "",
+            ContentMode::Plain,
+            &state.assets,
+        ));
     };
 
     // Get file content bytes from store
@@ -874,16 +1036,17 @@ async fn file_by_name_handler(
                         ))
                     }
                 }
-                _ => {
+                mode => {
                     let content = get_file_content_html(&bytes);
                     if is_partial {
-                        Html(render_editor(&name, &name, &content, &hash))
+                        Html(render_editor_mode(&name, &name, &content, &hash, mode))
                     } else {
-                        Html(render_editor_page(
+                        Html(render_editor_page_mode(
                             &name,
                             &name,
                             &content,
                             &hash,
+                            mode,
                             &state.assets,
                         ))
                     }
@@ -892,13 +1055,20 @@ async fn file_by_name_handler(
         }
         Err(err_msg) => {
             if is_partial {
-                Html(render_editor(&name, &name, &err_msg, &hash))
-            } else {
-                Html(render_editor_page(
+                Html(render_editor_mode(
                     &name,
                     &name,
                     &err_msg,
                     &hash,
+                    ContentMode::Plain,
+                ))
+            } else {
+                Html(render_editor_page_mode(
+                    &name,
+                    &name,
+                    &err_msg,
+                    &hash,
+                    ContentMode::Plain,
                     &state.assets,
                 ))
             }
@@ -906,15 +1076,36 @@ async fn file_by_name_handler(
     }
 }
 
+/// Optional query parameters for `/hash/{hash}` resolution.
+#[derive(Debug, Default, Deserialize)]
+struct HashRedirectQuery {
+    /// Optional per-test isolation scope (`#176`). When provided, resolution is
+    /// restricted strictly to aliases registered within that scope.
+    scope: Option<String>,
+}
+
 /// Handler for `/hash/:hash` — redirect hash-based URLs to name-based URLs.
 ///
-/// Resolves the hash to a file name and issues a 302 redirect to `/edit/{name}`.
+/// Resolves the hash deterministically to a file name and issues a 302 redirect
+/// to `/edit/{name}` (or `/scope/{scope}/file/{alias}` when `?scope=` is set).
 /// Returns 404 if no file is found with that hash.
 async fn hash_redirect_handler(
     State(state): State<AppState>,
     Path(hash): Path<String>,
+    Query(query): Query<HashRedirectQuery>,
 ) -> impl IntoResponse {
     tracing::info!("[routes] hash_redirect_handler called for hash: {}", hash);
+
+    if let Some(scope) = query.scope.as_deref() {
+        return match state.default_home.resolve_scoped_hash(scope, &hash) {
+            Some(rec) => {
+                let encoded = urlencoding::encode(&rec.alias);
+                let redirect_url = format!("/scope/{}/file/{encoded}", rec.scope_id);
+                (StatusCode::FOUND, [(header::LOCATION, redirect_url)]).into_response()
+            }
+            None => (StatusCode::NOT_FOUND, "File not found for hash in scope").into_response(),
+        };
+    }
 
     if let Some(name) = get_file_name(&state.store, &hash).await {
         let encoded_name = urlencoding::encode(&name);
@@ -930,14 +1121,56 @@ async fn hash_redirect_handler(
     }
 }
 
-/// Handler for `/view/*name` — read-only view stub.
-///
-/// Currently redirects to the editor at `/edit/{name}`.
-/// Will be enhanced to provide a proper read-only view in the future.
-async fn view_handler(Path(name): Path<String>) -> impl IntoResponse {
-    let encoded_name = urlencoding::encode(&name);
-    let redirect_url = format!("/edit/{encoded_name}");
-    Redirect::to(&redirect_url)
+/// Maximum complete blob size rendered inline by the read-only file page.
+const MAX_READ_ONLY_PREVIEW_BYTES: u64 = 256 * 1024;
+
+/// Resolve the same tagged name as the editor without loading any edit controls.
+async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(hash) = get_hash_for_name(&state.store, &name).await else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(parsed) = id_core::iroh_hash::parse_hash(&hash) else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(iroh_blobs::api::blobs::BlobStatus::Complete { size }) =
+        state.store.blobs().status(parsed).await
+    else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+
+    let filename = urlencoding::encode(&name);
+    let preview = if size <= MAX_READ_ONLY_PREVIEW_BYTES {
+        let Ok(bytes) = state.store.blobs().get_bytes(parsed).await else {
+            return (StatusCode::NOT_FOUND, "File not found").into_response();
+        };
+        std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+            .map(|text| format!("<pre>{}</pre>", html_escape_inline(text)))
+    } else {
+        None
+    };
+    let content = preview.unwrap_or_else(|| {
+        format!(
+            "<p>No inline text preview. <a href=\"/blob/{hash}?filename={filename}\">Open original file</a>.</p>"
+        )
+    });
+    let title = html_escape_inline(&name);
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title><main><h1>{title}</h1>{content}</main></html>"
+    );
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        Html(page),
+    )
+        .into_response()
 }
 
 /// Content type a blob may be served with, and whether it may be
@@ -990,6 +1223,16 @@ fn safe_blob_content_type(filename: &str) -> (&'static str, bool) {
     }
 }
 
+/// Reduce a multipart upload filename to a plain file name (#10585).
+///
+/// A client can send a path (`../../x.png`, `C:\fakepath\x.png`) or a
+/// padded name; uploads are stored as plain names, so everything before
+/// the final path separator is dropped and the remainder trimmed. The
+/// result is validated against the canonical-name rule before use.
+fn normalize_upload_filename(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or(name).trim()
+}
+
 /// Reconcile an uploaded file's name with its validated content type
 /// (#908): a name whose extension disagrees with the type the upload
 /// was validated as gets that extension replaced (or appended when it
@@ -1016,73 +1259,17 @@ fn reconcile_upload_filename(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// Blob handler - serves raw file content with appropriate Content-Type.
-///
-/// Used for media files to render directly in browser (images, video, audio, PDF).
-async fn blob_handler(
-    State(state): State<AppState>,
-    Path(hash): Path<String>,
-    Query(query): Query<BlobQuery>,
-) -> Response {
-    // Parse the hash
-    let Ok(parsed_hash) = hash.parse::<iroh_blobs::Hash>() else {
-        return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
-    };
-
-    // Read the blob content
-    let Ok(bytes) = state.store.blobs().get_bytes(parsed_hash).await else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
-    };
-
-    // Determine content type from filename if provided, otherwise from hash lookup
-    let filename = match query.filename {
-        Some(name) => name,
-        None => get_file_name(&state.store, &hash)
-            .await
-            .unwrap_or_else(|| "file.bin".to_owned()),
-    };
-
-    // #908: the filename — including the caller-supplied `?filename=`
-    // parameter — must never select an *active* content type. Only a
-    // fixed allowlist of passive media/text types is served inline;
-    // everything else (html, css, js, json, xml, unknown) is served as
-    // an attachment download. Every blob response also carries `nosniff`
-    // and a sandboxing CSP so even an allowlisted type that can carry
-    // script (SVG) cannot execute in this origin on a top-level visit,
-    // while `<img>` embedding of images keeps working.
-    let (content_type, inline) = safe_blob_content_type(&filename);
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        );
-    if !inline {
-        builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
-    }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to build response",
-            )
-                .into_response()
-        })
-}
-
 /// API handler for file list (partial fragment).
 async fn files_list_handler(
     State(state): State<AppState>,
     Query(query): Query<FileListQuery>,
-) -> impl IntoResponse {
-    let page = get_file_list_page(&state, &query).await;
+) -> Response {
+    let page = match get_file_list_page(&state, &query).await {
+        Ok(page) => page,
+        Err(error) => return file_list_error_response(error),
+    };
     // Return just the inner content (list + pagination) for partial replacement
-    Html(render_file_list_content(&page))
+    Html(render_file_list_content(&page)).into_response()
 }
 
 /// API handler for peers partial (used by auto-refresh).
@@ -1347,6 +1534,11 @@ async fn assets_handler(Path(path): Path<String>) -> impl IntoResponse {
     super::assets::static_handler(&path)
 }
 
+/// Offline-shell service worker at the site root (#13918).
+async fn service_worker_handler() -> impl IntoResponse {
+    super::assets::service_worker_handler()
+}
+
 /// System tag keys that are excluded from user-visible tags display.
 const SYSTEM_TAG_KEYS: &[&str] = &[
     "created", "modified", "deleted", "name", "file", "path", "origin",
@@ -1376,18 +1568,49 @@ async fn blob_size(store: &iroh_blobs::api::Store, hash: iroh_blobs::Hash) -> u6
 /// Files are sorted: primary files first (alphabetically), then auto, then archive.
 /// Internal tags (starting with `.`) are excluded.
 /// Soft-deleted files are included but marked with `is_deleted = true`.
-async fn get_file_list(state: &AppState) -> Vec<FileInfo> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileListError {
+    MetadataTags,
+    TagList,
+    TagStream,
+    SearchTags,
+}
+
+fn checked_file_list_result<T, E>(
+    result: Result<T, E>,
+    failure: FileListError,
+) -> Result<T, FileListError> {
+    result.map_err(|_| failure)
+}
+
+fn file_list_error_response(error: FileListError) -> Response {
+    tracing::error!(?error, "Failed to build file list");
+    (StatusCode::INTERNAL_SERVER_ERROR, "Failed to list files").into_response()
+}
+
+async fn next_tag_info<S, T, E>(tags: &mut S) -> Result<Option<T>, FileListError>
+where
+    S: futures_lite::Stream<Item = Result<T, E>> + Unpin,
+{
     use futures_lite::StreamExt;
+
+    match tags.next().await {
+        Some(Ok(tag)) => Ok(Some(tag)),
+        Some(Err(_)) => Err(FileListError::TagStream),
+        None => Ok(None),
+    }
+}
+
+async fn get_file_list(state: &AppState) -> Result<Vec<FileInfo>, FileListError> {
     use std::collections::HashMap;
 
     let mut files = Vec::new();
 
     // Load all tags from the global namespace for created/modified/user-tag lookups.
-    let all_meta_tags = state
-        .tag_store
-        .list_all(&state.tag_store.global)
-        .await
-        .unwrap_or_default();
+    let all_meta_tags = checked_file_list_result(
+        state.tag_store.list_all(&state.tag_store.global).await,
+        FileListError::MetadataTags,
+    )?;
     let mut created_map: HashMap<String, u64> = HashMap::new();
     let mut modified_map: HashMap<String, u64> = HashMap::new();
     let mut origin_map: HashMap<String, String> = HashMap::new();
@@ -1444,10 +1667,9 @@ async fn get_file_list(state: &AppState) -> Vec<FileInfo> {
     let mut hash_to_primary: HashMap<String, String> = HashMap::new();
     let mut raw_tags: Vec<(String, String, u64)> = Vec::new();
 
-    let Ok(mut tags) = state.store.tags().list().await else {
-        return files;
-    };
-    while let Some(Ok(tag_info)) = tags.next().await {
+    let mut tags =
+        checked_file_list_result(state.store.tags().list().await, FileListError::TagList)?;
+    while let Some(tag_info) = next_tag_info(&mut tags).await? {
         let name = String::from_utf8_lossy(tag_info.name.as_ref()).to_string();
 
         // Skip internal tags (e.g., .meta)
@@ -1539,7 +1761,7 @@ async fn get_file_list(state: &AppState) -> Vec<FileInfo> {
         })
     });
 
-    files
+    Ok(files)
 }
 
 fn record_display_name(
@@ -1596,8 +1818,11 @@ fn paginate<T: Clone>(
     (page_items, page, per_page)
 }
 
-async fn get_file_list_page(state: &AppState, query: &FileListQuery) -> FileListPage {
-    let mut files = get_file_list(state).await;
+async fn get_file_list_page(
+    state: &AppState,
+    query: &FileListQuery,
+) -> Result<FileListPage, FileListError> {
+    let mut files = get_file_list(state).await?;
 
     let show_deleted = query.show_deleted.unwrap_or(false);
 
@@ -1619,24 +1844,26 @@ async fn get_file_list_page(state: &AppState, query: &FileListQuery) -> FileList
 
         // Collect subjects that match via tags (key or value contains needle)
         let mut tag_matches: std::collections::HashSet<String> = std::collections::HashSet::new();
-        if let Ok(all_tags) = state.tag_store.list_all(&state.tag_store.global).await {
-            for tag in &all_tags {
-                // Skip internal/system tags for search
-                if tag.key.starts_with(b"archive.") {
-                    continue;
-                }
-                if tag
-                    .key
-                    .display_lossy()
-                    .to_lowercase()
-                    .contains(&needle_lower)
-                    || tag
-                        .value
-                        .as_ref()
-                        .is_some_and(|v| v.display_lossy().to_lowercase().contains(&needle_lower))
-                {
-                    tag_matches.insert(tag.subject.display_lossy());
-                }
+        let all_tags = checked_file_list_result(
+            state.tag_store.list_all(&state.tag_store.global).await,
+            FileListError::SearchTags,
+        )?;
+        for tag in &all_tags {
+            // Skip internal/system tags for search
+            if tag.key.starts_with(b"archive.") {
+                continue;
+            }
+            if tag
+                .key
+                .display_lossy()
+                .to_lowercase()
+                .contains(&needle_lower)
+                || tag
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v.display_lossy().to_lowercase().contains(&needle_lower))
+            {
+                tag_matches.insert(tag.subject.display_lossy());
             }
         }
 
@@ -1700,7 +1927,7 @@ async fn get_file_list_page(state: &AppState, query: &FileListQuery) -> FileList
     let total = files.len();
     let (page_files, page, per_page) = paginate(&files, query.page, query.per_page);
 
-    FileListPage {
+    Ok(FileListPage {
         files: page_files,
         total,
         page,
@@ -1709,36 +1936,48 @@ async fn get_file_list_page(state: &AppState, query: &FileListQuery) -> FileList
         show_deleted,
         sort,
         origin_filter,
-    }
+    })
 }
 
 /// Get the human-readable name for a hash, preferring primary file names.
 ///
-/// When multiple tags share the same hash, returns the first primary
-/// (non-auto, non-archive) name found. Falls back to any matching name.
+/// When multiple tags share the same hash, skips scoped/hidden internal tags
+/// (`scope:` or leading `.`) and returns the lexicographically first primary
+/// (non-auto, non-archive) name so resolution is deterministic regardless of
+/// tag-store iteration order (`#176`). Falls back to the lexicographically
+/// first matching non-primary name if no primary tag exists.
 async fn get_file_name(store: &iroh_blobs::api::Store, hash: &str) -> Option<String> {
     use futures_lite::StreamExt;
 
     // Parse hash
     let hash: iroh_blobs::Hash = hash.parse().ok()?;
 
-    // Find tag with this hash, preferring primary names
+    // Collect matching tags and sort deterministically so identical-content
+    // hashes never resolve non-deterministically by map iteration order (#176).
     let mut tags = store.tags().list().await.ok()?;
-    let mut first_match: Option<String> = None;
+    let mut primary_matches: Vec<String> = Vec::new();
+    let mut fallback_matches: Vec<String> = Vec::new();
     while let Some(Ok(tag_info)) = tags.next().await {
         if tag_info.hash == hash {
-            let name = String::from_utf8_lossy(tag_info.name.as_ref()).to_string();
+            let name = String::from_utf8_lossy(tag_info.name.as_ref()).into_owned();
+            if name.starts_with("scope:") || name.starts_with('.') {
+                continue;
+            }
             let (kind, _) = classify_tag(&name);
             if kind == FileKind::Primary {
-                return Some(name);
-            }
-            if first_match.is_none() {
-                first_match = Some(name);
+                primary_matches.push(name);
+            } else {
+                fallback_matches.push(name);
             }
         }
     }
 
-    first_match
+    primary_matches.sort();
+    if let Some(first) = primary_matches.into_iter().next() {
+        return Some(first);
+    }
+    fallback_matches.sort();
+    fallback_matches.into_iter().next()
 }
 
 /// Get file bytes from the blob store.
@@ -1746,8 +1985,7 @@ async fn get_file_name(store: &iroh_blobs::api::Store, hash: &str) -> Option<Str
 /// Returns the file content as bytes if found, or an HTML error message.
 async fn get_file_bytes(store: &iroh_blobs::api::Store, hash: &str) -> Result<Vec<u8>, String> {
     // Parse the hash
-    let hash = hash
-        .parse::<iroh_blobs::Hash>()
+    let hash = id_core::iroh_hash::parse_hash(hash)
         .map_err(|_err| "<p>Invalid hash format</p>".to_owned())?;
 
     // Read the blob content
@@ -1836,6 +2074,22 @@ struct ImageEntry {
     size: u64,
 }
 
+/// Query parameters for one image-browser page.
+#[derive(Debug, Deserialize)]
+struct ImageListQuery {
+    /// URL-safe-base64 tag-name cursor returned by the previous page.
+    after: Option<String>,
+    /// Requested page size, clamped to [`MAX_IMAGE_PAGE_SIZE`].
+    limit: Option<usize>,
+}
+
+/// A bounded page of image-browser entries.
+#[derive(Debug, Serialize)]
+struct ImageListResponse {
+    images: Vec<ImageEntry>,
+    next_cursor: Option<String>,
+}
+
 /// Request body for renaming a file.
 #[derive(Debug, Deserialize)]
 struct RenameRequest {
@@ -1878,6 +2132,49 @@ struct CopyResponse {
     hash: String,
 }
 
+/// Request body for sending a stored file to another server (#5346).
+///
+/// The browser carries only references — the file name here, the
+/// destination's node ID there — never file bytes: this server performs
+/// the transfer itself, with its own identity, through the shared
+/// transfer module from #5345 ([`id_sync::transfer::send_file`]).
+#[derive(Debug, Deserialize)]
+struct SendFileRequest {
+    /// Name of the stored file on this server.
+    name: String,
+    /// Destination server's node ID (64 hex characters), as exposed by
+    /// the peers surface.
+    dest: String,
+    /// Name to register on the destination. Defaults to `name`.
+    dest_name: Option<String>,
+    /// Whether an existing, different destination file may be archived
+    /// and replaced. Conflicts refuse by default, as in CLI/REPL.
+    #[serde(default)]
+    replace: bool,
+}
+
+/// Response from sending a file to another server (#5346).
+///
+/// Returned only after the destination has confirmed blob completion
+/// and name registration (the transfer module's receipt), so a 200 is
+/// never a send that did not land.
+#[derive(Debug, Serialize)]
+struct SendFileResponse {
+    /// Name of the file on this (source) server.
+    name: String,
+    /// Name registered on the destination.
+    dest_name: String,
+    /// Destination server's node ID.
+    dest: String,
+    /// Content hash that was transferred.
+    hash: String,
+    /// The destination already had the name pointing at this hash;
+    /// nothing was pushed (a retry of the same send is safe).
+    already_present: bool,
+    /// An existing, different destination file was archived and replaced.
+    replaced: bool,
+}
+
 /// Request body for downloading editor content.
 #[derive(Debug, Deserialize)]
 struct DownloadRequest {
@@ -1911,7 +2208,7 @@ struct DeleteResponse {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod save_publication_tests {
+mod identity_register_rate_limit_tests {
     use std::{sync::Arc, time::Duration};
 
     use axum::{body::to_bytes, extract::State};
@@ -1919,10 +2216,104 @@ mod save_publication_tests {
     use iroh_blobs::{api::Store, store::mem::MemStore};
     use iroh_docs::protocol::Docs;
     use iroh_gossip::net::Gossip;
+
+    use super::*;
+    use id_store::tags::TagStore;
+
+    use crate::{AppState, RegisterRateLimiter};
+
+    async fn state_with_limit(limit: usize) -> AppState {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tags = Arc::new(
+            TagStore::init_in(&docs, "register-limit-test", dir.path().join("meta"))
+                .await
+                .unwrap(),
+        );
+        let mut state = AppState::new(
+            store,
+            None,
+            "register-limit-test".to_owned(),
+            tags,
+            [7; 32],
+            dir.path().join(".identity.redb"),
+        )
+        .await
+        .unwrap();
+        state.register_limiter = RegisterRateLimiter::new(limit, Duration::from_secs(60));
+        state
+    }
+
+    async fn register(state: &AppState, name: &str) -> Response {
+        identity_register_handler(
+            State(state.clone()),
+            ConnectInfo("203.0.113.7:12345".parse().unwrap()),
+            Json(IdentityRegisterRequest {
+                name: Some(name.to_owned()),
+            }),
+        )
+        .await
+        .into_response()
+    }
+
+    async fn response_json(response: Response) -> serde_json::Value {
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn register_is_rate_limited_per_source_with_an_observable_429() {
+        let state = state_with_limit(2).await;
+
+        // Under the limit: registrations succeed.
+        let first = register(&state, "one").await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_body = response_json(first).await;
+        let token = first_body["token"].as_str().unwrap().to_owned();
+        let second = register(&state, "two").await;
+        assert_eq!(second.status(), StatusCode::OK);
+
+        // Over the limit: a structured 429 with a Retry-After header.
+        let third = register(&state, "three").await;
+        assert_eq!(third.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(third.headers().contains_key(header::RETRY_AFTER));
+        let third_body = response_json(third).await;
+        assert_eq!(third_body["error"], "registration_rate_limited");
+        assert_eq!(third_body["reason"], "rate_limited");
+
+        // The limit is on registration only: /api/identity/me for an
+        // already-registered identity is unaffected.
+        let me = identity_me_handler(State(state.clone()), Query(IdentityMeQuery { token }))
+            .await
+            .into_response();
+        assert_eq!(me.status(), StatusCode::OK);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod save_publication_tests {
+    use std::{sync::Arc, time::Duration};
+
+    use axum::{body::to_bytes, extract::State};
+    use futures_lite::StreamExt;
+    use iroh::endpoint::{Endpoint, RelayMode, presets};
+    use iroh_blobs::{api::Store, store::mem::MemStore};
+    use iroh_docs::protocol::Docs;
+    use iroh_gossip::net::Gossip;
     use serde_json::json;
 
     use super::*;
-    use id_events::local_events::Entry;
+    use id_events::local_events::{Entry, Head};
     use id_store::tags::TagStore;
 
     use crate::{AppState, SaveRateLimiter};
@@ -1955,14 +2346,378 @@ mod save_publication_tests {
         )
         .await
         .unwrap();
+        // The events store's durable admission ledger (#17179) appends
+        // by path lazily at save-commit time, under a sibling of the
+        // identity file inside this tempdir. Dropping `dir` here would
+        // delete that tree before any save runs (the fail-closed
+        // ledger panic diagnosed on #15142), so keep the directory
+        // alive for the rest of the test process.
+        std::mem::forget(dir);
         (state, endpoint, docs)
     }
 
+    #[tokio::test]
+    async fn test_discussion_handlers_require_local_group_membership() {
+        // Oracle: a non-member sees neither history nor a signed write,
+        // and neither refusal may be stored by a shared HTTP cache.
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"other group").to_hex();
+        let read = serde_json::from_value(json!({ "group": group })).unwrap();
+        let write = serde_json::from_value(json!({
+            "group": group, "target": "id:app/forum", "text": "Not a member",
+        }))
+        .unwrap();
+        for response in [
+            discussions::list(State(state.clone()), Query(read)).await,
+            discussions::create(State(state), Json(write)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response_json(response).await["error"].is_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn talk_threads_refuses_a_malformed_group_and_a_group_this_node_is_not_in() {
+        let (state, _endpoint, _docs) = state().await;
+
+        let bad = talk_threads_handler(
+            State(state.clone()),
+            Query(TalkThreadsQuery {
+                group: "not-hex".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        let stranger = talk_threads_handler(
+            State(state),
+            Query(TalkThreadsQuery {
+                group: p2panda_core::Hash::digest(b"someone else's group").to_hex(),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["lines"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_asks_for_a_group_and_shows_the_same_refusals() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |group: Option<&str>| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: group.map(str::to_owned),
+                    object: None,
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let empty = page(None).await;
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = text(empty).await;
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("class=\"error\""));
+
+        let bad = page(Some("<b>nope</b>")).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let stranger = page(Some(&group)).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(text(stranger).await.contains("not a member"));
+    }
+
+    #[tokio::test]
+    async fn talk_object_answers_by_the_object_and_never_confirms_an_unseen_one() {
+        let (state, _endpoint, _docs) = state().await;
+        let lookup = |object: &str| {
+            talk_object_handler(
+                State(state.clone()),
+                Query(TalkObjectQuery {
+                    object: object.to_owned(),
+                }),
+            )
+        };
+
+        let bad = lookup("not-hex").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        // An object this node has never seen gets the talk page's refusal, as a 404.
+        let unknown = lookup(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response_json(unknown).await["error"],
+            id_events::local_events::OBJECT_NOT_VISIBLE
+        );
+
+        // A note this node wrote, with no conversation bound to it, is unbound.
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = lookup(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::OK);
+        let body = response_json(unbound).await;
+        assert_eq!(body["state"], "unbound");
+        assert_eq!(body["object"], note.to_hex());
+        assert!(body["conversation"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_by_object_opens_no_conversation_without_a_canonical_binding() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |object: &str| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: None,
+                    object: Some(object.to_owned()),
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let bad = page("<b>nope</b>").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let unknown = page(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(text(unknown).await.contains("not visible"));
+
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = page(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::NOT_FOUND);
+        let body = text(unbound).await;
+        assert!(body.contains("No conversation this node can read is the talk page"));
+        // No conversation is opened: the page is the plain group form, without the
+        // step and accept forms a named group brings.
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("action=\"/talk/threads/accept\""));
+    }
+
+    #[test]
+    fn disputed_object_talk_copy_handles_one_distinct_conversation() {
+        let object = p2panda_core::Hash::digest(b"an object with competing bindings");
+        let conversation = p2panda_core::Hash::digest(b"the shared conversation");
+        let body = disputed_object_threads_content(&object, &[conversation]);
+
+        assert!(body.contains("talk-page bindings"));
+        assert!(body.contains("conflict"));
+        assert!(body.contains("none is opened"));
+        assert!(body.contains("This node can read 1 distinct conversation:"));
+        assert!(!body.contains("these distinct conversations"));
+        assert!(!body.contains("more than one conversation"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 1);
+        assert!(body.contains(&conversation.to_hex()));
+
+        let other = p2panda_core::Hash::digest(b"another distinct conversation");
+        let body = disputed_object_threads_content(&object, &[conversation, other]);
+        assert!(body.contains("This node can read 2 distinct conversations:"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 2);
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_refuses_a_bad_group_a_bad_line_an_accept_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let step = |group: &str, line: &str| {
+            talk_thread_step_handler(
+                State(state.clone()),
+                Json(TalkThreadStepForm {
+                    group: group.to_owned(),
+                    line: line.to_owned(),
+                }),
+            )
+        };
+
+        let resolve = format!("resolve {thread} no-action");
+        let bad_group = step("not-hex", &resolve).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad_group).await["error"].is_string());
+
+        let bad_line = step(&stranger_group, "resolve nonsense").await;
+        assert_eq!(bad_line.status(), StatusCode::BAD_REQUEST);
+
+        let accept = step(&stranger_group, &format!("accept {thread}")).await;
+        assert_eq!(accept.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(accept).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("id talk accept")
+        );
+
+        let stranger = step(&stranger_group, &resolve).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["event"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_thread_accept_refuses_a_bad_group_a_bad_proposal_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let proposal = p2panda_core::Hash::digest(b"a proposal").to_hex();
+        let accept = |group: &str, proposal: &str| {
+            talk_thread_accept_handler(
+                State(state.clone()),
+                Json(TalkThreadAcceptForm {
+                    group: group.to_owned(),
+                    proposal: proposal.to_owned(),
+                    media_type: None,
+                    content: "new text".to_owned(),
+                }),
+            )
+        };
+
+        let bad_group = accept("not-hex", &proposal).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_group).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("group:")
+        );
+
+        let bad_proposal = accept(&stranger_group, "nope").await;
+        assert_eq!(bad_proposal.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_proposal).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("proposal:")
+        );
+
+        let stranger = accept(&stranger_group, &proposal).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["revision"].is_null());
+
+        let page = talk_thread_accept_page_handler(
+            State(state.clone()),
+            Form(TalkThreadAcceptForm {
+                group: stranger_group,
+                proposal: proposal.clone(),
+                media_type: Some(String::new()),
+                content: "<i>kept</i>".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(page.status(), StatusCode::FORBIDDEN);
+        let body = String::from_utf8(
+            to_bytes(page.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("action=\"/talk/threads/accept\""));
+        assert!(body.contains(&proposal));
+        assert!(body.contains("&lt;i&gt;kept&lt;/i&gt;"));
+        assert!(body.contains("value=\"text/markdown\""));
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_page_keeps_a_refused_line_in_the_form() {
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let line = "withdraw <b>x</b>";
+        let response = talk_thread_step_page_handler(
+            State(state.clone()),
+            Form(TalkThreadStepForm {
+                group: group.clone(),
+                line: line.to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("class=\"error\""));
+        assert!(body.contains("method=\"post\" action=\"/talk/threads\""));
+        assert!(body.contains("withdraw &lt;b&gt;x&lt;/b&gt;"));
+        assert!(!body.contains("<b>x</b>"));
+
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger = talk_thread_step_page_handler(
+            State(state),
+            Form(TalkThreadStepForm {
+                group,
+                line: format!("resolve {thread} no-action"),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn empty_store_file_list_remains_a_successful_empty_result() {
+        let (state, _endpoint, _docs) = state().await;
+
+        assert!(get_file_list(&state).await.unwrap().is_empty());
+        let page = get_file_list_page(&state, &FileListQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(page.total, 0);
+        assert!(page.files.is_empty());
+    }
+
     async fn save(state: AppState, name: &str, text: &str) -> Response {
+        save_based_on(
+            state,
+            name,
+            text,
+            &iroh_blobs::Hash::from_bytes([42; 32]).to_string(),
+        )
+        .await
+    }
+
+    async fn save_based_on(state: AppState, name: &str, text: &str, base: &str) -> Response {
         save_handler(
             State(state),
             Json(SaveRequest {
-                doc_id: iroh_blobs::Hash::from_bytes([42; 32]).to_string(),
+                doc_id: base.to_owned(),
                 name: name.to_owned(),
                 doc: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}),
             }),
@@ -2015,7 +2770,15 @@ mod save_publication_tests {
         )));
 
         // Repeated successful checkpoints get distinct durable revision events.
-        let second = save(state.clone(), "revision.md", "second revision").await;
+        // The second save names the first save's hash as its base (#8524:
+        // a save whose base is no longer current is refused as stale).
+        let second = save_based_on(
+            state.clone(),
+            "revision.md",
+            "second revision",
+            body["hash"].as_str().unwrap(),
+        )
+        .await;
         assert_eq!(second.status(), StatusCode::OK);
         let second_body = response_json(second).await;
         assert_ne!(body["document_id"], second_body["document_id"]);
@@ -2026,6 +2789,138 @@ mod save_publication_tests {
             .unwrap();
         assert!(state.local_events.lock().await.history(event_id).is_ok());
         assert!(state.local_events.lock().await.history(second_id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn stale_save_is_refused_and_the_current_version_is_preserved() {
+        // #8524: clients A and B both open H1. A saves (base H1) and the
+        // name moves to H2. B's save, still based on H1, must NOT
+        // silently supersede A's version.
+        let (mut state, _endpoint, _docs) = state().await;
+        state.save_limiter = SaveRateLimiter::new(Duration::ZERO);
+
+        let first = save(state.clone(), "notes.md", "original").await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_body = response_json(first).await;
+        let h1 = first_body["hash"].as_str().unwrap().to_owned();
+
+        let a = save_based_on(state.clone(), "notes.md", "A edit", &h1).await;
+        assert_eq!(a.status(), StatusCode::OK);
+        let a_body = response_json(a).await;
+        let h2 = a_body["hash"].as_str().unwrap().to_owned();
+
+        let b = save_based_on(state.clone(), "notes.md", "B stale edit", &h1).await;
+        assert_eq!(b.status(), StatusCode::CONFLICT);
+        let b_body = response_json(b).await;
+        assert_eq!(b_body["reason"], "stale_save_conflict");
+        assert_eq!(b_body["current_doc_id"], h2);
+
+        // The current version is A's, untouched by B's refused save.
+        let current = current_filename_hash(&state.store, "notes.md")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.to_string(), h2);
+    }
+
+    #[tokio::test]
+    async fn save_is_refused_when_the_current_version_cannot_be_read() {
+        // #12146: a tag-store read failure must not read as "no binding".
+        // That would skip the #8524 stale-save check and let the save
+        // supersede whatever the name points to.
+        let (mut state, _endpoint, _docs) = state().await;
+        state.save_limiter = SaveRateLimiter::new(Duration::ZERO);
+
+        let first = save(state.clone(), "notes.md", "original").await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let h1 = response_json(first).await["hash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        state.store.shutdown().await.unwrap();
+        assert!(
+            current_filename_hash(&state.store, "notes.md")
+                .await
+                .is_err(),
+            "a store that cannot be read reports an error, not an unbound name"
+        );
+
+        let refused = save_based_on(state.clone(), "notes.md", "edit", &h1).await;
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response_json(refused).await["reason"],
+            "current_version_unavailable"
+        );
+    }
+
+    #[tokio::test]
+    async fn matching_save_archives_the_displaced_version() {
+        // #8524: the non-stale path is unchanged — a save based on the
+        // current hash succeeds and the displaced version is archived
+        // under its timestamped name.
+        let (mut state, _endpoint, _docs) = state().await;
+        state.save_limiter = SaveRateLimiter::new(Duration::ZERO);
+
+        let first = save(state.clone(), "notes.md", "original").await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_body = response_json(first).await;
+        let h1 = first_body["hash"].as_str().unwrap().to_owned();
+
+        let second = save_based_on(state.clone(), "notes.md", "updated", &h1).await;
+        assert_eq!(second.status(), StatusCode::OK);
+
+        let mut archived = false;
+        let mut tags = state.store.tags().list().await.unwrap();
+        while let Some(Ok(tag_info)) = tags.next().await {
+            let tag_name = String::from_utf8_lossy(tag_info.name.as_ref()).to_string();
+            if tag_name.starts_with("notes.md.archive.") && tag_info.hash.to_string() == h1 {
+                archived = true;
+            }
+        }
+        assert!(archived, "the displaced version must keep its archive tag");
+    }
+
+    #[tokio::test]
+    async fn concurrent_saves_from_the_same_base_have_exactly_one_winner() {
+        // #8524: two saves racing from the same base — the name lock
+        // serializes them and the loser meets the conflict policy
+        // instead of silently superseding the winner.
+        let (mut state, _endpoint, _docs) = state().await;
+        state.save_limiter = SaveRateLimiter::new(Duration::ZERO);
+
+        let first = save(state.clone(), "notes.md", "original").await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_body = response_json(first).await;
+        let h1 = first_body["hash"].as_str().unwrap().to_owned();
+
+        let (r1, r2) = tokio::join!(
+            save_based_on(state.clone(), "notes.md", "racer one", &h1),
+            save_based_on(state.clone(), "notes.md", "racer two", &h1),
+        );
+        let statuses = [r1.status(), r2.status()];
+        // Exactly one racer wins. The loser is refused — with the 409
+        // conflict when it reaches the stale check, or with the
+        // limiter's 429 while the winner's save is still in flight
+        // (the #2466 name reservation). Either way it never silently
+        // supersedes the winner.
+        assert!(
+            statuses.contains(&StatusCode::OK)
+                && (statuses.contains(&StatusCode::CONFLICT)
+                    || statuses.contains(&StatusCode::TOO_MANY_REQUESTS)),
+            "exactly one racer wins and the other is refused: {statuses:?}"
+        );
+        let winner_body = response_json(if r1.status() == StatusCode::OK {
+            r1
+        } else {
+            r2
+        })
+        .await;
+        let current = current_filename_hash(&state.store, "notes.md")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.to_string(), winner_body["hash"].as_str().unwrap());
     }
 
     #[tokio::test]
@@ -2120,7 +3015,7 @@ mod save_publication_tests {
             }
         }
 
-        let files = get_file_list(&state).await;
+        let files = get_file_list(&state).await.unwrap();
         let mut origins: Vec<String> = files
             .iter()
             .filter(|f| f.hash == hash.to_string())
@@ -2142,7 +3037,8 @@ mod save_publication_tests {
                     ..Default::default()
                 },
             )
-            .await;
+            .await
+            .unwrap();
             assert_eq!(page.total, 1, "origin filter {origin}");
             assert_eq!(page.files[0].name, expected_name, "origin filter {origin}");
         }
@@ -2153,14 +3049,9 @@ mod save_publication_tests {
         let (state, _endpoint, _docs) = state().await;
         let response = save(state.clone(), &format!("{}.md", "x".repeat(600)), "content").await;
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(
-            state
-                .local_events
-                .lock()
-                .await
-                .frontier()
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            state.local_events.lock().await.frontier().unwrap(),
+            [] as [Head; 0]
         );
     }
 }
@@ -2241,6 +3132,297 @@ mod upload_router_tests {
                 admin.map(str::to_owned),
             ),
         )
+    }
+
+    #[tokio::test]
+    async fn publication_mount_overrides_explorer_and_unmount_restores_it() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        state.world = Some(hub_with_world("arena", Some("s3cret")));
+        let app = create_router(state.clone(), WebSecurity::default());
+
+        // Before any mount, /prog is not an Explorer route.
+        let before = app
+            .clone()
+            .oneshot(Request::builder().uri("/prog").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(before.status(), StatusCode::NOT_FOUND);
+
+        // Mounting at runtime (no router rebuild) makes /prog serve
+        // the mounted world's program surface.
+        state.publication_mounts.mount("arena", "/prog").unwrap();
+        let mounted = app
+            .clone()
+            .oneshot(Request::builder().uri("/prog").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(mounted.status(), StatusCode::OK);
+        let body = to_bytes(mounted.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("data-world-program=\"arena\""), "{text}");
+
+        // The Explorer root is untouched while the mount lives.
+        let root = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(root.status(), StatusCode::OK);
+        let body = to_bytes(root.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains("data-world-program"));
+
+        // Unmounting restores the Explorer answer at /prog.
+        state.publication_mounts.unmount("/prog").unwrap();
+        let after = app
+            .oneshot(Request::builder().uri("/prog").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(after.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn publication_mount_on_a_reserved_route_is_refused_and_explorer_still_answers() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        state.world = Some(hub_with_world("arena", Some("s3cret")));
+        let app = create_router(state.clone(), WebSecurity::default());
+
+        // Phase 4: /world is a reserved Explorer route, so the
+        // table refuses the mount instead of letting it shadow the
+        // Explorer page there.
+        let error = state
+            .publication_mounts
+            .mount("arena", "/world")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("reserved Explorer route /world"), "{error}");
+        assert_eq!(state.publication_mounts.lookup("/world"), None);
+
+        // The Explorer world page still answers at /world.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/world")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn publication_mount_session_round_trip_is_gated_by_the_world_admin_secret() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        state.world = Some(hub_with_world("arena", Some("s3cret")));
+        let app = create_router(state.clone(), WebSecurity::default());
+        state.publication_mounts.mount("arena", "/prog").unwrap();
+
+        let invite = |token: Option<&str>| {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri("/prog/api/world/invite")
+                .header("content-type", "application/json");
+            if let Some(token) = token {
+                builder = builder.header("x-world-admin-token", token);
+            }
+            builder
+                .body(Body::from("{\"display_name\":\"guest\"}"))
+                .unwrap()
+        };
+
+        // Unauthorized under the mount: no token, and a wrong token,
+        // are both refused by the mounted world's own gate — the
+        // mount adds no authority of its own and removes none.
+        for token in [None, Some("wrong")] {
+            let res = app.clone().oneshot(invite(token)).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "token {token:?}");
+        }
+
+        // Authorized under the mount: the world's admin secret mints
+        // the invite through the mount-scoped API URL — the session
+        // round-trip (refused anonymously, served with the secret)
+        // behaves exactly as it does on the program surface itself.
+        let res = app.clone().oneshot(invite(Some("s3cret"))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert!(!body.is_empty());
+    }
+
+    /// #11290: a WebSocket session under a publication mount completes
+    /// over a real connection. The mount layer rewrites the request in
+    /// place, so the connection's upgrade handle travels with it to the
+    /// mounted world's bridge: an authorized join snapshots the mounted
+    /// world, and an invalid capability is refused by the world's own
+    /// session gate, exactly as on the program surface.
+    #[tokio::test]
+    async fn publication_mount_websocket_session_round_trips_over_a_real_connection() {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
+        type Client = tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >;
+        async fn next_frame(client: &mut Client) -> Option<serde_json::Value> {
+            match tokio::time::timeout(std::time::Duration::from_secs(30), client.next())
+                .await
+                .expect("timed out waiting for a world frame")
+            {
+                Some(Ok(ClientMessage::Text(text))) => Some(serde_json::from_str(&text).unwrap()),
+                _ => None,
+            }
+        }
+
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        state.world = Some(hub_with_world("arena", Some("s3cret")));
+        let app = create_router(state.clone(), WebSecurity::default());
+        state.publication_mounts.mount("arena", "/prog").unwrap();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/prog/api/world/invite")
+                    .header("content-type", "application/json")
+                    .header("x-world-admin-token", "s3cret")
+                    .body(Body::from("{\"display_name\":\"guest\"}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let capability = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["capability"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        // Authorized: the upgrade completes under the mount and the
+        // join reaches the mounted world.
+        let (mut client, _) =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/prog/ws/world"))
+                .await
+                .unwrap();
+        client
+            .send(ClientMessage::Text(
+                serde_json::json!({"type": "join", "capability": capability})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let snapshot = next_frame(&mut client).await.unwrap();
+        assert_eq!(snapshot["snapshot"]["world_id"], "arena", "{snapshot}");
+
+        // Unauthorized: a capability the world never issued is refused
+        // by the world's own session gate; the mount grants nothing.
+        let (mut stranger, _) =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/prog/ws/world"))
+                .await
+                .unwrap();
+        stranger
+            .send(ClientMessage::Text(
+                serde_json::json!({"type": "join", "capability": "not-a-capability"})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let refused = next_frame(&mut stranger).await;
+        assert!(
+            refused
+                .as_ref()
+                .is_none_or(|frame| frame.get("snapshot").is_none()),
+            "an invalid capability must not join: {refused:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn publication_mounts_isolate_sibling_worlds_at_the_router() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        let opener = id_worlds::world_hub::testing::MemoryOpener::new(false);
+        let dyn_opener: std::sync::Arc<dyn id_worlds::world_hub::WorldOpener> = opener.clone();
+        let hub = id_worlds::world_hub::WorldHub::new(
+            dyn_opener,
+            Some("admin".to_owned()),
+            "arena",
+            id_worlds::world_hub::HubLimits::default(),
+        );
+        hub.create("arena").await.unwrap();
+        hub.create("vault").await.unwrap();
+        state.world = Some(hub);
+        let app = create_router(state.clone(), WebSecurity::default());
+        state.publication_mounts.mount("arena", "/prog").unwrap();
+        state.publication_mounts.mount("vault", "/vault").unwrap();
+
+        // Each mount serves its own world's program page, and only
+        // its own: the page names the mounted world.
+        for (path, world) in [("/prog", "arena"), ("/vault", "vault")] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                text.contains(&format!("data-world-program=\"{world}\"")),
+                "{path}: {text}"
+            );
+        }
+
+        // A mount's scoped API refuses to name its sibling: the
+        // program bridge is pinned to the mounted world, so an
+        // invite naming the other world is refused through this
+        // mount — and served through the sibling's own mount.
+        let invite = |uri: &str, world: &str| {
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header("x-world-admin-token", "admin")
+                .body(Body::from(format!(
+                    "{{\"display_name\":\"guest\",\"world\":\"{world}\"}}"
+                )))
+                .unwrap()
+        };
+        let res = app
+            .clone()
+            .oneshot(invite("/prog/api/world/invite", "vault"))
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::NOT_FOUND,
+            "invite vault via /prog"
+        );
+        let res = app
+            .clone()
+            .oneshot(invite("/vault/api/world/invite", "vault"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "invite vault via /vault");
+
+        // A string-prefix sibling path is outside both mounts and
+        // reaches no program surface at all.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/prog2")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -2643,6 +3825,104 @@ mod upload_router_tests {
         assert!(state.seitan.is_verified(&uid));
     }
 
+    /// The `arena` world's own live directory, through its actor.
+    async fn seitan_world(state: &AppState) -> id_worlds::world_hub::WorldLease {
+        state
+            .world
+            .as_ref()
+            .unwrap()
+            .lease(Some("arena"), None)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn seitan_admit_lands_in_the_live_world_directory() {
+        // #8538 (a)+(b): an account created in the world's own
+        // directory (not the server-config one) admits without
+        // `unknown_account`, and `AccountVerified` lands in the world's
+        // live directory, the one capability authorization consults.
+        let (app, state, _dir, _endpoint, _docs) =
+            seitan_app(crate::SeitanState::default(), false).await;
+        let uid = seitan_account_key();
+        {
+            let world = seitan_world(&state).await;
+            world
+                .service()
+                .world()
+                .apply_directory_entry(id_worlds::directory::DirectoryEntry::AccountKeyed {
+                    id: uid.clone(),
+                    name: "joiner".to_owned(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                world
+                    .service()
+                    .world()
+                    .directory_account(&uid)
+                    .await
+                    .unwrap(),
+                Some(false)
+            );
+        }
+        let token = id_directory::seitan::Token::generate();
+        let registered = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(registered.status(), StatusCode::OK);
+        let proof = id_directory::seitan::accept::sign(&token, &uid, 1, seitan_now_ms()).unwrap();
+        let admitted = seitan_admit(&app, &proof).await;
+        assert_eq!(admitted.status(), StatusCode::OK);
+        let world = seitan_world(&state).await;
+        assert_eq!(
+            world
+                .service()
+                .world()
+                .directory_account(&uid)
+                .await
+                .unwrap(),
+            Some(true),
+            "AccountVerified must land in the live world directory"
+        );
+        assert!(!state.seitan.is_verified(&uid));
+    }
+
+    #[tokio::test]
+    async fn seitan_admit_for_an_account_in_both_directories_verifies_only_the_world() {
+        // #8538: when both directories hold the account, the world's
+        // live directory is authoritative and the only one appended
+        // to, so the two never disagree about which one admitted it.
+        let (app, state, _dir, _endpoint, _docs) =
+            seitan_app(crate::SeitanState::default(), true).await;
+        let uid = seitan_account_key();
+        seitan_world(&state)
+            .await
+            .service()
+            .world()
+            .apply_directory_entry(id_worlds::directory::DirectoryEntry::AccountKeyed {
+                id: uid.clone(),
+                name: "joiner".to_owned(),
+            })
+            .await
+            .unwrap();
+        let token = id_directory::seitan::Token::generate();
+        let registered = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(registered.status(), StatusCode::OK);
+        let proof = id_directory::seitan::accept::sign(&token, &uid, 1, seitan_now_ms()).unwrap();
+        let admitted = seitan_admit(&app, &proof).await;
+        assert_eq!(admitted.status(), StatusCode::OK);
+        assert_eq!(
+            seitan_world(&state)
+                .await
+                .service()
+                .world()
+                .directory_account(&uid)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert!(!state.seitan.is_verified(&uid));
+    }
+
     #[tokio::test]
     async fn seitan_invite_registration_requires_the_admin_secret() {
         // Minting an invite without the admin secret (or with the
@@ -2767,6 +4047,58 @@ mod upload_router_tests {
         (status, headers, bytes.to_vec())
     }
 
+    #[tokio::test]
+    async fn read_only_view_renders_plain_text_without_the_editor() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "notes & ideas.md", "text/markdown", b"A & B <C>").await;
+
+        let (status, headers, body) = get_blob(router, "/view/notes%20%26%20ideas.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!headers.contains_key(axum::http::header::LOCATION));
+        assert_eq!(
+            headers[axum::http::header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains("<h1>notes &amp; ideas.md</h1>"));
+        assert!(text.contains("<pre>A &amp; B &lt;C&gt;</pre>"));
+        assert!(!text.contains("<script"));
+        assert!(!text.contains("<form"));
+    }
+
+    #[tokio::test]
+    async fn read_only_view_handles_missing_and_nonpreviewable_files() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "sample.bin", "application/octet-stream", b"\0\xff").await;
+        let large = vec![b'x'; usize::try_from(MAX_READ_ONLY_PREVIEW_BYTES).unwrap() + 1];
+        add_tagged_blob(&state, "large.txt", "text/plain", &large).await;
+
+        for name in ["sample.bin", "large.txt"] {
+            let (status, _, body) = get_blob(router.clone(), &format!("/view/{name}")).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains("href=\"/blob/"));
+            assert!(text.contains("Open original file"));
+            assert!(!text.contains("<pre>"));
+        }
+
+        let (status, _, _) = get_blob(router, "/view/missing.md").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    // `iroh_blobs::Hash::from_str` panics on text that is not 52 or 64
+    // characters long; the blob route must answer 400 instead.
+    #[tokio::test]
+    async fn blob_route_rejects_malformed_hash_text_without_panicking() {
+        let (router, _dir, _endpoint, _docs) = router().await;
+        let full = iroh_blobs::Hash::new(b"x").to_string();
+        for bad in ["abc", &full[..63], &format!("{full}0"), &"z".repeat(64)] {
+            let (status, _, body) = get_blob(router.clone(), &format!("/blob/{bad}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+            assert_eq!(body, b"Invalid hash format", "{bad}");
+        }
+    }
+
     fn header_str<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Option<&'a str> {
         headers.get(name).and_then(|v| v.to_str().ok())
     }
@@ -2800,12 +4132,12 @@ mod upload_router_tests {
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    async fn list_images(router: Router) -> Vec<serde_json::Value> {
+    async fn list_images_page(router: Router, uri: &str) -> serde_json::Value {
         let response = router
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri("/api/images")
+                    .uri(uri)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -2814,6 +4146,46 @@ mod upload_router_tests {
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn list_images(router: Router) -> Vec<serde_json::Value> {
+        let mut images = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let uri = cursor
+                .as_deref()
+                .map(|cursor| format!("/api/images?after={cursor}"))
+                .unwrap_or_else(|| "/api/images".to_owned());
+            let page = list_images_page(router.clone(), &uri).await;
+            images.extend(
+                page["images"]
+                    .as_array()
+                    .expect("image page has an images array")
+                    .iter()
+                    .cloned(),
+            );
+            cursor = page["next_cursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        images
+    }
+
+    async fn add_tagged_blob(state: &AppState, name: &str, content_type: &str, bytes: &[u8]) {
+        let added = state.store.blobs().add_bytes(bytes.to_vec()).await.unwrap();
+        state.store.tags().set(name, added.hash).await.unwrap();
+        state
+            .tag_store
+            .set_tag(
+                &state.tag_store.global,
+                name.as_bytes(),
+                b"content-type",
+                Some(content_type.as_bytes()),
+                b"",
+            )
+            .await
+            .unwrap();
     }
 
     fn multipart_body_noname(content_type: &str, file_bytes: &[u8]) -> Vec<u8> {
@@ -3125,6 +4497,213 @@ mod upload_router_tests {
         assert_eq!((oks, conflicts), (1, 1));
     }
 
+    /// POST a JSON `{ "name": ... }` body to a file route.
+    async fn post_name(router: Router, uri: &str, name: &str) -> (StatusCode, String) {
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "name": name }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    const NON_CANONICAL_NAMES: [&str; 4] = [
+        "a/../b.md",
+        "../escape.md",
+        "/rooted.md",
+        "doc.md.archive.1234567890",
+    ];
+
+    // #10549: create holds web names to the canonical rule. A padded name
+    // is normalized to its trimmed form; rooted/traversal names and the
+    // reserved archive namespace are refused before any tag write.
+    #[tokio::test]
+    async fn create_rejects_non_canonical_names_and_trims_padding() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+
+        let (status, body) = post_name(router.clone(), "/api/new", " padded.md ").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            upload_name_owner(&state.store, "padded.md")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            upload_name_owner(&state.store, " padded.md ")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        for name in NON_CANONICAL_NAMES {
+            let (status, body) = post_name(router.clone(), "/api/new", name).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+            assert!(
+                upload_name_owner(&state.store, name)
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{name} must not be stored"
+            );
+        }
+    }
+
+    // #10549: save refuses the same non-canonical shapes before it
+    // publishes, archives, or writes any tag; a valid name still saves.
+    #[tokio::test]
+    async fn save_rejects_non_canonical_names() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        let doc = serde_json::json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hi"}]}],
+        });
+        let save = |name: &str| {
+            let router = router.clone();
+            let body = serde_json::json!({
+                "doc_id": iroh_blobs::Hash::from_bytes([42; 32]).to_string(),
+                "name": name,
+                "doc": doc.clone(),
+            })
+            .to_string();
+            async move {
+                let response = router
+                    .oneshot(
+                        Request::builder()
+                            .method("POST")
+                            .uri("/api/save")
+                            .header("content-type", "application/json")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                response.status()
+            }
+        };
+
+        for name in NON_CANONICAL_NAMES {
+            let status = save(name).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+            assert!(
+                upload_name_owner(&state.store, name)
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{name} must not be stored"
+            );
+        }
+
+        assert_eq!(save("notes.md").await, StatusCode::OK);
+        assert!(
+            upload_name_owner(&state.store, "notes.md")
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    // #10573: soft delete and restore hold their name to the canonical
+    // rule before the `deleted` tag is written, and normalize padding to
+    // the trimmed (stored) name.
+    #[tokio::test]
+    async fn delete_and_restore_reject_non_canonical_names() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        let (status, body) = post_name(router.clone(), "/api/new", "notes.md").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        for name in NON_CANONICAL_NAMES {
+            for uri in ["/api/delete", "/api/restore", "/api/hard-delete"] {
+                let (status, body) = post_name(router.clone(), uri, name).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} {name}: {body}");
+                let tags = state
+                    .tag_store
+                    .get_by_key(&state.tag_store.global, name.as_bytes(), b"deleted")
+                    .await
+                    .unwrap();
+                assert!(tags.is_empty(), "{uri} {name} wrote a deleted tag");
+            }
+        }
+
+        let (status, body) = post_name(router.clone(), "/api/delete", " notes.md ").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("\"name\":\"notes.md\""), "body: {body}");
+        let tags = state
+            .tag_store
+            .get_by_key(&state.tag_store.global, b"notes.md", b"deleted")
+            .await
+            .unwrap();
+        assert_eq!(tags.len(), 1, "padded delete marks the trimmed name");
+
+        let (status, body) = post_name(router.clone(), "/api/restore", " notes.md ").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let tags = state
+            .tag_store
+            .get_by_key(&state.tag_store.global, b"notes.md", b"deleted")
+            .await
+            .unwrap();
+        assert!(tags.is_empty(), "padded restore clears the trimmed name");
+
+        // #10623: hard-delete holds the same canonical rule; padding is
+        // normalized to the trimmed name, non-canonical shapes are refused.
+        let (status, body) = post_name(router.clone(), "/api/hard-delete", " notes.md ").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            upload_name_owner(&state.store, "notes.md")
+                .await
+                .unwrap()
+                .is_none(),
+            "padded hard-delete removes the trimmed name"
+        );
+    }
+
+    // #10585: a multipart filename carrying a path or padding is stored as
+    // its plain, canonical file name (drop the leading path, trim), never
+    // verbatim.
+    #[tokio::test]
+    async fn upload_normalizes_path_shaped_and_padded_filenames() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        for (sent, stored) in [
+            ("../../x.png", "x.png"),
+            ("/abs.png", "abs.png"),
+            ("C:\\fakepath\\ie.png", "ie.png"),
+            (" padded.png ", "padded.png"),
+        ] {
+            let (status, body) = upload(
+                router.clone(),
+                multipart_body_named(sent, "image/png", b"\x89PNG\r\n\x1a\nbytes"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{sent}: {body}");
+            assert!(
+                body.contains(&format!("\"name\":\"{stored}\"")),
+                "{sent}: {body}"
+            );
+            assert!(
+                upload_name_owner(&state.store, stored)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "{sent} stored as {stored}"
+            );
+            assert!(
+                upload_name_owner(&state.store, sent)
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{sent} stored verbatim"
+            );
+        }
+    }
+
     // #1549: a second upload under the same filename with different
     // bytes must not silently un-name the first: the second is stored
     // uniquified, both stay listed and resolvable, and the first name
@@ -3224,6 +4803,85 @@ mod upload_router_tests {
         };
         assert_eq!(hash_of(&first_name), uploaded_hash(&first));
         assert_eq!(hash_of(&second_name), uploaded_hash(&second));
+    }
+
+    #[tokio::test]
+    async fn image_listing_pages_filter_mixed_tags_in_name_order() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "a-image.png", "image/png", b"first-image").await;
+        add_tagged_blob(&state, "b-not-image.txt", "text/plain", b"text").await;
+        add_tagged_blob(&state, ".internal.png", "image/png", b"internal").await;
+        add_tagged_blob(&state, "c-image.jpg", "image/jpeg", b"second-image").await;
+        add_tagged_blob(&state, "z-image.webp", "image/webp", b"third-image").await;
+
+        let first = list_images_page(router.clone(), "/api/images?limit=2").await;
+        let first_images = first["images"].as_array().unwrap();
+        assert_eq!(first_images.len(), 2);
+        assert_eq!(first_images[0]["name"], "a-image.png");
+        assert_eq!(first_images[1]["name"], "c-image.jpg");
+        assert_eq!(first_images[0]["size"], 11);
+        assert!(first["next_cursor"].as_str().is_some());
+
+        let cursor = first["next_cursor"].as_str().unwrap();
+        let second = list_images_page(
+            router.clone(),
+            &format!("/api/images?limit=2&after={cursor}"),
+        )
+        .await;
+        let second_images = second["images"].as_array().unwrap();
+        assert_eq!(second_images.len(), 1);
+        assert_eq!(second_images[0]["name"], "z-image.webp");
+        assert_eq!(second["next_cursor"], serde_json::Value::Null);
+        assert!(
+            second_images[0]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("/blob/")
+        );
+    }
+
+    #[tokio::test]
+    async fn image_listing_rejects_malformed_cursor_and_clamps_page_size() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        for index in 0..=MAX_IMAGE_PAGE_SIZE {
+            add_tagged_blob(
+                &state,
+                &format!("image-{index:03}.png"),
+                "image/png",
+                b"image",
+            )
+            .await;
+        }
+
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/images?limit=1000")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            page["images"].as_array().unwrap().len(),
+            MAX_IMAGE_PAGE_SIZE
+        );
+        assert!(page["next_cursor"].as_str().is_some());
+
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/api/images?after=not-base64!")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     // #751: a body over UPLOAD_BODY_LIMIT must surface as the clear 413,
@@ -3562,7 +5220,7 @@ mod upload_router_tests {
             body.contains("do not match the declared image type"),
             "body: {body}"
         );
-        assert!(list_images(router).await.is_empty());
+        assert_eq!(list_images(router).await, [] as [serde_json::Value; 0]);
     }
 
     #[tokio::test]
@@ -3589,7 +5247,7 @@ mod upload_router_tests {
             .await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{content_type}: {body}");
         }
-        assert!(list_images(router).await.is_empty());
+        assert_eq!(list_images(router).await, [] as [serde_json::Value; 0]);
     }
 
     #[tokio::test]
@@ -3660,10 +5318,44 @@ struct IdentityUpdateNameRequest {
 /// for future reconnection.
 async fn identity_register_handler(
     State(state): State<AppState>,
+    connect_info: ConnectInfo<SocketAddr>,
     Json(req): Json<IdentityRegisterRequest>,
 ) -> impl IntoResponse {
+    // #1766 (remainder): throttle registrations per source. The key is
+    // the peer IP from the listener's connect-info — forwarded headers
+    // are client-spoofable on the direct listener and are never
+    // consulted (security.rs doctrine). The `id serve` listener wiring
+    // supplies connect-info (id-cli serve.rs); a surface that served
+    // this router without it would reject the request, and no such
+    // production surface exists (the program router served by
+    // publication listeners carries no identity routes). Only
+    // successful registrations are recorded, so a refusal at the
+    // admission cap below does not consume a source's budget.
+    let source = connect_info.0.ip().to_string();
+    if let Err(remaining) = state.register_limiter.check(&source).await {
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let secs = remaining.as_secs_f64().ceil() as u64;
+        tracing::info!(
+            "[identity] Registration rate limited for source {source}: {secs}s remaining"
+        );
+        // Structured refusal, same shape as the save limiter's
+        // (#2244): machine-readable reason + retry value in the body,
+        // `Retry-After` header alongside.
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, secs.to_string())],
+            Json(serde_json::json!({
+                "error": "registration_rate_limited",
+                "detail": format!("Too many registrations from this source. Try again in {secs}s."),
+                "reason": "rate_limited",
+                "retry_after_ms": secs.saturating_mul(1_000),
+            })),
+        )
+            .into_response();
+    }
     match state.identity.register(req.name).await {
         Ok((token, identity)) => {
+            state.register_limiter.record(&source).await;
             tracing::info!("[identity] Registered new client: {}", identity.client_id);
             (
                 StatusCode::OK,
@@ -3708,7 +5400,12 @@ async fn identity_me_handler(
 ) -> impl IntoResponse {
     let Some((fresh_token, identity)) = state.identity.verify_and_refresh(&params.token).await
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        // RFC 9457 problem details (#21544 slice 1): API clients get
+        // the standard error envelope, not a bare status.
+        return super::problem::Problem::about_blank(StatusCode::UNAUTHORIZED)
+            .with_detail("invalid or expired identity token")
+            .with_instance("/api/identity/me")
+            .into_response();
     };
 
     (
@@ -3782,6 +5479,36 @@ async fn identity_update_name_handler(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn file_list_backend_failures_map_to_server_errors() {
+        for failure in [
+            FileListError::MetadataTags,
+            FileListError::TagList,
+            FileListError::SearchTags,
+        ] {
+            let result = checked_file_list_result::<(), _>(Err("injected"), failure);
+            assert_eq!(result, Err(failure));
+            assert_eq!(
+                file_list_error_response(failure).status(),
+                StatusCode::INTERNAL_SERVER_ERROR
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn file_list_stream_failure_does_not_return_partial_success() {
+        let mut tags = futures_lite::stream::iter([
+            Ok::<_, &'static str>("first tag"),
+            Err("injected stream failure"),
+        ]);
+
+        assert_eq!(next_tag_info(&mut tags).await, Ok(Some("first tag")));
+        assert_eq!(
+            next_tag_info(&mut tags).await,
+            Err(FileListError::TagStream)
+        );
+    }
 
     fn raw_doc(blocks: &[&[&str]]) -> serde_json::Value {
         let content: Vec<serde_json::Value> = blocks
@@ -4263,6 +5990,20 @@ mod tests {
     }
 
     #[test]
+    fn test_classify_tag_archive_matches_writer_rule() {
+        // Regression (#11790): the reader must agree with the FileOps writer
+        // on empty-stem and u64-overflow archive suffixes.
+        for name in [".archive.5", "x.archive.18446744073709551616"] {
+            let (kind, ts) = classify_tag(name);
+            assert_eq!(kind, FileKind::Primary, "{name}");
+            assert!(ts.is_none(), "{name}");
+        }
+        let (kind, ts) = classify_tag("x.archive.18446744073709551615");
+        assert_eq!(kind, FileKind::Archive);
+        assert_eq!(ts, Some(u64::MAX));
+    }
+
+    #[test]
     fn test_parse_iso_timestamp_rejects_out_of_range_components() {
         // Each of these used to roll over into a different, plausible
         // timestamp instead of returning None (#756).
@@ -4667,5 +6408,161 @@ mod collab_route_tests {
     #[tokio::test]
     async fn a_real_second_segment_does_not_match() {
         assert_eq!(get_doc("/ws/collab/a/b.md").await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hash_redirect_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use iroh_blobs::store::mem::MemStore;
+    use std::sync::Arc;
+    use tower::ServiceExt as _;
+
+    async fn test_state() -> (AppState, tempfile::TempDir) {
+        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: iroh_blobs::api::Store = MemStore::new().into();
+        let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+        let docs = iroh_docs::protocol::Docs::memory()
+            .spawn(endpoint, store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tag_store = Arc::new(
+            TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
+                .await
+                .unwrap(),
+        );
+        let state = AppState::new(
+            store,
+            None,
+            "test-node".to_owned(),
+            tag_store,
+            [11u8; 32],
+            dir.path().join("identities.redb"),
+        )
+        .await
+        .unwrap();
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn hash_redirect_resolves_deterministically_and_skips_scoped_tags() {
+        let (state, _dir) = test_state().await;
+        let payload = b"shared content for #176 deterministic hash resolution";
+        let added = state
+            .store
+            .blobs()
+            .add_bytes(payload.as_slice())
+            .await
+            .unwrap();
+        let hash_str = added.hash.to_string();
+
+        // Insert a hidden/scoped tag and two primary tags in reverse order.
+        state
+            .store
+            .tags()
+            .set("scope:other:hidden.md", added.hash)
+            .await
+            .unwrap();
+        state
+            .store
+            .tags()
+            .set("zebra.md", added.hash)
+            .await
+            .unwrap();
+        state
+            .store
+            .tags()
+            .set("alpha.md", added.hash)
+            .await
+            .unwrap();
+
+        let resolved = get_file_name(&state.store, &hash_str).await;
+        assert_eq!(resolved.as_deref(), Some("alpha.md"));
+
+        let router = create_router(state, WebSecurity::default());
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/hash/{hash_str}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "/edit/alpha.md"
+        );
+    }
+
+    #[tokio::test]
+    async fn hash_redirect_with_scope_query_prevents_cross_scope_collision() {
+        let (state, _dir) = test_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        let r1 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-a/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"alias":"a-only.md","content":"same bytes #176"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::CREATED);
+        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let j1: serde_json::Value = serde_json::from_slice(&b1).unwrap();
+        let hash = j1["hash"].as_str().unwrap();
+
+        let r2 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/scope/scope-b/store")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"alias":"b-only.md","content":"same bytes #176"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::CREATED);
+
+        let lookup_b = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/hash/{hash}?scope=scope-b"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lookup_b.status(), StatusCode::FOUND);
+        let loc_b = lookup_b
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(loc_b.contains("b-only.md"));
+        assert!(!loc_b.contains("a-only.md"));
     }
 }

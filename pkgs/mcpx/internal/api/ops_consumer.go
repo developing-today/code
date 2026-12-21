@@ -86,6 +86,23 @@ func consumerOps() []Op {
 			},
 		},
 		{
+			Name: "recipe_remove", Method: "DELETE", Path: "/v1/recipes/{name}",
+			// Not Idempotent: each remove can expose a same-name recipe
+			// shadowed in a farther directory, so repeating the identical
+			// request deletes that one too (#21338). A client must not
+			// retry it without asking.
+			Permission: PermissionAdmin,
+			Command:    "recipes remove",
+			Summary:    "Remove a saved recipe",
+			Description: "Deletes the visible recipe file from the directory that " +
+				"defines it. If a same-name recipe is shadowed in a farther directory, " +
+				"that recipe becomes visible after removal.",
+			Admin: true, Mutating: true, Destructive: true,
+			Params: []Param{
+				{Name: "name", In: InPath, Type: "string", Required: true, Desc: "the recipe to remove"},
+			},
+		},
+		{
 			Name: "recipe_run", Method: "POST", Path: "/v1/recipes/{name}/run",
 			Permission: PermissionRun,
 			Command:    "recipes run",
@@ -111,10 +128,8 @@ func consumerOps() []Op {
 			Command:    "prompt",
 			Summary:    "A request in words, a script back",
 			Description: "Matches a recipe first, deterministically and for nothing. Only " +
-				"when nothing matches does it ask for a script to be written, and " +
-				"it has no model of its own to ask: the request goes out as MCP " +
-				"sampling, through the broker, carrying only the slice of the " +
-				"catalog the search ranked for this request. With no answerer, it " +
+				"when nothing matches does it ask the configured model or the " +
+				"caller-supplied provider/model to write a script. With no answerer, it " +
 				"returns the ranked recipes and says plainly that no model is " +
 				"available. By default it proposes -- returns the script rather than running " +
 				"it, because generated code runs with your credentials. " +
@@ -130,6 +145,8 @@ func consumerOps() []Op {
 					Desc:   "values for a matched recipe's placeholders",
 					Schema: `{"type":"object","additionalProperties":true}`},
 				{Name: "session", In: InBody, Type: "string", Desc: "the session the intent belongs to, so its servers and history are the session's"},
+				{Name: "provider", In: InBody, Type: "string", Desc: "provider slug for caller-supplied generation; omit to use the configured provider"},
+				{Name: "model", In: InBody, Type: "string", Desc: "model identifier for caller-supplied generation; omit to use the configured default"},
 			},
 		},
 	}

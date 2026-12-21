@@ -65,6 +65,8 @@ impl Writer {
             checkpoint: None,
             rotation: None,
             chat: None,
+            anchor: None,
+            thread: None,
         };
         let event = sign(&self.key, self.seq, self.last, None, ext).unwrap();
         self.seq += 1;

@@ -1,0 +1,8 @@
+[Unit]
+Description=Queue bindings + pool exporter (pull from the fleet queue source dumps) — code#18127
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+ExecStart=@NODE@ %h/atlas/queue-bindings-export/queue-bindings-export.mjs --bindings-source %h/atlas/queue-bindings-export/bindings-source.json --pool-source %h/atlas/queue-bindings-export/pool-source.json --out-dir %h/atlas/queue-bindings-export
