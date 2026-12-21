@@ -765,17 +765,25 @@ Layout := {}.{
     active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
     active_slots = |slots| List.keep_if(slots, |s| s.active)
 
-    ## Sum the integer area (`width * height` in `U64`) of all active slots.
+    ## Sum active slot areas, saturating if combined layouts exceed U64.
     total_active_area : List(ResolvedSlot) -> U64
-    total_active_area = |slots| {
-        List.fold(slots, 0.U64, |acc, s| {
-            if s.active {
-                acc + s.rect.width.to_u64() * s.rect.height.to_u64()
-            } else {
-                acc
-            }
-        })
+    total_active_area = |slots| match total_active_area_checked(slots) {
+        Ok(total) => total
+        Err(Overflow) => 18446744073709551615
     }
+
+    ## Return an explicit error when the exact area sum does not fit U64.
+    ## This is a sum of slots, not a geometric union.
+    total_active_area_checked : List(ResolvedSlot) -> Try(U64, [Overflow])
+    total_active_area_checked = |slots| List.fold_until(slots, Ok(0.U64), |prior, slot| match prior {
+        Err(reason) => Break(Err(reason))
+        Ok(sum) => if !slot.active { Continue(Ok(sum)) }
+            else {
+                area = slot.rect.width.to_u64() * slot.rect.height.to_u64()
+                if area > 18446744073709551615 - sum { Break(Err(Overflow)) }
+                else { Continue(Ok(sum + area)) }
+            }
+    })
 
     ## Collect every `LeafData` in deterministic pre-order traversal (including
     ## inactive tabs) so `SessionPool` can preserve all live sessions.
