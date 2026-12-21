@@ -88,7 +88,38 @@ Quote := {}.{
         }
     }
 
+    ## Return True when `rate` has a valid lifetime and is active at `at_second` (`[issued, expires)`).
+    is_active_at : Rate, U64 -> Bool
+    is_active_at = |rate, at_second| rate.issued < rate.expires and at_second >= rate.issued and at_second < rate.expires
 
+    ## Remaining seconds before `rate.expires` when active at `at_second`, or `0` otherwise.
+    remaining_seconds : Rate, U64 -> U64
+    remaining_seconds = |rate, at_second| if is_active_at(rate, at_second) { rate.expires - at_second } else { 0 }
+
+    ## Return True when an estimate has no fractional remainder.
+    is_exact : Estimate -> Bool
+    is_exact = |est| est.remainder == 0
+
+    ## Pick the lowest exact estimate from a bounded set of captured inputs.
+    ## Equal estimates keep the first input. One invalid input refuses the
+    ## whole comparison rather than silently hiding it. Offline only.
+    lowest_capture : List(Rate), Request, U64 ->
+        Try({ index : U64, estimate : Estimate }, [NoCaptures, TooManyCaptures, RefusedAt({ index : U64, reason : Failure })])
+    lowest_capture = |rates, request, limit| {
+        count = List.len(rates)
+        if count == 0 { Err(NoCaptures) }
+        else if count > limit or count > 128 { Err(TooManyCaptures) }
+        else match List.first(rates) {
+            Err(_) => Err(NoCaptures)
+            Ok(first) => match estimate(first, request) {
+                Err(reason) => Err(RefusedAt({ index: 0, reason }))
+                Ok(initial) => match pick_lowest_capture(rates, request, 1, { index: 0, estimate: initial }) {
+                    Ok(best) => Ok(best)
+                    Err(RefusedAt(refusal)) => Err(RefusedAt(refusal))
+                }
+            }
+        }
+    }
 }
 
 pick_capture : List(Quote.Rate), Quote.Request, U64, { index : U64, estimate : Quote.Estimate } ->
@@ -103,6 +134,22 @@ pick_capture = |rates, request, index, best| match List.get(rates, index) {
             wins = rate.numerator * prior.denominator > prior.numerator * rate.denominator
             next = if wins { { index, estimate: candidate } } else { best }
             pick_capture(rates, request, index + 1, next)
+        }
+    }
+}
+
+pick_lowest_capture : List(Quote.Rate), Quote.Request, U64, { index : U64, estimate : Quote.Estimate } ->
+    Try({ index : U64, estimate : Quote.Estimate }, [RefusedAt({ index : U64, reason : Quote.Failure })])
+pick_lowest_capture = |rates, request, index, best| match List.get(rates, index) {
+    Err(_) => Ok(best)
+    Ok(rate) => match Quote.estimate(rate, request) {
+        Err(reason) => Err(RefusedAt({ index, reason }))
+        Ok(candidate) => {
+            prior = best.estimate.captured
+            # Both terms are validated and the nonzero request amount is common.
+            wins = rate.numerator * prior.denominator < prior.numerator * rate.denominator
+            next = if wins { { index, estimate: candidate } } else { best }
+            pick_lowest_capture(rates, request, index + 1, next)
         }
     }
 }
@@ -179,5 +226,38 @@ expect match Quote.estimate({ ..rate_fixture, source_id: Str.join_with(List.repe
 }
 expect match Quote.estimate({ ..rate_fixture, expires: 100 }, request_fixture) {
     Err(Quote.Failure.BadLifetime) => Bool.True
+    _ => Bool.False
+}
+expect Quote.is_active_at(rate_fixture, 100) and Quote.is_active_at(rate_fixture, 199)
+expect !Quote.is_active_at(rate_fixture, 99) and !Quote.is_active_at(rate_fixture, 200)
+expect !Quote.is_active_at({ ..rate_fixture, expires: 100 }, 100)
+expect Quote.remaining_seconds(rate_fixture, 100) == 100 and Quote.remaining_seconds(rate_fixture, 199) == 1
+expect Quote.remaining_seconds(rate_fixture, 99) == 0 and Quote.remaining_seconds(rate_fixture, 200) == 0
+expect match Quote.estimate(rate_fixture, request_fixture) {
+    Ok(est) => !Quote.is_exact(est)
+    Err(_) => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, numerator: 6, denominator: 3 }, request_fixture) {
+    Ok(est) => Quote.is_exact(est)
+    Err(_) => Bool.False
+}
+expect match Quote.lowest_capture(
+    [
+        { ..rate_fixture, numerator: 6, denominator: 8 },
+        { ..rate_fixture, numerator: 1, denominator: 2 },
+        { ..rate_fixture, numerator: 2, denominator: 4 },
+    ],
+    request_fixture,
+    8,
+) {
+    Ok(picked) => picked.index == 1 and picked.estimate.target_whole_minor == 3 and picked.estimate.remainder == 1
+    Err(_) => Bool.False
+}
+expect match Quote.lowest_capture([], request_fixture, 8) {
+    Err(NoCaptures) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.lowest_capture([rate_fixture, { ..rate_fixture, expires: 100 }], request_fixture, 8) {
+    Err(RefusedAt({ index: 1, reason: Quote.Failure.BadLifetime })) => Bool.True
     _ => Bool.False
 }
