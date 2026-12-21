@@ -63,3 +63,8 @@ owns key handling and moving actual focus.
 the first eligible slot; `Last` selects the last. This gives clients
 a Home/End-style target without requiring previous focus. It uses
 the same eligibility and `NotFound` result as `focus_step`.
+
+`Layout.total_active_area_checked` sums slot areas and returns
+`Overflow` if the exact total cannot fit U64. The convenience
+`total_active_area` saturates at U64 max in that case. Both ignore
+inactive slots and count overlapping active areas separately.
