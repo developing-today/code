@@ -103,6 +103,14 @@ pub struct RecordedResponse {
     pub body: Vec<u8>,
 }
 
+impl RecordedResponse {
+    /// Length in bytes of the recorded response body.
+    #[must_use]
+    pub fn body_len(&self) -> usize {
+        self.body.len()
+    }
+}
+
 /// What [`IdempotencyStore::begin`] decided for one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BeginOutcome {
@@ -228,6 +236,36 @@ impl IdempotencyStore {
             fingerprint_mismatches: self.fingerprint_mismatches,
             aborts: self.aborts,
         }
+    }
+
+    /// Maximum number of entries retained before oldest-first eviction.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Number of entries currently executing (`InProgress`).
+    #[must_use]
+    pub fn in_progress_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| matches!(entry.state, EntryState::InProgress))
+            .count()
+    }
+
+    /// Number of entries with a recorded completed response.
+    #[must_use]
+    pub fn completed_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| matches!(entry.state, EntryState::Completed(_)))
+            .count()
+    }
+
+    /// Whether an entry (in progress or completed) is currently stored for `(scope, key)`.
+    #[must_use]
+    pub fn contains(&self, scope: &str, key: &IdempotencyKey) -> bool {
+        self.entries.contains_key(&(scope.to_owned(), key.clone()))
     }
 
     fn fingerprint(request_body: &[u8]) -> [u8; 32] {
@@ -594,5 +632,33 @@ mod tests {
                 aborts: 40,
             }
         );
+    }
+
+    #[test]
+    fn observability_helpers_track_capacity_states_and_recorded_body_len() {
+        let clamped = IdempotencyStore::new(0);
+        assert_eq!(clamped.capacity(), 1);
+        assert!(clamped.is_empty());
+
+        let mut store = IdempotencyStore::new(4);
+        assert_eq!(store.capacity(), 4);
+        let k1 = key("req-1");
+        let k2 = key("req-2");
+
+        assert_eq!(store.begin("POST /v1/orders", &k1, b"a"), BeginOutcome::Started);
+        assert_eq!(store.begin("POST /v1/orders", &k2, b"b"), BeginOutcome::Started);
+        assert!(store.contains("POST /v1/orders", &k1));
+        assert!(!store.contains("POST /v1/refunds", &k1));
+        assert_eq!(store.in_progress_count(), 2);
+        assert_eq!(store.completed_count(), 0);
+
+        assert!(store.complete("POST /v1/orders", &k1, 201, b"created".to_vec()));
+        assert_eq!(store.in_progress_count(), 1);
+        assert_eq!(store.completed_count(), 1);
+
+        let BeginOutcome::Replay(recorded) = store.begin("POST /v1/orders", &k1, b"a") else {
+            panic!("expected replay for completed key");
+        };
+        assert_eq!(recorded.body_len(), 7);
     }
 }
