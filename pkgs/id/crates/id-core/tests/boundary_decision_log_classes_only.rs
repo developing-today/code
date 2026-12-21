@@ -96,6 +96,9 @@ fn decision_log_entry_records_deduped_classes_and_never_leaks_raw_values() {
         "eu-secret-region",
         "secret-serial-99",
     ] {
-        assert!(!serialized.contains(secret), "leaked {secret}: {serialized}");
+        assert!(
+            !serialized.contains(secret),
+            "leaked {secret}: {serialized}"
+        );
     }
 }

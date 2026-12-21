@@ -16,10 +16,16 @@ fn surface_scope_table_names_points_planes_and_serde_match_design() {
         &[Plane::Transport, Plane::Storage]
     );
 
-    assert_eq!(Surface::WorldMembershipBlobs.name(), "world_membership_blobs");
+    assert_eq!(
+        Surface::WorldMembershipBlobs.name(),
+        "world_membership_blobs"
+    );
     assert_eq!(
         Surface::WorldMembershipBlobs.enforcement_points(),
-        &[EnforcementPoint::WorldMembership, EnforcementPoint::BlobStorage]
+        &[
+            EnforcementPoint::WorldMembership,
+            EnforcementPoint::BlobStorage
+        ]
     );
     assert_eq!(
         Surface::WorldMembershipBlobs.hop_planes(),

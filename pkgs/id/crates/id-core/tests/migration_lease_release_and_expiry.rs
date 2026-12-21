@@ -21,7 +21,13 @@ fn expired_and_released_leases_cannot_drive_transitions() {
 
     // Lease expires at 300; at now_ms == 300 it is expired.
     assert_eq!(
-        rec.apply(Transition::RequestFreeze, &TransitionId("t1".into()), 0, tok, 300),
+        rec.apply(
+            Transition::RequestFreeze,
+            &TransitionId("t1".into()),
+            0,
+            tok,
+            300
+        ),
         Err(MigrationError::LeaseExpired {
             expires_at_ms: 300,
             now_ms: 300,
@@ -29,7 +35,10 @@ fn expired_and_released_leases_cannot_drive_transitions() {
     );
 
     // Wrong token cannot release.
-    assert_eq!(rec.release_lease(0, tok + 99), Err(MigrationError::StaleFencingToken));
+    assert_eq!(
+        rec.release_lease(0, tok + 99),
+        Err(MigrationError::StaleFencingToken)
+    );
 
     // Releasing an expired lease succeeds with matching version and token.
     rec.release_lease(0, tok).unwrap();
@@ -38,7 +47,13 @@ fn expired_and_released_leases_cannot_drive_transitions() {
 
     // Without a lease, apply and release both return NoLiveLease.
     assert_eq!(
-        rec.apply(Transition::RequestFreeze, &TransitionId("t2".into()), 1, tok, 350),
+        rec.apply(
+            Transition::RequestFreeze,
+            &TransitionId("t2".into()),
+            1,
+            tok,
+            350
+        ),
         Err(MigrationError::NoLiveLease)
     );
     assert_eq!(rec.release_lease(1, tok), Err(MigrationError::NoLiveLease));

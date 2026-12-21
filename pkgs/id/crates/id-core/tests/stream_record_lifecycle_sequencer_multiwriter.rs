@@ -29,10 +29,17 @@ fn configured_sequencer_authority_can_sign_chunks_while_third_party_cannot() {
     .unwrap();
     let p = PayloadId::of(HashProfile::RawBlake3_256, b"seq-chunk").unwrap();
 
-    let by_seq = ChunkRecord::unsigned(sid, b"t-mw".to_vec(), 0, None, &p, "application/octet-stream")
-        .unwrap()
-        .sign(&seq_key)
-        .unwrap();
+    let by_seq = ChunkRecord::unsigned(
+        sid,
+        b"t-mw".to_vec(),
+        0,
+        None,
+        &p,
+        "application/octet-stream",
+    )
+    .unwrap()
+    .sign(&seq_key)
+    .unwrap();
     let id0 = by_seq.record_id().unwrap();
     assert_eq!(lc.append_chunk(&by_seq).unwrap(), AppendOutcome::Appended);
 

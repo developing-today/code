@@ -41,7 +41,12 @@ fn abort_from_finalizing_and_expire_from_paused_land_without_final_ref() {
         .sign(&key)
         .unwrap();
     lc1.abort(ab_rec).unwrap();
-    assert_eq!(lc1.resolve(), Resolution::Live { state: StreamState::Aborted });
+    assert_eq!(
+        lc1.resolve(),
+        Resolution::Live {
+            state: StreamState::Aborted
+        }
+    );
     assert!(lc1.descriptor().final_ref.is_none());
 
     // Expire from Paused succeeds.
@@ -60,6 +65,11 @@ fn abort_from_finalizing_and_expire_from_paused_land_without_final_ref() {
         .sign(&key)
         .unwrap();
     lc2.expire(exp2).unwrap();
-    assert_eq!(lc2.resolve(), Resolution::Live { state: StreamState::Expired });
+    assert_eq!(
+        lc2.resolve(),
+        Resolution::Live {
+            state: StreamState::Expired
+        }
+    );
     assert!(lc2.descriptor().final_ref.is_none());
 }

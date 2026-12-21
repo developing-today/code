@@ -46,8 +46,10 @@ fn table_caps_fresh_peers_at_max_peers_while_allowing_existing_updates() {
         timestamp_secs: t + 1,
     });
     assert_eq!(table.count(), MAX_PEERS);
-    assert!(table
-        .peers()
-        .iter()
-        .any(|p| p.announcement.node_id == node_for(0) && p.announcement.blob_count == 777));
+    assert!(
+        table
+            .peers()
+            .iter()
+            .any(|p| p.announcement.node_id == node_for(0) && p.announcement.blob_count == 777)
+    );
 }

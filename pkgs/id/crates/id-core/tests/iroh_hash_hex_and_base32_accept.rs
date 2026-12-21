@@ -16,5 +16,8 @@ fn parse_hash_accepts_canonical_hex_and_base32_encodings() {
     let b32_upper = "MQ33HLBYIZITH75WHN2SOOUNWVEMKWCGLV45WA75GWOGZVN5TWCQ";
     assert_eq!(b32_upper.len(), BASE32_LEN);
     assert_eq!(parse_hash(b32_upper).unwrap(), expected);
-    assert_eq!(parse_hash(&b32_upper.to_ascii_lowercase()).unwrap(), expected);
+    assert_eq!(
+        parse_hash(&b32_upper.to_ascii_lowercase()).unwrap(),
+        expected
+    );
 }

@@ -8,13 +8,20 @@ fn cross_type_encoding_follows_documented_tag_order() {
         TupleEncoder::new().null().build(),
         TupleEncoder::new().bytes(b"\xff").build(),
         TupleEncoder::new().string("z").build(),
-        TupleEncoder::new().array(|a| { a.int(1); }).build(),
+        TupleEncoder::new()
+            .array(|a| {
+                a.int(1);
+            })
+            .build(),
         TupleEncoder::new().bool(false).build(),
         TupleEncoder::new().bool(true).build(),
         TupleEncoder::new().int(-100).build(),
         TupleEncoder::new().int(0).build(),
         TupleEncoder::new().int(100).build(),
-        TupleEncoder::new().float(f64::NEG_INFINITY).unwrap().build(),
+        TupleEncoder::new()
+            .float(f64::NEG_INFINITY)
+            .unwrap()
+            .build(),
     ];
 
     for pair in keys.windows(2) {

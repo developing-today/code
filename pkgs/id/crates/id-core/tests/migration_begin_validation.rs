@@ -10,11 +10,27 @@ fn j(s: &str) -> Jurisdiction {
 #[test]
 fn begin_rejects_invalid_inputs_and_initializes_valid_record() {
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::new()), "a", j("eu"), j("us"), "op", 10, 100),
+        MigrationRecord::begin(
+            MigrationId(String::new()),
+            "a",
+            j("eu"),
+            j("us"),
+            "op",
+            10,
+            100
+        ),
         Err(MigrationError::EmptyMigrationId)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId("m1".into()), "", j("eu"), j("us"), "op", 10, 100),
+        MigrationRecord::begin(
+            MigrationId("m1".into()),
+            "",
+            j("eu"),
+            j("us"),
+            "op",
+            10,
+            100
+        ),
         Err(MigrationError::EmptyAccount)
     );
     assert_eq!(
@@ -26,7 +42,15 @@ fn begin_rejects_invalid_inputs_and_initializes_valid_record() {
         Err(MigrationError::EmptyJurisdiction)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId("m1".into()), "a", j("eu"), j("eu"), "op", 10, 100),
+        MigrationRecord::begin(
+            MigrationId("m1".into()),
+            "a",
+            j("eu"),
+            j("eu"),
+            "op",
+            10,
+            100
+        ),
         Err(MigrationError::SameJurisdiction("eu".into()))
     );
     assert_eq!(
@@ -34,8 +58,16 @@ fn begin_rejects_invalid_inputs_and_initializes_valid_record() {
         Err(MigrationError::ZeroLeaseTtl)
     );
 
-    let rec = MigrationRecord::begin(MigrationId("m1".into()), "a", j("eu"), j("us"), "op", 10, 100)
-        .unwrap();
+    let rec = MigrationRecord::begin(
+        MigrationId("m1".into()),
+        "a",
+        j("eu"),
+        j("us"),
+        "op",
+        10,
+        100,
+    )
+    .unwrap();
     assert_eq!(rec.id(), &MigrationId("m1".into()));
     assert_eq!(rec.account(), "a");
     assert_eq!(rec.source(), &j("eu"));

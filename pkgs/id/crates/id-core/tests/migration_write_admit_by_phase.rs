@@ -29,10 +29,23 @@ fn admit_write_and_serving_side_enforce_single_writer_across_all_phases() {
 
     // Freezing: neither side allowed.
     let v = rec.version();
-    rec.apply(Transition::RequestFreeze, &TransitionId("t1".into()), v, tok, 200).unwrap();
+    rec.apply(
+        Transition::RequestFreeze,
+        &TransitionId("t1".into()),
+        v,
+        tok,
+        200,
+    )
+    .unwrap();
     assert_eq!(rec.serving_side(), None);
-    assert_eq!(rec.admit_write(WriteSide::Source, 1), WriteDecision::Denied(WriteDeny::Frozen));
-    assert_eq!(rec.admit_write(WriteSide::Target, 1), WriteDecision::Denied(WriteDeny::Frozen));
+    assert_eq!(
+        rec.admit_write(WriteSide::Source, 1),
+        WriteDecision::Denied(WriteDeny::Frozen)
+    );
+    assert_eq!(
+        rec.admit_write(WriteSide::Target, 1),
+        WriteDecision::Denied(WriteDeny::Frozen)
+    );
 
     // Frozen -> Exporting -> Activating: Source Frozen, Target NotServing.
     for (tr, id) in [
@@ -41,15 +54,29 @@ fn admit_write_and_serving_side_enforce_single_writer_across_all_phases() {
         (Transition::CompleteExport, "t4"),
     ] {
         let v = rec.version();
-        rec.apply(tr, &TransitionId(id.into()), v, tok, 300).unwrap();
+        rec.apply(tr, &TransitionId(id.into()), v, tok, 300)
+            .unwrap();
         assert_eq!(rec.serving_side(), None);
-        assert_eq!(rec.admit_write(WriteSide::Source, 1), WriteDecision::Denied(WriteDeny::Frozen));
-        assert_eq!(rec.admit_write(WriteSide::Target, 1), WriteDecision::Denied(WriteDeny::NotServing));
+        assert_eq!(
+            rec.admit_write(WriteSide::Source, 1),
+            WriteDecision::Denied(WriteDeny::Frozen)
+        );
+        assert_eq!(
+            rec.admit_write(WriteSide::Target, 1),
+            WriteDecision::Denied(WriteDeny::NotServing)
+        );
     }
 
     // Switched: Target allowed, Source NoLongerServing.
     let v = rec.version();
-    rec.apply(Transition::CompleteSwitch, &TransitionId("t5".into()), v, tok, 400).unwrap();
+    rec.apply(
+        Transition::CompleteSwitch,
+        &TransitionId("t5".into()),
+        v,
+        tok,
+        400,
+    )
+    .unwrap();
     assert_eq!(rec.serving_side(), Some(WriteSide::Target));
     assert!(rec.admit_write(WriteSide::Target, 2).is_allowed());
     assert_eq!(

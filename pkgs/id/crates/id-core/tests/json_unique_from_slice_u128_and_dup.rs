@@ -22,5 +22,8 @@ fn from_slice_preserves_u128_and_i128_and_refuses_duplicate_keys() {
 
     let dup = br#"{"hi":1,"lo":2,"hi":3}"#;
     let err = from_slice_without_duplicate_keys::<WidePair>(dup).unwrap_err();
-    assert!(err.to_string().contains("duplicate JSON object key"), "{err}");
+    assert!(
+        err.to_string().contains("duplicate JSON object key"),
+        "{err}"
+    );
 }

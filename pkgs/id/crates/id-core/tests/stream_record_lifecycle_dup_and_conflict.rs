@@ -21,20 +21,33 @@ fn identical_redelivery_is_duplicate_and_differing_record_is_sequence_conflict()
     let mut lc = StreamLifecycle::new(desc, b"t1".to_vec(), None).unwrap();
 
     let p0 = PayloadId::of(HashProfile::RawBlake3_256, b"orig").unwrap();
-    let c0 = ChunkRecord::unsigned(sid, b"t1".to_vec(), 0, None, &p0, "application/octet-stream")
-        .unwrap()
-        .sign(&key)
-        .unwrap();
+    let c0 = ChunkRecord::unsigned(
+        sid,
+        b"t1".to_vec(),
+        0,
+        None,
+        &p0,
+        "application/octet-stream",
+    )
+    .unwrap()
+    .sign(&key)
+    .unwrap();
     assert_eq!(lc.append_chunk(&c0).unwrap(), AppendOutcome::Appended);
     assert_eq!(lc.append_chunk(&c0).unwrap(), AppendOutcome::Duplicate);
     assert_eq!(lc.descriptor().current_seq, 1);
 
     let p_alt = PayloadId::of(HashProfile::RawBlake3_256, b"equivocation").unwrap();
-    let c0_alt =
-        ChunkRecord::unsigned(sid, b"t1".to_vec(), 0, None, &p_alt, "application/octet-stream")
-            .unwrap()
-            .sign(&key)
-            .unwrap();
+    let c0_alt = ChunkRecord::unsigned(
+        sid,
+        b"t1".to_vec(),
+        0,
+        None,
+        &p_alt,
+        "application/octet-stream",
+    )
+    .unwrap()
+    .sign(&key)
+    .unwrap();
     assert_eq!(
         lc.append_chunk(&c0_alt),
         Err(StreamError::SequenceConflict { sequence: 0 })

@@ -32,7 +32,8 @@ fn reverse_of_requires_switched_and_swaps_source_and_target() {
         (Transition::CompleteSwitch, "t5"),
     ] {
         let v = rec.version();
-        rec.apply(tr, &TransitionId(id.into()), v, tok, 300).unwrap();
+        rec.apply(tr, &TransitionId(id.into()), v, tok, 300)
+            .unwrap();
     }
 
     let rev = rec

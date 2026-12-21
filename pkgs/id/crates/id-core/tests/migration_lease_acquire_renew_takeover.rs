@@ -37,7 +37,13 @@ fn lease_renewal_and_expired_takeover_increment_fencing_tokens_and_fence_old_hol
 
     // Old token 1 is now stale.
     assert_eq!(
-        rec.apply(Transition::RequestFreeze, &TransitionId("t1".into()), 1, tok1, 1300),
+        rec.apply(
+            Transition::RequestFreeze,
+            &TransitionId("t1".into()),
+            1,
+            tok1,
+            1300
+        ),
         Err(MigrationError::StaleFencingToken)
     );
 

@@ -20,11 +20,46 @@ fn happy_path_advances_phases_versions_and_routing_epochs() {
     let tok = rec.lease().unwrap().fencing_token;
 
     let steps = [
-        (Transition::RequestFreeze, "t1", MigrationPhase::Freezing, 1, 1, false),
-        (Transition::AcknowledgeFreeze, "t2", MigrationPhase::Frozen, 2, 1, true),
-        (Transition::BeginExport, "t3", MigrationPhase::Exporting, 3, 1, true),
-        (Transition::CompleteExport, "t4", MigrationPhase::Activating, 4, 1, true),
-        (Transition::CompleteSwitch, "t5", MigrationPhase::Switched, 5, 2, true),
+        (
+            Transition::RequestFreeze,
+            "t1",
+            MigrationPhase::Freezing,
+            1,
+            1,
+            false,
+        ),
+        (
+            Transition::AcknowledgeFreeze,
+            "t2",
+            MigrationPhase::Frozen,
+            2,
+            1,
+            true,
+        ),
+        (
+            Transition::BeginExport,
+            "t3",
+            MigrationPhase::Exporting,
+            3,
+            1,
+            true,
+        ),
+        (
+            Transition::CompleteExport,
+            "t4",
+            MigrationPhase::Activating,
+            4,
+            1,
+            true,
+        ),
+        (
+            Transition::CompleteSwitch,
+            "t5",
+            MigrationPhase::Switched,
+            5,
+            2,
+            true,
+        ),
     ];
 
     for (tr, tid, exp_phase, exp_ver, exp_epoch, exp_ack) in steps {

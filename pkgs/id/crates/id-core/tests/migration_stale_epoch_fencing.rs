@@ -29,8 +29,14 @@ fn stale_or_mismatched_epoch_is_denied_before_phase_checks() {
     );
 
     // After RequestFreeze, epoch bumps to 1; pre-freeze epoch 0 gets StaleEpoch.
-    rec.apply(Transition::RequestFreeze, &TransitionId("t1".into()), 0, tok, 200)
-        .unwrap();
+    rec.apply(
+        Transition::RequestFreeze,
+        &TransitionId("t1".into()),
+        0,
+        tok,
+        200,
+    )
+    .unwrap();
     assert_eq!(
         rec.admit_write(WriteSide::Source, 0),
         WriteDecision::Denied(WriteDeny::StaleEpoch {

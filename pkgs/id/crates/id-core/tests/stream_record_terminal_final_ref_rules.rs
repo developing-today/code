@@ -17,8 +17,12 @@ fn terminal_record_enforces_final_ref_rules_and_roundtrips() {
     let final_id = ContentId::of_bytes(HashProfile::RawBlake3_256, b"manifest").unwrap();
 
     assert!(TerminalRecord::unsigned(TerminalKind::Completed, desc.stream_id, None).is_err());
-    assert!(TerminalRecord::unsigned(TerminalKind::Aborted, desc.stream_id, Some(final_id)).is_err());
-    assert!(TerminalRecord::unsigned(TerminalKind::Expired, desc.stream_id, Some(final_id)).is_err());
+    assert!(
+        TerminalRecord::unsigned(TerminalKind::Aborted, desc.stream_id, Some(final_id)).is_err()
+    );
+    assert!(
+        TerminalRecord::unsigned(TerminalKind::Expired, desc.stream_id, Some(final_id)).is_err()
+    );
 
     let comp = TerminalRecord::unsigned(TerminalKind::Completed, desc.stream_id, Some(final_id))
         .unwrap()

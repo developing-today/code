@@ -20,7 +20,8 @@ fn reusing_transition_id_for_different_transition_or_version_is_rejected() {
     let tok = rec.lease().unwrap().fencing_token;
     let tid = TransitionId("same-id".into());
 
-    rec.apply(Transition::RequestFreeze, &tid, 0, tok, 200).unwrap();
+    rec.apply(Transition::RequestFreeze, &tid, 0, tok, 200)
+        .unwrap();
     let snapshot = rec.clone();
 
     assert_eq!(

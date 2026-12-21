@@ -41,7 +41,10 @@ fn wrong_stream_wrong_scope_and_unauthorized_signer_are_rejected() {
     .unwrap()
     .sign(&creator)
     .unwrap();
-    assert_eq!(lc.append_chunk(&wrong_stream), Err(StreamError::StreamMismatch));
+    assert_eq!(
+        lc.append_chunk(&wrong_stream),
+        Err(StreamError::StreamMismatch)
+    );
 
     let wrong_scope = ChunkRecord::unsigned(
         sid,
@@ -54,7 +57,10 @@ fn wrong_stream_wrong_scope_and_unauthorized_signer_are_rejected() {
     .unwrap()
     .sign(&creator)
     .unwrap();
-    assert_eq!(lc.append_chunk(&wrong_scope), Err(StreamError::ScopeMismatch));
+    assert_eq!(
+        lc.append_chunk(&wrong_scope),
+        Err(StreamError::ScopeMismatch)
+    );
 
     let unauth = ChunkRecord::unsigned(
         sid,
@@ -67,5 +73,8 @@ fn wrong_stream_wrong_scope_and_unauthorized_signer_are_rejected() {
     .unwrap()
     .sign(&stranger)
     .unwrap();
-    assert_eq!(lc.append_chunk(&unauth), Err(StreamError::UnauthorizedSigner));
+    assert_eq!(
+        lc.append_chunk(&unauth),
+        Err(StreamError::UnauthorizedSigner)
+    );
 }

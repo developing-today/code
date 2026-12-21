@@ -30,12 +30,9 @@ fn capability_grant_and_unscoped_checks_allow_without_log_entry() {
             minimum_assurance: BoundaryAssurance::ProviderVerified,
             accepted_sources: BTreeSet::new(),
         },
-        enforcement: [
-            EnforcementPoint::CapabilityGrant,
-            EnforcementPoint::Login,
-        ]
-        .into_iter()
-        .collect(),
+        enforcement: [EnforcementPoint::CapabilityGrant, EnforcementPoint::Login]
+            .into_iter()
+            .collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,

@@ -23,5 +23,8 @@ fn cloned_peer_discovery_handles_share_live_table_state() {
     });
 
     assert_eq!(handle_b.count(), 1);
-    assert_eq!(handle_b.peers()[0].announcement.name.as_deref(), Some("shared"));
+    assert_eq!(
+        handle_b.peers()[0].announcement.name.as_deref(),
+        Some("shared")
+    );
 }

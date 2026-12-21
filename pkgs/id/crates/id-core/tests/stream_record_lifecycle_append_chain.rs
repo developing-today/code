@@ -22,13 +22,25 @@ fn lifecycle_appends_chained_chunks_and_tracks_head() {
     let mut lc = StreamLifecycle::new(desc, b"t1".to_vec(), None).unwrap();
 
     assert_eq!(lc.last_record_id(), None);
-    assert_eq!(lc.resolve(), Resolution::Live { state: StreamState::Open });
+    assert_eq!(
+        lc.resolve(),
+        Resolution::Live {
+            state: StreamState::Open
+        }
+    );
 
     let p0 = PayloadId::of(HashProfile::RawBlake3_256, b"c0").unwrap();
-    let c0 = ChunkRecord::unsigned(sid, b"t1".to_vec(), 0, None, &p0, "application/octet-stream")
-        .unwrap()
-        .sign(&key)
-        .unwrap();
+    let c0 = ChunkRecord::unsigned(
+        sid,
+        b"t1".to_vec(),
+        0,
+        None,
+        &p0,
+        "application/octet-stream",
+    )
+    .unwrap()
+    .sign(&key)
+    .unwrap();
     let id0 = c0.record_id().unwrap();
     assert_eq!(lc.append_chunk(&c0).unwrap(), AppendOutcome::Appended);
     assert_eq!(lc.descriptor().current_seq, 1);
