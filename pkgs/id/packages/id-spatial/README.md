@@ -88,3 +88,8 @@ Use `FieldOfView.trace_budget(bounds, origin, radius)` to get the exact
 geometric budget required by `scan` without an opacity callback. It
 validates the same bounds, origin, and radius; walls do not lower the
 budget, even when they stop a visibility ray early.
+
+`FieldOfView.trace_budget_many(bounds, observers)` returns the exact
+group budget for `scan_many` with the same validation and 16-observer
+limit. Each observer contributes its own cost even when their rays
+overlap; a valid empty group costs zero.

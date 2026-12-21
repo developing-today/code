@@ -26,37 +26,44 @@ FieldOfView := {}.{
     Observer := { cell : GridLine.Cell, radius : U64 }.{}
     GroupFailure := [TooManyObservers, Scan(Failure)].{}
 
+    ## Exact aggregate budget for scan_many. Overlapping rays both count.
+    trace_budget_many : GridLine.Bounds, List(Observer) -> Try(U64, GroupFailure)
+    trace_budget_many = |bounds, observers| match prepare_group(bounds, observers) {
+        Err(reason) => Err(reason)
+        Ok((cost, _)) => Ok(cost)
+    }
+
     ## Report a row-major union for up to 16 observers against one
     ## geometric trace budget. Overlapping rays count separately.
     scan_many : GridLine.Bounds, List(Observer), U64, (GridLine.Cell -> Bool) -> Try(Result, GroupFailure)
-    scan_many = |bounds, observers, maximum, opaque| {
-        zero : GridLine.Cell
-        zero = { x: 0, y: 0 }
-        if List.len(observers) > 16 { Err(GroupFailure.TooManyObservers) }
-        else { match prepare(bounds, zero, 0) {
-            Err(reason) => Err(GroupFailure.Scan(reason))
-            Ok(_) => {
-                prepared = List.fold(observers, Ok((0.U64, [])), |prior, eye| match prior {
-                    Err(reason) => Err(reason)
-                    Ok((cost, plans)) => match prepare(bounds, eye.cell, eye.radius) {
-                        Err(reason) => Err(reason)
-                        Ok(plan) => Ok((cost + plan.cost, List.append(plans, plan)))
-                    }
-                })
-                match prepared {
-                    Err(reason) => Err(GroupFailure.Scan(reason))
-                    Ok((cost, plans)) => if cost > maximum { Err(GroupFailure.Scan(Failure.OverTraceBudget)) }
-                        else { match union_plans(bounds, plans, opaque) {
-                            Err(reason) => Err(GroupFailure.Scan(reason))
-                            Ok(seen) => Ok({ visible: List.sort_with(seen.cells, row_order), trace_cells: cost })
-                        } }
-                }
-            }
-        } }
+    scan_many = |bounds, observers, maximum, opaque| match prepare_group(bounds, observers) {
+        Err(reason) => Err(reason)
+        Ok((cost, plans)) => if cost > maximum { Err(GroupFailure.Scan(Failure.OverTraceBudget)) }
+            else { match union_plans(bounds, plans, opaque) {
+                Err(reason) => Err(GroupFailure.Scan(reason))
+                Ok(seen) => Ok({ visible: List.sort_with(seen.cells, row_order), trace_cells: cost })
+            } }
     }
 }
 
 Plan : { origin : GridLine.Cell, candidates : List(GridLine.Cell), cost : U64 }
+
+prepare_group : GridLine.Bounds, List(FieldOfView.Observer) -> Try((U64, List(Plan)), FieldOfView.GroupFailure)
+prepare_group = |bounds, observers| {
+    zero : GridLine.Cell
+    zero = { x: 0, y: 0 }
+    if List.len(observers) > 16 { Err(FieldOfView.GroupFailure.TooManyObservers) }
+    else { match prepare(bounds, zero, 0) {
+        Err(reason) => Err(FieldOfView.GroupFailure.Scan(reason))
+        Ok(_) => List.fold_until(observers, Ok((0.U64, [])), |prior, eye| match prior {
+            Err(reason) => Break(Err(reason))
+            Ok((cost, plans)) => match prepare(bounds, eye.cell, eye.radius) {
+                Err(reason) => Break(Err(FieldOfView.GroupFailure.Scan(reason)))
+                Ok(plan) => Continue(Ok((cost + plan.cost, List.append(plans, plan))))
+            }
+        })
+    } }
+}
 
 prepare : GridLine.Bounds, GridLine.Cell, U64 -> Try(Plan, FieldOfView.Failure)
 prepare = |bounds, origin, radius| {
