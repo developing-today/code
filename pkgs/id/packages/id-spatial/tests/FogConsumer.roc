@@ -204,3 +204,35 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Fog.empty(bounds) {
+    Err(_) => Bool.False
+    Ok(blank) => match Fog.observe(blank, [cell(0,0), cell(1,0)]) {
+        Err(_) => Bool.False
+        Ok(first) => match Fog.observe(first, [cell(1,0), cell(2,1)]) {
+            Err(_) => Bool.False
+            Ok(before) => match Fog.history(before) {
+                Err(_) => Bool.False
+                Ok(saved) => match Fog.restore_history(saved) {
+                    Err(_) => Bool.False
+                    Ok(loaded) => match Fog.observe(loaded, [cell(1,0)]) {
+                        Err(_) => Bool.False
+                        Ok(now) => tiles(before) == [1,2,0,0,0,2] and tiles(loaded) == [1,1,0,0,0,1]
+                            and tiles(now) == [1,2,0,0,0,1]
+                    }
+                }
+            }
+        }
+    }
+}
+
+expect {
+    short : Fog.History
+    short = { bounds, explored: [Bool.True] }
+    huge : Fog.History
+    huge = { bounds: { columns: 4097, rows: 1 }, explored: [] }
+    match (Fog.restore_history(short), Fog.restore_history(huge), Fog.history({ bounds, tiles: [] })) {
+        (Err(Fog.Failure.InvalidState), Err(Fog.Failure.InvalidBounds), Err(Fog.Failure.InvalidState)) => Bool.True
+        _ => Bool.False
+    }
+}
