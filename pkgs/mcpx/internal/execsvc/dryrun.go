@@ -121,7 +121,7 @@ func synthValue(schema, document map[string]any) any {
 	}
 	// No type: a schema with properties is an object in practice.
 	if props, ok := schema["properties"].(map[string]any); ok && len(props) > 0 {
-		return synthValue(map[string]any{"type": "object", "properties": props})
+		return synthValue(map[string]any{"type": "object", "properties": props}, document)
 	}
 	return map[string]any{"dryRun": true}
 }
