@@ -6,7 +6,11 @@ use id_core::hex::hex_encode;
 use id_directory::directory::{Actor, Directory, Level, Member, Tier};
 
 fn key_hex(seed: u8) -> String {
-    hex_encode(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    hex_encode(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 #[test]
@@ -17,7 +21,8 @@ fn group_lifecycle_member_permissions_and_ceilings() {
     dir.sign_up_keyed(&alice, "Alice").unwrap();
     dir.sign_up_keyed(&bob, "Bob").unwrap();
 
-    dir.set_tier(Actor::Server, Tier::Anonymous, WorldScopes::JOIN).unwrap();
+    dir.set_tier(Actor::Server, Tier::Anonymous, WorldScopes::JOIN)
+        .unwrap();
     assert_eq!(dir.anonymous_ceiling(), WorldScopes::JOIN);
 
     let (gid, _) = dir

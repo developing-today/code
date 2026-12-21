@@ -13,6 +13,13 @@ final class HostedLinks {
     private static final Pattern PAGE = Pattern.compile(
             "/try/(?:[a-z0-9][a-z0-9_-]*+/)*+(?:[a-z0-9][a-z0-9_-]*+\\.html)?");
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
+    private static final Pattern DIR_ALIAS = Pattern.compile(
+            "/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
+            + "community|graph|player|tables|realms|platforms))?");
+    private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
+    private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
+    private static final Pattern PACIFISM_SEED = Pattern.compile("[0-9]{1,20}");
 
     static final String PAGES = Catalog.ORIGIN + "/try/pages/";
     static final String PROFILE = Catalog.ORIGIN + "/try/community/";
@@ -88,8 +95,7 @@ final class HostedLinks {
         String route = path;
         if (path.isEmpty() || path.equals("/")) route = "/try/store/";
         else if (path.endsWith("/index.html")) route = path.substring(0, path.length() - "index.html".length());
-        else if (path.matches("/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
-                + "community|graph|player|tables|realms|platforms))?")) route += "/";
+        else if (DIR_ALIAS.matcher(path).matches()) route += "/";
         String result = route.equals(path) ? value : Catalog.ORIGIN + route
                 + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
                 + (uri.getRawFragment() == null ? "" : "#" + uri.getRawFragment());
@@ -139,7 +145,7 @@ final class HostedLinks {
 
     static boolean handoff(String url) {
         String prefix = Catalog.STORE + "?android=";
-        return url != null && url.startsWith(prefix) && url.substring(prefix.length()).matches("[0-9a-f]{64}");
+        return url != null && url.startsWith(prefix) && HEX_64.matcher(url.substring(prefix.length())).matches();
     }
 
     // A caller can launch an exported activity explicitly, bypassing its manifest filter.
@@ -160,6 +166,32 @@ final class HostedLinks {
         } catch (IOException | IllegalArgumentException invalid) {
             return null;
         }
+    }
+
+    record LinkPreview(String url, String origin, String targetLabel) {}
+
+    // The preview is model-only. Do not display caller query values, raw
+    // fragments or account tickets, and do not admit origins incoming() rejects.
+    static LinkPreview previewIncoming(String value) {
+        String url = incoming(value);
+        if (url == null) return null;
+        if (url.startsWith(OPEN)) {
+            return new LinkPreview(url, Catalog.ORIGIN, "Compact ID (opens the Store confirmation page)");
+        }
+        URI uri = URI.create(url);
+        String path = uri.getRawPath();
+        if (player(url)) {
+            try {
+                Map<String, String> query = Catalog.parameters(uri);
+                String app = query == null ? null : query.get("app");
+                if (Catalog.validId(app)) {
+                    return new LinkPreview(url, Catalog.ORIGIN, "App: " + app);
+                }
+            } catch (IOException | IllegalArgumentException invalid) {
+                return null;
+            }
+        }
+        return new LinkPreview(url, Catalog.ORIGIN, "Launchpad page: " + path);
     }
 
     // Rebuild only publicly addressable destinations. Account state, searches,
@@ -184,7 +216,7 @@ final class HostedLinks {
                     out.append('?').append(key).append('=').append(id);
                     if (player && "pacifism".equals(id)) {
                         String seed = query.get("seed"), walls = query.get("walls");
-                        if (seed != null && seed.matches("[0-9]{1,20}")
+                        if (seed != null && PACIFISM_SEED.matcher(seed).matches()
                                 && (seed.length() < 20 || seed.compareTo("18446744073709551615") <= 0)
                                 && ("safe".equals(walls) || "classic".equals(walls))) {
                             out.append("&seed=").append(seed).append("&walls=").append(walls);
@@ -208,7 +240,7 @@ final class HostedLinks {
                 }
             } else if (base.equals(PAGES) || base.equals(PROFILE)) {
                 String id = query.get("id");
-                if (id != null && id.matches(base.equals(PAGES) ? "[0-9a-f]{32}" : "u-[0-9a-f]{64}")) {
+                if (id != null && (base.equals(PAGES) ? HEX_32 : USER_ID).matcher(id).matches()) {
                     out.append("?id=").append(id);
                 }
             } else if (path.equals("/try/graph/")) {
@@ -221,5 +253,45 @@ final class HostedLinks {
         } catch (IOException | IllegalArgumentException invalid) {
             return base;
         }
+    }
+
+    // Canonical source: pkgs/id/contract/iroh-relay-ping-hosts.v1.json
+    // Keep JDK-only with no org.json dependency; parity is verified by
+    // pkgs/id/android/check-android-shell.sh.
+    private static final String[] IROH_RELAY_PING_HOSTS = {
+        "use1-1.relay.n0.iroh.link",
+        "usw1-1.relay.n0.iroh.link",
+        "euc1-1.relay.n0.iroh.link",
+        "aps1-1.relay.n0.iroh.link",
+    };
+
+    /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
+    static boolean irohRelayPing(String currentUrl, String requestUrl) {
+        if (!page(currentUrl) || handoff(currentUrl) || requestUrl == null) return false;
+        URI uri;
+        try {
+            uri = URI.create(requestUrl);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        if (!"https".equals(uri.getScheme())
+                || uri.getRawUserInfo() != null
+                || uri.getPort() != -1
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null) {
+            return false;
+        }
+        String authority = uri.getRawAuthority();
+        String host = uri.getHost();
+        if (authority == null || host == null || !host.equals(authority)) return false;
+        boolean allowed = false;
+        for (String relayHost : IROH_RELAY_PING_HOSTS) {
+            if (relayHost.equals(host)) {
+                allowed = true;
+                break;
+            }
+        }
+        if (!allowed) return false;
+        return "/ping".equals(uri.getRawPath());
     }
 }

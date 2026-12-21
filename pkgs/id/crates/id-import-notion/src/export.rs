@@ -1604,7 +1604,10 @@ mod tests {
                 "mailto:person@example.invalid".to_owned(),
             ),
             ("TEL:+1-202-555-0100", "TEL:+1-202-555-0100".to_owned()),
-            ("Child%20Page.md", format!("https://www.notion.so/{page_uuid}")),
+            (
+                "Child%20Page.md",
+                format!("https://www.notion.so/{page_uuid}"),
+            ),
             (
                 "Task%20Board.csv",
                 format!("https://www.notion.so/{database_uuid}"),

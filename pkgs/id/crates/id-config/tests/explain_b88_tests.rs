@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use id_config::ConfigDocument;
 use id_config::explain::{SOURCE_DEFAULT, SOURCE_DOCUMENT, SOURCE_FIXED, explain};
 use id_config::rollout::resolved_digest;
-use id_config::ConfigDocument;
 
 const MINIMAL_DOC: &str = r#"{
     "schema_version": 1,

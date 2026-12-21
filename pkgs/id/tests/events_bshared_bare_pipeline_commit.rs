@@ -10,9 +10,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -123,7 +122,14 @@ fn bare_pipeline_with_no_hooks_commits_with_empty_annotations_and_outbox() {
     let items = [BatchAdmissionItem::new(op("op-bare"), &env, &c)];
     let mut outcomes = admission.admit_batch_shared(&shared, &items, 1_000);
     let res = outcomes.pop().unwrap();
-    let EventsAdmissionOutcome::Committed { annotations, pending_outbox, follow_ups, policy_epoch, .. } = res.unwrap() else {
+    let EventsAdmissionOutcome::Committed {
+        annotations,
+        pending_outbox,
+        follow_ups,
+        policy_epoch,
+        ..
+    } = res.unwrap()
+    else {
         panic!("expected Committed outcome");
     };
     assert!(annotations.is_empty());

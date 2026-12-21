@@ -227,6 +227,32 @@ $ id gallery --dir ./toy-gallery tag \
 
 Failures: giving neither `--program` nor `--author` is a clap error, exit `2` (the handler's form of the same refusal is `name a --program or an --author`). Giving both is a clap error, exit `2`. A malformed program hash fails with `invalid hash: expected 64 hex characters`, exit `1`.
 
+### `gallery tombstone`
+
+Verifies and applies a signed program tombstone JSON file (`SignedProgramTombstone`).
+
+```
+id gallery --dir <DIR> tombstone <FILE>
+```
+
+Reads at most `MAX_SIGNED_TOMBSTONE_FILE_BYTES`, rejects duplicate JSON keys via `id_core::json_unique::from_slice_without_duplicate_keys`, verifies the signature, and prints `{"updated": <bool>, "tombstone": <SignedProgramTombstone>}`.
+
+### `gallery tombstones`
+
+Prints the JSON array of all verified signed program tombstones held by this gallery.
+
+```
+id gallery --dir <DIR> tombstones
+```
+
+### `gallery sync-tombstones`
+
+Loads verified signed program tombstones from `<FROM_DIR>/operator/tombstones.jsonl` using this gallery's trusted tombstone keys and merges them into `<DIR>`. Fails loudly if `<FROM_DIR>` is not a directory. Prints `{"synced": <count>}`.
+
+```
+id gallery --dir <DIR> sync-tombstones <FROM_DIR>
+```
+
 ## `match-audit`
 
 Exports and verifies match-audit v0 logs for tic-tac-toe. The whole command needs the `sandbox-exec` cargo feature at dispatch; see the gating note at the top of this chapter.

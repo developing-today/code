@@ -16,9 +16,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -138,7 +137,16 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    let err = admission.admit_with_body(&mut store, op("op-reauth-deny"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap_err();
+    let err = admission
+        .admit_with_body(
+            &mut store,
+            op("op-reauth-deny"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");
     assert!(store.event_by_id(&ev_env.id).unwrap().is_none());

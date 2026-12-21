@@ -64,6 +64,11 @@ progress{width:100%;display:block;height:7px;border:0;accent-color:var(--sea)}
 canvas,#dash{-webkit-touch-callout:none}
 #dash{touch-action:none;user-select:none;-webkit-user-select:none}
 #pause{min-height:54px}
+.run-setup{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.setting{display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:var(--dim)}
+.setting input,.setting select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-height:42px;width:100%}
+#step{min-height:54px}
+#run-meta{color:var(--sea);font-size:.82rem;margin:0 0 10px}
 @media(max-width:760px) and (orientation:portrait), (max-width:630px){
   main{max-width:520px}
   header{margin-bottom:8px}

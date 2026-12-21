@@ -30,7 +30,11 @@ fn unknown_fields_relocate_in_sorted_order_and_dollar_keys_use_relocated_list() 
     assert!(proj.projectable);
     let paths: Vec<&str> = proj.reports.iter().map(|r| r.path.as_str()).collect();
     assert_eq!(paths, vec!["$meta", "a_custom", "z_custom"]);
-    assert!(proj.reports.iter().all(|r| r.reason == Reason::UnknownField));
+    assert!(
+        proj.reports
+            .iter()
+            .all(|r| r.reason == Reason::UnknownField)
+    );
 
     let extras = proj.extras.unwrap();
     assert_eq!(extras.get("a_custom"), Some(&json!(2)));
