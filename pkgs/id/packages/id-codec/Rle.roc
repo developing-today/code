@@ -23,10 +23,10 @@ Rle := {}.{
         } }
     }
 
-    ## Validate all run lengths before allocating output. Adjacent equal runs
-    ## are accepted; a zero-length run is not a valid encoded value.
-    decode : List(Run), U64 -> Try(List(U8), Failure)
-    decode = |runs, max_bytes| {
+    ## Validate all run lengths and return the expanded byte count without
+    ## allocating the decoded buffer.
+    decoded_len : List(Run), U64 -> Try(U64, Failure)
+    decoded_len = |runs, max_bytes| {
         cap = budget(max_bytes)
         if List.len(runs) > cap { Err(OverByteBudget) }
         else {
@@ -39,13 +39,33 @@ Rle := {}.{
             })
             match remaining {
                 Err(reason) => Err(reason)
-                Ok(left) => Ok(List.fold(runs, List.with_capacity(cap - left), |bytes, run|
-                    List.concat(bytes, List.repeat(run.value, run.count))
-                ))
+                Ok(left) => Ok(cap - left)
             }
         }
+    }
+
+    ## Validate all run lengths before allocating output. Adjacent equal runs
+    ## are accepted; a zero-length run is not a valid encoded value.
+    decode : List(Run), U64 -> Try(List(U8), Failure)
+    decode = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(total) => Ok(List.fold(runs, List.with_capacity(total), |bytes, run|
+            List.concat(bytes, List.repeat(run.value, run.count))
+        ))
     }
 
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
+
+expect Rle.budget(128) == 128
+expect Rle.budget(100000) == 65536
+expect match Rle.encode([], 64) { Ok([]) => Bool.True, _ => Bool.False }
+expect match Rle.encode([7, 7, 7, 2, 9, 9], 64) { Ok([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 9, count: 2 }]) => Bool.True, _ => Bool.False }
+expect match Rle.encode([1, 2, 3], 2) { Err(Rle.Failure.OverByteBudget) => Bool.True, _ => Bool.False }
+expect match Rle.decoded_len([{ value: 7, count: 3 }, { value: 2, count: 2 }], 64) { Ok(5) => Bool.True, _ => Bool.False }
+expect match Rle.decoded_len([{ value: 7, count: 0 }], 64) { Err(Rle.Failure.EmptyRun) => Bool.True, _ => Bool.False }
+expect match Rle.decoded_len([{ value: 7, count: 5 }], 4) { Err(Rle.Failure.OverByteBudget) => Bool.True, _ => Bool.False }
+expect match Rle.decode([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 9, count: 2 }], 64) { Ok([7, 7, 7, 2, 9, 9]) => Bool.True, _ => Bool.False }
+expect match Rle.decode([{ value: 4, count: 2 }, { value: 4, count: 1 }], 64) { Ok([4, 4, 4]) => Bool.True, _ => Bool.False }
+expect match Rle.decode([{ value: 1, count: 0 }], 64) { Err(Rle.Failure.EmptyRun) => Bool.True, _ => Bool.False }
