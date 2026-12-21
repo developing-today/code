@@ -38,7 +38,7 @@ func TestRealPlaywrightType(t *testing.T) {
 	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
 const before = await browser.browser_snapshot({});
 const snapshot = typeof before === "string" ? before : JSON.stringify(before);
-const target = snapshot.match(/textbox "Name".*?\[ref=(e\d+)\]/);
+const target = snapshot.match(/textbox \\?"Name\\?".*?\[ref=(e\d+)\]/);
 if (!target) throw new Error("Name textbox missing from accessibility snapshot: " + snapshot);
 await browser.browser_type({ element: "Name textbox", target: target[1], text: "Ada Lovelace", submit: false });
 const after = await browser.browser_snapshot({});
