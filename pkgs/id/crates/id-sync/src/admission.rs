@@ -339,6 +339,37 @@ pub enum SyncAdmissionOutcome {
     },
 }
 
+impl SyncAdmissionOutcome {
+    /// Whether this run committed a new sync event.
+    #[must_use]
+    pub const fn is_committed(&self) -> bool {
+        matches!(self, Self::Committed { .. })
+    }
+
+    /// Whether the operation was already committed by an earlier run.
+    #[must_use]
+    pub const fn is_already_committed(&self) -> bool {
+        matches!(self, Self::AlreadyCommitted { .. })
+    }
+
+    /// Borrow the admission gate receipt for either outcome.
+    #[must_use]
+    pub const fn receipt(&self) -> &AdmissionReceipt {
+        match self {
+            Self::Committed { receipt, .. } | Self::AlreadyCommitted { receipt } => receipt,
+        }
+    }
+
+    /// Number of outbox hooks left pending after this run (`0` for replays).
+    #[must_use]
+    pub fn pending_outbox_count(&self) -> usize {
+        match self {
+            Self::Committed { pending_outbox, .. } => pending_outbox.len(),
+            Self::AlreadyCommitted { .. } => 0,
+        }
+    }
+}
+
 /// The carrier check, part of the fixed gate.
 ///
 /// The envelope must be a sync carrier and its payload must decode as
@@ -404,6 +435,20 @@ pub struct BridgeAdmissionOutcome {
     /// The ordered EventStore decisions; exact replays read back as
     /// duplicate decisions without re-running the commit closure.
     pub ingest: Vec<Ingest>,
+}
+
+impl BridgeAdmissionOutcome {
+    /// Whether the Bridge batch resolved as an already-committed replay.
+    #[must_use]
+    pub const fn is_already_committed(&self) -> bool {
+        matches!(self.pipeline, PipelineOutcome::AlreadyCommitted { .. })
+    }
+
+    /// Number of per-event ingest decisions recorded for this batch.
+    #[must_use]
+    pub fn ingest_count(&self) -> usize {
+        self.ingest.len()
+    }
 }
 
 /// Rust Bridge receive adapter that composes a sealed transport receipt
@@ -488,6 +533,18 @@ impl BridgeBatchAdmission {
     /// Registers a deterministic post-commit outbox hook.
     pub fn register_outbox(&mut self, hook: Arc<dyn OutboxHook>) {
         self.pipeline.register_outbox(hook);
+    }
+
+    /// The binding ID this Bridge admission adapter accepts.
+    #[must_use]
+    pub fn binding_id(&self) -> &str {
+        &self.binding_id
+    }
+
+    /// Whether `topic` is an allowed Bridge receive leg for this adapter.
+    #[must_use]
+    pub fn allows_topic(&self, topic: &str) -> bool {
+        self.allowed_topics.contains(topic)
     }
 
     /// Admits a receipt-bound raw batch through the shared pipeline and
@@ -1192,5 +1249,15 @@ mod tests {
             ))
         ));
         assert_eq!(store.bridge_event_bytes(&event_id).unwrap(), None);
+    }
+
+    #[test]
+    fn bridge_admission_exposes_binding_and_topic_allowlist() {
+        let admission =
+            bridge_batch_admission(TENANT, Arc::new(Mutex::new(RevocationRegistry::new())));
+        assert_eq!(admission.binding_id(), TENANT);
+        assert!(admission.allows_topic("ws"));
+        assert!(admission.allows_topic("http/pull"));
+        assert!(!admission.allows_topic("unknown"));
     }
 }
