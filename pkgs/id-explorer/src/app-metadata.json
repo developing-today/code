@@ -4927,6 +4927,40 @@
     ],
     "title": "Layout"
   },
+  "lemming-rescue": {
+    "cabinetIcon": "/try/store/cabinet-icons/lemming-rescue.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "lemming-rescue",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/lemming-rescue.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Lemming Rescue"
+  },
   "lending": {
     "cabinetIcon": "/try/store/cabinet-icons/lending.svg",
     "category": "utility",

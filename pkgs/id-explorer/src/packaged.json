@@ -6866,6 +6866,53 @@
     "screenshot": "/try/store/screenshots/layout.png"
   },
   {
+    "id": "lemming-rescue",
+    "title": "Lemming Rescue",
+    "version": "0.1.0",
+    "description": "Guide a march of ten lemmings from the hatch to the exit. Spend a small budget of blockers, builders, diggers and floaters to save the quota before beat 300.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/lemming-rescue.svg",
+    "screenshot": "/try/store/screenshots/lemming-rescue.png"
+  },
+  {
     "id": "lending",
     "title": "Lending Desk",
     "version": "0.1.0",
