@@ -473,3 +473,23 @@ test("atomicity: a failed audit insert on the unlink event rolls back the whole 
     ["linked:github", "linked:google", "unlinked:github"],
   );
 });
+
+test("bad_door and empty providerSub fail closed before acquiring SQL locks or querying", () => {
+  let execCalls = 0;
+  const countingSql: IdentityLinkSql = {
+    exec() {
+      execCalls++;
+      return { toArray: () => [] };
+    },
+  };
+  assert.deepEqual(linkDoor(countingSql, SESSION, { door: "unknown", providerSub: "sub" }), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.deepEqual(unlinkDoor(countingSql, SESSION, "unknown"), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.equal(resolveAccountIdByDoor(countingSql, "github", ""), null);
+  assert.equal(execCalls, 0);
+});
