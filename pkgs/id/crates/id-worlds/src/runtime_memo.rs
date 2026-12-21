@@ -116,6 +116,18 @@ impl RuntimeMemoRecord {
         }
         Ok(())
     }
+
+    /// The scoped call key bound to this execution record.
+    #[must_use]
+    pub const fn call(&self) -> RuntimeMemoKey {
+        self.call
+    }
+
+    /// Fuel spent during the recorded execution.
+    #[must_use]
+    pub const fn fuel_spent(&self) -> u64 {
+        self.fuel_spent
+    }
 }
 
 /// Refusal from the caller-owned, in-memory memo slot.
@@ -207,6 +219,24 @@ impl RuntimeMemoSlot {
     /// Forget the remembered result without changing the slot's scope.
     pub fn clear(&mut self) {
         self.entry = None;
+    }
+
+    /// Whether this slot currently holds no memoized result.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.entry.is_none()
+    }
+
+    /// Number of payload bytes currently retained in this slot.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        self.entry.as_ref().map_or(0, |(_, bytes)| bytes.len())
+    }
+
+    /// Configured maximum payload size in bytes for this slot.
+    #[must_use]
+    pub const fn max_result_bytes(&self) -> usize {
+        self.max_result_bytes
     }
 }
 
@@ -327,6 +357,54 @@ impl RuntimeMemoSet {
         };
         self.retained_bytes -= bytes.len();
         Ok(true)
+    }
+
+    /// Number of distinct call results currently retained in this set.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether this memo set currently retains zero results.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Effective entry cap enforced by this set (clamped to the module ceiling).
+    #[must_use]
+    pub const fn max_entries(&self) -> usize {
+        self.max_entries
+    }
+
+    /// Total payload bytes currently retained across all entries in this set.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> usize {
+        self.retained_bytes
+    }
+
+    /// Configured maximum retained payload bytes across this set.
+    #[must_use]
+    pub const fn max_result_bytes(&self) -> usize {
+        self.max_result_bytes
+    }
+
+    /// Remaining entry capacity before [`RuntimeMemoSetError::EntryLimit`] triggers.
+    #[must_use]
+    pub fn remaining_entries(&self) -> usize {
+        self.max_entries.saturating_sub(self.entries.len())
+    }
+
+    /// Remaining payload byte budget before [`RuntimeMemoSetError::ByteLimit`] triggers.
+    #[must_use]
+    pub const fn remaining_bytes(&self) -> usize {
+        self.max_result_bytes.saturating_sub(self.retained_bytes)
+    }
+
+    /// Forget all retained results and reset retained bytes without changing scope.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.retained_bytes = 0;
     }
 }
 
@@ -519,5 +597,48 @@ mod tests {
             )))
         );
         assert_eq!(set.lookup(INPUT, "view", 10), Ok(Some(&b"abcdef"[..])));
+    }
+
+    #[test]
+    fn memo_record_slot_and_set_introspection_helpers() {
+        let call = RuntimeMemoKey::derive(INPUT, "view").unwrap();
+        let record = RuntimeMemoRecord::from_execution(call, 42, b"ok");
+        assert_eq!(record.call(), call);
+        assert_eq!(record.fuel_spent(), 42);
+
+        let mut slot = RuntimeMemoSlot::new(INPUT.visibility_scope, 16);
+        assert!(slot.is_empty());
+        assert_eq!(slot.retained_bytes(), 0);
+        assert_eq!(slot.max_result_bytes(), 16);
+        slot.store_execution(INPUT, "view", 7, b"hello").unwrap();
+        assert!(!slot.is_empty());
+        assert_eq!(slot.retained_bytes(), 5);
+        slot.clear();
+        assert!(slot.is_empty());
+        assert_eq!(slot.retained_bytes(), 0);
+
+        let mut set = RuntimeMemoSet::new(INPUT.visibility_scope, 3, 10);
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
+        assert_eq!(set.max_entries(), 3);
+        assert_eq!(set.retained_bytes(), 0);
+        assert_eq!(set.max_result_bytes(), 10);
+        assert_eq!(set.remaining_entries(), 3);
+        assert_eq!(set.remaining_bytes(), 10);
+
+        set.store_execution(INPUT, "view", 5, b"1234").unwrap();
+        assert!(!set.is_empty());
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.retained_bytes(), 4);
+        assert_eq!(set.remaining_entries(), 2);
+        assert_eq!(set.remaining_bytes(), 6);
+
+        set.clear();
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
+        assert_eq!(set.retained_bytes(), 0);
+        assert_eq!(set.remaining_entries(), 3);
+        assert_eq!(set.remaining_bytes(), 10);
+        assert_eq!(set.lookup(INPUT, "view", 5), Ok(None));
     }
 }
