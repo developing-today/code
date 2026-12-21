@@ -84,7 +84,7 @@ expect {
         { id: "c", label: "Third", status: TurnOrder.Status.Waiting },
     ]
     before_panel = TurnOrder.project(1, old_entries, "a") ?? crash "valid first panel"
-    reordered_panel = TurnOrder.project(1, List.reverse(old_entries), "a") ?? crash "valid reordered panel"
+    reordered_panel = TurnOrder.project(1, List.fold(old_entries, [], |acc, entry| List.prepend(acc, entry)), "a") ?? crash "valid reordered panel"
     after_panel = TurnOrder.project(2, [
         { id: "d", label: "Fourth", status: TurnOrder.Status.Out },
         { id: "b", label: "Renamed", status: TurnOrder.Status.Ready },
