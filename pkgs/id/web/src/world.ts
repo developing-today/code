@@ -133,7 +133,10 @@ type WorldFrame = {
     | "module_installed"
     | "compiled"
     | "form_result_status"
+    | "gap_reset"
     | "error";
+  after?: number;
+  oldest_retained?: number;
   snapshot?: {
     world_id: string;
     current_sequence: number;
@@ -1259,6 +1262,35 @@ function initWorld(): void {
           showCapability(invite.capability);
           appendLine(log, `Invite created for ${invite.display_name ?? (name.value || "guest")}`);
           setStatus("Invite ready to share", "good");
+        }
+        break;
+      }
+      case "gap_reset": {
+        if (
+          (frame.after !== undefined && !isSafeNonNegativeInteger(frame.after)) ||
+          (frame.oldest_retained !== undefined && !isSafeNonNegativeInteger(frame.oldest_retained))
+        ) {
+          rejectFrame();
+          return;
+        }
+        requiresFreshSnapshot = true;
+        cursor = 0;
+        resumeToken = null;
+        renderedSurface = null;
+        renderedViewRevision = null;
+        recordsPending = false;
+        recordsRefetch = false;
+        documentsPending = false;
+        documentPending = false;
+        appendLine(log, "Stream history gap detected; requesting fresh world snapshot…");
+        setStatus("Resyncing snapshot…");
+        if (socket?.readyState === WebSocket.OPEN && capability.value.trim()) {
+          const stale = socket;
+          socket = null;
+          stale.close();
+          void connect();
+        } else {
+          sendViewport(true);
         }
         break;
       }

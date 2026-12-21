@@ -22,6 +22,49 @@ Semver := {}.{
             Ok(b) => Ok(order(a, b))
         }
     }
+
+    ## Render a parsed version back to its canonical SemVer 2.0.0 string.
+    ## Build metadata is not retained on Version and is therefore omitted.
+    format : Version -> Str
+    format = |version| {
+        core = Str.join_with([version.major, version.minor, version.patch], ".")
+        if List.is_empty(version.prerelease) {
+            core
+        } else {
+            Str.concat(Str.concat(core, "-"), Str.join_with(version.prerelease, "."))
+        }
+    }
+
+    ## True when the parsed version includes one or more prerelease identifiers.
+    is_prerelease : Version -> Bool
+    is_prerelease = |version| !List.is_empty(version.prerelease)
+
+    ## True for stable releases (major >= 1 and no prerelease identifiers).
+    is_stable : Version -> Bool
+    is_stable = |version| List.is_empty(version.prerelease) and version.major != "0"
+
+    ChangeKind := [Major, Minor, Patch, Prerelease, Equivalent].{}
+
+    ## Highest differing precedence field, plus the left operand's
+    ## relation to the right operand. Build metadata is ignored.
+    change : Str, Str -> Try({ kind : ChangeKind, precedence : Precedence }, [InvalidLeft, InvalidRight])
+    change = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => {
+                precedence = order(a, b)
+                kind = if a.major != b.major { ChangeKind.Major }
+                else if a.minor != b.minor { ChangeKind.Minor }
+                else if a.patch != b.patch { ChangeKind.Patch }
+                else { match precedence {
+                    Same => ChangeKind.Equivalent
+                    _ => ChangeKind.Prerelease
+                } }
+                Ok({ kind, precedence })
+            }
+        }
+    }
 }
 
 digit : U8 -> Bool

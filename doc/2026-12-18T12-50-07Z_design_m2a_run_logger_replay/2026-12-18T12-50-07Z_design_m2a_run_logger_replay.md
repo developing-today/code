@@ -1,0 +1,75 @@
+# M2a Design: Universal `id.run/v1` Run Logger, Server Replay API, Viewer & Local Cache Controls (#27657, #27664)
+
+- **UTC Timestamp:** `2026-12-18T12-50-07Z`
+- **Status:** Active design & implementation record
+- **Milestone / Lane:** M2a (`feat/m2a-runs-replay`)
+- **Epic & Tracking:** `#27657`, `#27664` (`doc/super/README.md`, `doc/super/granular-breakdown.md` `S13.1`–`S13.14`, `S14.6`, `S5.18`)
+
+---
+
+## 1. Request & Intent
+
+Unify run recording, deterministic replay verification, and local cache management across every `roc-web-wasm` and Launchpad app (`player/`, `live/`, `super/`) under a canonical **`id.run/v1`** schema and `/try/runs/*` backend:
+
+1. Capture every run's complete lifecycle (`start`, `pause`, `resume`, `restart`, `input`, `tick`, `setting`, `host_event`, `checkpoint`, `end`), distinguishing explicit `next_tick` (`#step`, `mode: "next_tick"`) from continuous `play` (`mode: "play"`), attributing `seat`/`playerId`, preserving `u64` `seed` for **all** apps, pinning `buildSha256`, recording exact `now` / host capability answers (`time.tick`, `time.now`, `players`, `schedule`), and never wiping run history via `location.reload()` on solo playable restarts.
+2. Persist runs durably in per-owner Launchpad Durable Object SQLite (`player-runs-v1-<owner>`) + R2 `GRAPH_BLOBS` (`> 4096 B` batches) with staging-lease alarm GC (`sweepRuns`), consent-gated D1 `GRAPH` `runs_public` indexing, and immutable `app.run.v1` public graph actions (`src/graph.mjs` unmodified).
+3. Provide a standalone & embedded Replay Viewer (`player/replay-viewer.mjs` + `player/replay.css`) supporting `/try/player/`, `?replay=<runId>`, and `GET /try/runs/:id?format=html`, with `Play/Pause`, `Next Tick`, `0.25x`–`8x` playback, checkpoint seek scrubber, cryptographic state-digest verification (`State diverged at update N`), offline `.idrun.json` / `.idpack` / `bundle.html` export & safe re-import, and a bounded local cache (`id-runs-v1`) + readback-verified Clear Cache UI (`0 B verified`).
+4. Enforce hard Pool exclusion (`appId === "super-backroom-pool" || appId === "pool"` -> `leaderboard: { disabled: true, reason: "pool_has_no_score" }`).
+
+---
+
+## 2. Architecture & Key Decisions
+
+### Decision 1: `runtime.mjs` Standalone & Synchronous SHA-256 in `live-session.mjs`
+
+- `pkgs/id/examples/roc-web-wasm/web/runtime.mjs` MUST remain zero-import standalone because `build-starter.sh` copies it individually to `$dest/`, `$dest/store/`, and `$dest/player/`. It adds `computeWasmSha256(bytes)`, `WebWasmApp.fromModule(module, seed, options)`, and attaches `{ buildSha256, byteLength, seed }` on every `WebWasmApp` instance without breaking existing callers (`embed.mjs`, `app.mjs`, `midway.mjs`, `smoke.mjs`, `renderer.test.mjs`).
+- `pkgs/id/examples/roc-web-wasm/web/live-session.mjs` MUST NOT static-import `./runtime.mjs` because `live/stage.sh` stages it alone as `$dest/live/session.mjs`. It preserves all `id.live.v1` exports (`LiveSession`, `verifyLiveReplay`, `replayDigest`, `Stepper`, `Timeline`, etc.) and adds canonical `id.run/v1`:
+  - **Synchronous FIPS 180-4 SHA-256 (`sha256HexSync`)** matching `crypto.subtle.digest("SHA-256", ...)` bit-for-bit, plus `canonicalRunJson(value)` matching `super/sdk.mjs` (sorted keys, depth `< 32`, plain objects, finite numbers). Keeping `stateHash` generation synchronous inside `RunSession` eliminates async timing drift during `60 Hz` ticks and synchronous `#step`/`#pause`/`input` transitions.
+  - **Canonical `id.run/v1` Header**: `{ format: "id.run/v1", runId, appId, appVersion, buildSha256, modeRoot, worldId?, cabinetId?, instanceId?, seed, settings, settingsHash, startedAt, participants: [{ seat, playerId, ... }], offline, consent: { privateArchive, publicGraph } }` with `seed` stored as canonical unsigned 64-bit decimal string (`BigInt.asUintN(64, BigInt(seed)).toString()`).
+  - **Ordered Frame (`seq >= 1`, contiguous)**: `{ seq, kind, mode?, dtMs, nowMs?, seat, playerId?, offline, payload, stateHash? }`, `kind` in `["start", "pause", "resume", "restart", "input", "tick", "setting", "host_event", "checkpoint", "end"]`.
+  - **Strict Lifecycle MBT**: `awaiting_start -> (playing | paused)` on `start` (`payload.paused` selects initial mode for paused-at-boot games like `pacifism` and `bricks`), `playing <-> paused` via `pause`/`resume`, `next_tick` permitted **only** while `paused` (leaves `paused === true`, sets `nextTickAssisted = true`), `play` ticks permitted **only** while `playing`, `end` terminal.
+  - **Bounded Recording & Explicit Truncation**: Hard limits `32,768` frames, `16 MiB` total, `1 MiB` per frame. Overflow never drops frames silently; it marks `{ truncated: true, firstRetainedSeq, truncationReason, truncationBlockedOfficial: true }`.
+  - **Adapters & Offline Codecs**: `fromLiveV1`/`toLiveV1`, `fromSuperSdkV1`/`toSuperSdkV1` (translating 0-based `seq`, `nextTick`, `settings` cleanly), plus `exportRunJson`, `exportRunPack` (`id.run-pack/v1` checksummed envelope), `exportStandaloneReplayHtml` (self-contained `bundle.html` with XSS-safe `<script type="application/json">` escaping and inline viewer), and `reimportRunBundle`.
+
+### Decision 2: `src/runs.mjs` Per-Owner DO + R2 Offload + Consent-Gated D1 Graph
+
+- **Storage Split**:
+  - Hot per-account writes/reads live in per-owner Durable Object SQLite `player-runs-v1-<owner>` (`run_heads`, `run_batches`, `run_usage`, `run_rates`, `run_retired`), bounded at `200` runs / `128 MiB` per owner with automatic FIFO eviction of oldest ended unpinned runs.
+  - Batches `> 4096 B` offload to R2 `GRAPH_BLOBS` (`runs/v1/<doId>/<runId>/b-<startSeq>-<sha16>.json`) using the exact staging-lease pattern from `src/save-objects.mjs` (`run_retired` + `sweepRuns` alarm hook in `PublicLaunchpad.alarm()`), verifying SHA-256 on every read (`503` on corruption).
+  - Public opt-in (`consent.publicGraph === true`): upserts into disjoint D1 table `runs_public` in `env.GRAPH` and emits `"app.run.v1"` (`target: "id:app/" + appId`, `room: "runs"`, bounded JSON `<= 32 KiB`) via `graphResponse` in `src/graph.mjs` without modifying `src/graph.mjs`.
+- **Fail-Closed Verification & Worker WASM `CompileError` Remediation**:
+  - Cloudflare Workers (`workerd`) rejects dynamic `WebAssembly.compile(bytes)` / `WebAssembly.instantiate(ArrayBuffer)` in production (`CompileError: Wasm code generation disallowed by embedder`), whereas static `WebAssembly.Module` imports (`liveModule`, `realmModule`, `gardenModule` on `PublicLaunchpad`), trusted JS reducers (`super/rally.mjs`), Node test runners, and browsers (`'wasm-unsafe-eval'`) permit instantiation.
+  - **Fail-closed contract**: `POST /try/runs/:id/verify` ALWAYS validates structure, contiguous `seq`, `settingsHash`, and `buildSha256` against `env.STARTER` (`/try/player/catalog.json` / `.wasm`). When dynamic WASM instantiation throws `CompileError` in production `workerd`, it **never** promotes `trust` to `"verified"`, returning `{ ok: true, verified: false, replayed: false, status: "unverified_wasm_worker_limit", trust: offline ? "offline" : "self_reported" }`. When a runnable engine diverges (`stateHash` mismatch at update `N`), it returns HTTP `422` with `State diverged at update N`.
+  - **10x Verification Scaling Path**:
+    1. Route non-precompiled WASM replay verification jobs through `id-explorer` Container (Node 22/24 or `wasmtime` CLI) via Queue/Service Binding so all 280+ Roc `-web.wasm` binaries execute with arbitrary CPU headroom beyond Worker isolate `10 ms–30 s` / `128 MiB` limits and without inflating the Worker bundle beyond `64 MiB`.
+    2. Optionally group top curated Arcade `.wasm` builds into precompiled shard verification Workers (`8–16` `WebAssembly.Module` bindings per shard) for `< 5 ms` hot-path verification without Container cold-start latency.
+
+### Decision 3: Non-Conflicting Player UI, Storage Preservation & Clear-Cache Safety
+
+- **Zero edits to `player/player.css`, `player/index.html`, `player/boards.mjs`, `src/graph.mjs`, `src/league.mjs`, `super/`**:
+  - `player.mjs` dynamically injects `<link rel="stylesheet" href="./replay.css" />` only `if (!edition)` (preserving single-file `ID-Midway.html` offline builds).
+  - `#replay-panel` and `#cache-panel` mount **before** `#controls > details:last-child` (`Platform & session details`) so `player.css` tab selectors stay intact, and `replay.css` provides matching `[data-session-tab]` and `@media (max-width: 600px)` `44px` touch-target guarantees with zero inline `style=` attributes.
+  - `player.mjs` instruments `app.update` / `app.sendHostEvent` / `app.reset` at the proxy boundary right after `instantiate` so Pacifism analog steering, `rhythmView`, `gridCanvas`, `boards.mjs` AI seat `2` moves, `#27591` `"thrust-on"`/`"thrust-off"`, `settle()` host timestamps (`time.tick`, `time.now`, `schedule`), and initial bootstrap commands are recorded seamlessly.
+  - `#restart` keeps confirmed `activity.reset()` + `location.reload()` for `playable === false`, `portable.has(id)` (`cloud-cobbler`, `basalt-borough` in `test/portable-browser.mjs:183`), and when `run-trail.mjs` is actively recording (`trail?.recording === true`, preserving `player/trail-smoke.mjs:176` `id-game-restart/v2/` handoff on `bricks`). Otherwise, solo `playable && !arena` restarts preserve in-tab execution (archiving the prior run cleanly via `finishAndArchiveRun("restart")`, checking `activity?.forget()`, resetting `runSession`/`runBootstrap` before `join()`, and matching initial boot pause semantics so `asteroids` and timed `midway` games restart unpaused). Snapshot-restored continuations (`checkpoint(false)`, `localProgress`, `progressHost.replace`, `enableRecovery` `!initial`, `installSaves` `replace`) rotate `runSession` with `restoredFromSnapshot: true` so they are never misclassified as from-seed verified runs.
+  - `saves.mjs:26` expands `validProgress` `opponent` allowlist to `["shared", "easy", "tactical", "club", "master"]` (preserving `"other"` -> `400`).
+  - `Clear Cache` only targets `id-runs-v1` (and optional `id-activity-v1` / `id-activity/v1/*`), coordinates `activity.prepareClearCache()` / `activity.clearCacheSync(activityCleared)` (preventing false multi-tab conflict errors), NEVER touches `id-launchpad-device` / notebooks / manual saves / profiles, warns on unsynced local runs & `unsent: true` `id-player-progress` rows, and executes fresh read-only IDB/localStorage readback verification (`0 B verified`).
+
+### Decision 4: Iteration 2 Hardening & Upstream Harmonization (`origin/main`)
+
+- **Score Integrity (`VETO-1`)**: When `verifyServerRun` deterministically replays a run (`replayed === true`), BOTH `op: "mark_verified"` and `nextRowPreview` in `src/runs.mjs` store strictly `outcome.result.score ?? null` and `outcome.result.metric ?? null`, never falling back to client-supplied `row.score` / `row.metric` on scoreless apps (`garden`, `loomdeep`, `bulls-and-cows`, early exits).
+- **Hardening**:
+  - `live-session.mjs` (zero static imports preserved): mandatory `stateHash` checkpoints (`requireCheckpoints`), `checkedCount === 0` rejection, `restoredFromSnapshot` handling, `fromLiveV1` & `RunSession.input({ text, ... })` parity, `dtMs`/`nowMs`/`payload.now` clock checks, strict `assertNoUnsafeKeys`/allowlists/summary/non-empty `frames` validation, `guest_error` catch mapping to HTTP `422`, `toSuperSdkV1` preserving `paused` on `restart`, and `typeof sendHostEvent === "function"` guards.
+  - `src/runs.mjs`: `expectedBuildSha256` validated even for precompiled `wasmModule` paths + `"unpinned"` rejected (`422 build_mismatch`), full `header_json` + `pinned` conflict check on `POST /try/runs/start` (`409`), FIFO eviction deletes evicted runs from D1 `runs_public` and calls `scheduleRunsAlarm(storage)` for retired R2 keys, `413` on >1 MiB canonical batch expansion, and HTTP `;q=` parsing in `prefersHtml`.
+  - `player/replay-viewer.mjs` & `player/player.mjs`: `replayActive` guards on live controls (`#step`, `#pause`, `#restart`, `#seat`, `#leave`, `#line`, keydown, `input`, `tick`, `installFlight`, `installHold`, `mountTrail`), `controller.pause()` emits immediately, live `setSpeed` reschedules, O(1) timeline active updates, `openBundle` structurally pre-validates before closing an active replay, `serverVerifyBtn` checks `up.ok` and sets `data-verify-state="verified"` strictly when `verified === true`, `createLocalRunStore` refuses single records `> maxBytes` before evicting and computes exact UTF-8 `byteLength`, and `measureLocalCache` guards storage-blocked IndexedDB rejections.
+- **Harmonization with `origin/main` (`a69ee4ca`)**: Preserves `#27803` `run-trail.mjs` verified device-profile clip storage (`id-game-restart/v2/`, `id-solo-replays`), upstream `cabinet` offline mode status text in `player.mjs`, and all new `super/` modules (`avatars/`, `themes/`, `places`, `contacts`, `events`, `marks`, `room-text`, `safety`) in `build-starter.sh` (`100644`). `super/sdk.mjs` (`protocol: 1`, 0-based `seq`) interoperates cleanly via `fromSuperSdkV1`/`toSuperSdkV1`; `super/history.mjs` remains separate as personal route journals (`super/route/v1/`).
+
+---
+
+## 3. Verification Criteria
+
+**Verified when:** ALL of the following hold simultaneously inside `/home/antigravity/developing-today/wt-m2a-runs`:
+
+1. `node --check` succeeds on every modified/new `.mjs` file (`runtime.mjs`, `live-session.mjs`, `runs.mjs`, `player.mjs`, `replay-viewer.mjs`, `activity.mjs`, `run-trail.mjs`, `saves.mjs`, and tests) and `src/public.ts` compiles cleanly via `esbuild`.
+2. Seeded **PBT** and **MBT** tests in `pkgs/id-explorer/test/runs-*.test.mjs` and `test/replay-*.test.mjs` pass (naming explicit `Oracle:` / `PBT oracle:` / `MBT oracle:` per `doc/agents/testing-doctrine.md`) across `canonicalRunJson`, `sha256HexSync === crypto.subtle`, lifecycle transitions, `next_tick` vs `play`, single-bit/frame tamper -> `State diverged at update N`, monotonic `seq` `409` conflicts, bounded FIFO eviction + readback-verified `Clear Cache`, `.idrun.json`/`.idpack`/`bundle.html` round-trips, and all Iteration 2 regression cases (`VETO-1`, `BUG-1..4`, `F-01..07`, `F8`, `N6`, `VC1/VC4/VC5B`).
+3. Real **Miniflare (`workerd`)** Worker tests (`test/runs-worker.test.mjs`) pass covering `/try/runs/start`, `/frames` (`409` seq gap/conflict/after-end, `413` caps, `> 4 KiB` R2 offload), `GET /try/runs/:id` (JSON + HTML negotiation incl. `;q=` weights + private `404`), `GET /try/runs`, `POST /try/runs/:id/verify` (`VETO-1` scoreless forged score stripped, `422` divergence / `guest_error` / `build_mismatch`, fail-closed `CompileError`, hard `pool` exclusion), `consent.publicGraph` -> `runs_public` + `app.run.v1`, `DELETE /try/runs/:id`, and FIFO eviction D1/R2 alarm cleanup.
+4. `CHROME_BIN=/usr/bin/google-chrome npm test`, `node --test super/*.test.mjs player/run-trail.test.mjs`, sibling suites (`saves`, `progress`, `live-*`, `player-narrow`, `offline-player`), `python3 catalog.py --check`, `bash -n build-starter.sh test/midway-browser.sh`, and `python3 -I scripts/research_workflow.py check --repo-root .` pass with zero failures and zero leaked Chrome temp profiles.

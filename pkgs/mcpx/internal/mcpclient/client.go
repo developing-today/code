@@ -74,6 +74,17 @@ type rpcResponse struct {
 	sendErr error
 }
 
+// ClientMetadata is one settled handshake's metadata. Read it with
+// Client.Metadata so recovery cannot expose a mixture of handshakes.
+type ClientMetadata struct {
+	Era          Era
+	Negotiated   string
+	ServerInfo   ServerInfo
+	Capabilities map[string]json.RawMessage
+	Instructions string
+	MetaVersion  string
+}
+
 // Client is a connected MCP session.
 type Client struct {
 	t      Transport
@@ -83,19 +94,17 @@ type Client struct {
 	// once before the read loop starts and never reassigned.
 	recorder *RecordTransport
 
-	mu      sync.Mutex
-	pending map[int64]chan *rpcResponse
-	closed  bool
-	closeCh chan struct{}
-	recvErr error
+	mu         sync.Mutex
+	metadataMu sync.RWMutex
+	pending    map[int64]chan *rpcResponse
+	closed     bool
+	closeCh    chan struct{}
+	recvErr    error
 
 	ServerInfo   ServerInfo
 	Capabilities map[string]json.RawMessage
 	// Era is which protocol generation this connection settled on.
 	Era Era
-	// modern mirrors Era == EraModern for the read loop, which runs while
-	// connect is still deciding and so cannot read Era without a race.
-	modern atomic.Bool
 	// detaching is set while Detach has the transport; the read loop then
 	// ends without failing the session.
 	detaching atomic.Bool
@@ -103,11 +112,6 @@ type Client struct {
 	loopDone chan struct{}
 	// Negotiated is the version actually in use.
 	Negotiated string
-	// negotiated mirrors Negotiated for answer, which runs on the server's
-	// goroutine while a concurrent recovery's finishLegacy may be writing
-	// Negotiated after a session-ending 404. Reading the plain field there
-	// raced that write; the mirror is published by every writer.
-	negotiated atomic.Value // string
 	// toolValidators holds each listed tool's compiled input/output
 	// schema validators (schemacheck.go), keyed by tool name.
 	toolValidators map[string]*toolSchemas
@@ -213,6 +217,44 @@ type Client struct {
 	Instructions string
 }
 
+// Metadata returns one coherent, detached snapshot of the settled handshake.
+func (c *Client) Metadata() ClientMetadata {
+	c.metadataMu.RLock()
+	defer c.metadataMu.RUnlock()
+	return ClientMetadata{
+		Era:          c.Era,
+		Negotiated:   c.Negotiated,
+		ServerInfo:   c.ServerInfo,
+		Capabilities: cloneCapabilities(c.Capabilities),
+		Instructions: c.Instructions,
+		MetaVersion:  c.metaVersion,
+	}
+}
+
+// publishMetadata replaces every handshake field while holding the lock used
+// by Metadata, so readers see either the previous or the new handshake.
+func (c *Client) publishMetadata(m ClientMetadata) {
+	c.metadataMu.Lock()
+	c.Era = m.Era
+	c.Negotiated = m.Negotiated
+	c.ServerInfo = m.ServerInfo
+	c.Capabilities = cloneCapabilities(m.Capabilities)
+	c.Instructions = m.Instructions
+	c.metaVersion = m.MetaVersion
+	c.metadataMu.Unlock()
+}
+
+func cloneCapabilities(in map[string]json.RawMessage) map[string]json.RawMessage {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(in))
+	for name, value := range in {
+		out[name] = append(json.RawMessage(nil), value...)
+	}
+	return out
+}
+
 // ServerInfo is the identity a server reports during initialize.
 type ServerInfo struct {
 	Name    string `json:"name"`
@@ -258,25 +300,39 @@ type Tool struct {
 // CacheHints is what a list result said about how long it may be cached
 // (2026-07-28 ttlMs/cacheScope), aggregated across the list's pages.
 //
-// TTLMs is the minimum declared ttlMs among pages that declared one;
-// HasTTL=false means no page declared one, so "absent" stays
-// distinguishable from an explicit 0 at this boundary -- the pool maps
-// absent, zero and negative to "immediately stale" for modern servers.
-// Private is true when any page declared cacheScope "private".
+// TTLMs is the minimum effective ttlMs across pages; an absent, zero, or
+// negative value contributes zero. HasTTL reports whether any page was
+// observed. FreshUntil is the earliest absolute per-page expiry. Private is
+// true when any page declared cacheScope "private".
 type CacheHints struct {
-	TTLMs   int64
-	HasTTL  bool
-	Private bool
+	TTLMs      int64
+	HasTTL     bool
+	Private    bool
+	FreshUntil time.Time
 }
 
-// merge folds one page's hints into the aggregate: the smallest declared
-// TTL wins, and private on any page marks the whole list private.
-func (h *CacheHints) merge(ttlMs *int64, cacheScope string) {
-	if ttlMs != nil {
-		if !h.HasTTL || *ttlMs < h.TTLMs {
-			h.TTLMs = *ttlMs
+// merge folds one page's hints into the aggregate. Every page contributes a
+// freshness deadline: an absent, zero, or negative TTL expires at receipt.
+func (h *CacheHints) merge(ttlMs *int64, cacheScope string, receivedAt time.Time) {
+	effectiveTTL := int64(0)
+	if ttlMs != nil && *ttlMs > 0 {
+		effectiveTTL = *ttlMs
+	}
+	if !h.HasTTL || effectiveTTL < h.TTLMs {
+		h.TTLMs = effectiveTTL
+	}
+	h.HasTTL = true
+	deadline := receivedAt
+	if effectiveTTL > 0 {
+		maxMillis := int64((1<<63 - 1) / int64(time.Millisecond))
+		if effectiveTTL > maxMillis {
+			deadline = time.Unix(1<<62, 0)
+		} else {
+			deadline = receivedAt.Add(time.Duration(effectiveTTL) * time.Millisecond)
 		}
-		h.HasTTL = true
+	}
+	if h.FreshUntil.IsZero() || deadline.Before(h.FreshUntil) {
+		h.FreshUntil = deadline
 	}
 	if cacheScope == "private" {
 		h.Private = true
@@ -457,9 +513,6 @@ func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
 	switch pref {
 	case ForceLegacy:
 		err = c.initializeLegacy(ctx, c.clientName, c.clientVersion)
-		if err == nil {
-			c.Era = EraLegacy
-		}
 	case ForceModern:
 		err = c.probe(ctx, false)
 	case PreferLegacy:
@@ -471,13 +524,14 @@ func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
 		_ = c.Close()
 		return nil, err
 	}
-	if c.Era == EraModern {
+	metadata := c.Metadata()
+	if metadata.Era == EraModern {
 		c.startListen()
 	}
 	switch {
 	case o.Preference == ForceLegacy || o.Preference == ForceModern:
 		c.Source = SourceForced
-	case cached != "" && cached == c.Era:
+	case cached != "" && cached == metadata.Era:
 		c.Source = SourceCache
 	default:
 		c.Source = SourceProbe
@@ -533,17 +587,13 @@ func (c *Client) finishLegacy(ctx context.Context, ir initResult) error {
 	if !legacyVersion(ir.ProtocolVersion) {
 		return &UnsupportedVersionError{Version: ir.ProtocolVersion, Supported: LegacyVersions}
 	}
-	c.metaVersion = ""
-	c.ServerInfo = ir.ServerInfo
-	c.Capabilities = ir.Capabilities
-	c.Instructions = ir.Instructions
-	c.Negotiated = ir.ProtocolVersion
-	c.negotiated.Store(ir.ProtocolVersion)
-	c.Era = EraLegacy
-	// Publish the era mirror, as probe and Resume do: a connection that
-	// settled modern and then fell back to a legacy recovery would
-	// otherwise leave the mirror saying modern for its whole life.
-	c.modern.Store(false)
+	c.publishMetadata(ClientMetadata{
+		Era:          EraLegacy,
+		Negotiated:   ir.ProtocolVersion,
+		ServerInfo:   ir.ServerInfo,
+		Capabilities: ir.Capabilities,
+		Instructions: ir.Instructions,
+	})
 
 	if h, ok := c.t.(interface{ setNegotiated(string) }); ok {
 		h.setNegotiated(ir.ProtocolVersion)
@@ -585,7 +635,7 @@ func (e *UnsupportedVersionError) Error() string {
 
 // Supports reports whether the server advertised a capability.
 func (c *Client) Supports(cap string) bool {
-	_, ok := c.Capabilities[cap]
+	_, ok := c.Metadata().Capabilities[cap]
 	return ok
 }
 
@@ -647,7 +697,7 @@ func (c *Client) dispatch(origin context.Context, raw []byte) {
 			// 2026-07-28 forbids answering a server's request; the earlier
 			// revisions require it. Dropped only when 2026-07-28's rule
 			// governs (see spec.Governs).
-			if c.modern.Load() && spec.Current().Governs("2026-07-28") {
+			if c.modernEra() == EraModern && spec.Current().Governs("2026-07-28") {
 				// 2026-07-28 has no server-to-client requests: a server
 				// asks through input_required results instead (SEP-2260,
 				// SEP-2322). The stdio transport page says the client
@@ -1068,7 +1118,7 @@ func (c *Client) invalidate(kind string, n Notifications) {
 // legacy server has no resources/subscribe to answer, and a modern one is
 // never sent resourceSubscriptions it did not declare (see listener.filter).
 func (c *Client) CanSubscribeResources() bool {
-	return declares(c.Capabilities, "resources", "subscribe")
+	return declares(c.Metadata().Capabilities, "resources", "subscribe")
 }
 
 // declares reports whether a capability object sets a boolean flag.
@@ -1101,6 +1151,25 @@ func (c *Client) SubscribeResource(ctx context.Context, uri string) error {
 	params, _ := json.Marshal(map[string]string{"uri": uri})
 	var out json.RawMessage
 	return c.call(ctx, "resources/subscribe", params, &out)
+}
+
+// SubscribeResourceAfterRecovery sends one subscription request without
+// attempting another session recovery. Pool recovery hooks use it while the
+// recovered session is being settled, where recursively recovering would
+// deadlock the in-progress recovery.
+func (c *Client) SubscribeResourceAfterRecovery(ctx context.Context, uri string) error {
+	if c.modernEra() == EraModern {
+		c.mu.Lock()
+		l := c.listen
+		c.mu.Unlock()
+		if l != nil {
+			l.set(uri, true)
+		}
+		return nil
+	}
+	params, _ := json.Marshal(map[string]string{"uri": uri})
+	_, err := c.roundTripOnce(ctx, "resources/subscribe", params)
+	return err
 }
 
 // UnsubscribeResource stops notifications for a resource.
@@ -1138,7 +1207,7 @@ func (c *Client) ListResourceTemplatesWithHints(ctx context.Context) ([]Resource
 		if err := c.call(ctx, "resources/templates/list", pageParams(cursor), &tres); err != nil {
 			return all, hints, err
 		}
-		hints.merge(tres.TTLMs, tres.CacheScope)
+		hints.merge(tres.TTLMs, tres.CacheScope, time.Now())
 		all = append(all, tres.ResourceTemplates...)
 		next, more := c.nextPage(tres.NextCursor, cursor)
 		if !more {
@@ -1246,7 +1315,7 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 // it except a tools/call whose tool has not declared itself safe to
 // repeat (see CallTool).
 func (c *Client) callReissue(ctx context.Context, method string, params json.RawMessage, out any, allowReissue bool) error {
-	version := c.metaVersion
+	version := c.Metadata().MetaVersion
 	if version == "" {
 		raw, err := c.roundTrip(ctx, method, params, allowReissue)
 		if err != nil || out == nil {
@@ -1367,9 +1436,9 @@ func (c *Client) roundTrip(ctx context.Context, method string, params json.RawMe
 // request (never initialize itself; notifications never reach roundTrip)
 // failed with HTTP 404 on a legacy-era connection.
 func (c *Client) sessionGone(err error, method string, resumedFirst bool) bool {
-	// The atomic modern mirror, not c.Era: a concurrent recovery's
-	// finishLegacy writes Era, and this check runs on every failed call.
-	if method == "initialize" || c.modern.Load() {
+	// Use the synchronized snapshot: a recovery may replace the handshake
+	// while this check runs on a failed call.
+	if method == "initialize" || c.modernEra() == EraModern {
 		return false
 	}
 	if c.resumedSession.Load() && !resumedFirst {
@@ -1580,7 +1649,7 @@ func (c *Client) ListToolsWithHints(ctx context.Context) ([]Tool, CacheHints, er
 		if err := c.call(ctx, "tools/list", pageParams(cursor), &res); err != nil {
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Tools...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1656,7 +1725,7 @@ func (c *Client) ListResourcesWithHints(ctx context.Context) ([]Resource, CacheH
 		if err := c.call(ctx, "resources/list", pageParams(cursor), &res); err != nil {
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Resources...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1670,7 +1739,7 @@ func (c *Client) ListResourcesWithHints(ctx context.Context) ([]Resource, CacheH
 		if err := c.call(ctx, "resources/templates/list", pageParams(tcursor), &tres); err != nil {
 			break
 		}
-		hints.merge(tres.TTLMs, tres.CacheScope)
+		hints.merge(tres.TTLMs, tres.CacheScope, time.Now())
 		all = append(all, tres.ResourceTemplates...)
 		next, more := c.nextPage(tres.NextCursor, tcursor)
 		if !more {
@@ -1737,7 +1806,7 @@ func (c *Client) ListPromptsWithHints(ctx context.Context) ([]Prompt, CacheHints
 			}
 			return all, hints, err
 		}
-		hints.merge(res.TTLMs, res.CacheScope)
+		hints.merge(res.TTLMs, res.CacheScope, time.Now())
 		all = append(all, res.Prompts...)
 		next, more := c.nextPage(res.NextCursor, cursor)
 		if !more {
@@ -1883,11 +1952,10 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (json.RawM
 		// headers toolCallHeaders just set; withFleetHeaders merges,
 		// never overwriting an explicit per-request header.
 		hctx = withFleetHeaders(hctx)
-		if attempt == 0 {
-			// After toolCallHeaders: on a modern HTTP connection it
-			// has just listed, so the retained hints are current.
-			allowReissue = c.toolCallReissueAllowed(name)
-		}
+		// Re-evaluate after toolCallHeaders on every attempt. A
+		// header-mismatch retry refreshes tools/list and may replace the
+		// annotations that determine whether re-issuing is safe.
+		allowReissue = c.toolCallReissueAllowed(name)
 		err = c.callReissue(hctx, "tools/call", params, &raw, allowReissue)
 		var re *rpcError
 		if attempt == 0 && errors.As(err, &re) && re.Code == codeHeaderMismatch && c.mirrorsHeaders() {

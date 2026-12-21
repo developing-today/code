@@ -2,7 +2,7 @@
 id = "bulls-and-cows"
 name = "Bulls and Cows"
 version = "0.1.0"
-description = "Guess a secret 4-digit code with distinct digits in twelve guesses, scored by bulls and cows, with a hotseat mode."
+description = "Deduction and code-breaking game with Classic/Hard/Master tiers, repeat-digit mode, deduction ledger, limited hints, par scoring, streaks, hotseat play, and daily challenges."
 
 [program]
 kind = "roc-world"

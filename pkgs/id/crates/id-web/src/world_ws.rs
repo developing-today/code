@@ -1197,6 +1197,23 @@ impl HeldSession {
         )
     }
 
+    /// Returns the oldest retained sequence if `after > 0` falls before the
+    /// retained ring window, signaling that an SSE client must resnapshot.
+    fn gap_before(&self, after: u64) -> Option<u64> {
+        if after == 0 {
+            return None;
+        }
+        let log = self
+            .log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match log.frames.front() {
+            Some((oldest, _)) if *oldest > after + 1 => Some(*oldest),
+            None if log.next_seq > after + 1 => Some(log.next_seq),
+            _ => None,
+        }
+    }
+
     /// Highest sequence assigned so far (0 before the first frame).
     fn head_seq(&self) -> u64 {
         let log = self
@@ -1621,14 +1638,33 @@ async fn https_session_sse_handler(
     struct SseState {
         session: Arc<HeldSession>,
         next: u64,
+        checked_gap: bool,
     }
     let stream = futures::stream::unfold(
         SseState {
             session,
             next: after,
+            checked_gap: after == 0,
         },
         |mut state| async move {
             loop {
+                if !state.checked_gap {
+                    state.checked_gap = true;
+                    if let Some(oldest_retained) = state.session.gap_before(state.next) {
+                        let gap_frame = serde_json::json!({
+                            "type": "gap_reset",
+                            "after": state.next,
+                            "oldest_retained": oldest_retained,
+                        })
+                        .to_string();
+                        return Some((
+                            Ok::<Event, std::convert::Infallible>(
+                                Event::default().event("resnapshot").data(gap_frame),
+                            ),
+                            state,
+                        ));
+                    }
+                }
                 let (frame, ended) = state.session.frame_after(state.next);
                 if let Some((seq, frame)) = frame {
                     state.next = seq;
@@ -3471,6 +3507,63 @@ mod tests {
             "every one of the 100 chats must be answered exactly once in the held \
              session's frame log ({events} events + {refusals} refusals) — the log \
              growing past the old 64-deep drain without stalling is the #18618 oracle"
+        );
+    }
+
+    #[tokio::test]
+    async fn https_fallback_sse_signals_gap_reset_when_last_event_id_evicted() {
+        let session = {
+            let (tx, _rx) = tokio::sync::mpsc::channel(HELD_SESSION_INBOUND_CAPACITY);
+            let s = Arc::new(HeldSession::new(tx, None));
+            // Record more than MAX_HELD_SESSION_FRAMES so sequence 1..=5 are evicted.
+            for seq in 1..=(MAX_HELD_SESSION_FRAMES + 5) {
+                s.record(format!(r#"{{"type":"chat","n":{seq}}}"#));
+            }
+            s
+        };
+        assert_eq!(session.gap_before(1), Some(6));
+        assert_eq!(session.gap_before(4), Some(6));
+        assert_eq!(session.gap_before(5), None);
+        assert_eq!(session.gap_before(6), None);
+
+        // Verify the router SSE handler emits `event: resnapshot` + `gap_reset` before retained tail.
+        let state = WorldWebState {
+            hub: Some(WorldHub::single(WorldService::new(
+                lobby(),
+                Some("admin".to_owned()),
+            ))),
+            cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
+        };
+        state
+            .https_sessions
+            .inner
+            .lock()
+            .unwrap()
+            .insert("gap.test".to_owned(), session);
+        let gap_router = axum::Router::new()
+            .route(
+                "/id/session/{id}/stream",
+                axum::routing::get(https_session_sse_handler),
+            )
+            .with_state(state);
+        let resp = gap_router
+            .oneshot(
+                Request::builder()
+                    .uri("/id/session/gap.test/stream")
+                    .header("last-event-id", "1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let sse = collect_sse(resp, "\"n\":6").await;
+        assert!(
+            sse.contains("event: resnapshot")
+                && sse.contains("\"type\":\"gap_reset\"")
+                && sse.contains("\"oldest_retained\":6"),
+            "evicted Last-Event-ID must emit resnapshot/gap_reset before retained frames: {sse}"
         );
     }
 

@@ -398,6 +398,34 @@ mod tests {
     }
 
     #[test]
+    fn refusal_depth_limit_preserves_later_shallow_alternatives() {
+        let nest = |name, layers| {
+            let mut branch = atom(name, ShortfallReason::DeniedByUser);
+            for _ in 0..layers {
+                branch = ShortfallNode::AllOfFailed {
+                    children: vec![branch],
+                };
+            }
+            branch
+        };
+        let tree = ShortfallNode::AnyOfNoneMatched {
+            attempted: vec![
+                nest("outside.depth", MAX_DEPTH - 1),
+                nest("inside.depth", MAX_DEPTH - 2),
+                atom("shallow.alternative", ShortfallReason::NotOfferedByHost),
+            ],
+        };
+
+        let text = render_refusal(&refusal(Some(tree)));
+        assert!(!text.contains("outside.depth"));
+        let inside = text.find("inside.depth").unwrap();
+        let shallow = text.find("shallow.alternative").unwrap();
+        assert!(inside < shallow);
+        assert_eq!(text.matches("- Additional details omitted.").count(), 1);
+        assert!(text.ends_with("- Additional details omitted.\n"));
+    }
+
+    #[test]
     fn refusal_is_bounded_and_keeps_labels_on_one_line() {
         let tree = ShortfallNode::AnyOfNoneMatched {
             attempted: vec![atom("example\nitem", ShortfallReason::DeniedByUser); MAX_LINES + 10],

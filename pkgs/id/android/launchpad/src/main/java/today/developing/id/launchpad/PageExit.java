@@ -1,9 +1,13 @@
 package today.developing.id.launchpad;
 
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /** One exit at a time. A replaced document or late WebView callback cannot commit an old navigation. */
 final class PageExit {
+    static final int FLUSH_TIMEOUT_MS = 8000;
+    static final int POLL_INTERVAL_MS = 100;
+
     interface Host {
         void evaluate(String script, Consumer<String> result);
         void later(int delayMillis, Runnable task);
@@ -15,7 +19,13 @@ final class PageExit {
     private Runnable pending;
     private boolean confirming;
 
-    PageExit(Host host) { this.host = host; }
+    PageExit(Host host) {
+        this.host = Objects.requireNonNull(host, "host");
+    }
+
+    boolean isPending() { return pending != null; }
+
+    boolean isConfirming() { return confirming; }
 
     void cancel() {
         generation++;
@@ -24,10 +34,10 @@ final class PageExit {
     }
 
     void leave(Runnable action) {
-        if (pending != null) return;
+        if (action == null || pending != null) return;
         pending = action;
         int id = ++generation;
-        host.later(8000, () -> check(id, null));
+        host.later(FLUSH_TIMEOUT_MS, () -> check(id, null));
         // evaluateJavascript cannot await a Promise. Only exchange a status code,
         // never an editor value, URL, or a callable Java object.
         String start = "(() => {"
@@ -46,7 +56,7 @@ final class PageExit {
         if ("1".equals(result)) {
             finish(id, true);
         } else if ("0".equals(result)) {
-            host.later(100, () -> {
+            host.later(POLL_INTERVAL_MS, () -> {
                 if (generation != id || confirming) return;
                 // A new keystroke since the save completed must not be discarded.
                 String poll = "(() => {const s = window.__launchpadExit;"
@@ -65,6 +75,6 @@ final class PageExit {
         if (generation != id) return;
         Runnable action = pending;
         cancel();
-        if (leave) action.run();
+        if (leave && action != null) action.run();
     }
 }

@@ -14,6 +14,7 @@ pub(crate) mod apps_knowledge;
 pub(crate) mod apps_knowledge_io;
 pub(crate) mod apps_social_feed;
 pub(crate) mod apps_talk_collab;
+pub(crate) mod caps_preflight;
 pub(crate) mod layout_caps;
 pub(crate) mod viewers_docs;
 pub(crate) mod viewers_html;
@@ -146,5 +147,6 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(apps_knowledge::router())
         .merge(apps_interchange::router())
         .merge(apps_talk_collab::router())
+        .merge(caps_preflight::router())
         .merge(layout_caps::router())
 }

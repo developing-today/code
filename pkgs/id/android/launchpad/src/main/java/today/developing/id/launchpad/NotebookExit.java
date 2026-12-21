@@ -10,16 +10,23 @@ final class NotebookExit {
     private long generation;
     private boolean checking;
 
+    boolean isChecking() { return checking; }
+
+    long generation() { return generation; }
+
     long begin() {
         checking = true;
         return ++generation;
     }
 
     Decision result(long token, String value) {
-        if (!checking || token != generation) return Decision.IGNORE;
+        if (!checking || token <= 0 || token != generation) return Decision.IGNORE;
         checking = false;
         return "true".equals(value) ? Decision.LEAVE : Decision.CONFIRM;
     }
 
-    void cancel() { checking = false; }
+    void cancel() {
+        generation++;
+        checking = false;
+    }
 }

@@ -10,23 +10,42 @@
     "location": "https://example.org/example-shell-fixture",
     "license": "Apache-2.0"
   },
-  "targets": ["x86_64-unknown-linux-gnu"],
+  "targets": [
+    "x86_64-unknown-linux-gnu"
+  ],
   "contract": {
     "version": 1,
-    "revision": 28,
-    "digest": "blake3:f9f177eb5532e21b897114af3d42c0faa68453acbcaa16bc7d590abc2c565acf"
+    "revision": 29,
+    "digest": "blake3:9af00f03ceaa84b9f4a4da036bf510ed7938fff61d60e5ac512ba8cc3ecc9145"
   },
   "statement": {
-    "sends": ["chat", "join", "records", "resize"],
-    "presents": ["event", "records", "snapshot", "view"],
+    "sends": [
+      "chat",
+      "join",
+      "records",
+      "resize"
+    ],
+    "presents": [
+      "event",
+      "records",
+      "snapshot",
+      "view"
+    ],
     "providers": [],
-    "workflow": ["join", "records", "chat"]
+    "workflow": [
+      "join",
+      "records",
+      "chat"
+    ]
   },
-  "exclusions": ["hardware-release", "rendering-certification"],
+  "exclusions": [
+    "hardware-release",
+    "rendering-certification"
+  ],
   "evidence": [
     {
       "kind": "conformance-report",
-      "digest": "blake3:82d1c6d96dc6ad2ab85b91cceb07f40ca0d7289b9af18c917bae3fb5909cd8d5"
+      "digest": "blake3:75b83ed33388166378a676592502969e97d0f93d0192b552c1c00915be534312"
     }
   ]
 }
