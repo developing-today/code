@@ -58,3 +58,10 @@ At each tie it chooses the lowest row-major slot among optimal next
 moves. The result is a list of slots; horizontal movement never wraps.
 The caller's cell budget includes the starting cell. An unreachable
 or over-budget request yields no partial route.
+
+`DenseGrid.set_cells(grid, edits, max_changed)` applies a sparse batch
+of point replacements. Edits must be in strictly increasing row-major
+order; duplicate, reversed or outside points fail without returning a
+partial grid. Every entry counts toward both the caller's budget and
+the 256-edit cap, even if the new value equals the old one. An empty
+batch returns the original valid grid.
