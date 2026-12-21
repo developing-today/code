@@ -6,7 +6,8 @@
 use std::collections::BTreeSet;
 
 use id_core::graph::deletion::{
-    DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome,
+    DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome, authenticated_actor_id,
+    sign_request_delivery,
 };
 use id_core::graph::federated_delete::{
     DeleteAuthorities, FederatedDeleteMode, FederatedDeleteRefusal, ForeignDelete,
@@ -32,21 +33,27 @@ fn declined_chain_is_not_a_delete_and_valid_replay_is_idempotent() {
     };
     let mode = FederatedDeleteMode::AnySignedChain;
 
-    let mut declined = DeletionStateMachine::new(OBJ);
+    let delivery = sk(10);
+    let recipients = vec![pk(1)];
+    let mut declined =
+        DeletionStateMachine::with_delivery_authority(OBJ, &delivery.verifying_key());
     declined
         .apply(
             "req",
             DeletionAction::RequestReasoned {
                 request_id: 3,
                 reason: "r".to_owned(),
-                delivered_to: vec!["author".to_owned()],
+                delivery_signature: sign_request_delivery(OBJ, 3, "r", &recipients, &delivery)
+                    .unwrap(),
+                delivered_to: recipients,
             },
             &sk(4),
         )
         .unwrap();
+    let author_actor = authenticated_actor_id(&sk(1).verifying_key());
     declined
         .apply(
-            "author",
+            &author_actor,
             DeletionAction::Decline {
                 request_id: 3,
                 reason: "keep".to_owned(),

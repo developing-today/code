@@ -5,7 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use id_core::graph::deletion::{DeletionAction, DeletionState, DeletionStateMachine};
+use id_core::graph::deletion::{
+    DeletionAction, DeletionState, DeletionStateMachine, sign_request_delivery,
+};
 use id_core::graph::federated_delete::{
     DeleteAuthorities, FederatedDeleteMode, FederatedDeleteRefusal, ForeignDelete,
     apply_foreign_delete,
@@ -30,14 +32,18 @@ fn empty_chain_and_sequence_gaps_or_repeats_are_refused() {
     };
     let mode = FederatedDeleteMode::AnySignedChain;
 
-    let mut origin = DeletionStateMachine::new(OBJ);
+    let delivery = sk(10);
+    let recipients = vec![pk(1)];
+    let mut origin = DeletionStateMachine::with_delivery_authority(OBJ, &delivery.verifying_key());
     origin
         .apply(
             "req",
             DeletionAction::RequestReasoned {
                 request_id: 1,
                 reason: "r".to_owned(),
-                delivered_to: vec!["author".to_owned()],
+                delivery_signature: sign_request_delivery(OBJ, 1, "r", &recipients, &delivery)
+                    .unwrap(),
+                delivered_to: recipients,
             },
             &sk(4),
         )

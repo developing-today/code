@@ -1,11 +1,14 @@
 //! Integration tests pinning `TRUE_DELETE_ACTIONS` and acceptance of both
-//! `DeletionAction::Grant` (`delete_granted`) and `AdminTrueDelete` chains.
+//! `DeletionAction::Grant` (`delete_request_granted`) and `AdminTrueDelete` chains.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
 
-use id_core::graph::deletion::{DeletionAction, DeletionStateMachine, TransitionOutcome};
+use id_core::graph::deletion::{
+    DeletionAction, DeletionStateMachine, TransitionOutcome, authenticated_actor_id,
+    sign_request_delivery,
+};
 use id_core::graph::federated_delete::{
     DeleteAuthorities, FederatedDeleteMode, ForeignDelete, TRUE_DELETE_ACTIONS,
     apply_foreign_delete,
@@ -27,7 +30,7 @@ fn true_delete_actions_constant_and_grant_chain_are_accepted() {
     assert_eq!(
         TRUE_DELETE_ACTIONS,
         [
-            "delete_granted",
+            "delete_request_granted",
             "true_deleted_on_this_server",
             "policy_deleted_on_clear",
         ]
@@ -38,21 +41,32 @@ fn true_delete_actions_constant_and_grant_chain_are_accepted() {
         admins: BTreeSet::from([pk(2)]),
     };
 
-    let mut origin = DeletionStateMachine::new(OBJ);
+    let delivery = sk(10);
+    let recipients = vec![pk(1)];
+    let mut origin = DeletionStateMachine::with_delivery_authority(OBJ, &delivery.verifying_key());
     origin
         .apply(
             "requester",
             DeletionAction::RequestReasoned {
                 request_id: 9,
                 reason: "privacy".to_owned(),
-                delivered_to: vec!["author".to_owned()],
+                delivery_signature: sign_request_delivery(
+                    OBJ,
+                    9,
+                    "privacy",
+                    &recipients,
+                    &delivery,
+                )
+                .unwrap(),
+                delivered_to: recipients,
             },
             &sk(4),
         )
         .unwrap();
+    let author_actor = authenticated_actor_id(&sk(1).verifying_key());
     origin
         .apply(
-            "author",
+            &author_actor,
             DeletionAction::Grant {
                 request_id: 9,
                 policy_id: "user-grant".to_owned(),
@@ -81,6 +95,6 @@ fn true_delete_actions_constant_and_grant_chain_are_accepted() {
             .last()
             .unwrap()
             .rationale
-            .contains("origin_action=delete_granted")
+            .contains("origin_action=delete_request_granted")
     );
 }
