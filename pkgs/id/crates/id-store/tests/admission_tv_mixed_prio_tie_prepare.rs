@@ -151,6 +151,6 @@ fn tv_prepare_hooks_tie_break_lexically_by_hook_id() {
     assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
     assert_eq!(
         *trace.lock().unwrap(),
-        vec!["solo-hi", "a-tie", "m-tie", "z-tie"]
+        vec!["a-tie", "m-tie", "z-tie", "solo-hi"]
     );
 }

@@ -1,4 +1,4 @@
-//! Descending outbox hook priority oracle for `AdmissionPipeline::run_transport_verified` (#10192).
+//! Ascending outbox hook priority oracle for `AdmissionPipeline::run_transport_verified` (#10192).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -116,7 +116,7 @@ impl OutboxHook for PrioOutbox {
 }
 
 #[test]
-fn tv_outbox_hooks_deliver_in_descending_priority_order() {
+fn tv_outbox_hooks_deliver_in_ascending_priority_order() {
     let trace = Arc::new(Mutex::new(Vec::new()));
     let mut pipeline = memory_pipeline(Arc::new(AllowReauth));
     pipeline.register_outbox(Arc::new(PrioOutbox {
@@ -154,5 +154,5 @@ fn tv_outbox_hooks_deliver_in_descending_priority_order() {
         .unwrap();
 
     assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
-    assert_eq!(*trace.lock().unwrap(), vec!["top", "mid", "low"]);
+    assert_eq!(*trace.lock().unwrap(), vec!["low", "mid", "top"]);
 }

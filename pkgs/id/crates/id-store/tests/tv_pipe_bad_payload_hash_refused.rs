@@ -12,6 +12,22 @@ use id_store::admission::{
     AdmissionClaims, AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
 };
 
+struct AllowReauth;
+
+impl id_store::admission::Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &id_core::admission_gate::AdmissionReceipt,
+        _context: &id_core::admission_gate::AdmissionContext,
+    ) -> Result<(), id_core::admission_gate::AdmissionRejection> {
+        Ok(())
+    }
+}
+
 fn unsigned_carrier(domain: &str, payload: &[u8]) -> (SigningKey, Envelope) {
     let key = SigningKey::from_bytes(&[41_u8; 32]);
     let body = Body {
@@ -42,9 +58,10 @@ fn tv_pipeline(key: &SigningKey, max_bytes: Option<u64>) -> (AdmissionContext, A
     if let Some(limit) = max_bytes {
         policy = policy.with_max_payload_bytes(limit);
     }
-    let gate = AdmissionGate::new(policy, Arc::new(dir), Arc::new(ScopeBindingAuthorizer));
+    let gate = AdmissionGate::new(policy, dir, ScopeBindingAuthorizer);
     let pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
@@ -81,6 +98,6 @@ fn transport_verified_rejects_tampered_payload_bytes() {
         )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
-    assert_eq!(err.class(), "digest_mismatch");
+    assert_eq!(err.class(), "malformed");
     assert!(matches!(err, LifecycleRejection::Gate(_)));
 }

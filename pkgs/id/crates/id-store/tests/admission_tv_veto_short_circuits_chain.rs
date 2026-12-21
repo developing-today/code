@@ -131,13 +131,13 @@ fn tv_prepare_veto_short_circuits_chain_and_commit() {
     let mut pipeline = memory_pipeline(Arc::new(AllowReauth));
     pipeline.register_prepare(Arc::new(VetoHook {
         id: HookId::new("first").unwrap(),
-        prio: 20,
+        prio: 10,
         veto: true,
         trace: Arc::clone(&trace),
     }));
     pipeline.register_prepare(Arc::new(VetoHook {
         id: HookId::new("second").unwrap(),
-        prio: 10,
+        prio: 20,
         veto: false,
         trace: Arc::clone(&trace),
     }));
@@ -165,7 +165,7 @@ fn tv_prepare_veto_short_circuits_chain_and_commit() {
         )
         .unwrap_err();
 
-    assert!(matches!(err, LifecycleRejection::PrepareVetoed { .. }));
+    assert!(matches!(err, LifecycleRejection::Vetoed { .. }));
     assert_eq!(*trace.lock().unwrap(), vec!["first"]);
     assert!(!*committed.lock().unwrap());
 }

@@ -12,6 +12,22 @@ use id_store::admission::{
     AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger,
 };
 
+struct AllowReauth;
+
+impl id_store::admission::Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &id_core::admission_gate::AdmissionReceipt,
+        _context: &id_core::admission_gate::AdmissionContext,
+    ) -> Result<(), id_core::admission_gate::AdmissionRejection> {
+        Ok(())
+    }
+}
+
 fn signed_env(seed: u8, payload: &[u8]) -> (SigningKey, Envelope) {
     let key = SigningKey::from_bytes(&[seed; 32]);
     let body = Body {
@@ -42,12 +58,13 @@ fn pipeline_for(
     dir.register("alice", key.verifying_key().to_bytes());
     let gate = AdmissionGate::new(
         GatePolicy::admitting(["id/atlas".to_owned()]),
-        Arc::new(dir),
-        Arc::new(ScopeBindingAuthorizer),
+        dir,
+        ScopeBindingAuthorizer,
     );
     let ledger = Arc::new(MemoryOperationLedger::new());
     let pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AllowReauth),
         Arc::clone(&ledger) as Arc<dyn OperationLedger>,
         Arc::new(MemoryOutboxJournal::new()),
     );

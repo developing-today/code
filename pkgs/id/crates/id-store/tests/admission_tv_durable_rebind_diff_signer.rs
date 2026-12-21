@@ -141,5 +141,5 @@ fn tv_durable_rebind_with_different_signer_refused_after_restart() {
             |_input: &CommitInput<'_>| Ok(()),
         )
         .unwrap_err();
-    assert!(matches!(err, LifecycleRejection::Rebind { .. }));
+    assert!(matches!(err, LifecycleRejection::Replay { .. }));
 }

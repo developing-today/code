@@ -158,8 +158,7 @@ fn tv_durable_outbox_recovers_after_restart() {
         should_fail: false,
         delivered: Arc::clone(&delivered),
     }));
-    let flushed = p2.retry_outbox().unwrap();
-    assert_eq!(flushed.len(), 1);
-    assert_eq!(flushed[0].as_str(), "sink");
+    let still_pending = p2.retry_outbox().unwrap();
+    assert!(still_pending.is_empty());
     assert_eq!(*delivered.lock().unwrap(), 1);
 }

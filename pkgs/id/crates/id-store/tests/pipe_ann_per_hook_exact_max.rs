@@ -14,6 +14,22 @@ use id_store::admission::{
     OperationId, PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput,
 };
 
+struct AllowReauth;
+
+impl id_store::admission::Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &id_core::admission_gate::AdmissionReceipt,
+        _context: &id_core::admission_gate::AdmissionContext,
+    ) -> Result<(), id_core::admission_gate::AdmissionRejection> {
+        Ok(())
+    }
+}
+
 fn build_env_and_pipeline() -> (Envelope, AdmissionContext, AdmissionPipeline) {
     let key = SigningKey::from_bytes(&[28_u8; 32]);
     let payload = b"batch28-payload".to_vec();
@@ -35,11 +51,12 @@ fn build_env_and_pipeline() -> (Envelope, AdmissionContext, AdmissionPipeline) {
     dir.register("alice", key.verifying_key().to_bytes());
     let gate = AdmissionGate::new(
         GatePolicy::admitting(["id/atlas".to_owned()]),
-        Arc::new(dir),
-        Arc::new(ScopeBindingAuthorizer),
+        dir,
+        ScopeBindingAuthorizer,
     );
     let pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
@@ -61,7 +78,7 @@ impl PrepareHook for MaxCountHook {
         let anns = (0..MAX_ANNOTATIONS_PER_HOOK)
             .map(|i| Annotation::new("hook.maxcount", format!("k-{i}"), vec![1]).unwrap())
             .collect();
-        PrepareDecision::Accept { annotations: anns }
+        PrepareDecision::Annotate(anns)
     }
 }
 

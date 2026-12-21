@@ -11,8 +11,24 @@ use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, Annotation, HookId, LifecycleRejection, MAX_ANNOTATION_BYTES_PER_HOOK,
     MAX_ANNOTATIONS_PER_HOOK, MAX_ANNOTATIONS_TOTAL, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput,
+    OperationId, PrepareDecision, PrepareHook, PrepareInput,
 };
+
+struct AllowReauth;
+
+impl id_store::admission::Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &id_core::admission_gate::AdmissionReceipt,
+        _context: &id_core::admission_gate::AdmissionContext,
+    ) -> Result<(), id_core::admission_gate::AdmissionRejection> {
+        Ok(())
+    }
+}
 
 fn build_env_and_pipeline() -> (Envelope, AdmissionContext, AdmissionPipeline) {
     let key = SigningKey::from_bytes(&[28_u8; 32]);
@@ -35,11 +51,12 @@ fn build_env_and_pipeline() -> (Envelope, AdmissionContext, AdmissionPipeline) {
     dir.register("alice", key.verifying_key().to_bytes());
     let gate = AdmissionGate::new(
         GatePolicy::admitting(["id/atlas".to_owned()]),
-        Arc::new(dir),
-        Arc::new(ScopeBindingAuthorizer),
+        dir,
+        ScopeBindingAuthorizer,
     );
     let pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
@@ -64,9 +81,7 @@ impl PrepareHook for OverBytesHook {
             vec![0x55_u8; MAX_ANNOTATION_BYTES_PER_HOOK + 1],
         )
         .unwrap();
-        PrepareDecision::Accept {
-            annotations: vec![ann],
-        }
+        PrepareDecision::Annotate(vec![ann])
     }
 }
 
@@ -84,9 +99,5 @@ fn pipeline_rejects_hook_exceeding_per_hook_annotation_byte_budget() {
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "hook_contract");
     assert!(matches!(err, LifecycleRejection::HookContract { .. }));
-    let _ = (
-        MAX_ANNOTATIONS_PER_HOOK,
-        MAX_ANNOTATIONS_TOTAL,
-        PipelineOutcome::AlreadyCommitted,
-    );
+    let _ = (MAX_ANNOTATIONS_PER_HOOK, MAX_ANNOTATIONS_TOTAL);
 }

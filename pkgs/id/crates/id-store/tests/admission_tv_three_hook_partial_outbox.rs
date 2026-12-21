@@ -147,9 +147,12 @@ fn tv_three_hook_partial_outbox_retry_delivers_only_pending() {
         )
         .unwrap();
 
-    assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
-    let retried = pipeline.retry_outbox().unwrap();
-    assert_eq!(retried.len(), 1);
-    assert_eq!(retried[0].as_str(), "h2");
+    assert!(matches!(
+        outcome,
+        PipelineOutcome::Committed { ref pending_outbox, .. }
+            if pending_outbox.len() == 1 && pending_outbox[0].as_str() == "h2"
+    ));
+    let still_pending = pipeline.retry_outbox().unwrap();
+    assert!(still_pending.is_empty());
     assert_eq!(*calls.lock().unwrap(), vec!["h1", "h2", "h3", "h2"]);
 }

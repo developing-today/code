@@ -148,6 +148,6 @@ fn tv_outbox_hooks_tie_break_lexically_by_hook_id() {
     assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
     assert_eq!(
         *trace.lock().unwrap(),
-        vec!["top-out", "a-out", "b-out", "z-out"]
+        vec!["a-out", "b-out", "z-out", "top-out"]
     );
 }

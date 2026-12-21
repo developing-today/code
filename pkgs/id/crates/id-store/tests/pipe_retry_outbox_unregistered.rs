@@ -12,6 +12,22 @@ use id_store::admission::{
     OutboxEvent, OutboxJournal, PendingDelivery,
 };
 
+struct AllowReauth;
+
+impl id_store::admission::Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &id_core::admission_gate::AdmissionReceipt,
+        _context: &id_core::admission_gate::AdmissionContext,
+    ) -> Result<(), id_core::admission_gate::AdmissionRejection> {
+        Ok(())
+    }
+}
+
 #[test]
 fn retry_outbox_preserves_delivery_when_hook_not_registered() {
     let journal = Arc::new(MemoryOutboxJournal::new());
@@ -42,11 +58,12 @@ fn retry_outbox_preserves_delivery_when_hook_not_registered() {
 
     let gate = AdmissionGate::new(
         GatePolicy::admitting(["id/atlas".to_owned()]),
-        Arc::new(StaticSignerDirectory::new()),
-        Arc::new(ScopeBindingAuthorizer),
+        StaticSignerDirectory::new(),
+        ScopeBindingAuthorizer,
     );
     let pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::clone(&journal) as Arc<dyn OutboxJournal>,
     );

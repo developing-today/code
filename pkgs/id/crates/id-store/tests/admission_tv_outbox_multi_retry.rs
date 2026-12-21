@@ -145,11 +145,13 @@ fn tv_outbox_multi_retry_converges_after_three_failures() {
         )
         .unwrap();
 
+    let p1 = pipeline.retry_outbox().unwrap();
+    assert_eq!(p1.len(), 1);
+    assert_eq!(p1[0].as_str(), "flaky");
+    let p2 = pipeline.retry_outbox().unwrap();
+    assert_eq!(p2.len(), 1);
+    assert_eq!(p2[0].as_str(), "flaky");
     assert!(pipeline.retry_outbox().unwrap().is_empty());
-    assert!(pipeline.retry_outbox().unwrap().is_empty());
-    let done = pipeline.retry_outbox().unwrap();
-    assert_eq!(done.len(), 1);
-    assert_eq!(done[0].as_str(), "flaky");
     assert!(pipeline.retry_outbox().unwrap().is_empty());
     assert_eq!(*attempts.lock().unwrap(), 4);
 }

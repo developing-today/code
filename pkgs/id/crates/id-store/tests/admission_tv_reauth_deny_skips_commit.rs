@@ -140,6 +140,6 @@ fn tv_reauthorizer_deny_prevents_commit() {
         )
         .unwrap_err();
 
-    assert!(matches!(err, LifecycleRejection::ReauthorizationFailed(_)));
+    assert!(matches!(err, LifecycleRejection::Reauthorization(_)));
     assert!(!*committed.lock().unwrap());
 }

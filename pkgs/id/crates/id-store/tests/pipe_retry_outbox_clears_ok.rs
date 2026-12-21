@@ -14,6 +14,22 @@ use id_store::admission::{
     OutboxEvent, OutboxHook, OutboxJournal, PipelineOutcome,
 };
 
+struct AllowReauth;
+
+impl id_store::admission::Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &id_core::admission_gate::AdmissionReceipt,
+        _context: &id_core::admission_gate::AdmissionContext,
+    ) -> Result<(), id_core::admission_gate::AdmissionRejection> {
+        Ok(())
+    }
+}
+
 struct FlakyOutbox {
     id: HookId,
     fail: Arc<AtomicBool>,
@@ -54,12 +70,13 @@ fn retry_outbox_clears_pending_delivery_when_hook_recovers() {
     dir.register("alice", key.verifying_key().to_bytes());
     let gate = AdmissionGate::new(
         GatePolicy::admitting(["id/atlas".to_owned()]),
-        Arc::new(dir),
-        Arc::new(ScopeBindingAuthorizer),
+        dir,
+        ScopeBindingAuthorizer,
     );
     let journal = Arc::new(MemoryOutboxJournal::new());
     let mut pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::clone(&journal) as Arc<dyn OutboxJournal>,
     );

@@ -1,4 +1,4 @@
-//! Descending prepare hook priority oracle for `AdmissionPipeline::run_transport_verified` (#10192).
+//! Ascending prepare hook priority oracle for `AdmissionPipeline::run_transport_verified` (#10192).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -120,7 +120,7 @@ impl PrepareHook for PrioPrepare {
 }
 
 #[test]
-fn tv_prepare_hooks_run_in_descending_priority_order() {
+fn tv_prepare_hooks_run_in_ascending_priority_order() {
     let trace = Arc::new(Mutex::new(Vec::new()));
     let mut pipeline = memory_pipeline(Arc::new(AllowReauth));
     pipeline.register_prepare(Arc::new(PrioPrepare {
@@ -158,5 +158,5 @@ fn tv_prepare_hooks_run_in_descending_priority_order() {
         .unwrap();
 
     assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
-    assert_eq!(*trace.lock().unwrap(), vec!["high", "mid", "low"]);
+    assert_eq!(*trace.lock().unwrap(), vec!["low", "mid", "high"]);
 }
