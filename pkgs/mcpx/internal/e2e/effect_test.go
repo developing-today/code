@@ -5731,8 +5731,8 @@ func TestLoggingMaxAgeRotatesAnAgedFile(t *testing.T) {
 // `mcpx daemon` starts for the same configuration. Before binding, the
 // second one dials the socket within daemon.socketProbeTimeout to tell a
 // live daemon from a crashed one's leftover file. Oracle: by default the
-// dial answers, so it refuses to start; with a 1ns bound no dial can
-// finish, so it takes the live socket for stale, removes it and listens.
+// dial answers, so it refuses to start; with a 1ns bound the probe times
+// out, so it still refuses to remove a socket that may belong to a live daemon.
 func TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale(t *testing.T) {
 	second := func(extra ...string) string {
 		t.Helper()
@@ -5793,8 +5793,8 @@ func TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale(t *testing.T) 
 		t.Fatalf("at the default daemon.socketProbeTimeout a second daemon should find the live one and refuse:\n%s", out)
 	}
 	out := second("MCPX_DAEMON_SOCKET_PROBE_TIMEOUT=1ns")
-	if !strings.Contains(out, "removing stale socket") || !strings.Contains(out, " listening on ") {
-		t.Fatalf("daemon.socketProbeTimeout=1ns should take the live socket for stale and listen on it:\n%s", out)
+	if !strings.Contains(out, "probe timed out") || strings.Contains(out, "removing stale socket") || strings.Contains(out, " listening on ") {
+		t.Fatalf("daemon.socketProbeTimeout=1ns must preserve a possibly live socket after the probe times out:\n%s", out)
 	}
 }
 
