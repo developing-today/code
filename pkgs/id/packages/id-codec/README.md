@@ -21,8 +21,10 @@ sequence: `0` is `[0]`, `128` is `[128, 1]`, and `624485` is
 this API additionally requires a shortest encoding.
 
 `Varint.decode_prefix(bytes)` returns the value and the number of bytes
-consumed, leaving any suffix for the caller. Require the reported
-`consumed` to equal the buffer length when decoding a standalone field.
+consumed, leaving any suffix for the caller. Use
+`Varint.decode_exact(bytes)` (or `decode_signed_exact` for ZigZag)
+for one standalone field. The exact variants reject trailing bytes
+and wrap malformed-prefix errors without changing the prefix APIs.
 The decoder checks at most ten bytes and distinguishes truncated, out-of-range,
 and noncanonical encodings. It is unsigned only; this is not an existing app
 or replay wire migration.
