@@ -21,3 +21,11 @@ publish a score.
 
 Tidegate has paired flood cells and a 12-turn limit. After sealing the
 second valve, use the forecast to find an open route to the opposite exit.
+
+`Bastion.route(state)` returns one shortest accepted plan to evacuate,
+or reports no route within the remaining turns. It considers legal orders
+in their documented order and deduplicates by cell and sealed valves at
+each turn; later turns still count as distinct search layers. It visits
+at most 64 different active states per turn, returns an empty plan after
+evacuation, and never modifies the supplied practice state. This helper
+does not surface hints or submit scores on its own.
