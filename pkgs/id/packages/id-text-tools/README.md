@@ -37,3 +37,11 @@ offset of the longest complete-scalar suffix, for previews that keep the
 latest text. A zero budget returns the input length; a budget at least
 as large as the input returns zero. The 4,096-byte input cap and
 scalar-not-grapheme semantics match `prefix_boundary`.
+
+`EditSpan.contained_window(text, lo, hi)` finds the largest whole-scalar
+slice contained within the requested half-open UTF-8 byte range. For
+`aé🙂z`, a request for `[2, 7)` returns `[3, 7)` (the emoji); a
+request for `[2, 4)` returns `Empty`. Reversed and out-of-bounds ranges
+return `InvalidRange`. Inputs over 4,096 bytes return `TooManyBytes`.
+Use this when a preview must not read outside its requested range. This
+does not combine graphemes or provide a host data-access boundary.
