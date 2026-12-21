@@ -3787,6 +3787,41 @@
     ],
     "title": "Galley Rush"
   },
+  "gauntlet-crawl": {
+    "cabinetIcon": "/try/store/cabinet-icons/gauntlet-crawl.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "roguelike",
+      "adventure"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "gauntlet-crawl",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/gauntlet-crawl.png",
+    "tags": [
+      "adventure",
+      "cli",
+      "game",
+      "real-time",
+      "roguelike",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Gauntlet Crawl"
+  },
   "gear-pulley-ratio": {
     "cabinetIcon": "/try/store/cabinet-icons/gear-pulley-ratio.svg",
     "category": "utility",
@@ -4378,6 +4413,73 @@
     ],
     "title": "Hearts"
   },
+  "hex-minesweeper": {
+    "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg",
+    "category": "game",
+    "era": "1990s-handheld",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "hex-minesweeper",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/hex-minesweeper.png",
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Hex Minesweeper"
+  },
+  "hitori": {
+    "cabinetIcon": "/try/store/cabinet-icons/hitori.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "hitori",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/hitori.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Hitori"
+  },
   "hnefatafl": {
     "cabinetIcon": "/try/store/cabinet-icons/hnefatafl.svg",
     "category": "game",
@@ -4478,6 +4580,41 @@
       "world"
     ],
     "title": "Honey Run"
+  },
+  "horde-survival": {
+    "cabinetIcon": "/try/store/cabinet-icons/horde-survival.svg",
+    "category": "game",
+    "era": "1980s-arcade",
+    "genres": [
+      "arcade",
+      "action"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "horde-survival",
+    "mechanics": [
+      "high-score",
+      "reflexes",
+      "waves"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/horde-survival.png",
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Horde Survival"
   },
   "horde-vanguard": {
     "cabinetIcon": "/try/store/cabinet-icons/horde-vanguard.svg",
@@ -4754,6 +4891,40 @@
     ],
     "title": "Jira Tracker"
   },
+  "joust-flap": {
+    "cabinetIcon": "/try/store/cabinet-icons/joust-flap.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "joust-flap",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/joust-flap.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Joust Flap"
+  },
   "jwt-inspect": {
     "cabinetIcon": "/try/store/cabinet-icons/jwt-inspect.svg",
     "category": "tool",
@@ -4820,6 +4991,40 @@
       "world"
     ],
     "title": "Kakuro"
+  },
+  "killer-sudoku": {
+    "cabinetIcon": "/try/store/cabinet-icons/killer-sudoku.svg",
+    "category": "game",
+    "era": "1990s-handheld",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "killer-sudoku",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/killer-sudoku.png",
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Killer Sudoku"
   },
   "knight-tour": {
     "cabinetIcon": "/try/store/cabinet-icons/knight-tour.svg",
@@ -5247,6 +5452,39 @@
     ],
     "title": "Light Trails"
   },
+  "lights-out": {
+    "cabinetIcon": "/try/store/cabinet-icons/lights-out.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "lights-out",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/lights-out.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Lights Out"
+  },
   "loan-debt-amortizer": {
     "cabinetIcon": "/try/store/cabinet-icons/loan-debt-amortizer.svg",
     "category": "utility",
@@ -5352,6 +5590,31 @@
     ],
     "title": "Loomdeep"
   },
+  "lora-link-budget": {
+    "cabinetIcon": "/try/store/cabinet-icons/lora-link-budget.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "lora-link-budget",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/lora-link-budget.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "LoRa Link Budget"
+  },
   "lounge": {
     "cabinetIcon": "/try/store/cabinet-icons/lounge.svg",
     "category": "social",
@@ -5420,6 +5683,39 @@
       "world"
     ],
     "title": "Lumber Board-Foot"
+  },
+  "mahjong-solitaire": {
+    "cabinetIcon": "/try/store/cabinet-icons/mahjong-solitaire.svg",
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "card",
+      "tabletop"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "mahjong-solitaire",
+    "mechanics": [
+      "seeded-deal",
+      "deck-management"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/mahjong-solitaire.png",
+    "tags": [
+      "card",
+      "cli",
+      "game",
+      "solo",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Mahjong Solitaire"
   },
   "mancala": {
     "cabinetIcon": "/try/store/cabinet-icons/mancala.svg",
@@ -6695,6 +6991,31 @@
       "world"
     ],
     "title": "Particle Playground"
+  },
+  "password-entropy": {
+    "cabinetIcon": "/try/store/cabinet-icons/password-entropy.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "password-entropy",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/password-entropy.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Password Entropy"
   },
   "pastebin": {
     "cabinetIcon": "/try/store/cabinet-icons/pastebin.svg",
@@ -9226,6 +9547,74 @@
       "world"
     ],
     "title": "Study Cards"
+  },
+  "subnet-cidr": {
+    "cabinetIcon": "/try/store/cabinet-icons/subnet-cidr.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "subnet-cidr",
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/subnet-cidr.png",
+    "tags": [
+      "calculator",
+      "cli",
+      "everyday-tool",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Subnet Calculator"
+  },
+  "sudoku": {
+    "cabinetIcon": "/try/store/cabinet-icons/sudoku.svg",
+    "category": "game",
+    "era": "1990s-handheld",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "sudoku",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/sudoku.png",
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Sudoku"
   },
   "summit-bluff": {
     "cabinetIcon": "/try/store/cabinet-icons/summit-bluff.svg",

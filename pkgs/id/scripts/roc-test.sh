@@ -83,6 +83,8 @@ echo "=== SemVer Range Calculator app (#26055) ==="
 roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
+roc test packages/id-cards/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
@@ -121,7 +123,7 @@ python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
     cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
-    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
+    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan password-entropy power-cost print-fit \
     reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
     stitch-row-counter trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
@@ -129,6 +131,10 @@ for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-gro
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Subnet, CIDR & IPv6 Calculator (#26032) ==="
+roc test apps/subnet-cidr/core/main.roc
+echo "=== LoRa Link-Budget Calculator (#26020) ==="
+roc test apps/lora-link-budget/core/main.roc
 echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
 echo "=== Twin-Stick Arena (#26060) ==="
@@ -155,6 +161,18 @@ echo "=== Mirror Lasers deterministic optics core and replay (#26000) ==="
 roc test apps/mirror-lasers/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
+echo "=== sudoku deals, unique-solution carving and moves (#26159) ==="
+roc test apps/sudoku/game/main.roc
+echo "=== hitori deals, shading rules and moves (#26231) ==="
+roc test apps/hitori/game/main.roc
+echo "=== lights-out deals, par, presses and moves (#26148) ==="
+roc test apps/lights-out/game/main.roc
+echo "=== mahjong-solitaire turtle layout, deals and moves (#26152) ==="
+roc test apps/mahjong-solitaire/game/main.roc
+echo "=== killer-sudoku cages, deals and moves (#26165) ==="
+roc test apps/killer-sudoku/game/main.roc
+echo "=== hex-minesweeper boards, safe first reveal, flood fill and moves (#26135) ==="
+roc test apps/hex-minesweeper/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
@@ -183,6 +201,12 @@ echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== traffic-jam lots, par solutions, slides and undo (#26206) ==="
 roc test apps/traffic-jam/game/main.roc
+echo "=== joust-flap physics, jousts, eggs, lava troll and a full win (#26051) ==="
+roc test apps/joust-flap/game/main.roc
+echo "=== horde-survival spawns, weapons, gems, level ups and a full run (#26111) ==="
+roc test apps/horde-survival/game/main.roc
+echo "=== gauntlet-crawl floors, heroes, shots, generators and a full run (#26063) ==="
+roc test apps/gauntlet-crawl/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="

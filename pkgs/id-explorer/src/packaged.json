@@ -5295,6 +5295,54 @@
     "screenshot": "/try/store/screenshots/galley-rush.png"
   },
   {
+    "id": "gauntlet-crawl",
+    "title": "Gauntlet Crawl",
+    "version": "0.1.0",
+    "description": "Real-time co-op dungeon for one or two heroes: shoot the generators, grab keys and food before your health drains away, and find the exit on each of three floors.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "roguelike",
+      "adventure"
+    ],
+    "tags": [
+      "adventure",
+      "cli",
+      "game",
+      "real-time",
+      "roguelike",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/gauntlet-crawl.svg",
+    "screenshot": "/try/store/screenshots/gauntlet-crawl.png"
+  },
+  {
     "id": "gear-pulley-ratio",
     "title": "Gear & Pulley Ratio",
     "version": "0.1.0",
@@ -6122,6 +6170,95 @@
     "screenshot": "/try/store/screenshots/hearts.png"
   },
   {
+    "id": "hex-minesweeper",
+    "title": "Hex Minesweeper",
+    "version": "0.1.0",
+    "description": "Minesweeper on a hexagonal board where every cell has six neighbours: seeded mines placed after a safe first reveal, flood reveal, flags and chording.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-handheld",
+    "players": "1",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg",
+    "screenshot": "/try/store/screenshots/hex-minesweeper.png"
+  },
+  {
+    "id": "hitori",
+    "title": "Hitori",
+    "version": "0.1.0",
+    "description": "Shade cells of a digit grid so no digit repeats unshaded in a row or column, shaded cells never touch and the rest stay connected. Seeded 5x5 to 8x8 deals with repeat, touching and connectivity highlights.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hitori.svg",
+    "screenshot": "/try/store/screenshots/hitori.png"
+  },
+  {
     "id": "holdem",
     "title": "Texas Hold'em",
     "version": "0.1.0",
@@ -6219,6 +6356,54 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/honey-run.svg",
     "screenshot": "/try/store/screenshots/honey-run.png"
+  },
+  {
+    "id": "horde-survival",
+    "title": "Horde Survival",
+    "version": "0.1.0",
+    "description": "Last 480 beats in an arena that fills with monsters. Your weapons fire on their own; walk, gather gems and pick one of three upgrades at every level up.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "arcade",
+      "action"
+    ],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-arcade",
+    "players": "1",
+    "mechanics": [
+      "high-score",
+      "reflexes",
+      "waves"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/horde-survival.svg",
+    "screenshot": "/try/store/screenshots/horde-survival.png"
   },
   {
     "id": "horde-vanguard",
@@ -6624,6 +6809,53 @@
     "screenshot": "/try/store/screenshots/jira.png"
   },
   {
+    "id": "joust-flap",
+    "title": "Joust Flap",
+    "version": "0.1.0",
+    "description": "Flap a mount around a lava arena and unseat enemy riders from above. Grab their eggs before they hatch, dodge the lava troll and clear three waves.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/joust-flap.svg",
+    "screenshot": "/try/store/screenshots/joust-flap.png"
+  },
+  {
     "id": "jwt-inspect",
     "title": "JWT Structure Inspector",
     "version": "0.1.0",
@@ -6716,6 +6948,51 @@
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/kakuro.svg",
     "screenshot": "/try/store/screenshots/kakuro.png"
+  },
+  {
+    "id": "killer-sudoku",
+    "title": "Killer Sudoku",
+    "version": "0.1.0",
+    "description": "Killer Sudoku: 9x9 number placement where dashed cages must add up to their totals without repeating. Seeded easy, medium and hard deals carved from a full grid while a cage-aware solver confirms one solution, with a running cage total, pencil candidates and conflict highlighting.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-handheld",
+    "players": "1",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/killer-sudoku.svg",
+    "screenshot": "/try/store/screenshots/killer-sudoku.png"
   },
   {
     "id": "knight-tour",
@@ -7316,6 +7593,50 @@
     "screenshot": "/try/store/screenshots/light-trails.png"
   },
   {
+    "id": "lights-out",
+    "title": "Lights Out",
+    "version": "0.1.0",
+    "description": "5x5 Lights Out: pressing a light toggles it and its neighbours. Seeded deals made by pressing a random set of cells from all-off, so every deal is solvable, with a press counter and a par toggle.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/lights-out.svg",
+    "screenshot": "/try/store/screenshots/lights-out.png"
+  },
+  {
     "id": "loan-debt-amortizer",
     "title": "Loan & Debt Snowball-vs-Avalanche Amortizer",
     "version": "0.1.0",
@@ -7457,6 +7778,47 @@
     "screenshot": "/try/store/screenshots/loomdeep.png"
   },
   {
+    "id": "lora-link-budget",
+    "title": "LoRa Link Budget",
+    "version": "0.1.0",
+    "description": "Work out a radio link budget, free-space path loss and range, received power and margin, and Fresnel-zone clearance from transmit power, antenna gains, sensitivity and frequency.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/lora-link-budget.svg",
+    "screenshot": "/try/store/screenshots/lora-link-budget.png"
+  },
+  {
     "id": "lounge",
     "title": "Lounge",
     "version": "0.1.0",
@@ -7556,6 +7918,50 @@
     "qualityScore": 69,
     "cabinetIcon": "/try/store/cabinet-icons/lumber-boardfoot.svg",
     "screenshot": "/try/store/screenshots/lumber-boardfoot.png"
+  },
+  {
+    "id": "mahjong-solitaire",
+    "title": "Mahjong Solitaire",
+    "version": "0.1.0",
+    "description": "Mahjong Solitaire on the 144-tile Turtle layout: remove free matching pairs across five layers, with flowers and seasons matching within their family. Seeded deals that can always be cleared, shuffle when stuck, undo, and covered faces kept hidden.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "card",
+      "tabletop"
+    ],
+    "tags": [
+      "card",
+      "cli",
+      "game",
+      "solo",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "classic-tabletop",
+    "players": "1",
+    "mechanics": [
+      "seeded-deal",
+      "deck-management"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/mahjong-solitaire.svg",
+    "screenshot": "/try/store/screenshots/mahjong-solitaire.png"
   },
   {
     "id": "mancala",
@@ -9351,6 +9757,47 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/particle-playground.svg",
     "screenshot": "/try/store/screenshots/particle-playground.png"
+  },
+  {
+    "id": "password-entropy",
+    "title": "Password Entropy",
+    "version": "0.1.0",
+    "description": "Estimate password entropy from length and character classes, make passphrases from a bundled 7,776-word list with a seeded generator, and see average guess times at stated rates.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/password-entropy.svg",
+    "screenshot": "/try/store/screenshots/password-entropy.png"
   },
   {
     "id": "pastebin",
@@ -12892,6 +13339,101 @@
     "qualityScore": 85,
     "cabinetIcon": "/try/store/cabinet-icons/study.svg",
     "screenshot": "/try/store/screenshots/study.png"
+  },
+  {
+    "id": "subnet-cidr",
+    "title": "Subnet Calculator",
+    "version": "0.1.0",
+    "description": "Work out IPv4 networks, masks and host counts, split and aggregate CIDR blocks, and expand, compress and size IPv6 prefixes with exact integer math.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
+    "tags": [
+      "calculator",
+      "cli",
+      "everyday-tool",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/subnet-cidr.svg",
+    "screenshot": "/try/store/screenshots/subnet-cidr.png"
+  },
+  {
+    "id": "sudoku",
+    "title": "Sudoku",
+    "version": "0.1.0",
+    "description": "Classic 9x9 number placement: seeded easy, medium and hard deals, each carved from a full grid while a solver confirms one solution. Pencil candidates, conflict highlighting and a mistake counter.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-handheld",
+    "players": "1",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/sudoku.svg",
+    "screenshot": "/try/store/screenshots/sudoku.png"
   },
   {
     "id": "summit-bluff",
