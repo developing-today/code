@@ -243,6 +243,102 @@ impl LocatorBook {
         self.tenants.get(&tenant).map(|bucket| bucket.epoch)
     }
 
+    /// Number of registered tenant namespaces in this shared bucket.
+    #[must_use]
+    pub fn tenant_count(&self) -> usize {
+        self.tenants.len()
+    }
+
+    /// Number of stored objects in a tenant's namespace.
+    ///
+    /// # Errors
+    ///
+    /// [`LocatorError::UnknownTenant`] if the tenant is not registered.
+    pub fn object_count(&self, tenant: TenantId) -> Result<usize, LocatorError> {
+        self.tenants
+            .get(&tenant)
+            .map(|bucket| bucket.objects.len())
+            .ok_or(LocatorError::UnknownTenant(tenant))
+    }
+
+    /// Total stored objects across all tenant namespaces in the shared bucket.
+    #[must_use]
+    pub fn total_objects(&self) -> usize {
+        self.tenants
+            .values()
+            .fold(0_usize, |acc, bucket| acc.saturating_add(bucket.objects.len()))
+    }
+
+    /// Total stored ciphertext bytes in one tenant's namespace, for quota
+    /// metering without decrypting or cloning object payloads.
+    ///
+    /// # Errors
+    ///
+    /// [`LocatorError::UnknownTenant`] if the tenant is not registered.
+    pub fn tenant_ciphertext_bytes(&self, tenant: TenantId) -> Result<usize, LocatorError> {
+        let bucket = self
+            .tenants
+            .get(&tenant)
+            .ok_or(LocatorError::UnknownTenant(tenant))?;
+        Ok(bucket
+            .objects
+            .values()
+            .fold(0_usize, |acc, bytes| acc.saturating_add(bytes.len())))
+    }
+
+    /// Total stored ciphertext bytes across all tenants in the shared bucket.
+    #[must_use]
+    pub fn total_ciphertext_bytes(&self) -> usize {
+        self.tenants.values().fold(0_usize, |acc, bucket| {
+            let tenant_bytes = bucket
+                .objects
+                .values()
+                .fold(0_usize, |sum, bytes| sum.saturating_add(bytes.len()));
+            acc.saturating_add(tenant_bytes)
+        })
+    }
+
+    /// Return `true` when `content` is stored in `tenant`'s namespace without
+    /// decrypting or cloning ciphertext bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`LocatorError::UnknownTenant`] if the tenant is not registered.
+    pub fn contains_content(
+        &self,
+        tenant: TenantId,
+        content: &ContentId,
+    ) -> Result<bool, LocatorError> {
+        let bucket = self
+            .tenants
+            .get(&tenant)
+            .ok_or(LocatorError::UnknownTenant(tenant))?;
+        Ok(bucket.objects.contains_key(content))
+    }
+
+    /// Remove `content` and its current-epoch reverse locator entry from
+    /// `tenant`'s namespace. Returns `true` if the object existed.
+    ///
+    /// # Errors
+    ///
+    /// [`LocatorError::UnknownTenant`] if the tenant is not registered.
+    pub fn remove(
+        &mut self,
+        tenant: TenantId,
+        content: &ContentId,
+    ) -> Result<bool, LocatorError> {
+        let Some(bucket) = self.tenants.get_mut(&tenant) else {
+            return Err(LocatorError::UnknownTenant(tenant));
+        };
+        if bucket.objects.remove(content).is_some() {
+            let locator = derive_locator(&bucket.key, bucket.epoch, content);
+            bucket.locators.remove(&locator);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     /// Store `plaintext` for `content` in the tenant's namespace:
     /// encrypt under the tenant key and name the ciphertext by its
     /// derived locator. Returns the locator. The content ID is the
@@ -442,5 +538,44 @@ mod tests {
         assert_eq!(encoded.len(), 64);
         assert!(encoded.starts_with("0a"));
         assert!(encoded.ends_with("ff"));
+    }
+
+    #[test]
+    fn metering_contains_and_remove_evict_reverse_locator() {
+        let mut book = LocatorBook::new();
+        assert_eq!(book.tenant_count(), 0);
+        assert_eq!(book.total_objects(), 0);
+        assert_eq!(book.total_ciphertext_bytes(), 0);
+        assert_eq!(book.object_count(7), Err(LocatorError::UnknownTenant(7)));
+        assert_eq!(
+            book.tenant_ciphertext_bytes(7),
+            Err(LocatorError::UnknownTenant(7))
+        );
+
+        book.register_tenant(1, BucketKey::from_bytes([1_u8; 32]));
+        book.register_tenant(2, BucketKey::from_bytes([2_u8; 32]));
+        assert_eq!(book.tenant_count(), 2);
+
+        let cid_a = [0x11_u8; 32];
+        let cid_b = [0x22_u8; 32];
+        let loc_a = book.put(1, cid_a, b"hello").unwrap();
+        let _loc_b = book.put(2, cid_b, b"world!!").unwrap();
+
+        assert_eq!(book.object_count(1).unwrap(), 1);
+        assert_eq!(book.object_count(2).unwrap(), 1);
+        assert_eq!(book.total_objects(), 2);
+        assert_eq!(book.tenant_ciphertext_bytes(1).unwrap(), 5);
+        assert_eq!(book.tenant_ciphertext_bytes(2).unwrap(), 7);
+        assert_eq!(book.total_ciphertext_bytes(), 12);
+        assert!(book.contains_content(1, &cid_a).unwrap());
+        assert!(!book.contains_content(1, &cid_b).unwrap());
+
+        assert!(book.remove(1, &cid_a).unwrap());
+        assert!(!book.remove(1, &cid_a).unwrap());
+        assert_eq!(book.object_count(1).unwrap(), 0);
+        assert_eq!(book.tenant_ciphertext_bytes(1).unwrap(), 0);
+        assert_eq!(book.total_objects(), 1);
+        assert_eq!(book.total_ciphertext_bytes(), 7);
+        assert_eq!(book.resolve(1, &loc_a), Err(LocatorError::ForeignLocator));
     }
 }
