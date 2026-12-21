@@ -80,7 +80,8 @@ pub const Session = struct {
     }
 
     /// Store the request document under its id, taking ownership of
-    /// it (any document it replaces is freed).
+    /// it (any document it replaces is freed; if `id` is not pending,
+    /// `document` is freed immediately).
     pub fn attach(self: *Session, alloc: std.mem.Allocator, id: []const u8, document: Value) void {
         for (self.pending.items) |*entry| {
             if (std.mem.eql(u8, entry.id, id)) {
@@ -89,6 +90,7 @@ pub const Session = struct {
                 return;
             }
         }
+        document.deinit(alloc);
     }
 
     /// The outstanding request documents, in issue order, for

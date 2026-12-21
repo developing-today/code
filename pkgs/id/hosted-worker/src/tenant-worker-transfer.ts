@@ -46,7 +46,8 @@ function activatedRecord(raw: unknown): Record<string, unknown> | null {
   return record(value, "target activation");
 }
 
-function requireOk(value: Record<string, unknown>, label: string): Record<string, unknown> {
+function requireOk(raw: unknown, label: string): Record<string, unknown> {
+  const value = record(raw, label);
   if (typeof value.error === "string") {
     throw new FailClosed(503, "tenant_worker_transfer_failed", `${label} refused: ${value.error}`);
   }
@@ -60,8 +61,16 @@ export async function transferTenantWorkerState(
   input: TenantWorkerTransferInput,
   ports: TenantWorkerTransferPorts,
 ): Promise<TenantWorkerActivation> {
+  if (typeof input.tenantId !== "string" || input.tenantId.trim() === "" || typeof input.databaseId !== "string") {
+    throw new FailClosed(400, "invalid_worker_activation", "Worker transfer receipt is incomplete");
+  }
   const databaseId = input.databaseId.toLowerCase();
-  const scriptName = tenantWorkerScriptName(databaseId);
+  let scriptName: string;
+  try {
+    scriptName = tenantWorkerScriptName(databaseId);
+  } catch {
+    throw new FailClosed(400, "invalid_worker_activation", "tenant Worker requires a Cloudflare D1 database id");
+  }
   if (!digestPattern.test(input.moduleDigest) || !Number.isFinite(Date.parse(input.activatedAt))) {
     throw new FailClosed(400, "invalid_worker_activation", "Worker transfer receipt is incomplete");
   }
@@ -166,6 +175,9 @@ export async function transferTenantWorkerState(
         await ports.targetControl("/v1/migration/import", snapshot as unknown as Record<string, unknown>),
         "target import",
       );
+      if (imported.idempotent !== undefined && typeof imported.idempotent !== "boolean") {
+        throw new FailClosed(503, "tenant_worker_transfer_failed", "target import acknowledgement is malformed");
+      }
       const stagedResponse = requireOk(await ports.targetControl("/v1/migration/target"), "target verification");
       if (stagedResponse.activated !== null) {
         targetMayBeActive = true;
@@ -174,11 +186,6 @@ export async function transferTenantWorkerState(
       const verifiedStage = record(stagedResponse.staged, "target staged snapshot");
       if (verifiedStage.migration_id !== migrationId || verifiedStage.digest !== snapshot.digest) {
         throw new FailClosed(409, "tenant_worker_target_mismatch", "target did not retain the source snapshot digest");
-      }
-      // A successful import acknowledgement is not readiness. The staged
-      // digest readback above and UserDO activation are both required.
-      if (imported.idempotent !== undefined && typeof imported.idempotent !== "boolean") {
-        throw new FailClosed(503, "tenant_worker_transfer_failed", "target import acknowledgement is malformed");
       }
       const activationEpoch = freezeEpoch + 1;
       if (!Number.isSafeInteger(activationEpoch)) {

@@ -52,17 +52,24 @@ fn history_bytes_round_trips_and_replays_authorizations() {
         prev: Some(h1),
     };
     registry
-        .update(SignedBinding::update(s2, &k2, &k1).unwrap(), &NoRecoveryThreshold)
+        .update(
+            SignedBinding::update(s2, &k2, &k1).unwrap(),
+            &NoRecoveryThreshold,
+        )
         .unwrap();
 
     let encoded = registry.history_bytes().unwrap();
     let restored = BindingRegistry::from_history_bytes(&encoded, &NoRecoveryThreshold).unwrap();
     assert_eq!(restored.binding(&acct), registry.binding(&acct));
 
-    let bad_cbor = id_core::canonical_cbor::encode_canonical(&id_core::canonical_cbor::Value::UInt(7))
-        .unwrap();
+    let bad_cbor =
+        id_core::canonical_cbor::encode_canonical(&id_core::canonical_cbor::Value::UInt(7))
+            .unwrap();
     assert!(matches!(
         BindingRegistry::from_history_bytes(&bad_cbor, &NoRecoveryThreshold),
-        Err(BindingError::Field { field: "history", .. })
+        Err(BindingError::Field {
+            field: "history",
+            ..
+        })
     ));
 }

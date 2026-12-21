@@ -1,0 +1,146 @@
+[
+  {
+    "node": "v24.24.0",
+    "rows": 1000000,
+    "samples": 1000,
+    "scope": "Single-process synthetic temp SQLite + native ID pack in memory. No network or hosted traffic.",
+    "loadMs": 516.426289,
+    "buildMs": 800.695404,
+    "insertRowsPerSecond": 1248914.3749350158,
+    "fileBytes": 32018432,
+    "page": {
+      "plan": "SEARCH edge USING COVERING INDEX forward (src=? AND seq<?)",
+      "limit": 25,
+      "milliseconds": {
+        "p50": 0.031458000000043285,
+        "p95": 0.05297900000005029,
+        "p99": 0.07392800000002353
+      },
+      "pagesPerSecond": 29293.45790669189
+    },
+    "twoHop": {
+      "limit": 25,
+      "milliseconds": {
+        "p50": 0.03790100000003349,
+        "p95": 0.05636499999991429,
+        "p99": 0.08340499999997064
+      }
+    },
+    "packs": {
+      "logicalBytes": 67108864,
+      "blocks": 265,
+      "root": {
+        "id": "content/raw-blake3-256.3c2508d362643d2a6048a1bdbacbf2351ca57332d0a43c86334d4696baa8fbb0",
+        "size": 67108864,
+        "level": 2
+      },
+      "writeMs": 4752.644133,
+      "readMs": 3097.11337,
+      "writeBytesPerSecond": 14120321.68241451,
+      "readBytesPerSecond": 21668197.441542156,
+      "rangeSamples": 256,
+      "rangeMs": {
+        "p50": 11.638492000000042,
+        "p95": 11.930668000000878,
+        "p99": 12.576974999999948
+      }
+    },
+    "maxRssKiB": 254860
+  },
+  {
+    "node": "v24.24.0",
+    "rows": 10000000,
+    "samples": 1000,
+    "scope": "Single-process synthetic temp SQLite + native ID pack in memory. No network or hosted traffic.",
+    "loadMs": 5159.284597,
+    "buildMs": 8909.589853,
+    "insertRowsPerSecond": 1122386.12158256,
+    "fileBytes": 356237312,
+    "page": {
+      "plan": "SEARCH edge USING COVERING INDEX forward (src=? AND seq<?)",
+      "limit": 25,
+      "milliseconds": {
+        "p50": 0.03460500000073807,
+        "p95": 0.05392100000062783,
+        "p99": 0.07068199999957869
+      },
+      "pagesPerSecond": 26915.110360982857
+    },
+    "twoHop": {
+      "limit": 25,
+      "milliseconds": {
+        "p50": 0.041427999998632004,
+        "p95": 0.05434199999945122,
+        "p99": 0.07014100000014878
+      }
+    },
+    "packs": {
+      "logicalBytes": 67108864,
+      "blocks": 265,
+      "root": {
+        "id": "content/raw-blake3-256.3c2508d362643d2a6048a1bdbacbf2351ca57332d0a43c86334d4696baa8fbb0",
+        "size": 67108864,
+        "level": 2
+      },
+      "writeMs": 4782.786527,
+      "readMs": 3093.3013809999975,
+      "writeBytesPerSecond": 14031331.655961236,
+      "readBytesPerSecond": 21694899.95776136,
+      "rangeSamples": 256,
+      "rangeMs": {
+        "p50": 11.635002999999415,
+        "p95": 12.142391000001226,
+        "p99": 14.510512000000745
+      }
+    },
+    "maxRssKiB": 256708
+  },
+  {
+    "node": "v24.24.0",
+    "rows": 100000000,
+    "samples": 1000,
+    "scope": "Single-process synthetic temp SQLite + native ID pack in memory. No network or hosted traffic.",
+    "loadMs": 54114.3205,
+    "buildMs": 100229.248297,
+    "insertRowsPerSecond": 997712.7604876304,
+    "fileBytes": 3890450432,
+    "page": {
+      "plan": "SEARCH edge USING COVERING INDEX forward (src=? AND seq<?)",
+      "limit": 25,
+      "milliseconds": {
+        "p50": 0.035988000003271736,
+        "p95": 0.06534200000169221,
+        "p99": 0.08184199999959674
+      },
+      "pagesPerSecond": 24541.429884903202
+    },
+    "twoHop": {
+      "limit": 25,
+      "milliseconds": {
+        "p50": 0.044132000009994954,
+        "p95": 0.057025999994948506,
+        "p99": 0.06862800000817515
+      }
+    },
+    "packs": {
+      "logicalBytes": 67108864,
+      "blocks": 265,
+      "root": {
+        "id": "content/raw-blake3-256.3c2508d362643d2a6048a1bdbacbf2351ca57332d0a43c86334d4696baa8fbb0",
+        "size": 67108864,
+        "level": 2
+      },
+      "writeMs": 4750.838238000011,
+      "readMs": 3092.5437019999954,
+      "writeBytesPerSecond": 14125689.11802209,
+      "readBytesPerSecond": 21700215.248890314,
+      "rangeSamples": 256,
+      "rangeMs": {
+        "p50": 11.666961999988416,
+        "p95": 11.987249999991036,
+        "p99": 14.948657999993884
+      }
+    },
+    "maxRssKiB": 257580
+  }
+]

@@ -56,13 +56,44 @@ and not required otherwise (userspace tailnet).
 
 ## Where things come from
 
-| Piece                                 | Source                                                                                                         |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `fleet`                               | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
-| `bws`, `restic`, `tailscale`          | upstream releases, pinned by version and sha256 in the script                                                  |
-| `~/.config`                           | restic repo `restic-sandbox-config` in R2                                                                      |
-| `~/tools`, dotfiles, the rest of home | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
-| tailnet                               | `tailscale.auth-key`, joins as `muse`                                                                          |
+| Piece                                      | Source                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `fleet`                                    | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
+| `bws`, `restic`, `tailscale`, `tailscaled` | upstream releases, pinned by version, artifact URL and sha256 in `pinned-binaries.tsv`                         |
+| `~/.config`                                | restic repo `restic-sandbox-config` in R2                                                                      |
+| `~/tools`, dotfiles, the rest of home      | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
+| tailnet                                    | `tailscale.auth-key`, joins as `muse`                                                                          |
+
+Non-Fleet pins have one source: [`pinned-binaries.tsv`](pinned-binaries.tsv).
+The `tools` phase uses the table beside the script when present. A standalone
+curl-downloaded script instead fetches the canonical table from
+`https://raw.githubusercontent.com/developing-today/code/main/scripts/muse/pinned-binaries.tsv`
+into a temporary file. No sibling helper script is required. Help and non-tools
+phases (including the persisted `--only tailnet,fleet` boot hook) never read or
+fetch the table. Missing, duplicate or invalid required pins fail before any
+artifact download; there are no hardcoded non-Fleet fallback pins.
+
+To change a non-Fleet pin, edit the table in a reviewed PR, keeping the
+`tailscale`/`tailscaled` artifact, version, checksum and format identical.
+The installer verifies downloaded archive checksums and preserves its existing
+skip-if-installed behavior; this is not a live-upgrade or service-restart hook.
+Fleet retains its separate release pin and environment overrides below.
+
+The read-only drift report can include the pending candidate from a stage made
+by `pinned-binaries.sh --stage`:
+
+```bash
+scripts/muse/pinned-binaries.sh --report --stage-dir "$STAGE_DIR"
+```
+
+Each line keeps `pin`, `running`, and installed `status`, and adds
+`pending=<reported-version|none>` plus `pending_status`. A `pin-match` means
+the staged executable reports the table's pin; `mismatch`, `missing`, and
+`unreadable` remain visible rather than being presented as a ready candidate.
+Without `--stage-dir`, the report says `pending_status=not-checked`. The report
+only reads the selected stage and invokes its version argument; it does not
+re-download, re-check the archive checksum, publish, or install. The checksum
+and staged-version verification happened when `--stage` created the directory.
 
 ## Publishing a new fleet build for Muse
 
@@ -86,7 +117,7 @@ current main without an operator remembering the manual step.
 ## Keeping a seat's fleet binary current
 
 ```bash
-scripts/muse/fleet-binary-keeper.sh              # restore on drift
+scripts/muse/fleet-binary-keeper.sh              # defer on drift (no hooks configured)
 scripts/muse/fleet-binary-keeper.sh --check-only # report drift only
 ```
 
@@ -95,6 +126,45 @@ The keeper compares the installed binary's sha256 (default target
 `fleet-static-*` release. On drift it downloads the release asset,
 verifies it against the published sum, and only then replaces the
 target; a failed verification never touches the installed binary.
+
+On actual drift the keeper now **fails closed by default**: without both
+gate hooks it does not swap. It records `pending=<tag>` and
+`status=deferred-health` (or `deferred-window` / `deferred-refresh`), exits
+4, and leaves the target and any existing `<target>.keeper-prev` untouched.
+A match and `--check-only` never run the hooks.
+
+Gate hooks (both optional flags, each read-only and bounded by a
+10-second `timeout`, failing closed on timeout or unavailable `timeout`/`python3`):
+
+| Flag                            | Contract                                                                                                                                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--broker-health-command <cmd>` | Runs under `bash -c`. Stdout must be a JSON object with an actual boolean `"refreshing": false`. `true` -> `deferred-refresh`; missing, failed, malformed, non-object, string `"false"`, `null` or other values -> `deferred-health`. |
+| `--safe-window-command <cmd>`   | Runs under `bash -c`; exit 0 permits the swap, anything else -> `deferred-window`. Evaluated only after the broker hook permits.                                                                                                      |
+
+Both hooks receive `KEEPER_TARGET` (the installed target path), like
+`--health-command`. They must only observe state: do not start a refresh,
+request credentials, mutate services or detach children. Stderr is ignored;
+the broker command must exit 0 even when reporting `refreshing: true`.
+The timeout uses a further 2-second kill grace; do not evade its process
+group. All value options accept `--option value` or `--option=value`,
+reject empty values and duplicates, and reject unknown arguments before
+any subprocess or write. For values beginning with `-`, use equals syntax.
+
+On drift, the keeper nonblockingly acquires the shared transition lock
+`$HOME/tools/.muse-binary-transition.lock` (override with
+`FLEET_BINARY_TRANSITION_LOCK_FILE`) before running either gate, and holds it
+through post-swap health. The secrets broker uses the same path when admitting
+both background and manual refreshes; while the keeper holds it, a refresh is
+refused before `refreshing` becomes true. If a refresh owns the lock, the
+keeper records `deferred-refresh` and leaves the target and prior binary
+untouched. The point-in-time health response remains useful for status, but
+the shared lock—not a stale `refreshing: false` answer—closes the admission
+race. Match and `--check-only` do not take the lock.
+
+After an allowed swap, the old binary is retained at `<target>.keeper-prev`;
+post-swap health failure restores it (exit 1). This change installs no
+live binary, service, or schedule changes.
+
 Every run appends one line to
 `~/.local/state/fleet/fleet-binary-keeper.log` (matches included), so
 a keeper that silently stopped running is visible in the log's
@@ -113,14 +183,45 @@ non-secret diagnostics back through the fleet bridge.
 
 ## Vendored seat scripts (#14127)
 
-`init.sh` and `init-ensure.sh` in this directory are the canonical,
+`init.sh`, `init-ensure.sh`, and `nix-keeper-check.py` in this directory are the canonical,
 tracked copies of the sandbox seat's installed `~/tools/` scripts,
 vendored from the seat itself (htch-runtime) so a fresh seat can be
 rebuilt from the repo. Run `check-seat-scripts.sh` to verify the
 installed copies match the tracked ones (sha256) and that the
 hard-won fix markers are still present: flock fd closed in spawned
 children, the broker proxy-env leg, the secrets-broker leg, and the
-gh -> fleet-gh shim leg in `init-ensure.sh`.
+gh -> fleet-gh shim leg and the Nix checker leg in `init-ensure.sh`.
+
+### Nix keeper durability (#12752)
+
+Install the tracked `nix-keeper-check.py` alongside `init-ensure.sh` in
+`~/tools/` (run as root, like the existing bootstrap). The ensure invokes
+it before its warm boot-marker return, under a separate flock. A missing
+checker or failed assertion emits a loud `FAILED` token without preventing
+later bootstrap work. This does not install a new timer or schedule.
+
+The checker delegates missing `/nix` and wrapper restoration to the existing
+seat-local `nix-ensure.sh` and `install-nix-wrapper.sh`. It then checks the
+whole nixbld traversal chain in ancestor-first order and the shim's read
+permission, using both Linux ACL xattrs and a child with nixbld credentials.
+Only a missing named-group entry plus confirmed functional denial permits
+an additive repair. Existing ACL entries and effective rights survive;
+the mask only gains the required nixbld bits. If widening would reactivate
+another principal's masked rights, repair is refused. Malformed ACLs, wrong existing permissions, symlinks,
+identity mismatches, and inconclusive probes are refused, not overwritten.
+
+Store checking opens SQLite read-only and compares `ValidPaths` with
+`~/.local/state/fleet/nix-validpaths.max`. A count more than 25% below the
+high-water mark emits `nix-store-collapse-FAILED`; the database is never
+repaired, restored, or pruned. This is a collapse tripwire, not proof that
+every output survives. After an intentional large GC, explicitly remove
+the watermark to re-seed it. Busy databases report a skipped check, not a
+healthy verdict. DB mtime predating boot alone is not rollback evidence.
+
+Focused fixtures: `python3 -I scripts/muse/test_nix_keeper.py`.
+Deployment and a firsthand post-recycle run proving ACL restoration remain
+necessary; these tracked assertions do not explain or fix the platform's
+original snapshot-scope rollback.
 
 The other names from the #14127 audit are not separate files:
 `felix-ensure.sh`, `fleet-routes-ensure.sh` and

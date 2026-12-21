@@ -22,7 +22,10 @@ fn counter_registry_tracks_directions_sorts_snapshots_and_prunes() {
 
     assert_eq!(
         reg.get(&local, &peer_b),
-        Some(Counters { frames: 6, bytes: 400 })
+        Some(Counters {
+            frames: 6,
+            bytes: 400
+        })
     );
 
     let snap = reg.snapshot();
@@ -31,10 +34,34 @@ fn counter_registry_tracks_directions_sorts_snapshots_and_prunes() {
     assert_eq!(snap[1].0.1, peer_b);
 
     let dir = reg.snapshot_directional();
-    assert_eq!(dir[1].1.inbound, Counters { frames: 2, bytes: 100 });
-    assert_eq!(dir[1].1.outbound, Counters { frames: 3, bytes: 250 });
-    assert_eq!(dir[1].1.unattributed, Counters { frames: 1, bytes: 50 });
-    assert_eq!(dir[1].1.total(), Counters { frames: 6, bytes: 400 });
+    assert_eq!(
+        dir[1].1.inbound,
+        Counters {
+            frames: 2,
+            bytes: 100
+        }
+    );
+    assert_eq!(
+        dir[1].1.outbound,
+        Counters {
+            frames: 3,
+            bytes: 250
+        }
+    );
+    assert_eq!(
+        dir[1].1.unattributed,
+        Counters {
+            frames: 1,
+            bytes: 50
+        }
+    );
+    assert_eq!(
+        dir[1].1.total(),
+        Counters {
+            frames: 6,
+            bytes: 400
+        }
+    );
 
     // At now=5_500 with retention=4_000: peer_b (last_seen=1_500, age=4_000) is pruned; peer_a stays.
     assert_eq!(reg.prune(5_500, 4_000), 1);

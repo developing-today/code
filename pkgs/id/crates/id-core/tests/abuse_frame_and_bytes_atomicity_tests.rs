@@ -31,7 +31,9 @@ fn check_frame_and_bytes_is_atomic_and_respects_precedence() {
 
     // Oversize byte cost fails without consuming the 1 frame token or incrementing counters.
     assert_eq!(
-        eval.check_frame_and_bytes(peer, true, 150, 1_000).unwrap_err().reason,
+        eval.check_frame_and_bytes(peer, true, 150, 1_000)
+            .unwrap_err()
+            .reason,
         RefusalReason::RequestTooLarge
     );
     assert!(eval.counters().get(&local, &peer).is_none());
@@ -44,7 +46,9 @@ fn check_frame_and_bytes_is_atomic_and_respects_precedence() {
 
     // Both buckets are now empty; frame refusal takes precedence over byte refusal.
     assert_eq!(
-        eval.check_frame_and_bytes(peer, true, 50, 1_000).unwrap_err().reason,
+        eval.check_frame_and_bytes(peer, true, 50, 1_000)
+            .unwrap_err()
+            .reason,
         RefusalReason::RateLimited
     );
 }

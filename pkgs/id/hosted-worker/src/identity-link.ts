@@ -206,7 +206,7 @@ function toRow(raw: LinkRowRaw): IdentityLinkRow {
 function findLinkByDoorIdentity(sql: IdentityLinkSql, door: string, providerSub: string): IdentityLinkRow | null {
   const rows = sql
     .exec(
-      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE door = ? AND provider_sub = ?",
+      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE door = ? AND provider_sub = ? LIMIT 1",
       door,
       providerSub,
     )
@@ -217,7 +217,7 @@ function findLinkByDoorIdentity(sql: IdentityLinkSql, door: string, providerSub:
 function findActiveLink(sql: IdentityLinkSql, accountId: string, door: string): IdentityLinkRow | null {
   const rows = sql
     .exec(
-      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? AND door = ? AND unlinked_at IS NULL",
+      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? AND door = ? AND unlinked_at IS NULL LIMIT 1",
       accountId,
       door,
     )
@@ -225,15 +225,15 @@ function findActiveLink(sql: IdentityLinkSql, accountId: string, door: string): 
   return rows.length === 0 ? null : toRow(rows[0]!);
 }
 
-function countActiveLinks(sql: IdentityLinkSql, accountId: string): number {
+function hasMultipleActiveLinks(sql: IdentityLinkSql, accountId: string): boolean {
   const rows = sql
-    .exec("SELECT COUNT(*) AS n FROM identity_link WHERE account_id = ? AND unlinked_at IS NULL", accountId)
-    .toArray() as { n: number }[];
-  return rows[0]!.n;
+    .exec("SELECT 1 FROM identity_link WHERE account_id = ? AND unlinked_at IS NULL LIMIT 2", accountId)
+    .toArray();
+  return rows.length > 1;
 }
 
 function accountExists(sql: IdentityLinkSql, accountId: string): boolean {
-  const rows = sql.exec("SELECT account_id FROM account WHERE account_id = ?", accountId).toArray();
+  const rows = sql.exec("SELECT 1 FROM account WHERE account_id = ? LIMIT 1", accountId).toArray();
   return rows.length > 0;
 }
 
@@ -243,7 +243,7 @@ function accountExists(sql: IdentityLinkSql, accountId: string): boolean {
 function actorIsAccountBinding(sql: IdentityLinkSql, session: LinkSession): boolean {
   const rows = sql
     .exec(
-      "SELECT binding_id FROM binding WHERE binding_id = ? AND account_id = ? AND status = 'active'",
+      "SELECT 1 FROM binding WHERE binding_id = ? AND account_id = ? AND status = 'active' LIMIT 1",
       session.bindingId,
       session.accountId,
     )
@@ -277,10 +277,15 @@ function writeEvent(
  * door stops opening the account immediately (design §4.3).
  */
 export function resolveAccountIdByDoor(sql: IdentityLinkSql, door: string, providerSub: string): string | null {
-  if (!DOOR_SET.has(door)) return null;
-  const link = findLinkByDoorIdentity(sql, door, providerSub);
-  if (link === null || link.unlinkedAt !== null) return null;
-  return link.accountId;
+  if (!DOOR_SET.has(door) || !providerSub) return null;
+  const rows = sql
+    .exec(
+      "SELECT account_id FROM identity_link WHERE door = ? AND provider_sub = ? AND unlinked_at IS NULL LIMIT 1",
+      door,
+      providerSub,
+    )
+    .toArray() as { account_id: string }[];
+  return rows.length === 0 ? null : rows[0]!.account_id;
 }
 
 /** All of an account's link rows, active and historical, oldest
@@ -306,6 +311,7 @@ export function linkDoor(
   proof: DoorProof,
   deps: IdentityLinkDeps = {},
 ): LinkResult {
+  if (!DOOR_SET.has(proof.door)) return { ok: false, reason: "bad_door" };
   return atomically(sql, () => linkDoorWithin(sql, session, proof, deps));
 }
 
@@ -379,6 +385,7 @@ export function unlinkDoor(
   deps: IdentityLinkDeps = {},
   replacement?: DoorProof,
 ): UnlinkResult {
+  if (!DOOR_SET.has(door)) return { ok: false, reason: "bad_door" };
   return atomically(sql, () => unlinkDoorWithin(sql, session, door, deps, replacement));
 }
 
@@ -398,7 +405,7 @@ function unlinkDoorWithin(
 
   let replacementLink: IdentityLinkRow | null = null;
   if (replacement === undefined) {
-    if (countActiveLinks(sql, session.accountId) <= 1) return { ok: false, reason: "last_door_guard" };
+    if (!hasMultipleActiveLinks(sql, session.accountId)) return { ok: false, reason: "last_door_guard" };
   } else {
     // A supplied replacement is linked first, whatever the active
     // count: the caller asked for one atomic swap, and a refused

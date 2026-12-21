@@ -7,8 +7,7 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -16,9 +15,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::EventStore;
-use id::events_admission::{
-    EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
-};
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -55,7 +52,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,12 +108,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct FlakyOutbox(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -133,14 +138,22 @@ fn events_admission_outbox_failure_recovers_on_retry() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(FlakyOutbox(HookId::new("ev-ob").unwrap(), fail.clone(), count.clone())));
+    pipeline.register_outbox(Arc::new(FlakyOutbox(
+        HookId::new("ev-ob").unwrap(),
+        fail.clone(),
+        count.clone(),
+    )));
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    let out = admission.admit(&mut store, op("ev-ob-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+    let out = admission
+        .admit(&mut store, op("ev-ob-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
     match out {
-        EventsAdmissionOutcome::Committed { pending_outbox, .. } => assert_eq!(pending_outbox.len(), 1),
+        EventsAdmissionOutcome::Committed { pending_outbox, .. } => {
+            assert_eq!(pending_outbox.len(), 1)
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
 

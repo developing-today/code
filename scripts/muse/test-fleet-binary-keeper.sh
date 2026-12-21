@@ -105,6 +105,22 @@ state_pending() { awk '{for (i = 1; i <= NF; i++) if ($i ~ /^pending=/) {sub(/^p
 run_keeper() { # $1=target-name; extra args in ${@:2}; echoes rc
   local name=$1
   shift
+  local health_args=()
+  if [ -n "${KEEPER_HEALTH_COMMAND:-}" ]; then
+    health_args=(--health-command "$KEEPER_HEALTH_COMMAND")
+  fi
+  # Success/drift fixtures supply both allow hooks; match and --check-only
+  # never execute them, so passing them unconditionally is safe here.
+  bash "$KEEPER" --target "$WORK/targets/$name" --repo fake/fake \
+    --log-file "$WORK/$name.log" --state-file "$WORK/$name.state" \
+    "${health_args[@]}" \
+    --broker-health-command "printf '%s' '{\"refreshing\":false}'" \
+    --safe-window-command "${KEEPER_SAFE_WINDOW_COMMAND:-true}" "$@" >/dev/null 2>&1
+  echo $?
+}
+run_keeper_without_hooks() { # drift with no gate hooks: must fail closed
+  local name=$1
+  shift
   bash "$KEEPER" --target "$WORK/targets/$name" --repo fake/fake \
     --log-file "$WORK/$name.log" --state-file "$WORK/$name.state" "$@" >/dev/null 2>&1
   echo $?
@@ -169,8 +185,68 @@ else
   note FAIL "check-only: rc=$rc status=$(state_status "$WORK/c5.state") pending=$(state_pending "$WORK/c5.state")"
 fi
 
+# --- case 6: drift without gate hooks fails closed ---------------------
+cp "$WORK/old-bin" "$WORK/targets/c6"
+old_sha=$(sha_of "$WORK/targets/c6")
+printf 'prior backup\n' >"$WORK/targets/c6.keeper-prev"
+prev_before="$(sha_of "$WORK/targets/c6.keeper-prev")"
+rc=$(run_keeper_without_hooks c6)
+if [ "$rc" -eq 4 ] && [ "$(sha_of "$WORK/targets/c6")" = "$old_sha" ] &&
+  [ "$(sha_of "$WORK/targets/c6.keeper-prev")" = "$prev_before" ] &&
+  [ "$(state_status "$WORK/c6.state")" = "deferred-health" ] &&
+  [ "$(state_pending "$WORK/c6.state")" = "fleet-static-test" ]; then
+  note PASS "missing hooks: exit 4, target and prior preserved, state deferred-health"
+else
+  note FAIL "missing hooks: rc=$rc status=$(state_status "$WORK/c6.state") pending=$(state_pending "$WORK/c6.state")"
+fi
+
+# --- case 7: keeper holds the shared transition lock through the gates --
+# The safe-window hook must be unable to acquire the same lock after the
+# broker gate and before the binary swap. This proves exclusion over the
+# gate-to-swap interval rather than relying on a point-in-time health read.
+lock_file="$WORK/keeper-transition.lock"
+lock_observed="$WORK/keeper-lock-observed"
+health_lock_observed="$WORK/keeper-health-lock-observed"
+rm -f "$lock_file" "$lock_observed" "$health_lock_observed"
+safe_window="if flock -n '$lock_file' -c true; then printf free > '$lock_observed'; exit 1; else printf busy > '$lock_observed'; fi"
+health_command="if flock -n '$lock_file' -c true; then printf free > '$health_lock_observed'; exit 1; else printf busy > '$health_lock_observed'; fi"
+cp "$WORK/old-bin" "$WORK/targets/c7"
+export FLEET_BINARY_TRANSITION_LOCK_FILE="$lock_file"
+export KEEPER_SAFE_WINDOW_COMMAND="$safe_window"
+export KEEPER_HEALTH_COMMAND="$health_command"
+rc=$(run_keeper c7)
+unset FLEET_BINARY_TRANSITION_LOCK_FILE KEEPER_SAFE_WINDOW_COMMAND KEEPER_HEALTH_COMMAND
+if [ "$rc" -eq 0 ] && [ "$(sha_of "$WORK/targets/c7")" = "$NEW_SHA" ] &&
+  [ "$(state_status "$WORK/c7.state")" = "restored" ] &&
+  [ "$(cat "$lock_observed" 2>/dev/null)" = "busy" ] &&
+  [ "$(cat "$health_lock_observed" 2>/dev/null)" = "busy" ]; then
+  note PASS "shared transition lock: gates and post-swap health exclude refresh admission"
+else
+  note FAIL "shared transition lock: rc=$rc status=$(state_status "$WORK/c7.state") gate=$(cat "$lock_observed" 2>/dev/null) health=$(cat "$health_lock_observed" 2>/dev/null)"
+fi
+
+# --- case 8: an admitted refresh blocks the keeper swap -----------------
+refresh_lock="$WORK/refresh-transition.lock"
+rm -f "$refresh_lock"
+exec 8>>"$refresh_lock"
+flock -n 8
+cp "$WORK/old-bin" "$WORK/targets/c8"
+old_sha=$(sha_of "$WORK/targets/c8")
+export FLEET_BINARY_TRANSITION_LOCK_FILE="$refresh_lock"
+rc=$(run_keeper c8)
+unset FLEET_BINARY_TRANSITION_LOCK_FILE
+flock -u 8
+exec 8>&-
+if [ "$rc" -eq 4 ] && [ "$(sha_of "$WORK/targets/c8")" = "$old_sha" ] &&
+  [ "$(state_status "$WORK/c8.state")" = "deferred-refresh" ] &&
+  [ "$(state_pending "$WORK/c8.state")" = "fleet-static-test" ]; then
+  note PASS "refresh holds shared lock: keeper defers without changing target"
+else
+  note FAIL "refresh holds shared lock: rc=$rc status=$(state_status "$WORK/c8.state") sha=$(sha_of "$WORK/targets/c8")"
+fi
+
 if [ "$fails" -eq 0 ]; then
-  echo "test-fleet-binary-keeper: all 5 cases passed"
+  echo "test-fleet-binary-keeper: all 8 cases passed"
   exit 0
 fi
 echo "test-fleet-binary-keeper: $fails case(s) failed"
