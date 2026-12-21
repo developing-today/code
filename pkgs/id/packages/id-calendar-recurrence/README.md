@@ -58,3 +58,9 @@ account for time zones or daylight-saving transitions.
 difference `finish - start` or refuses an invalid date. Adding the
 result back to `start` returns `finish`. This is not a measurement
 of elapsed hours across time zones.
+
+`CivilDay.shift_months(date, months, policy)` moves to the specified
+civil month, preserving the day when it exists. For a missing day,
+`MissingDay.Reject` refuses the request; `MissingDay.LastDay` clamps
+to the end of the target month. It never rolls into the next month.
+This one-date operation does not change recurrence rules or anchors.

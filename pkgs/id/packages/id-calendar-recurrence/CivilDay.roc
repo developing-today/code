@@ -36,4 +36,29 @@ CivilDay := {}.{
         _ => Err(InvalidDate)
     }
 
+    MissingDay := [Reject, LastDay].{}
+
+    ## Shift by signed calendar months without rolling into a different month.
+    shift_months : Recurrence.Date, I64, MissingDay -> Try(Recurrence.Date, [InvalidDate, Outside, MissingTargetDay])
+    shift_months = |date, months, policy| {
+        if !Recurrence.is_valid_date(date) { Err(InvalidDate) }
+        else {
+            month_index = U64.to_i64_wrap((date.year - 1) * 12 + date.month - 1)
+            if months < -month_index or months > 119987 - month_index { Err(Outside) }
+            else {
+                next_index = I64.to_u64_wrap(month_index + months)
+                candidate = { year: next_index / 12 + 1, month: next_index % 12 + 1, day: date.day }
+                if Recurrence.is_valid_date(candidate) { Ok(candidate) }
+                else { match policy {
+                    MissingDay.Reject => Err(MissingTargetDay)
+                    MissingDay.LastDay => Ok(last_valid_day(candidate))
+                } }
+            }
+        }
+    }
+
 }
+
+last_valid_day : Recurrence.Date -> Recurrence.Date
+last_valid_day = |date| if Recurrence.is_valid_date(date) { date }
+    else { last_valid_day({ ..date, day: date.day - 1 }) }
