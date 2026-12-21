@@ -113,6 +113,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
 
   const matrix = JSON.parse(execFileSync("python3", ["-I", join(idRoot, "scripts/roc-kit.py"), "matrix", "--json"], {
     encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
   }));
   assert.deepEqual(matrix.errors, []);
   assert.equal(matrix.app_count, manifests.length);

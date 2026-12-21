@@ -1410,6 +1410,26 @@
     "surface": "text"
   },
   {
+    "id": "env-config-audit",
+    "title": "Env & Config Audit Workbench",
+    "version": "0.1.0",
+    "description": "Inspect, diff, secret-scan, and generate sanitized templates from .env configuration files across named environments.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "epidemic-grid",
     "title": "Epidemic Grid",
     "version": "0.1.0",
@@ -2089,6 +2109,26 @@
     "surface": "semantic"
   },
   {
+    "id": "http-request-craft",
+    "title": "HTTP Request Craft",
+    "version": "0.1.0",
+    "description": "Compose offline HTTP requests, validate RFC 9110 syntax and security conflicts, generate cURL/HTTPie/Fetch snippets, and manage saved collections.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "http-status-ref",
     "title": "HTTP Status & Header Reference",
     "version": "0.1.0",
@@ -2441,6 +2481,26 @@
       "roc-world",
       "roc-web-wasm",
       "roc-stdio"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "log-trace-slicer",
+    "title": "Log & Trace Latency Slicer",
+    "version": "0.1.0",
+    "description": "Ingest JSONL, logfmt, and syslog entries, slice with structured filters, and compute exact zero-float latency percentiles and error-burst buckets.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic"
   },
