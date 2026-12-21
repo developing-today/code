@@ -35,4 +35,5 @@ node node_modules/playwright/cli.js install --with-deps "$@"
 for browser in "$@"; do
   node fixtures/form-browser-receiver.mjs "$out/presenter.mjs" "$exe" "$browser" | tee "$out/$browser"
   grep -Fx "ID_FORM_BROWSER_RECEIVER_OK=$browser" "$out/$browser"
+  grep -Fx "ID_FORM_BROWSER_OFFLINE_RETRY_OK=$browser" "$out/$browser"
 done
