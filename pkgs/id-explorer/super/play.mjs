@@ -84,7 +84,8 @@ export function near(p, objects) {
     if (!Number.isFinite(o.x) || !Number.isFinite(o.y)) continue
     if (o.kind === 'chair' && !canSitFrom(p, o)) continue
     const d = gap(p, o)
-    if (d >= range) continue
+    const maxRange = o.kind === 'gate' ? 64 : 86
+    if (d >= maxRange || d >= range) continue
     if (d > 1e-6) {
       const ow = Number.isFinite(o.w) ? o.w : 0
       const oh = Number.isFinite(o.h) ? o.h : 0

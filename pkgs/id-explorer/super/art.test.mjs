@@ -50,7 +50,8 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
   assert.deepEqual(SCALE_FACTORS,{small:0.82,medium:1.0,large:1.28})
   const {avatar}=art({player:{id:'p'},online:()=>true})
   for(const [scaleClass,expected] of [['small',0.82],['medium',1.0],['large',1.28],['unknown',1.0]]){
-    const {c,scales,ellipses,rotates,balanced}=recorder()
+    let arcs=0
+    const {c,paints,scales,ellipses,rotates,balanced}=recorder({arc(){arcs++}})
     avatar(c,{id:'peer',x:100,y:200,emote:'fall',scaleClass,face:1})
     balanced()
     assert.ok(Math.abs(scales[0][0]-expected)<1e-9)
@@ -58,6 +59,8 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
     assert.ok(Math.abs(ellipses[0][2]-22*expected)<1e-9)
     assert.ok(Math.abs(ellipses[0][3]-5*expected)<1e-9)
     assert.ok(rotates.some(a=>Math.abs(a-Math.PI*0.46)<1e-9))
+    assert.ok(paints.includes('#ffe883'),'fall pose must render dizzy star glints')
+    assert.ok(arcs>=1,'fall pose must render dizzy arc above fallen head')
   }
 })
 

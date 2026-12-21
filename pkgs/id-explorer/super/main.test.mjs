@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry } from './main.mjs'
+import { applySkinState, bindDialogClose, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
+import { near } from './play.mjs'
 import { skin, tailor } from './wardrobe.mjs'
 import * as marks from './marks.mjs'
 
@@ -143,3 +144,115 @@ test('main.mjs live applySkin oracle • frost -> house restores labels and pale
   assert.match(src, /api\.skin\?\.id\?\?''/)
   assert.match(src, /chrome\?\.badgeBg\?\?''/)
 })
+
+test('main.mjs bindDialogClose oracle • native close event restores canvas focus without oncancel, avoids double clean/wake, and respects roomClosed/compose', () => {
+  const makeHarness = ({ open = true, composeHidden = true, roomClosed = false } = {}) => {
+    const listeners = new Map()
+    const focusCalls = []
+    const deferred = []
+    let cleans = 0
+    let wakes = 0
+    let closes = 0
+    let closedFlag = roomClosed
+    const dialog = {
+      open,
+      addEventListener(type, fn) { listeners.set(type, fn) },
+      close() { closes++; this.open = false },
+    }
+    const canvas = { focus(opts) { focusCalls.push(opts) } }
+    const compose = { hidden: composeHidden }
+    const api = bindDialogClose({
+      dialog,
+      canvas,
+      compose,
+      clean: () => cleans++,
+      wake: () => wakes++,
+      isRoomClosed: () => closedFlag,
+      defer: (fn) => deferred.push(fn),
+    })
+    return {
+      api,
+      dialog,
+      compose,
+      focusCalls,
+      deferred,
+      counts: () => ({ cleans, wakes, closes, focuses: focusCalls.length }),
+      fireNativeClose() { dialog.open = false; listeners.get('close')?.() },
+      flushDeferred() { while (deferred.length) deferred.shift()() },
+      setRoomClosed(v) { closedFlag = v },
+    }
+  }
+
+  // 1) Native close event bypassing oncancel / close() runs clean(), focuses canvas, calls wake(), and queues refocus.
+  const native = makeHarness({ open: true })
+  native.fireNativeClose()
+  assert.deepEqual(native.counts(), { cleans: 1, wakes: 1, closes: 0, focuses: 1 })
+  assert.deepEqual(native.focusCalls[0], { preventScroll: true })
+  native.flushDeferred()
+  assert.equal(native.focusCalls.length, 2)
+  assert.deepEqual(native.focusCalls[1], { preventScroll: true })
+
+  // 2) Explicit close() followed by async close event runs clean() and wake() exactly once.
+  const explicit = makeHarness({ open: true })
+  explicit.api.close()
+  assert.deepEqual(explicit.counts(), { cleans: 1, wakes: 1, closes: 1, focuses: 1 })
+  explicit.fireNativeClose()
+  assert.deepEqual(explicit.counts(), { cleans: 1, wakes: 1, closes: 1, focuses: 1 })
+  explicit.flushDeferred()
+  assert.equal(explicit.focusCalls.length, 3)
+
+  // 3) Deferred refocus skips when chat compose is visible or dialog re-opened.
+  const openAgain = makeHarness({ open: true })
+  openAgain.fireNativeClose()
+  openAgain.dialog.open = true
+  openAgain.flushDeferred()
+  assert.equal(openAgain.focusCalls.length, 1)
+
+  const composing = makeHarness({ open: true, composeHidden: false })
+  composing.fireNativeClose()
+  composing.flushDeferred()
+  assert.equal(composing.focusCalls.length, 1)
+
+  // 4) roomClosed prevents focusing a hidden canvas both immediately and in deferred task.
+  const closedRoom = makeHarness({ open: true, roomClosed: true })
+  closedRoom.fireNativeClose()
+  closedRoom.flushDeferred()
+  assert.deepEqual(closedRoom.counts(), { cleans: 1, wakes: 1, closes: 0, focuses: 0 })
+})
+
+test('floor.mjs & play.mjs gate oracle • pitch gates use directional labels, tighten near() range to 64px, and paint breakroom open doorway trim', () => {
+  const hotel = floor({ read: (k, f) => (k === 'breakroom' ? false : f) })
+  const pitchGates = hotel.objects.filter((o) => o.kind === 'gate')
+  assert.ok(pitchGates.length >= 3, 'expected at least 3 pitch gates')
+  for (const g of pitchGates) {
+    assert.notEqual(g.label, 'Gate', `gate ${g.key} must have a directional label`)
+    if (g.key.endsWith('w')) assert.equal(g.label, 'West gate')
+    if (g.key.endsWith('s')) assert.equal(g.label, 'South gate')
+    if (g.key.endsWith('e')) assert.equal(g.label, 'East gate')
+  }
+
+  // Inside Arcade pitch directly in front of left goal (-1110, 560): 84px from gate2w edge (y=644) -> no gate prompt.
+  const atLeftGoal = near({ x: -1110, y: 560 }, hotel.objects)
+  assert.notEqual(atLeftGoal?.key, 'gate2w', 'standing at left goal must not trigger West gate prompt')
+
+  // Walking beside gate2w (-1110, 600): 44px from gate2w edge -> West gate prompt.
+  const besideWestGate = near({ x: -1110, y: 600 }, hotel.objects)
+  assert.equal(besideWestGate?.key, 'gate2w')
+  assert.equal(besideWestGate?.label, 'West gate')
+
+  // Open vertical breakroom shutter (-72, 1310) renders subtle threshold trim instead of drawing nothing.
+  const breakroom = hotel.objects.find((o) => o.key === 'breakroom')
+  assert.ok(breakroom && breakroom.solid === false)
+  const rects = []
+  const ctx = {
+    fillStyle: '',
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect(x, y, w, h) { rects.push({ x, y, w, h, fill: this.fillStyle }) },
+  }
+  hotel.paint(ctx, breakroom)
+  assert.ok(rects.length >= 5, 'open vertical breakroom shutter must render threshold mat and jamb trim')
+  assert.ok(rects.some((r) => r.fill === '#ffd99966'), 'expected warm amber doorway threshold accent')
+})
+

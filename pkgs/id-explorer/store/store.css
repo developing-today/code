@@ -509,15 +509,24 @@ dialog::backdrop {
   width: min(96%, 1350px);
   padding: 0;
 }
+#player[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(94dvh, 920px);
+  max-height: calc(100dvh - 16px);
+}
 #player .bar {
+  flex: none;
   justify-content: space-between;
   padding-inline: 15px;
-  min-height: 65px;
+  min-height: 52px;
 }
 #session {
+  flex: 1;
   display: block;
   width: 100%;
-  height: 75vh;
+  height: auto;
+  min-height: 0;
   border: 0;
   background: var(--id-bg, #0b111c);
 }

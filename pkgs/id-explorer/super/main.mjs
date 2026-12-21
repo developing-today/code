@@ -36,6 +36,46 @@ export const BACKROOM_MIN_X = -72
 export const BACKROOM_MAX_X = 840
 export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
 
+export function bindDialogClose({
+  dialog,
+  canvas,
+  compose,
+  clean,
+  wake,
+  isRoomClosed = () => false,
+  defer = queueMicrotask,
+}) {
+  let closeHandled = false
+  function refocusIfReady() {
+    if (!dialog.open && compose.hidden && !isRoomClosed()) {
+      canvas.focus({ preventScroll: true })
+    }
+  }
+  function finish(runClean) {
+    if (runClean) clean()
+    if (!isRoomClosed()) canvas.focus({ preventScroll: true })
+    wake()
+    defer(refocusIfReady)
+  }
+  function close() {
+    const wasOpen = Boolean(dialog.open)
+    if (wasOpen) closeHandled = true
+    clean()
+    if (wasOpen) dialog.close()
+    finish(false)
+  }
+  function onClose() {
+    if (closeHandled) {
+      closeHandled = false
+      defer(refocusIfReady)
+      return
+    }
+    finish(true)
+  }
+  dialog.addEventListener('close', onClose)
+  return { close, onClose }
+}
+
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 const within = (v, l, r) => (l > r ? (l + r) / 2 : Math.min(r, Math.max(l, v)))
 
@@ -783,7 +823,7 @@ if (HAS_DOM) {
     for(const k of cleared)log('input',{key:k,phase:'up'})
   }
   function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
-  function close(){clean();dialog.close();canvas.focus({preventScroll:true});wake()}
+  const {close}=bindDialogClose({dialog,canvas,compose,clean,wake,isRoomClosed:()=>roomClosed})
   function panel(title){
     clean();compose.hidden=true;$('title').textContent=title
     if(!dialog.open)dialog.showModal()
@@ -1299,6 +1339,14 @@ if (HAS_DOM) {
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
     walker.draw(ctx)
+    if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
+      const aw=(active.w||28)+10,ah=(active.h||28)+10
+      ctx.save()
+      ctx.strokeStyle=active.kind==='gate'?'#ffd97acc':'#78f0bd99'
+      ctx.lineWidth=2.5
+      ctx.strokeRect(active.x-aw/2,active.y-ah/2,aw,ah)
+      ctx.restore()
+    }
     const realRead=api.read
     for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>a.y-b.y)){
       if(o._warehouse){
