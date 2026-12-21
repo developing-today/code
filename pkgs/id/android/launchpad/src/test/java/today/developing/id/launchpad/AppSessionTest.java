@@ -60,4 +60,22 @@ public class AppSessionTest {
         assertSame(AppSession.UNVERIFIED, AppSession.check("not-a-64-hex-token"));
         assertSame(AppSession.UNVERIFIED, AppSession.check("A".repeat(64)));
     }
+
+    @Test public void valueEqualitySettledFlagAndBoundedJsonParsing() {
+        String id = "u-" + "a".repeat(56) + "0123abcd";
+        AppSession first = AppSession.fromJson("{\"id\":\"" + id + "\"}");
+        AppSession second = AppSession.fromJson("{\"id\":\"" + id + "\",\"alias\":\"ignored\"}");
+        assertEquals(first, second);
+        assertEquals(first.hashCode(), second.hashCode());
+        assertTrue(first.isSettled());
+        assertTrue(AppSession.GUEST.isSettled());
+        assertTrue(AppSession.UNVERIFIED.isSettled());
+        assertFalse(AppSession.CHECKING.isSettled());
+
+        assertSame(AppSession.GUEST, AppSession.fromJson("{\"id\":null}"));
+        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(null));
+        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(""));
+        assertSame(AppSession.UNVERIFIED, AppSession.fromJson("{not-json"));
+        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(" ".repeat(4097)));
+    }
 }

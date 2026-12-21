@@ -67,12 +67,13 @@ public final class HostedActivity extends Activity {
     }
 
     public static boolean open(Context context, String url) {
-        if (!HostedLinks.page(url) || HostedLinks.handoff(url)) return false;
+        if (context == null || !HostedLinks.page(url) || HostedLinks.handoff(url)) return false;
         Intent intent = new Intent(context, HostedActivity.class).putExtra(PAGE, url);
         return start(context, intent);
     }
 
     static boolean externalBrowser(Context context, String url) {
+        if (context == null) return false;
         String link = HostedLinks.share(url);
         return link != null && launchBrowser(context, link);
     }
@@ -190,7 +191,8 @@ public final class HostedActivity extends Activity {
     }
 
     private void more() {
-        new AlertDialog.Builder(this).setTitle(badge.description())
+        if (isFinishing() || isDestroyed() || badge == null) return;
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle(badge.description())
                 .setItems(new String[]{"Share a public link", "My profile", "Pages", "Appearance",
                         "Sound & music", "View settings", "Sign-in help", "Open in browser", "Close page"},
                         (dialog, which) -> {
@@ -199,16 +201,22 @@ public final class HostedActivity extends Activity {
                         case 1: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PROFILE)); break;
                         case 2: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.PAGES)); break;
                         case 3: if (web != null) leavePage(() -> web.loadUrl(HostedLinks.APPEARANCE)); break;
-                        case 4: viewer.audioSettings(audioBridge, audio); break;
-                        case 5: viewer.settings(); break;
+                        case 4: if (viewer != null) viewer.audioSettings(audioBridge, audio); break;
+                        case 5: if (viewer != null) viewer.settings(); break;
                         case 6: signInHelp(); break;
                         case 7: browser(); break;
                         case 8: leavePage(this::finish); break;
                     }
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton("Cancel", null).create();
+        menu.setOnDismissListener(dialog -> {
+            if (viewer != null) viewer.menuClosed();
+        });
+        if (viewer != null) viewer.menuOpened();
+        menu.show();
     }
 
     private void signInHelp() {
+        if (isFinishing() || isDestroyed() || badge == null) return;
         new AlertDialog.Builder(this).setTitle("Your app account")
                 .setMessage(badge.description() + "\n\nOnline pages in Launchpad use this app’s sign-in. "
                         + "Open your account to use Google, pair without Google or switch IDs.\n\n"
@@ -218,6 +226,7 @@ public final class HostedActivity extends Activity {
     }
 
     private void unavailable() {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle("Online player unavailable")
                 .setMessage("Update Android System WebView or open this page in your browser.")
                 .setPositiveButton("Browser", (dialog, which) -> browser())
@@ -234,14 +243,19 @@ public final class HostedActivity extends Activity {
 
     private final PageExit pageExit = new PageExit(new PageExit.Host() {
         @Override public void evaluate(String script, java.util.function.Consumer<String> result) {
-            web.evaluateJavascript(script, result::accept);
+            if (web != null && !isDestroyed() && !isFinishing()) web.evaluateJavascript(script, result::accept);
+            else result.accept(null);
         }
 
         @Override public void later(int delayMillis, Runnable task) {
-            web.postDelayed(task, delayMillis);
+            if (web != null && !isDestroyed() && !isFinishing()) web.postDelayed(task, delayMillis);
         }
 
         @Override public void confirm(Runnable leave, Runnable stay) {
+            if (isDestroyed() || isFinishing()) {
+                stay.run();
+                return;
+            }
             leaveDialog = new AlertDialog.Builder(HostedActivity.this)
                     .setTitle("Leave this page?")
                     .setMessage("Some edits may not be saved. Stay to retry or copy your changes.")
@@ -260,7 +274,7 @@ public final class HostedActivity extends Activity {
     private void cancelExit() {
         pageExit.cancel();
         if (leaveDialog != null) {
-            leaveDialog.dismiss();
+            if (leaveDialog.isShowing()) leaveDialog.dismiss();
             leaveDialog = null;
         }
     }
@@ -294,6 +308,7 @@ public final class HostedActivity extends Activity {
     }
 
     private void download() {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle("Download in your browser?")
                 .setMessage("Open this page in your browser and start the download there. "
                         + "Your browser has a separate sign-in. Unsaved edits stay in the app.")
@@ -302,6 +317,7 @@ public final class HostedActivity extends Activity {
     }
 
     private void external(URI uri) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle("Leave Launchpad?")
                 .setMessage("Open " + uri.getRawAuthority() + " in another app? This site has its own privacy policy.")
                 .setPositiveButton("Continue", (d, w) -> start(this, new Intent(Intent.ACTION_VIEW,
@@ -373,7 +389,7 @@ public final class HostedActivity extends Activity {
             completePick(null);
             if (audioBridge != null) audioBridge.detach();
             if (gamepad != null) gamepad.resetMotionCache();
-            if (!HostedLinks.player(url)) viewer.exit();
+            if (viewer != null && !HostedLinks.player(url)) viewer.exit();
             if (HostedLinks.page(url) && !HostedLinks.handoff(url)) current = url;
         }
 
@@ -417,10 +433,12 @@ public final class HostedActivity extends Activity {
 
     private final class Chrome extends WebChromeClient {
         @Override public void onShowCustomView(View view, CustomViewCallback callback) {
-            viewer.showCustom(view, callback);
+            if (viewer != null) viewer.showCustom(view, callback);
         }
 
-        @Override public void onHideCustomView() { viewer.hideCustom(); }
+        @Override public void onHideCustomView() {
+            if (viewer != null) viewer.hideCustom();
+        }
 
         @Override public void onProgressChanged(WebView view, int progress) {
             loading.setProgress(progress);
@@ -467,6 +485,10 @@ public final class HostedActivity extends Activity {
             runOnUiThread(() -> {
                 picking = false;
                 if (pending != request) return;
+                if (isDestroyed() || isFinishing()) {
+                    completePick(null);
+                    return;
+                }
                 if (docs == null) {
                     Toast.makeText(this, many ? "Choose up to 500 readable files." : "Choose a readable file.",
                             Toast.LENGTH_SHORT).show();
@@ -488,7 +510,7 @@ public final class HostedActivity extends Activity {
     }
 
     private boolean readable(Uri uri) {
-        return "content".equals(uri.getScheme()) && uri.getAuthority() != null
+        return uri != null && "content".equals(uri.getScheme()) && uri.getAuthority() != null
                 && !uri.getAuthority().equals(getPackageName()) && !uri.getAuthority().equals(getPackageName() + ".updates")
                 && DocumentsContract.isDocumentUri(this, uri)
                 && checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -525,8 +547,8 @@ public final class HostedActivity extends Activity {
         NativeAppearance.apply(this);
         if (web != null) {
             web.onResume();
-            badge.resume();
-            viewer.resume();
+            if (badge != null) badge.resume();
+            if (viewer != null) viewer.resume();
         }
     }
 
@@ -536,7 +558,7 @@ public final class HostedActivity extends Activity {
         if (audioBridge != null) audioBridge.detach();
         if (gamepad != null) gamepad.setWebView(null);
         if (web == null) return;
-        viewer.exit();
+        if (viewer != null) viewer.exit();
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
         web.destroy();
         web = null;
