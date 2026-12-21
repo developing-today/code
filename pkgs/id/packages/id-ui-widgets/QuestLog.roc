@@ -19,38 +19,28 @@ QuestLog := {}.{
     ## Keep caller order within pinned and unpinned groups. Counts cover
     ## visible entries irrespective of the filter, offset, or page size.
     project : List(Entry), Filter, U64, U64 -> Try(Page, Failure)
-    project = |entries, filter, offset, limit| {
-        if List.len(entries) > max_entries { Err(Failure.TooManyEntries) }
-        else if limit == 0 or limit > max_page_size { Err(Failure.BadPageSize) }
-        else {
-            visible = List.keep_if(entries, |entry| match entry.status {
-                Status.Hidden => Bool.False
-                _ => Bool.True
-            })
-            if List.any(visible, |entry| !valid(entry)) { Err(Failure.BadEntry) }
+    project = |entries, filter, offset, limit| match ordered_quests(entries, filter, limit) {
+        Err(reason) => Err(reason)
+        Ok(ordered) => Ok(project_page(ordered, offset, limit))
+    }
+
+    LocatedPage := { offset : U64, page : Page }.{}
+    LocateFailure := [Projection(Failure), NotVisible].{}
+
+    ## Locate the regular aligned page containing a visible matching ID.
+    ## A hidden, filtered-out, or absent ID returns the same NotVisible result.
+    page_containing : List(Entry), Filter, Str, U64 -> Try(LocatedPage, LocateFailure)
+    page_containing = |entries, filter, id, limit| match ordered_quests(entries, filter, limit) {
+        Err(reason) => Err(LocateFailure.Projection(reason))
+        Ok(ordered) => {
+            missing = List.len(ordered.matches)
+            indexed = List.map_with_index(ordered.matches, |entry, index| { entry, index })
+            index = List.fold_until(indexed, missing, |_, row|
+                if row.entry.id == id { Break(row.index) } else { Continue(missing) })
+            if index == missing { Err(LocateFailure.NotVisible) }
             else {
-                ids = List.fold(visible, Dict.empty(), |seen, entry| Dict.insert(seen, entry.id, Bool.True))
-                if Dict.len(ids) != List.len(visible) { Err(Failure.DuplicateId) }
-                else {
-                    current = List.len(List.keep_if(visible, |entry| is_current(entry.status)))
-                    ready = List.len(List.keep_if(visible, |entry| match entry.status {
-                        Status.Ready => Bool.True
-                        _ => Bool.False
-                    }))
-                    matches = List.keep_if(visible, |entry| match filter {
-                        Filter.All => Bool.True
-                        Filter.Current => is_current(entry.status)
-                        Filter.Completed => !is_current(entry.status)
-                    })
-                    total_matches = List.len(matches)
-                    start = if offset > total_matches { total_matches } else { offset }
-                    pinned = List.keep_if(matches, |entry| entry.pinned)
-                    ordinary = List.keep_if(matches, |entry| !entry.pinned)
-                    ordered = List.concat(pinned, ordinary)
-                    rows = List.take_first(List.drop_first(ordered, start), limit)
-                    Ok({ rows, current, ready, completed: List.len(visible) - current, total_matches,
-                        remaining: total_matches - start - List.len(rows) })
-                }
+                offset = (index / limit) * limit
+                Ok({ offset, page: project_page(ordered, offset, limit) })
             }
         }
     }
@@ -70,6 +60,49 @@ QuestLog := {}.{
     ## Whether an entry has at least one objective and all objectives are complete.
     objectives_complete : Entry -> Bool
     objectives_complete = |entry| entry.objectives_total > 0 and entry.objectives_done == entry.objectives_total
+}
+
+OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
+
+ordered_quests : List(QuestLog.Entry), QuestLog.Filter, U64 -> Try(OrderedQuests, QuestLog.Failure)
+ordered_quests = |entries, filter, limit| {
+    if List.len(entries) > QuestLog.max_entries { Err(QuestLog.Failure.TooManyEntries) }
+    else if limit == 0 or limit > QuestLog.max_page_size { Err(QuestLog.Failure.BadPageSize) }
+    else {
+        visible = List.keep_if(entries, |entry| match entry.status {
+            QuestLog.Status.Hidden => Bool.False
+            _ => Bool.True
+        })
+        if List.any(visible, |entry| !valid(entry)) { Err(QuestLog.Failure.BadEntry) }
+        else {
+            ids = List.fold(visible, Dict.empty(), |seen, entry| Dict.insert(seen, entry.id, Bool.True))
+            if Dict.len(ids) != List.len(visible) { Err(QuestLog.Failure.DuplicateId) }
+            else {
+                current = List.len(List.keep_if(visible, |entry| is_current(entry.status)))
+                ready = List.len(List.keep_if(visible, |entry| match entry.status {
+                    QuestLog.Status.Ready => Bool.True
+                    _ => Bool.False
+                }))
+                matches = List.keep_if(visible, |entry| match filter {
+                    QuestLog.Filter.All => Bool.True
+                    QuestLog.Filter.Current => is_current(entry.status)
+                    QuestLog.Filter.Completed => !is_current(entry.status)
+                })
+                pinned = List.keep_if(matches, |entry| entry.pinned)
+                ordinary = List.keep_if(matches, |entry| !entry.pinned)
+                Ok({ matches: List.concat(pinned, ordinary), current, ready, completed: List.len(visible) - current })
+            }
+        }
+    }
+}
+
+project_page : OrderedQuests, U64, U64 -> QuestLog.Page
+project_page = |ordered, offset, limit| {
+    total_matches = List.len(ordered.matches)
+    start = if offset > total_matches { total_matches } else { offset }
+    rows = List.take_first(List.drop_first(ordered.matches, start), limit)
+    { rows, current: ordered.current, ready: ordered.ready, completed: ordered.completed,
+        total_matches, remaining: total_matches - start - List.len(rows) }
 }
 
 is_current : QuestLog.Status -> Bool

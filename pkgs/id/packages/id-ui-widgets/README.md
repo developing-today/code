@@ -69,3 +69,9 @@ one-based and disabled rows retain their numbers. Pass the option ID
 actually shown for that number: if a refreshed list moved or disabled
 that choice, the helper refuses instead of selecting a different one.
 It returns an ID only and does not bind keys or run game effects.
+
+`QuestLog.page_containing(entries, filter, id, limit)` locates the
+standard page containing a visible matching quest. It applies the
+same filtering and pinned ordering as `project` and returns the
+aligned offset with the page. A hidden, filtered-out or absent ID all
+return `NotVisible`. This helps a host restore focus after a list update.
