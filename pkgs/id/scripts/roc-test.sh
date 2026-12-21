@@ -139,6 +139,8 @@ echo "=== Ant Colony (#26072) ==="
 roc test apps/ant-colony-sim/game/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== Moving Load Estimator (#26194) ==="
+roc test apps/moving-load-estimator/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
 roc test apps/pwm-frequency/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="

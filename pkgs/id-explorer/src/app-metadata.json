@@ -5856,6 +5856,31 @@
     ],
     "title": "Mortgage Refinance"
   },
+  "moving-load-estimator": {
+    "cabinetIcon": "/try/store/cabinet-icons/moving-load-estimator.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "moving-load-estimator",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/moving-load-estimator.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Moving Load Estimator"
+  },
   "night-ferryman": {
     "cabinetIcon": "/try/store/cabinet-icons/night-ferryman.svg",
     "category": "game",

@@ -8156,6 +8156,42 @@
     "screenshot": "/try/store/screenshots/mortgage-refinance.png"
   },
   {
+    "id": "moving-load-estimator",
+    "title": "Moving Load Estimator",
+    "version": "0.1.0",
+    "description": "List boxes and furniture room by room and get the volume in m³ or ft³, the van or truck size that carries it with room to spare, and a packing checklist.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/moving-load-estimator.svg",
+    "screenshot": "/try/store/screenshots/moving-load-estimator.png"
+  },
+  {
     "id": "night-ferryman",
     "title": "Night Ferryman",
     "version": "0.1.0",
