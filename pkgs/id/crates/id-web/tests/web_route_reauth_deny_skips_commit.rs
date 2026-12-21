@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -113,10 +112,12 @@ fn reauthorization_denial_prevents_commit_side_effects() {
     let alice = key(11);
     let commits = Arc::new(AtomicUsize::new(0));
     let env = carrier("alice", &alice, route_payload("POST", "/items/1"));
-    let err = admission.admit_route(op("op-reauth-deny"), &env, &ctx("alice"), |_req| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok("ok")
-    }).unwrap_err();
+    let err = admission
+        .admit_route(op("op-reauth-deny"), &env, &ctx("alice"), |_req| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok("ok")
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(err.class(), "policy");
     assert_eq!(commits.load(Ordering::SeqCst), 0);

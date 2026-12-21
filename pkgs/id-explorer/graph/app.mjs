@@ -455,6 +455,53 @@ if (publicEnabled()) {
     $("permalink").hidden = false;
     status(full ? "Complete collection published." : "References published. No file contents sent.");
   });
+  $("public-search-form").onsubmit = event => {
+    event.preventDefault();
+    const queryText = $("public-search-input").value.trim();
+    const box = $("public-search-results");
+    if (!queryText) {
+      box.replaceChildren();
+      return;
+    }
+    action(async () => {
+      if (!publicEnabled()) return;
+      status("Searching public graph…");
+      const res = await fetch("/try/graph/api?q=" + encodeURIComponent(queryText) + "&limit=12", {
+        cache: "no-store", referrerPolicy: "no-referrer",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Search failed.");
+      box.replaceChildren();
+      if (!data.items?.length) {
+        box.append(el("p", "No public graph matches."));
+        status("Search finished.");
+        return;
+      }
+      for (const hit of data.items) {
+        const card = el("div", null);
+        const obj = hit.object || {};
+        const heading = obj.kind === "pack" ? "Collection · " + (obj.label || hit.id.slice(-12)) :
+          obj.label || obj.relation || obj.key || hit.id.slice(-12);
+        const btn = selectButton(hit.id, heading, (hit.room ? "#" + hit.room + " · " : "") + (hit.text || obj.note || hit.id.slice(-12)));
+        btn.onclick = () => {
+          if (obj.kind === "pack") {
+            $("root").value = hit.id;
+            action(async () => {
+              status("Fetching and verifying the collection…");
+              const delta = await loadPack(hit.id, $("hydrate").checked);
+              for (const oid of delta.objects.keys()) published.add(oid);
+              commit(delta, null, "Public collection verified and merged.");
+            });
+          } else if (hit.room) {
+            window.open(discussionURL(hit.room, hit.id, hit.room === "forum"), "_blank", "noopener,noreferrer");
+          }
+        };
+        card.append(btn);
+        box.append(card);
+      }
+      status(data.items.length + " public match" + (data.items.length === 1 ? "" : "es") + " found.");
+    });
+  };
 }
 window.addEventListener("beforeunload", event => {
   if (dirty) { event.preventDefault(); event.returnValue = true; }

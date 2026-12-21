@@ -58,6 +58,42 @@
 //! [`EventStore::open`] takes a directory. [`Storage`] is the seam between the
 //! store and its files: [`FileStorage`] is the disk, and the crash model in tests
 //! implements the same trait over a simulated directory.
+//!
+//! # Memo caches under concurrent readers
+//!
+//! Runtime callers share the store through `SharedEventStore`, an
+//! `RwLock`: reads run together under the read lock, and every `&mut self`
+//! method runs alone under the write lock. Two memos, `roster_cache` and
+//! `stored_event_cache`, are filled through `&self`, so concurrent readers
+//! write them. They stay linearizable, so a read answers as an uncached read
+//! at the same instant would, for these reasons (#26883):
+//!
+//! - `generation` changes only through `&mut self`, so it is fixed for the
+//!   whole of any `&self` call. A reader that resolves and inserts an entry
+//!   tags it with the generation the store had for the whole read, and no
+//!   writer can commit between its read and its insert.
+//! - Every committed change to a table either memo reads moves the
+//!   generation. The roster reads `events`, `forks`, `proof_headers`,
+//!   `actions`, `device_ops` and `compacted`. Outside the test-only `write`
+//!   seam, those tables are written only by ingest (`transact_shared`, `attempt`) and `prune_behind_cut`, which bump
+//!   the generation when they commit a change, and by
+//!   [`EventStore::compact`]. Compaction leaves the generation alone, because it
+//!   keeps membership actions, device operations and every applied event's
+//!   residue, so no roster changes (see the `compaction` module). The
+//!   test `test_roster_memo_survives_compaction` checks this.
+//! - The writes that do go through `&self` (the block list,
+//!   `talk_body_material`, `claims`, `writer_set_bodies`) touch none of
+//!   those tables.
+//! - The stored-event memo is keyed by the digest of the bytes actually read,
+//!   so a hit is the verified decode of exactly those bytes whatever the
+//!   generation. The generation only bounds how long entries are kept.
+//! - Two readers that miss together both resolve and the second insert is a
+//!   no-op, so a race costs a duplicate fold, never a wrong answer.
+//! - A poisoned memo lock is recovered, because its entries are the store's
+//!   own answers and the next generation drops them.
+//!
+//! The test `test_concurrent_roster_readers_see_a_later_write` exercises this
+//! with readers on several threads around a membership write.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -95,6 +131,9 @@ mod writer_set;
 
 #[cfg(test)]
 mod persistence_tests;
+
+#[cfg(test)]
+mod ingest_model;
 
 pub use author_events::{AuthorEvent, CandidateQuery, Candidates};
 pub use backend::{EventStoreStorage, TenantBackend};
@@ -510,9 +549,12 @@ pub struct EventStore<B = Database> {
     /// or a prune). Memoized reads key their entries on it, so any
     /// committed change invalidates them (#13043).
     generation: u64,
-    /// Group rosters memoized at a store generation (#13043).
+    /// Group rosters memoized at a store generation (#13043). Filled by
+    /// concurrent readers; see "Memo caches under concurrent readers" in the
+    /// module docs for why that is safe (#26883).
     roster_cache: Mutex<RosterCache>,
     /// Full verified stored-event decodes memoized by byte digest and generation (#15328).
+    /// Filled by concurrent readers; see the same module-docs section (#26883).
     stored_event_cache: Mutex<StoredEventCache>,
 }
 

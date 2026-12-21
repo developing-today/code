@@ -901,23 +901,15 @@ async fn qr_decode_endpoint_rejects_unsupported_svg_dimensions_then_recovers() {
     // This is large enough to exercise the supported-dimension boundary
     // without constructing an allocation-sized malicious viewBox.
     let unsupported_svg = r#"<svg viewBox="0 0 189 189"><path d=""/></svg>"#;
-    let (status, error, _) = post_json(
-        &router,
-        "/api/qr/decode",
-        json!({ "svg": unsupported_svg }),
-    )
-    .await;
+    let (status, error, _) =
+        post_json(&router, "/api/qr/decode", json!({ "svg": unsupported_svg })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error["ok"], false);
     assert_eq!(error["error"], "InvalidMatrixSize");
 
     // The same router still accepts a valid decode after rejecting the SVG.
-    let (status, decoded, _) = post_json(
-        &router,
-        "/api/qr/decode",
-        json!({ "svg": encoded["svg"] }),
-    )
-    .await;
+    let (status, decoded, _) =
+        post_json(&router, "/api/qr/decode", json!({ "svg": encoded["svg"] })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(decoded["ok"], true);
     assert_eq!(decoded["text"], uri.to_ascii_uppercase());

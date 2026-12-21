@@ -23,7 +23,10 @@ fn referenced_and_retained_objects_resist_collection() {
     let policy = RetentionPolicy::new(0, 0);
     let plan = idx.plan(&policy, 500);
     assert!(plan.collectable().is_empty());
-    assert_eq!(plan.entries[0].action, PlanAction::Keep(KeepReason::Referenced));
+    assert_eq!(
+        plan.entries[0].action,
+        PlanAction::Keep(KeepReason::Referenced)
+    );
 
     // Removing the only reference and applying a retention hold keeps the object until expiry.
     assert!(idx.remove_reference(&obj, &r1));
