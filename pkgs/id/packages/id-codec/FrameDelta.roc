@@ -154,6 +154,17 @@ FrameDelta := {}.{
         }
     }
 
+    ## Collapse two successive edit lists against their actual base.
+    ## Validate the second list against the intermediate frame.
+    compose : List(U8), List(Edit), List(Edit), U64 -> Try(List(Edit), Failure)
+    compose = |old, first, second, max_bytes| match apply(old, first, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(intermediate) => match apply(intermediate, second, max_bytes) {
+            Err(reason) => Err(reason)
+            Ok(final_frame) => between(old, final_frame, max_bytes)
+        }
+    }
+
     ## Compute and encode the sparse frame delta between `old` and `next` in one step.
     encode_between : List(U8), List(U8), U64 -> Try(List(U8), Failure)
     encode_between = |old, next, max_bytes| match between(old, next, max_bytes) {

@@ -45,3 +45,10 @@ Decode rejects truncated, trailing, over-budget, out-of-range or unordered
 records. Use apply_envelope or decode_and_apply to enforce the declared base length
 and reject no-op replacements. The caller still supplies the actual base;
 a matching length does not identify or authenticate it. No application adopts this format implicitly.
+
+`FrameDelta.compose(old, first, second, max_bytes)` replaces two successive
+in-memory deltas with one against the original base. The second delta is
+validated against the intermediate frame, not against `old`. The result
+omits bytes restored to their original value and uses the same sorted,
+bounded representation. The caller still chooses the actual base and
+wire encoding; composition does not change either format or identity.
