@@ -91,6 +91,21 @@ pub struct Entry {
     pub finish: Option<Finish>,
 }
 
+impl Entry {
+    /// Whether delivery of this entry has reached a terminal outcome.
+    #[must_use]
+    pub const fn is_finished(&self) -> bool {
+        self.finish.is_some()
+    }
+
+    /// Whether this entry is still pending and eligible for a delivery attempt
+    /// at `now`.
+    #[must_use]
+    pub const fn is_due(&self, now: u64) -> bool {
+        self.finish.is_none() && self.next_at <= now
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Record {
@@ -407,6 +422,42 @@ impl Outbox {
     /// Every queued envelope, finished or not, in ID order.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.values()
+    }
+
+    /// Total entries currently retained in the outbox (pending plus finished).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the outbox currently retains no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Number of entries still awaiting delivery without allocating an ID list.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| !entry.is_finished())
+            .count()
+    }
+
+    /// Number of retained finished entries.
+    #[must_use]
+    pub fn finished_count(&self) -> usize {
+        self.finished_order.len()
+    }
+
+    /// Number of pending entries due for delivery at `now`, without allocating.
+    #[must_use]
+    pub fn due_count(&self, now: u64) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.is_due(now))
+            .count()
     }
 
     fn commit(&mut self, record: Record) -> Result<()> {
@@ -1670,5 +1721,34 @@ mod tests {
             format!("{error:#}").contains("not durable"),
             "creation sync failure must propagate, got {error:#}"
         );
+    }
+
+    #[test]
+    fn outbox_and_entry_observability_helpers_track_queue_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        assert!(outbox.is_empty());
+        assert_eq!(outbox.len(), 0);
+        assert_eq!(outbox.pending_count(), 0);
+        assert_eq!(outbox.finished_count(), 0);
+        assert_eq!(outbox.due_count(0), 0);
+
+        outbox.enqueue(&target(), envelope("obs-1")).unwrap();
+        outbox.enqueue(&target(), envelope("obs-2")).unwrap();
+        assert!(!outbox.is_empty());
+        assert_eq!(outbox.len(), 2);
+        assert_eq!(outbox.pending_count(), 2);
+        assert_eq!(outbox.finished_count(), 0);
+        assert_eq!(outbox.due_count(1_000), 2);
+        assert!(outbox.entry("obs-1").unwrap().is_due(1_000));
+        assert!(!outbox.entry("obs-1").unwrap().is_finished());
+
+        outbox.record("obs-1", 1_000, Outcome::Delivered).unwrap();
+        assert_eq!(outbox.len(), 2);
+        assert_eq!(outbox.pending_count(), 1);
+        assert_eq!(outbox.finished_count(), 1);
+        assert_eq!(outbox.due_count(1_000), 1);
+        assert!(outbox.entry("obs-1").unwrap().is_finished());
+        assert!(!outbox.entry("obs-1").unwrap().is_due(1_000));
     }
 }
