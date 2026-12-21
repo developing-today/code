@@ -87,3 +87,8 @@ rejected. This does not rewrite a separate tempo map or schedule playback.
 positions with the phrase. BPM values stay the same; the performance
 becomes longer instead of playing faster at a changed tempo. The map must
 start at tick zero and may have a final change at, but not after, the end.
+
+`Arrangement.concat_with_tempos(left, right, gap)` joins two scores while
+preserving silence. The first score's tempo stays active through the
+gap; at a shared tick the second opening tempo wins. Each tempo map must
+stay inside its own phrase, and the combined map has at most 128 entries.

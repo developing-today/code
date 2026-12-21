@@ -200,3 +200,37 @@ expect match Arrangement.stretch_with_tempos({ length_ticks: 96, events: [] },
         tempo_pairs(score) == [(0, 120), (12288, 60)]
     _ => Bool.False
 }
+
+expect {
+    left : Arrangement.Score
+    left = { timeline: phrase, tempos: tempo_changes }
+    right : Arrangement.Score
+    right = { timeline: { length_ticks: 5, events: [{ start_tick: 1, duration_ticks: 3, midi: 65 }] },
+        tempos: [{ tick: 0, bpm: 150 }, { tick: 5, bpm: 80 }] }
+    match (Arrangement.concat_with_tempos(left, right, 0), Arrangement.concat_with_tempos(left, right, 4)) {
+        (Ok(adjacent), Ok(gapped)) => match Midi.encode_with_tempos(gapped.timeline, gapped.tempos) {
+            Ok(bytes) => adjacent.timeline.length_ticks == 17 and gapped.timeline.length_ticks == 21 and
+                tempo_pairs(adjacent) == [(0, 120), (8, 90), (12, 150), (17, 80)] and
+                tempo_pairs(gapped) == [(0, 120), (8, 90), (12, 60), (16, 150), (21, 80)] and
+                List.map(gapped.timeline.events, |note| note.start_tick) == [2, 6, 17] and
+                List.take_first(bytes, 4) == [77, 84, 104, 100]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    left : Arrangement.Score
+    left = { timeline: { length_ticks: 0, events: [] }, tempos: [{ tick: 0, bpm: 90 }] }
+    right : Arrangement.Score
+    right = { timeline: phrase, tempos: tempo_changes }
+    late : Arrangement.Score
+    late = { timeline: phrase, tempos: [{ tick: 0, bpm: 120 }, { tick: 13, bpm: 90 }] }
+    match (Arrangement.concat_with_tempos(left, right, 0), Arrangement.concat_with_tempos(left, late, 0),
+        Arrangement.concat_with_tempos(left, { ..right, tempos: [] }, 0)) {
+        (Ok(score), Err(Arrangement.TempoFailure.InvalidTempo), Err(Arrangement.TempoFailure.InvalidTempo)) =>
+            score.timeline.length_ticks == 12 and tempo_pairs(score) == [(0, 120), (8, 90), (12, 60)]
+        _ => Bool.False
+    }
+}

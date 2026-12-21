@@ -121,6 +121,34 @@ Arrangement := {}.{
         }
     }
 
+    ## Join two scores. The left tempo carries through a gap, and the
+    ## right opening tempo wins when both scores share a boundary tick.
+    concat_with_tempos : Score, Score, U64 -> Try(Score, TempoFailure)
+    concat_with_tempos = |left, right, gap| match concat(left.timeline, right.timeline, gap) {
+        Err(reason) => Err(TempoFailure.InvalidArrangement(reason))
+        Ok(timeline) => match (TempoMap.at(left.tempos, 0), TempoMap.at(right.tempos, 0)) {
+            (Ok(_), Ok(_)) => {
+                offset = left.timeline.length_ticks + gap
+                invalid_left = List.any(left.tempos, |change| change.tick > left.timeline.length_ticks)
+                invalid_right = List.any(right.tempos, |change| change.tick > right.timeline.length_ticks)
+                if invalid_left or invalid_right { Err(TempoFailure.InvalidTempo) }
+                else {
+                    kept = List.keep_if(left.tempos, |change| change.tick < offset)
+                    if List.len(kept) + List.len(right.tempos) > 128 { Err(TempoFailure.TooManyTempos) }
+                    else {
+                        shifted = List.map(right.tempos, |change| {
+                            moved : TempoMap.Change
+                            moved = { tick: change.tick + offset, bpm: change.bpm }
+                            moved
+                        })
+                        Ok({ timeline, tempos: List.concat(kept, shifted) })
+                    }
+                }
+            }
+            _ => Err(TempoFailure.InvalidTempo)
+        }
+    }
+
     ## Restart at the original tempo for each new copy. At a shared
     ## tick the new copy wins over the preceding phrase's final tempo.
     repeat_with_tempos : Track.Timeline, List(TempoMap.Change), U64, U64 -> Try(Score, TempoFailure)
