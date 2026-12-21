@@ -57,6 +57,32 @@ Contrast := {}.{
         if large_text { report.aaa_large } else { report.aaa_normal }
     }
 
+    Target := [AaNormal, AaLarge, AaaNormal, AaaLarge].{}
+    Selection := [NoMatch, Chosen(Color)].{}
+    PaletteFailure := [TooManyCandidates].{}
+
+    ## Pick in preference order, with no fallback outside the supplied palette.
+    ## Empty palettes return NoMatch; at most 64 opaque colors are accepted.
+    first_meeting : Color, List(Color), Target -> Try(Selection, PaletteFailure)
+    first_meeting = |background, candidates, target| {
+        if List.len(candidates) > 64 { Err(PaletteFailure.TooManyCandidates) }
+        else {
+            Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
+                Selection.Chosen(_) => selected
+                Selection.NoMatch => {
+                    report = evaluate(front, background)
+                    allowed = match target {
+                        Target.AaNormal => report.aa_normal
+                        Target.AaLarge => report.aa_large
+                        Target.AaaNormal => report.aaa_normal
+                        Target.AaaLarge => report.aaa_large
+                    }
+                    if allowed { Selection.Chosen(front) } else { Selection.NoMatch }
+                }
+            }))
+        }
+    }
+
     ## Format a report's rounded contrast ratio as `"R.CC:1"` (e.g. `"4.48:1"`).
     ratio_str : Report -> Str
     ratio_str = |report| {

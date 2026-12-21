@@ -90,3 +90,29 @@ expect {
     light = Contrast.evaluate(light_text, grey(117))
     dark_text.r == 0 and light_text.r == 255 and dark.aa_normal and light.aa_normal
 }
+
+expect {
+    candidates = [grey(119), grey(118), grey(0)]
+    match (
+        Contrast.first_meeting(grey(255), candidates, Contrast.Target.AaLarge),
+        Contrast.first_meeting(grey(255), candidates, Contrast.Target.AaNormal),
+        Contrast.first_meeting(grey(255), candidates, Contrast.Target.AaaLarge),
+        Contrast.first_meeting(grey(255), candidates, Contrast.Target.AaaNormal),
+    ) {
+        (Ok(Contrast.Selection.Chosen(large)), Ok(Contrast.Selection.Chosen(normal)),
+         Ok(Contrast.Selection.Chosen(aaa_large)), Ok(Contrast.Selection.Chosen(aaa_normal))) =>
+            large.r == 119 and normal.r == 118 and aaa_large.r == 118 and aaa_normal.r == 0
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Contrast.first_meeting(grey(255), [], Contrast.Target.AaNormal),
+    Contrast.first_meeting(grey(255), List.repeat(grey(119), 64), Contrast.Target.AaNormal),
+    Contrast.first_meeting(grey(255), List.repeat(grey(0), 65), Contrast.Target.AaNormal),
+    Contrast.first_meeting(grey(255), List.append(List.repeat(grey(119), 63), grey(118)), Contrast.Target.AaNormal),
+) {
+    (Ok(Contrast.Selection.NoMatch), Ok(Contrast.Selection.NoMatch), Err(Contrast.PaletteFailure.TooManyCandidates),
+        Ok(Contrast.Selection.Chosen(last))) => last.r == 118
+    _ => Bool.False
+}
