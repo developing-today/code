@@ -17,6 +17,11 @@
 # 3. Negative test 2: adding `wants` to `program` fails `roc check` (closed-record mismatch)
 
 set -euo pipefail
+if [ "$#" -gt 0 ]; then
+    echo "usage: test-platform-pure.sh (takes no arguments)" >&2
+    printf 'test-platform-pure.sh: usage error: unexpected argument: %q\n' "$1" >&2
+    exit 2
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKGS_DIR="$(cd "$SCRIPT_DIR/../../packages" && pwd)"
@@ -26,12 +31,29 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 WASM_TOOLS="${WASM_TOOLS:-wasm-tools}"
 NODE="${NODE:-node}"
 
+for tool in "$ROC" "$WASM_OPT" "$WASM_TOOLS" "$NODE" realpath; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        printf 'test-platform-pure.sh: required tool not found: %q\n' "$tool" >&2
+        exit 1
+    fi
+done
+for req_file in     "$SCRIPT_DIR/platform-pure.roc"     "$PKGS_DIR/id-layout/package.roc"     "$PKGS_DIR/id-qr/package.roc"     "$PKGS_DIR/id-pdf/package.roc"     "$SCRIPT_DIR/../roc-web-wasm/web/renderer.mjs"     "$SCRIPT_DIR/../roc-web-wasm/web/runtime.mjs"; do
+    if [ ! -f "$req_file" ]; then
+        printf 'test-platform-pure.sh: missing required input file: %s\n' "$req_file" >&2
+        exit 1
+    fi
+done
+
 if [ ! -f "$SCRIPT_DIR/targets/wasm32/host.wasm" ]; then
     echo "Building targets/wasm32/host.wasm..."
     bash "$SCRIPT_DIR/build-host.sh"
 fi
 
 SCRATCH="$(mktemp -d)"
+if [ -z "$SCRATCH" ] || [ ! -d "$SCRATCH" ]; then
+    echo "test-platform-pure.sh: mktemp -d failed" >&2
+    exit 1
+fi
 trap 'rm -rf "$SCRATCH"' EXIT
 
 mkdir -p "$SCRATCH/pos" "$SCRATCH/neg_cap" "$SCRATCH/neg_wants"
@@ -236,6 +258,8 @@ const { pathToFileURL } = require("url");
 
   assert.strictEqual(ex.plaza_wants, undefined, "plaza_wants must not be exported");
   assert.strictEqual(ex.plaza_abi_version(), 1);
+  assert.strictEqual(ex.plaza_compiler_dialect_version(), 1);
+  assert.strictEqual(ex.plaza_state_codec_version(), 1);
 
   const readOut = (ptr) => {
     const len = ex.plaza_out_len();

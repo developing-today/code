@@ -5,10 +5,20 @@
 # stdout and exits 0 on a 2xx; prints the failure to stderr and exits 1
 # otherwise.
 #
-# A transient edge/origin failure (curl transport error, HTTP 000/502/503/504)
+# A transient edge/origin failure (curl transport error, HTTP 000/502/503/
+# 504/530 — 530 is Cloudflare's origin error; error 1033 is the
+# dispatch.security.cab tunnel origin being unreachable, #25767/#25773)
 # is retried with a fixed backoff when RETRYABLE=true. The caller sets
 # RETRYABLE=true only when the payload carries a caller-supplied, invocation-
 # stable dedupe_key. Without it, replaying a POST could enqueue a duplicate.
+#
+# One failure class is retried even when RETRYABLE=false: HTTP 530 carrying
+# Cloudflare's "error code: 1033" body is generated at the edge when the
+# tunnel to the origin is down (#25749), so the request provably never
+# reached pm-dispatch and replaying it cannot duplicate server-side state —
+# not even the tracking issue an issue-creating payload would create. A 530
+# without that edge signature is NOT given this exception: it is retried
+# only under the ordinary RETRYABLE rules.
 #
 # Environment:
 #   OIDC_TOKEN                 required  bearer token (audience pm-dispatch)
@@ -165,19 +175,29 @@ while :; do
   fi
 
   case "$http_code" in
-  000 | 502 | 503 | 504) transient=true ;;
+  000 | 502 | 503 | 504 | 530) transient=true ;;
   *) transient=false ;;
   esac
 
-  if [ "$transient" = "true" ] && [ "$attempt" -lt "$max_attempts" ]; then
-    echo "::warning::pm-dispatch-queue: pm-dispatch POST /v1/tasks transient failure (HTTP $http_code, attempt $attempt/$max_attempts); retrying in ${delay}s" >&2
+  # Edge-refused (#25749): a 530 whose body is Cloudflare's tunnel error
+  # (error code: 1033) was answered by the edge, never by the origin, so
+  # the retry cap for this failure is the configured attempt cap even
+  # when RETRYABLE=false kept max_attempts at 1.
+  retry_limit="$max_attempts"
+  if [ "$http_code" = "530" ] && [ "$retry_limit" -lt "${PM_DISPATCH_MAX_ATTEMPTS:-3}" ] &&
+    printf '%s' "$body" | grep -q "error code: 1033"; then
+    retry_limit="${PM_DISPATCH_MAX_ATTEMPTS:-3}"
+  fi
+
+  if [ "$transient" = "true" ] && [ "$attempt" -lt "$retry_limit" ]; then
+    echo "::warning::pm-dispatch-queue: pm-dispatch POST /v1/tasks transient failure (HTTP $http_code, attempt $attempt/$retry_limit); retrying in ${delay}s" >&2
     echo "$body" >&2
     sleep "$delay"
     attempt=$((attempt + 1))
     continue
   fi
 
-  echo "::error::pm-dispatch-queue: pm-dispatch POST /v1/tasks failed (HTTP $http_code, attempt $attempt/$max_attempts):" >&2
+  echo "::error::pm-dispatch-queue: pm-dispatch POST /v1/tasks failed (HTTP $http_code, attempt $attempt/$retry_limit):" >&2
   echo "$body" >&2
   exit 1
 done

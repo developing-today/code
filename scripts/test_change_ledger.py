@@ -146,8 +146,8 @@ class CheckTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_check(self):
-        return cl.check(self.ledger, self.changes)
+    def run_check(self, **kwargs):
+        return cl.check(self.ledger, self.changes, **kwargs)
 
     def test_pr_link_match_passes(self):
         write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
@@ -253,6 +253,44 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["defects"][0]["entry"], 1)
         self.assertEqual(report["exit_code"], 1)
 
+    def test_unhashable_change_references_are_reported_without_losing_valid_sibling(
+        self,
+    ):
+        # Oracle: malformed reference values become entry-specific defects,
+        # while a valid sibling still matches its ledger event.
+        malformed_pr_list = change(pr=[])
+        malformed_pr_object = change(pr={"invalid": "value"})
+        malformed_sha_list = change(sha=["invalid"])
+        malformed_sha_object = change(sha={"invalid": "value"})
+        valid = change(pr=13838)
+        write(
+            self.changes,
+            json.dumps(
+                changes_doc(
+                    [
+                        malformed_pr_list,
+                        malformed_pr_object,
+                        malformed_sha_list,
+                        malformed_sha_object,
+                        valid,
+                    ]
+                )
+            ),
+        )
+        write(self.ledger, json.dumps(event("PR #13838")) + "\n")
+
+        report = self.run_check()
+
+        self.assertEqual(report["total_changes"], 5)
+        self.assertEqual(report["matched"], 1)
+        self.assertEqual(report["matches"][0]["change"], valid)
+        self.assertEqual(report["unmatched"], [])
+        self.assertEqual(
+            [(defect["entry"], defect["field"]) for defect in report["defects"]],
+            [(1, "pr"), (2, "pr"), (3, "sha"), (4, "sha")],
+        )
+        self.assertEqual(report["exit_code"], 1)
+
     def test_duplicate_events_match_once(self):
         write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
         write(
@@ -322,6 +360,23 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(report["ledger"]["missing"])
         self.assertEqual(report["matched"], 0)
         self.assertEqual(len(report["unmatched"]), 2)
+        self.assertEqual(report["exit_code"], 1)
+
+    def test_missing_ledger_keeps_malformed_references_out_of_unmatched_changes(self):
+        # Oracle: malformed change records stay defects when the ledger is absent,
+        # while valid records remain visible as unmatched.
+        malformed = change(pr=[])
+        valid = change(pr=13838)
+        write(self.changes, json.dumps(changes_doc([malformed, valid])))
+
+        report = self.run_check()
+
+        self.assertTrue(report["ledger"]["missing"])
+        self.assertEqual(report["unmatched"], [valid])
+        self.assertEqual(
+            [(defect["entry"], defect["field"]) for defect in report["defects"]],
+            [(1, "pr")],
+        )
         self.assertEqual(report["exit_code"], 1)
 
     def test_event_for_pr_outside_window_is_noted_not_a_defect(self):
@@ -560,6 +615,193 @@ class CheckTests(unittest.TestCase):
         report = self.run_check()
         self.assertEqual(report["exit_code"], 0)
 
+    def test_stale_match_without_impact_is_reported_but_not_a_defect_by_default(self):
+        # Oracle: #1339's "after" side of the criterion — a matched event with
+        # no measured follow-up is visible in the impact report, and the default
+        # mode keeps today's verdict unchanged.
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(self.ledger, json.dumps(event("PR #13838")) + "\n")
+        report = self.run_check(as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["stale"][0]["entry"], 1)
+        self.assertEqual(report["impact"]["measured"], [])
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_require_impact_flags_a_stale_match_without_followup(self):
+        # Oracle: once a change is more than 24h older than the window's
+        # as-of time, a matched event with no measured outcome fails the audit.
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(self.ledger, json.dumps(event("PR #13838")) + "\n")
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertTrue(
+            any(
+                defect["kind"] == "missing_impact_followup" and defect["entry"] == 1
+                for defect in report["defects"]
+            )
+        )
+        self.assertEqual(report["exit_code"], 1)
+
+    def test_require_impact_accepts_a_recent_pending_followup(self):
+        # Oracle: a change inside the 24h review window may legitimately have
+        # no outcome yet, so it is pending rather than a defect.
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-22T12:00:00Z")])),
+        )
+        write(
+            self.ledger,
+            json.dumps(event("PR #13838", timestamp="2026-11-22T13:00:00Z")) + "\n",
+        )
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["pending"][0]["entry"], 1)
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_require_impact_flags_a_matched_change_without_a_date(self):
+        # Oracle: the 24h audit cannot establish an age without a config-change
+        # timestamp, so strict mode reports the missing source evidence.
+        write(self.changes, json.dumps(changes_doc([{"pr": 13838}])))
+        write(self.ledger, json.dumps(event("PR #13838")) + "\n")
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["undated"][0]["entry"], 1)
+        self.assertTrue(
+            any(
+                defect["kind"] == "missing_impact_change_date"
+                for defect in report["defects"]
+            )
+        )
+        self.assertEqual(report["exit_code"], 1)
+
+    def test_require_impact_accepts_a_measured_followup(self):
+        # Oracle: a non-empty outcome on the matching event satisfies the
+        # impact half of the ledger criterion regardless of age.
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(
+            self.ledger,
+            json.dumps(event("PR #13838", outcome="burn shifted as expected")) + "\n",
+        )
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["measured"][0]["entry"], 1)
+        self.assertEqual(report["impact"]["stale"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_placeholder_outcome_does_not_satisfy_impact_followup(self):
+        # Oracle: a placeholder is not a measured result and cannot satisfy the
+        # impact follow-up requirement.
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(self.ledger, json.dumps(event("PR #13838", outcome="TBD")) + "\n")
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["stale"][0]["entry"], 1)
+        self.assertTrue(
+            any(
+                defect["kind"] == "missing_impact_followup"
+                for defect in report["defects"]
+            )
+        )
+        self.assertEqual(report["exit_code"], 1)
+
+    def test_one_measured_multi_ref_event_covers_each_referenced_change(self):
+        # Oracle: a measurement attached to one ledger event applies to every
+        # config change that event explicitly references, including numeric 0.
+        write(
+            self.changes,
+            json.dumps(
+                changes_doc(
+                    [
+                        change(pr=13838, date="2026-11-18T00:00:00Z"),
+                        change(pr=13839, date="2026-11-18T00:00:00Z"),
+                    ]
+                )
+            ),
+        )
+        write(
+            self.ledger,
+            json.dumps(event("PR #13838 and PR #13839", impact=0)) + "\n",
+        )
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(
+            [item["entry"] for item in report["impact"]["measured"]], [1, 2]
+        )
+        self.assertEqual(report["impact"]["stale"], [])
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_markdown_outcome_bullet_counts_as_measured_impact(self):
+        # Oracle: the steward's Markdown shape carries the follow-up as its own
+        # bullet; that bullet is the "after" evidence the checker must see.
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Pools before (fresh quota read 01:00Z): workhorse weekly 62%",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                    "- Outcome (appended later): workhorse burn rose 8 points",
+                ]
+            )
+            + "\n",
+        )
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["measured"][0]["entry"], 1)
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_markdown_change_without_outcome_is_stale_under_require_impact(self):
+        # Oracle: the same Markdown entry without its Outcome bullet fails the
+        # impact audit when it is older than the review window.
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(
+            self.changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Pools before (fresh quota read 01:00Z): workhorse weekly 62%",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+        report = self.run_check(require_impact=True, as_of="2026-11-23T00:00:00Z")
+        self.assertEqual(report["impact"]["stale"][0]["entry"], 1)
+        self.assertTrue(
+            any(
+                defect["kind"] == "missing_impact_followup"
+                for defect in report["defects"]
+            )
+        )
+        self.assertEqual(report["exit_code"], 1)
+
 
 class CliTests(unittest.TestCase):
     def test_unknown_flag_is_usage_error(self):
@@ -590,6 +832,61 @@ class CliTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 2)
+
+    def test_require_impact_is_wired_through_the_cli(self):
+        # Oracle: the declared strict option reaches check() and changes the
+        # exit code only when a matched change is stale without an outcome.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        changes = os.path.join(tmp.name, "changes.json")
+        ledger = os.path.join(tmp.name, "ledger.jsonl")
+        write(
+            changes,
+            json.dumps(changes_doc([change(pr=13838, date="2026-11-18T00:00:00Z")])),
+        )
+        write(ledger, json.dumps(event("PR #13838")) + "\n")
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "scripts/change_ledger.py",
+                "check",
+                "--ledger",
+                ledger,
+                "--changes",
+                changes,
+                "--require-impact",
+                "--as-of",
+                "2026-11-23T00:00:00Z",
+            ],
+            cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("missing_impact_followup", proc.stdout)
+
+    def test_as_of_rejects_a_bad_timestamp(self):
+        # Oracle: an invalid audit time is a usage error, not a guessed clock.
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "scripts/change_ledger.py",
+                "check",
+                "--ledger",
+                "x",
+                "--changes",
+                "y",
+                "--as-of",
+                "not-a-time",
+            ],
+            cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("as_of must be an ISO-8601 timestamp", proc.stderr)
 
 
 if __name__ == "__main__":

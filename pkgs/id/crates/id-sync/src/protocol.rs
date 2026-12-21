@@ -58,7 +58,13 @@
 //! - [`MatchKind::Prefix`]: Name/hash starts with query (good)
 //! - [`MatchKind::Contains`]: Name/hash contains query anywhere (okay)
 
-use std::{fmt, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    net::SocketAddr,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 pub mod ranked;
 
@@ -85,8 +91,72 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::Semaphore, task::JoinSet};
 
 use crate::fileops::{FileOpError, FileOps};
+use id_core::abuse::{ABUSE_COUNTER_RETENTION_MS, AbuseEvaluator};
 use id_core::access::AccessPolicy;
 use id_core::discovery::{PeerAnnouncement, PeerDiscovery};
+
+fn abuse_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+fn abuse_counters_response(
+    abuse: Option<&Arc<std::sync::Mutex<AbuseEvaluator>>>,
+    now_ms: u64,
+) -> MetaResponse {
+    // No evaluator attached means no world traffic is recorded: answer the
+    // empty report, not an error, so `id peers --abuse` against a plain serve
+    // succeeds.
+    let Some(abuse) = abuse else {
+        return MetaResponse::AbuseCounters {
+            rows: Vec::new(),
+            policy: None,
+        };
+    };
+
+    // Prune and copy under the lock, then release it before sorting/building
+    // rows so reporting does not block frame charges on the evaluator.
+    let (mut snapshot, authorized) = {
+        let Ok(mut guard) = abuse.lock() else {
+            return MetaResponse::Error {
+                message: "abuse counters are unavailable: the evaluator lock is poisoned"
+                    .to_owned(),
+            };
+        };
+        guard.prune_counters(now_ms, ABUSE_COUNTER_RETENTION_MS);
+        (
+            guard.counters().copied_directional(),
+            guard.policy().authorized,
+        )
+    };
+    snapshot.sort_by(|a, b| a.0.cmp(&b.0));
+    let rows = snapshot
+        .into_iter()
+        .map(|((local, remote), counters)| AbuseCountersRow {
+            local,
+            remote,
+            inbound_frames: counters.inbound.frames,
+            inbound_bytes: counters.inbound.bytes,
+            outbound_frames: counters.outbound.frames,
+            outbound_bytes: counters.outbound.bytes,
+            unattributed_frames: counters.unattributed.frames,
+            unattributed_bytes: counters.unattributed.bytes,
+        })
+        .collect();
+    MetaResponse::AbuseCounters {
+        rows,
+        policy: Some(AbusePolicyView {
+            frames_per_sec: authorized.frames_per_sec,
+            frame_burst: authorized.frame_burst,
+            bytes_per_sec: authorized.bytes_per_sec,
+            byte_burst: authorized.byte_burst,
+        }),
+    }
+}
 
 /// Archive references are reserved for FileOps-generated metadata. Protocol
 /// peers may neither create nor change them through the general tag API.
@@ -1723,54 +1793,7 @@ impl MetaProtocol {
                 open_writes: self.access.is_open(),
             },
             MetaRequest::AbuseCounters => {
-                // No evaluator attached means no world traffic is recorded:
-                // answer the empty report, not an error, so
-                // `id peers --abuse` against a plain serve succeeds.
-                let Some(abuse) = &self.abuse else {
-                    return MetaResponse::AbuseCounters {
-                        rows: Vec::new(),
-                        policy: None,
-                    };
-                };
-                // Copy the counters and the policy out under the lock, then
-                // release it before sorting and building rows: that work
-                // must not block world frame charges on the evaluator.
-                let (mut snapshot, authorized) = {
-                    let Ok(guard) = abuse.lock() else {
-                        return MetaResponse::Error {
-                            message:
-                                "abuse counters are unavailable: the evaluator lock is poisoned"
-                                    .to_owned(),
-                        };
-                    };
-                    (
-                        guard.counters().copied_directional(),
-                        guard.policy().authorized,
-                    )
-                };
-                snapshot.sort_by(|a, b| a.0.cmp(&b.0));
-                let rows = snapshot
-                    .into_iter()
-                    .map(|((local, remote), counters)| AbuseCountersRow {
-                        local,
-                        remote,
-                        inbound_frames: counters.inbound.frames,
-                        inbound_bytes: counters.inbound.bytes,
-                        outbound_frames: counters.outbound.frames,
-                        outbound_bytes: counters.outbound.bytes,
-                        unattributed_frames: counters.unattributed.frames,
-                        unattributed_bytes: counters.unattributed.bytes,
-                    })
-                    .collect();
-                MetaResponse::AbuseCounters {
-                    rows,
-                    policy: Some(AbusePolicyView {
-                        frames_per_sec: authorized.frames_per_sec,
-                        frame_burst: authorized.frame_burst,
-                        bytes_per_sec: authorized.bytes_per_sec,
-                        byte_burst: authorized.byte_burst,
-                    }),
-                }
+                abuse_counters_response(self.abuse.as_ref(), abuse_now_ms())
             }
         }
     }
@@ -2606,6 +2629,40 @@ mod tests {
                 assert!(policy.is_none());
             }
             _ => panic!("Wrong variant"),
+        }
+    }
+
+    #[test]
+    fn abuse_counters_response_prunes_expired_rows_and_keeps_fresh_rows() {
+        let mut evaluator = AbuseEvaluator::new(id_core::abuse::AbusePolicy::default(), [1; 32]);
+        let now_ms = ABUSE_COUNTER_RETENTION_MS + 10_000;
+        let expired_endpoint = [11; 32];
+        let fresh_endpoint = [22; 32];
+        evaluator
+            .check_frame_and_bytes(expired_endpoint, true, 1, 10)
+            .unwrap();
+        evaluator
+            .check_frame_and_bytes(fresh_endpoint, true, 1, now_ms - 1)
+            .unwrap();
+        let abuse = Arc::new(std::sync::Mutex::new(evaluator));
+
+        match abuse_counters_response(Some(&abuse), now_ms) {
+            MetaResponse::AbuseCounters { rows, policy } => {
+                assert_eq!(rows.len(), 1, "expired counter rows must be pruned");
+                assert_eq!(rows[0].remote, fresh_endpoint);
+                assert_eq!(rows[0].unattributed_frames, 1);
+                assert_eq!(rows[0].unattributed_bytes, 1);
+                assert!(policy.is_some());
+            }
+            other => panic!("expected abuse counters, got {other:?}"),
+        }
+
+        match abuse_counters_response(None, now_ms) {
+            MetaResponse::AbuseCounters { rows, policy } => {
+                assert!(rows.is_empty());
+                assert!(policy.is_none());
+            }
+            other => panic!("expected empty abuse counters, got {other:?}"),
         }
     }
 

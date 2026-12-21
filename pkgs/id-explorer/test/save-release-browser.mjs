@@ -14,7 +14,7 @@ if (!previous || process.argv.length !== 2)
 const previousBackup = (await readFile(join(previous,"index.html"),"utf8")).includes('id="copy-backup"');
 const base = "https://id.test/try/player/";
 const web = "../id/examples/roc-web-wasm/web/";
-const shared = ["runtime.mjs","midway.mjs","renderer.mjs","styles.css"];
+const shared = ["runtime.mjs","live-session.mjs","midway.mjs","renderer.mjs","styles.css"];
 const catalog = JSON.parse(await readFile("src/packaged.json")).filter(row=>!row.service);
 const errors = [];
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
@@ -25,8 +25,8 @@ async function open(context, build) {
   page.on("pageerror",err=>errors.push(err.message));
   const assets = {
     async fetch(req) {
-      if (req.url===new URL("../community/target.mjs",base).href) {
-        const target=build==="previous" ? join(previous,"../community/target.mjs") : "community/target.mjs";
+      for(const asset of ["community/target.mjs","community/portraits.mjs"]) if(req.url===new URL("../"+asset,base).href) {
+        const target=build==="previous" ? join(previous,"..",asset) : asset;
         return new Response(await readFile(target),{headers:{"Content-Type":"text/javascript"}});
       }
       assert.ok(req.url.startsWith(base),req.url);

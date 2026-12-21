@@ -31,7 +31,8 @@ fn true_delete_blocks_all_non_delete_actions_and_keeps_delete_idempotent() {
         DeletionAction::RequestReasoned {
             request_id: 2,
             reason: "r".to_owned(),
-            delivered_to: vec!["a".to_owned()],
+            delivered_to: vec![*key.verifying_key().as_bytes()],
+            delivery_signature: [0; 64],
         },
         DeletionAction::Decline {
             request_id: 1,
