@@ -271,3 +271,25 @@ expect match (
         Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    ConversionText.convert("1.5 h -> min"),
+    ConversionText.convert("-1 ms -> s"),
+    ConversionText.convert("0.001 us -> us"),
+    ConversionText.convert("1 wk -> d"),
+    ConversionText.convert("1000 wk -> us"),
+) {
+    (Ok("90 min"), Ok("-1/1000 s"), Ok("1/1000 us"), Ok("7 d"), Ok("604800000000000 us")) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1000.001 wk -> us"),
+    ConversionText.convert("1 m -> min"),
+    ConversionText.convert("1 h -> km/h"),
+    ConversionText.convert("1 H -> min"),
+) {
+    (Err(ConversionText.Failure.OutOfRange), Err(ConversionText.Failure.DifferentDimensions),
+        Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
+    _ => Bool.False
+}
