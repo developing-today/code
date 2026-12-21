@@ -64,3 +64,8 @@ civil month, preserving the day when it exists. For a missing day,
 `MissingDay.Reject` refuses the request; `MissingDay.LastDay` clamps
 to the end of the target month. It never rolls into the next month.
 This one-date operation does not change recurrence rules or anchors.
+
+`CivilDay.week_range(date, first_weekday)` returns the inclusive
+seven-day civil week containing a date, starting on the selected weekday.
+It refuses any week that would extend outside years 1–9999 rather than
+returning a partial range. No time zone is used.
