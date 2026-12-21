@@ -137,3 +137,29 @@ expect {
     months = [1.U64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     List.all(cycle, |year| List.all(months, |month| month_projection_matches(year, month)))
 }
+
+expect {
+    new_year = { year: 2024, month: 1, day: 1 }
+    match (
+        CivilDay.week_range(new_year, Recurrence.Weekday.Monday),
+        CivilDay.week_range(new_year, Recurrence.Weekday.Sunday),
+    ) {
+        (Ok(monday), Ok(sunday)) =>
+            monday.first.year == 2024 and monday.first.month == 1 and monday.first.day == 1
+            and monday.last.day == 7
+            and sunday.first.year == 2023 and sunday.first.month == 12 and sunday.first.day == 31
+            and sunday.last.year == 2024 and sunday.last.month == 1 and sunday.last.day == 6
+        _ => Bool.False
+    }
+}
+
+expect match (
+    CivilDay.week_range({ year: 1, month: 1, day: 1 }, Recurrence.Weekday.Monday),
+    CivilDay.week_range({ year: 1, month: 1, day: 1 }, Recurrence.Weekday.Sunday),
+    CivilDay.week_range({ year: 9999, month: 12, day: 31 }, Recurrence.Weekday.Monday),
+    CivilDay.week_range({ year: 1900, month: 2, day: 29 }, Recurrence.Weekday.Friday),
+) {
+    (Ok(first_week), Err(Outside), Err(Outside), Err(InvalidDate)) =>
+        first_week.first.day == 1 and first_week.last.day == 7
+    _ => Bool.False
+}

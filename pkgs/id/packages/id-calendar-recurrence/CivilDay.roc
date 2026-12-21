@@ -57,8 +57,38 @@ CivilDay := {}.{
         }
     }
 
+    WeekRange := { first : Recurrence.Date, last : Recurrence.Date }.{}
+
+    ## Inclusive seven-day range. A week crossing either supported
+    ## calendar boundary is refused rather than shortened.
+    week_range : Recurrence.Date, Recurrence.Weekday -> Try(WeekRange, [InvalidDate, Outside])
+    week_range = |date, first_weekday| match Recurrence.day_index(date) {
+        Err(_) => Err(InvalidDate)
+        Ok(index) => {
+            back = (index % 7 + 7 - weekday_index(first_weekday)) % 7
+            last_index = Recurrence.day_index({ year: 9999, month: 12, day: 31 }) ?? 0
+            if back > index { Err(Outside) }
+            else {
+                start = index - back
+                if last_index - start < 6 { Err(Outside) }
+                else { Ok({ first: Ordinal.date_at(start), last: Ordinal.date_at(start + 6) }) }
+            }
+        }
+    }
+
 }
 
 last_valid_day : Recurrence.Date -> Recurrence.Date
 last_valid_day = |date| if Recurrence.is_valid_date(date) { date }
     else { last_valid_day({ ..date, day: date.day - 1 }) }
+
+weekday_index : Recurrence.Weekday -> U64
+weekday_index = |day| match day {
+    Recurrence.Weekday.Monday => 0
+    Recurrence.Weekday.Tuesday => 1
+    Recurrence.Weekday.Wednesday => 2
+    Recurrence.Weekday.Thursday => 3
+    Recurrence.Weekday.Friday => 4
+    Recurrence.Weekday.Saturday => 5
+    Recurrence.Weekday.Sunday => 6
+}
