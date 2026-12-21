@@ -54,7 +54,7 @@ if (!beforeSnapshot.includes("Selected color: red")) {
 }
 const target = beforeSnapshot.match(/combobox "Color".*?\[ref=(e\d+)\]/);
 if (!target) throw new Error("Color dropdown missing from accessibility snapshot: " + beforeSnapshot);
-await browser.browser_select_option({ element: "Color dropdown", ref: target[1], values: ["blue"] });
+await browser.browser_select_option({ element: "Color dropdown", target: target[1], values: ["blue"] });
 const after = await browser.browser_snapshot({});
 const afterSnapshot = typeof after === "string" ? after : JSON.stringify(after);
 if (!afterSnapshot.includes("Selected color: blue")) {
