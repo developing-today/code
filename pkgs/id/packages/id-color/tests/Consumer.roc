@@ -65,3 +65,28 @@ expect match (
             and b.r == 255 and b.g == 16 and b.b == 128
     _ => Bool.False
 }
+
+# Compare the selected foreground to both candidates' reports without using
+# the helper's hard-coded light/dark luminance cutoff as the oracle.
+expect {
+    levels = [0.U8, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204, 221, 238, 255]
+    List.all(levels, |r| List.all(levels, |g| List.all(levels, |b| {
+        bg : Contrast.Color
+        bg = { r, g, b }
+        pick = Contrast.best_text_color(bg)
+        picked = Contrast.evaluate(pick, bg)
+        dark = Contrast.evaluate(grey(0), bg)
+        bright = Contrast.evaluate(grey(255), bg)
+        pick.r == pick.g and pick.g == pick.b and (pick.r == 0 or pick.r == 255)
+            and picked.ratio_hundredths >= dark.ratio_hundredths
+            and picked.ratio_hundredths >= bright.ratio_hundredths and picked.aa_normal
+    })))
+}
+
+expect {
+    dark_text = Contrast.best_text_color(grey(118))
+    light_text = Contrast.best_text_color(grey(117))
+    dark = Contrast.evaluate(dark_text, grey(118))
+    light = Contrast.evaluate(light_text, grey(117))
+    dark_text.r == 0 and light_text.r == 255 and dark.aa_normal and light.aa_normal
+}
