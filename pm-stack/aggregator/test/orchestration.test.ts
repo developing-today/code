@@ -17,6 +17,7 @@ import {
 import type { LinedUpTask, OrchestrationSection, QuotaView } from "../src/model.ts";
 import { renderTodayBody } from "../src/render.ts";
 import { liveSource } from "../src/sources/live.ts";
+import { FIXTURE_AA } from "../src/sources/fixtures.ts";
 
 // #899: the orchestration section rides the fleet feed. The collector
 // embeds the orchestrator's output file only when it passes the
@@ -424,6 +425,23 @@ describe("live source orchestration states (#1140)", () => {
     expect(await src.dns()).toBeNull();
     expect(src.provenance().dns).toContain("collector error");
     expect(src.provenanceDetail?.().dns.state).toBe("error");
+  });
+
+  test("stale AA fallback remains readable and reports collector failure in provenance", async () => {
+    const reason = "Turso refresh failed token=[redacted]";
+    const staleAa = { ...FIXTURE_AA, stale: true, staleReason: reason };
+    const src = await sourceWithFeed({
+      aa: staleAa,
+      meta: {
+        sections: {
+          aa: { status: "error", at: new Date().toISOString(), error: reason },
+        },
+      },
+    });
+    expect(await src.aa()).toEqual(staleAa);
+    expect(src.provenance().aa).toContain("collector error");
+    expect(src.provenance().aa).toContain(reason);
+    expect(src.provenanceDetail?.().aa.state).toBe("error");
   });
 
   test("invalid: a present-but-malformed section is named, not 'absent'", async () => {

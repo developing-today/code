@@ -26,3 +26,32 @@ This PR adds the immutable signed binding record and its deterministic lease-ren
 - A lease boundary oracle establishes live at `expires_at - 1` and expired at `expires_at`.
 - Renewal tests prove the old binding is immutable, the new record supersedes it, the target and pinned version remain unchanged, renewal extends from the existing expiry, and expired/shortened/other-signer renewals are refused.
 - The focused `id-core` binding tests pass on the exact pushed PR head; the test path is registered in `.github/test-suite-registry.json` and the ID book's identity-directory chapter describes the landed surface accurately.
+
+---
+
+## 2026-12-12T12-35-59Z Update: compose authorized bindings with upstream policies
+
+Issue #21508's next slice connects verified `id.ns.binding/v1` records to the existing `id-store::resolution_chain` policies. The codebase already has two distinct operations: first-match priority returns every authorized collision from the first upstream with a match, while k-of-n quorum trusts a target only when distinct upstreams agree and deterministically selects among qualifying targets. Reuse those selection rules rather than adapting bindings into `NameCandidate`s or duplicating policy behavior.
+
+The binding-facing input is a list of `OpenedNamespaceBinding` records per upstream plus an explicit authorized publisher-key set, a requested namespace graph, and caller-supplied `now`. Filter by namespace, matching comparison profile/path, live lease (`now < lease_expires_at`), and authorized signer (`envelope.body.key`). Sort eligible bindings within each upstream by stable envelope ID. Then pass them through a shared pure selector for priority/quorum. This preserves all same-target and different-target collisions in the winning result, while a publisher not admitted by the selected upstream cannot contribute to priority or quorum.
+
+`BindingComparison` maps 1:1 to `NamePath::ComparisonProfile`; existing `NamePath` owns comparison-key normalization. Scope excludes network fetch/cache, freshness UI, delegation/curation, dispute trails and target-change warning UX, which remain subsequent #21508 slices.
+
+## Verified when
+
+- A reference-model test proves binding eligibility requires verified record input, exact namespace, compatible path/profile, live lease and per-upstream authorized publisher.
+- Priority returns the full eligible candidate set from the earliest matching upstream, including collisions; unauthorized and expired bindings are ignored.
+- Quorum counts distinct eligible upstreams (not candidate count), preserves all candidates for a qualifying target, and uses the same deterministic winner order as `resolution_chain`.
+- Existing `NameCandidateStore` priority/quorum tests remain unchanged and pass; the focused `id-store` binding-resolution suite passes on the pushed head.
+
+---
+
+## 2026-12-12T12-50-36Z Decision: share selection policy for binding records
+
+The integration slice adds `id-store::namespace_binding_resolution` as a pure adapter. Its input is `OpenedNamespaceBinding` records per upstream, the target namespace graph, a `NamePath`, caller time, and an explicit publisher-key allowlist per upstream. The adapter maps `BindingComparison` to the existing `ComparisonProfile` and lets `NamePath` own normalization. It rejects records that are unauthorized, expired, in another namespace, or have a different path/profile before selecting anything.
+
+Rather than translate graph bindings into synthetic `NameCandidate`s or reimplement the policy, `resolution_chain` now exposes a crate-private prepared-candidate seam and generic priority/quorum selectors. Existing name-candidate public APIs retain their signatures and share those selectors with the binding adapter. Candidate order uses `NameCandidate` identity for the existing store and signed envelope ID for bindings; collisions are retained in both paths.
+
+The public result exposes all candidates from the first eligible priority upstream or all candidates for the selected quorum target. This slice does not fetch or persist records, make signer authorization decisions beyond the caller's explicit allowlist, or implement delegation, curation, freshness UI, dispute handling or target-rebind warnings.
+
+Verification: a separate reference-model test will compare eligibility and selection against the pure binding adapter; existing resolution-chain tests remain the regression oracle for legacy `NameCandidateStore` behavior. The new integration target is registered in the test-suite inventory.

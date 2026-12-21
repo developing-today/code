@@ -52,3 +52,35 @@ operation over the same representation expansion already uses.
 This document plus the IDEA-0307 inventory update land in one PR referencing
 #22364. The inventory entry is updated in the same pass, per the issue's
 acceptance sketch.
+
+## Implementation (2026-12-12 · lane 0152-E)
+
+The steps above landed in the PR referencing #22364 that carries this
+addendum:
+
+1. `count_set` beside `expand_set` in
+   `pkgs/id/crates/id-events/src/idset/view.rs`: exact-or-refuse over
+   the same `ExpandedWriters` evaluation expansion produces, so
+   decision 2's invariant (count == len(expand)) holds by construction.
+   A public admission returns `CountError::PublicAdmission` (a public
+   exclusion still counts exactly 0); accumulation goes through a
+   checked counter, overflow returning `CountError::Overflow`
+   (decision 4). The representation this codebase expands is the entry
+   list plus pinned group snapshots — not literal runs/ranges — so
+   decision 3's walk is over entries and snapshots, and overlap is
+   deduplicated by the same admitted/excluded sets the projection
+   already computes.
+2. `Expander::count` / `Expander::count_retro` in
+   `idset/expand.rs`: the membership layer's set-size query, evaluated
+   over the same §4.5-cached frontier-pinned snapshots as `expand`
+   (shared `snapshots` helper); public admission maps to the existing
+   `ExpandError::PublicEntry` refusal, overflow to
+   `ExpandError::CountOverflow`.
+3. Tests naming their oracle: the `prop_count_agrees_with_expansion`
+   property test (oracle: `expand_set` materialisation) plus boundary
+   tests — empty set, singleton, key/group overlap counted once,
+   exclusions winning, public refused, public-exclusion zero, retro
+   narrowing, missing snapshot, and the checked counter's overflow
+   refusal at `u64::MAX`.
+
+IDEA-0307 inventory status moves to `landed` in the same PR.

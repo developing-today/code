@@ -43,7 +43,7 @@ init = |_seed| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_event| {
     pointer = pointer_action(raw_event)
-    event = if pointer == "" raw_event else pointer
+    event = if pointer == "" { raw_event } else { pointer }
     if event == "reset" or event == "RESET" or event == "r" or event == "R" {
         init(0)
     } else if event == "undo" or event == "UNDO" or event == "u" or event == "U" {
@@ -62,8 +62,8 @@ switch_polarity = |model|
     if model.phase != "riding" {
         model
     } else {
-        history = bounded_history(List.append(model.history, [frame(model)]))
-        { model & polarity: if model.polarity == 0 1 else 0, history }
+        history = bounded_history(List.append(model.history, frame(model)))
+        { ..model, polarity: if model.polarity == 0 { 1 } else { 0 }, history }
     }
 
 advance_rail : Model -> Model
@@ -73,11 +73,11 @@ advance_rail = |model|
     } else {
         position = model.position + 1
         at_fork = position == 2
-        route = if at_fork { if model.polarity == 1 "bonus" else "main" } else model.route
-        bonus = if at_fork and model.polarity == 1 1 else model.bonus
-        phase = if position >= 4 "finished" else "riding"
-        history = bounded_history(List.append(model.history, [frame(model)]))
-        { model & position, route, bonus, phase, history }
+        route = if at_fork { if model.polarity == 1 { "bonus" } else { "main" } } else { model.route }
+        bonus = if at_fork and model.polarity == 1 { 1 } else { model.bonus }
+        phase = if position >= 4 { "finished" } else { "riding" }
+        history = bounded_history(List.append(model.history, frame(model)))
+        { ..model, position, route, bonus, phase, history }
     }
 
 undo : Model -> Model
@@ -140,7 +140,7 @@ string_field = |value, key| match RocJson.as_string(field(value, key)) {
 
 bool_field : RocJson, Str -> Bool
 bool_field = |value, key| match RocJson.as_bool(field(value, key)) {
-    Ok(value) => value
+    Ok(flag) => flag
     Err(_) => Bool.False
 }
 
@@ -156,12 +156,12 @@ u64_field = |value, key| match RocJson.as_number(field(value, key)) {
 
 view : Model -> Str
 view = |model| {
-    polarity = if model.polarity == 1 "NORTH polarity (+)" else "SOUTH polarity (-)"
-    route = if model.route == "bonus" "BONUS route" else if model.route == "main" "MAIN route" else "approaching fork"
+    polarity = if model.polarity == 1 { "NORTH polarity (+)" } else { "SOUTH polarity (-)" }
+    route = if model.route == "bonus" { "BONUS route" } else if model.route == "main" { "MAIN route" } else { "approaching fork" }
     result = if model.phase == "finished" and model.bonus == 1 {
-        "Arrived on the bonus route."
+        "Arrived on the ${route}."
     } else if model.phase == "finished" {
-        "Arrived on the main route; the fork was missed."
+        "Arrived on the ${route}; the fork was missed."
     } else {
         "Manual step ${model.position.to_str()} of 4 — ${route}."
     }
@@ -185,11 +185,11 @@ layout = |model, _width, _height| encode_or_crash(
                         RocJson.Object([
                             { key: "kind", value: RocJson.String("heading") },
                             { key: "attrs", value: RocJson.Object([{ key: "level", value: RocJson.Number("2") }]) },
-                            { key: "text", value: RocJson.String(if model.polarity == 1 "NORTH polarity (+)" else "SOUTH polarity (-)") },
+                            { key: "text", value: RocJson.String(if model.polarity == 1 { "NORTH polarity (+)" } else { "SOUTH polarity (-)" }) },
                         ]),
                         RocJson.Object([
                             { key: "kind", value: RocJson.String("paragraph") },
-                            { key: "text", value: RocJson.String(if model.phase == "finished" and model.bonus == 1 "Arrived on the bonus route." else if model.phase == "finished" "Arrived on the main route; the fork was missed." else "Manual step ${model.position.to_str()} of 4 — ${model.route} route.") },
+                            { key: "text", value: RocJson.String(if model.phase == "finished" and model.bonus == 1 { "Arrived on the bonus route." } else if model.phase == "finished" { "Arrived on the main route; the fork was missed." } else { "Manual step ${model.position.to_str()} of 4 — ${model.route} route." }) },
                         ]),
                         semantic_button("switch", "Switch polarity"),
                         semantic_button("step", "Step ahead"),
@@ -235,8 +235,8 @@ restore = |saved| {
         bonus = digit_at(bytes, 6)
         valid = position <= 4 and polarity <= 1 and bonus <= 1 and (position >= 2 or bonus == 0)
         if valid {
-            route = if position < 2 "rail" else if bonus == 1 "bonus" else "main"
-            phase = if position >= 4 "finished" else "riding"
+            route = if position < 2 { "rail" } else if bonus == 1 { "bonus" } else { "main" }
+            phase = if position >= 4 { "finished" } else { "riding" }
             { position, polarity, route, bonus, phase, history: [] }
         } else {
             init(0)
@@ -247,9 +247,10 @@ restore = |saved| {
 }
 
 digit_at : List(U8), U64 -> U64
-digit_at = |bytes, index|
+digit_at = |bytes, index| {
     byte = byte_at(bytes, index)
     if byte >= 48 and byte <= 57 { (byte - 48).to_u64() } else { 255 }
+}
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| match List.get(bytes, index) {
@@ -263,7 +264,7 @@ records = |model| encode_or_crash(
         { key: "app_id", value: RocJson.String("copper-current") },
         { key: "save_version", value: RocJson.Number("1") },
         { key: "position", value: RocJson.Number(model.position.to_str()) },
-        { key: "polarity", value: RocJson.String(if model.polarity == 1 "north" else "south") },
+        { key: "polarity", value: RocJson.String(if model.polarity == 1 { "north" } else { "south" }) },
         { key: "route", value: RocJson.String(model.route) },
         { key: "bonus", value: RocJson.Bool(model.bonus == 1) },
         {
@@ -272,8 +273,8 @@ records = |model| encode_or_crash(
                 { key: "app_id", value: RocJson.String("copper-current") },
                 { key: "result_kind", value: RocJson.String("puzzle") },
                 { key: "players", value: RocJson.Array([]) },
-                { key: "outcome", value: RocJson.String(if model.bonus == 1 "bonus" else if model.phase == "finished" "main_route" else "in_progress") },
-                { key: "summary", value: RocJson.String(if model.bonus == 1 "Reached the bonus route." else if model.phase == "finished" "Reached the main route." else "Riding the magnetic rail.") },
+                { key: "outcome", value: RocJson.String(if model.bonus == 1 { "bonus" } else if model.phase == "finished" { "main_route" } else { "in_progress" }) },
+                { key: "summary", value: RocJson.String(if model.bonus == 1 { "Reached the bonus route." } else if model.phase == "finished" { "Reached the main route." } else { "Riding the magnetic rail." }) },
             ]),
         },
     ])
@@ -319,9 +320,9 @@ expect Str.contains(view(late_switch), "MAIN route")
 replay_at_rate : U64 -> { state : Model, frames : List(Str) }
 replay_at_rate = |fps| {
     state = run_tape(solution_tape)
-    frame = layout(state, 360, 640)
-    count = if fps == 30 1 else if fps == 144 5 else 0
-    { state, frames: List.repeat(frame, count) }
+    rendered = layout(state, 360, 640)
+    count = if fps == 30 { 1 } else if fps == 144 { 5 } else { 0 }
+    { state, frames: List.repeat(rendered, count) }
 }
 
 expect replay_at_rate(30).state == replay_at_rate(144).state

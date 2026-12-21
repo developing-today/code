@@ -34,8 +34,10 @@
 # boolean refreshing:false and the safe-window hook must exit 0. Both run
 # read-only under bash -c with KEEPER_TARGET, timeout 10s + 2s kill grace.
 # Denial/unknown exits 4 with pending tag, preserving target and prior.
-# These checks do not lock: synchronize refresh/admission and concurrent
-# keepers externally across check/swap/health. Match/check-only skip hooks.
+# Before the hooks, the keeper takes a nonblocking shared transition lock
+# (FLEET_BINARY_TRANSITION_LOCK_FILE, default $HOME/tools/.muse-binary-transition.lock)
+# and holds it through post-swap health. Refresh admission honors this same
+# lock. Match/check-only skip hooks and the lock.
 # The drift census (#14134 / #18344) reads pin vs running vs
 # pending from that line. Run it on the alignment cadence (every 15
 # minutes) from cron or a systemd timer; see scripts/muse/README.md.
@@ -183,7 +185,14 @@ log() {
 # the pin/running/pending state is visible to the drift census).
 write_state() {
   local status=$1 pending=$2 tmp_state
-  tmp_state="$(mktemp "$(dirname "$STATE_FILE")/.fleet-binary-keeper-state.XXXXXX")"
+  # || tmp_state="" keeps the guard reachable under set -e. An empty
+  # result must fail by name (#24181): continuing would report a status
+  # the drift census cannot see, via an unnamed redirect error.
+  tmp_state="$(mktemp "$(dirname "$STATE_FILE")/.fleet-binary-keeper-state.XXXXXX")" || tmp_state=""
+  if [ -z "$tmp_state" ] || [ ! -f "$tmp_state" ]; then
+    echo "fleet-binary-keeper: mktemp failed creating the state temp file in $(dirname "$STATE_FILE"); refusing to report a status the census cannot see" >&2
+    exit 1
+  fi
   printf 'ts=%s binary=fleet target=%s pin=%s running=%s pending=%s status=%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$TARGET" "${expected:-unknown}" \
     "$installed" "$pending" "$status" >"$tmp_state"
@@ -238,7 +247,12 @@ fi
 
 target_dir="$(dirname "$TARGET")"
 mkdir -p "$target_dir"
-tmp="$(mktemp "$target_dir/.fleet-binary-keeper.XXXXXX")"
+tmp="$(mktemp "$target_dir/.fleet-binary-keeper.XXXXXX")" || tmp=""
+if [ -z "$tmp" ] || [ ! -f "$tmp" ]; then
+  write_state error none
+  log "error: mktemp failed creating the download temp file in $target_dir; installed binary left untouched"
+  exit 1
+fi
 trap 'rm -f "$tmp"' EXIT
 gh release download "$tag" -R "$REPO" -p "$ASSET" --clobber -O "$tmp"
 actual="$(sha256sum "$tmp" | awk '{print $1}')"
@@ -261,6 +275,18 @@ defer() {
 [ -n "$SAFE_WINDOW_COMMAND" ] || defer deferred-window "safe-window hook missing"
 command -v timeout >/dev/null 2>&1 || defer deferred-health "timeout unavailable"
 command -v python3 >/dev/null 2>&1 || defer deferred-health "JSON parser unavailable"
+command -v flock >/dev/null 2>&1 || defer deferred-refresh "flock unavailable"
+TRANSITION_LOCK_FILE="${FLEET_BINARY_TRANSITION_LOCK_FILE:-$HOME/tools/.muse-binary-transition.lock}"
+if ! mkdir -p "$(dirname "$TRANSITION_LOCK_FILE")" ||
+  ! (umask 077 && : >>"$TRANSITION_LOCK_FILE"); then
+  defer deferred-refresh "shared transition lock file unavailable"
+fi
+if ! { exec 9>>"$TRANSITION_LOCK_FILE" && flock -n 9; } 2>/dev/null; then
+  defer deferred-refresh "shared transition lock busy or unavailable"
+fi
+# The descriptor remains open through post-swap health, and child hooks
+# inherit it. Refresh admission uses the same lock, closing the race between
+# the point-in-time health answer and the actual swap.
 # Hooks must be read-only, not start a refresh or request credentials. Never
 # interpret a failed/timeout probe's partial output as an idle broker.
 if ! broker_json="$(KEEPER_TARGET="$TARGET" timeout --kill-after=2 10 \

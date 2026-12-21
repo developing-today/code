@@ -59,7 +59,6 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use anyhow::ensure;
-use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
 use iroh::{
     endpoint::{Connection, Endpoint},
@@ -69,7 +68,6 @@ use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
-use iroh_mdns_address_lookup::MdnsAddressLookup;
 use p2panda_core::Hash;
 #[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 use rand::RngExt as _;
@@ -89,7 +87,7 @@ use id_core::discovery::{
 };
 use id_core::waiting::AuthorKey;
 use id_events::groups::{Key as GroupKey, Projection};
-use id_groups::groups::log::{FILE_NAME as GROUPS_FILE_NAME, GroupLog};
+use id_groups::groups::log::GroupLog;
 use id_groups::groups::warnings::{Evaluator, Observation, Warning};
 use id_store::store::{load_or_create_keypair, open_store};
 use id_store::tags::TagStore;
@@ -102,6 +100,7 @@ use id_sync::relay_gate::RelayGate;
 #[cfg(feature = "web")]
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
+pub(super) mod discovery_wiring;
 mod gossip;
 mod protocols;
 mod resources;
@@ -113,9 +112,7 @@ pub use web_bindings::{
 };
 
 use gossip::{
-    GROUP_WARNING_INTERVAL, GroupWarningWatcher, MAX_STALE_PROBES_PER_PASS,
-    evaluate_group_warnings, presence_heartbeat_period, receive_presence_heartbeat,
-    run_gossip_loop, select_stale_probe_batch, unix_now,
+    GROUP_WARNING_INTERVAL, GroupWarningWatcher, evaluate_group_warnings, run_gossip_loop, unix_now,
 };
 use protocols::{
     ProtocolLockInfo, ProtocolServeOptions, bind_protocol_listeners, validate_protocol_options,
@@ -127,9 +124,7 @@ pub use startup::{
     StartedServerConfig, seed_world_directory, start_server_config, start_server_config_persisted,
 };
 #[cfg(feature = "world-state")]
-use startup::{
-    serve_freshness_window, serve_pull_policy, server_config_directory_path, world_protocol_for,
-};
+use startup::{server_config_directory_path, world_protocol_for};
 pub use worlds::{
     DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, build_access_policy, resolve_world_idle_secs,
 };
@@ -137,8 +132,8 @@ pub use worlds::{
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
 use worlds::{
-    OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, discover_platform_dir, mail_sink,
-    partition_create_refused, resolve_compiler, visible_worlds, world_visible,
+    OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
+    resolve_compiler,
 };
 #[cfg(feature = "world-state")]
 pub use worlds::{WORLDS_DIR, world_dir};
@@ -522,6 +517,8 @@ pub struct ServeOptions {
     /// Trim the journal behind a program snapshot every this many events
     /// (`0` never trims).
     pub world_checkpoint_every: u64,
+    /// Per-subscription interval floor for the world actor, in milliseconds.
+    pub world_min_tick_ms: u64,
     /// Most worlds open at once.
     pub world_max_open: usize,
     /// Most world sessions at once, across all worlds.
@@ -711,6 +708,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         world_mail_from,
         world_name,
         world_checkpoint_every,
+        world_min_tick_ms,
         world_max_open,
         world_max_sessions,
         world_max_per_account,
@@ -748,6 +746,14 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // Validate the effective options, not just Clap input: config/programmatic
     // callers must never split hosted control and serving storage roots.
     worlds::validate_partition_options(world, ephemeral, world_host, world_partition.as_deref())?;
+    ensure!(
+        world || world_min_tick_ms == crate::cli::DEFAULT_WORLD_MIN_TICK_MS,
+        "--world-min-tick-ms requires --world"
+    );
+    ensure!(
+        crate::cli::WORLD_MIN_TICK_MS_RANGE.contains(&world_min_tick_ms),
+        "--world-min-tick-ms must be between 40 and 60000 milliseconds"
+    );
     ensure!(
         world_member_read_replica_config.is_none() || (world && world_host && !ephemeral),
         "--world-member-read-replica-config requires durable --world --world-host"
@@ -857,7 +863,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let event_sync_policy = {
         #[cfg(feature = "world-state")]
         {
-            serve_pull_policy(started_server_config.as_ref())
+            startup::serve_pull_policy(started_server_config.as_ref())
         }
         #[cfg(not(feature = "world-state"))]
         {
@@ -972,21 +978,16 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // The build's defaults.json can disable relays without --no-relay, so
     // everything downstream asks the resolved policy, not the flag.
     let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let discovery_mode = discovery_wiring::resolve_discovery_mode(dht, no_mdns, gossip_enabled)?;
+    let dht_policy = discovery_mode.dht_policy.clone();
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
-    if !no_mdns {
-        builder = builder.address_lookup(MdnsAddressLookup::builder());
-    }
-    let dht_policy = id_sync::dht::DhtPolicy::from_server(dht);
-    #[cfg(feature = "dht")]
-    if dht_policy.is_on() {
-        builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
-    }
-    #[cfg(not(feature = "dht"))]
-    if dht_policy.is_on() {
-        warn!(
-            "--dht was requested, but `id` was compiled without the optional `dht` feature; DHT lookup is not active"
-        );
-    }
+    let relay_dht_guard = discovery_wiring::resolve_relay_and_dht_guard(
+        &dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    builder = discovery_wiring::apply_relay_and_dht_guard(builder, &dht_policy, &relay_dht_guard)?;
     if iroh_port != 0 {
         builder = builder.bind_addr(std::net::SocketAddrV4::new(
             Ipv4Addr::UNSPECIFIED,
@@ -994,6 +995,11 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         ))?;
     }
     let endpoint = builder.bind().await?;
+    let mdns_handle = if discovery_mode.mdns_enabled {
+        Some(discovery_wiring::attach_mdns_lookup(&endpoint).await?)
+    } else {
+        None
+    };
 
     // Do not announce readiness before the endpoint is reachable through
     // its home relay (#3028). The wait is bounded and non-fatal: a dead
@@ -1254,6 +1260,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             blobs: store_handle.clone(),
             docs: docs.clone(),
             checkpoint_every: world_checkpoint_every,
+            min_tick_ms: world_min_tick_ms,
             default_world: world_name.clone(),
             default_module: world_module.clone(),
             grant_on_use: world_cap_policy == "grant-on-use",
@@ -1624,6 +1631,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         }
         None => router_builder,
     };
+    let (router_builder, _announcements) =
+        id_sync::dht::directory::install(router_builder, &key, dht_policy.is_on()).await?;
     let router = router_builder.spawn();
     info!("serve startup: router spawned (#190 breadcrumb)");
 
@@ -1677,29 +1686,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         })
     });
 
-    if gossip_enabled {
+    let mdns_bridge = if gossip_enabled {
         let config = resolved_defaults;
-
-        let dtt_topic_id = TopicId::new(config.topic.clone());
-
-        // Convert iroh SecretKey to ed25519-dalek types for RecordPublisher
         let dalek_signing_key = ed25519_dalek::SigningKey::from_bytes(&key.to_bytes());
-
-        let record_publisher = RecordPublisher::new(
-            dtt_topic_id,
-            dalek_signing_key,
-            None,
-            config.topic_secret.clone(),
-            distributed_topic_tracker::Config::default(),
-        );
-
-        // Join gossip topic with auto-discovery (non-blocking)
-        let gossip_topic = gossip
-            .subscribe_and_join_with_auto_discovery_no_wait(record_publisher)
-            .await?;
-        let (sender, receiver) = gossip_topic.split().await?;
-
-        // Join bootstrap peers (both defaults and CLI-provided, already merged)
         let bootstrap_node_ids: Vec<EndpointId> = config
             .bootstrap
             .iter()
@@ -1710,10 +1699,20 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 })
             })
             .collect();
-        if !bootstrap_node_ids.is_empty() {
-            info!("joining {} bootstrap peer(s)", bootstrap_node_ids.len());
-            sender.join_peers(bootstrap_node_ids, None).await?;
-        }
+        // Avoid leaking queries to DTT's hardcoded public Mainline seeds when
+        // an operator pinned ID_PUBLIC_RELAY (directory::install still uses dht_policy).
+        let (sender, receiver, backend) = discovery_wiring::subscribe_gossip_with_policy(
+            &gossip,
+            &config.topic,
+            &config.topic_secret,
+            dalek_signing_key,
+            bootstrap_node_ids,
+            &relay_dht_guard.gossip_dht_policy,
+        )
+        .await?;
+        let bridge = mdns_handle.map(|mdns| {
+            discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone())
+        });
 
         // Spawn background gossip task
         let gossip_peer_discovery = peer_discovery.clone();
@@ -1738,8 +1737,17 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             .await;
         });
 
-        status!("peers: gossip enabled (topic: {})", config.topic);
-    }
+        status!(
+            "peers: gossip enabled (topic: {}, backend: {:?}, mdns: {}, dht: {})",
+            config.topic,
+            backend,
+            discovery_mode.mdns_enabled,
+            dht_policy.is_on()
+        );
+        bridge
+    } else {
+        None
+    };
 
     let serve_node_id = router.endpoint().id();
     let bound_addrs = router.endpoint().bound_sockets();
@@ -1848,6 +1856,14 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     if !gossip_enabled {
         status!("peers: disabled");
+        status!(
+            "dht: {}",
+            if dht_policy.is_on() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
     }
     if no_mdns {
         status!("mdns: disabled");
@@ -1925,7 +1941,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 id_directory::directory::Directory::open(&server_config_directory_path(
                     &groups_log,
                 ))?,
-                serve_freshness_window(started_server_config.as_ref()),
+                startup::serve_freshness_window(started_server_config.as_ref()),
             );
             #[cfg(not(feature = "world-state"))]
             let seitan_state = id_web::SeitanState::default();
@@ -2266,6 +2282,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // normal shutdown path below lets `store.shutdown()` drain and
     // commit the pending batch first.
     wait_for_shutdown_signal().await?;
+    if let Some(bridge) = mdns_bridge {
+        bridge.shutdown();
+    }
     remove_serve_lock(serve_lock).await?;
     router.shutdown().await?;
     #[cfg(feature = "web")]
@@ -2332,7 +2351,16 @@ impl id_sync::forwarding_sink::NextPeers for DiscoveredRelayPeers {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    // Keep test-only helpers here. Fixing unused imports on the normal
+    // library target must not remove dependencies of this test target.
+    use super::gossip::{
+        MAX_STALE_PROBES_PER_PASS, presence_heartbeat_period, receive_presence_heartbeat,
+        select_stale_probe_batch,
+    };
+    #[cfg(feature = "world-state")]
+    use super::worlds::{discover_platform_dir, visible_worlds, world_visible};
     use super::*;
+    use id_groups::groups::log::FILE_NAME as GROUPS_FILE_NAME;
     use proptest::prelude::*;
     use proptest::test_runner::{Config as ProptestConfig, TestCaseError};
 
@@ -2343,7 +2371,7 @@ mod tests {
         // to its partition; foreign, legacy and malformed worlds read as
         // absent, and it refuses to create over any of them.
         use id_worlds::world::JournalAckMode;
-        use id_worlds::world_store::FileJournal;
+        use id_worlds::world_store::{FileJournal, record_world_tombstone};
 
         let root = tempfile::TempDir::new().unwrap();
         let scoped = root.path().join("partitions/eu/worlds");
@@ -2396,6 +2424,12 @@ mod tests {
             assert!(!world_visible(root.path(), name, Some("eu")), "{name}");
         }
         assert!(world_visible(root.path(), "ours", Some("eu")));
+
+        // Oracle: a durable terminal tombstone removes the name from scoped
+        // discovery while retaining the journal for audit/retention.
+        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100).unwrap();
+        assert!(!world_visible(root.path(), "ours", Some("eu")));
+        assert!(visible_worlds(root.path(), Some("eu")).is_empty());
 
         for name in ["theirs", "legacy", "broken"] {
             assert!(
@@ -2998,6 +3032,90 @@ mod tests {
             } else {
                 assert_eq!(fired.len(), 1);
                 assert!(matches!(fired[0].1, Warning::Churn { readds: 4 }));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_group_warnings_isolate_churn_for_a_device_shared_by_two_groups() {
+        use id_events::groups::Role;
+
+        let dir = serve_test_dir("churn-two-groups");
+        let path = dir.join(GROUPS_FILE_NAME);
+        let group_a = group_log_with_members(&dir, 2);
+        let group_b = group_log_with_members(&dir, 3);
+        assert_ne!(group_a, group_b);
+        let author: GroupKey = [1; 32];
+        let device: GroupKey = [200; 32];
+        let mut log = GroupLog::open(&path).unwrap();
+        let mut watcher = GroupWarningWatcher::new();
+
+        for group in [group_a, group_b] {
+            log.device_add(author, group, device, Role::Read).unwrap();
+        }
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_000).is_empty());
+
+        for (i, group) in [group_a, group_b, group_a, group_b, group_a, group_b]
+            .into_iter()
+            .enumerate()
+        {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+            let fired = evaluate_group_warnings(&mut watcher, &path, 1_001 + i as u64);
+            assert!(fired.is_empty(), "re-adds leaked across groups: {fired:?}");
+        }
+
+        for (i, group) in [group_b, group_a].into_iter().enumerate() {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+            let fired = evaluate_group_warnings(&mut watcher, &path, 1_010 + i as u64);
+            assert_eq!(fired.len(), 1);
+            assert_eq!(fired[0].0, group);
+            assert!(matches!(fired[0].1, Warning::Churn { readds: 4 }));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_group_warnings_discard_readd_counts_when_log_shrinks() {
+        use id_events::groups::Role;
+
+        let dir = serve_test_dir("churn-restore");
+        let path = dir.join(GROUPS_FILE_NAME);
+        let group = group_log_with_members(&dir, 2);
+        let author: GroupKey = [1; 32];
+        let device: GroupKey = [200; 32];
+        let mut log = GroupLog::open(&path).unwrap();
+        let mut watcher = GroupWarningWatcher::new();
+
+        log.device_add(author, group, device, Role::Read).unwrap();
+        let restored_bytes = std::fs::read(&path).unwrap();
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_000).is_empty());
+
+        for _ in 0..3 {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+        }
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_001).is_empty());
+
+        drop(log);
+        std::fs::write(&path, restored_bytes).unwrap();
+        assert!(evaluate_group_warnings(&mut watcher, &path, 1_002).is_empty());
+
+        let mut log = GroupLog::open(&path).unwrap();
+        for cycle in 0..4_u64 {
+            log.device_revoke(author, group, device).unwrap();
+            log.device_add(author, group, device, Role::Read).unwrap();
+            let fired = evaluate_group_warnings(&mut watcher, &path, 1_003 + cycle);
+            if cycle < 3 {
+                assert!(
+                    fired.is_empty(),
+                    "discarded history counted after restore: {fired:?}"
+                );
+            } else {
+                assert_eq!(fired, vec![(group, Warning::Churn { readds: 4 })]);
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -4094,7 +4212,7 @@ mod tests {
     #[test]
     fn serve_pull_policy_defaults_to_open_without_a_config() {
         assert_eq!(
-            serve_pull_policy(None),
+            startup::serve_pull_policy(None),
             id_events::pull_policy::PullPolicy::Open
         );
     }
@@ -4109,7 +4227,7 @@ mod tests {
         std::fs::write(&path, "[policy]\npull_policy = \"members\"\n").unwrap();
         let started = start_server_config(&path).unwrap();
         assert_eq!(
-            serve_pull_policy(Some(&started)),
+            startup::serve_pull_policy(Some(&started)),
             id_events::pull_policy::PullPolicy::Members
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -4121,7 +4239,7 @@ mod tests {
     #[test]
     fn serve_freshness_window_defaults_without_a_config() {
         assert_eq!(
-            serve_freshness_window(None),
+            startup::serve_freshness_window(None),
             id_directory::seitan::DEFAULT_WINDOW
         );
     }
@@ -4137,7 +4255,7 @@ mod tests {
         std::fs::write(&path, "[policy]\nfreshness_window_seconds = 60\n").unwrap();
         let started = start_server_config(&path).unwrap();
         assert_eq!(
-            serve_freshness_window(Some(&started)),
+            startup::serve_freshness_window(Some(&started)),
             std::time::Duration::from_secs(60)
         );
         let _ = std::fs::remove_dir_all(&dir);

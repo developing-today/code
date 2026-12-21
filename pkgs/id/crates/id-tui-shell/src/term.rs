@@ -16,7 +16,11 @@ pub fn key(event: &Event) -> Option<Key> {
     match event {
         Event::Key(key) => key_press(key),
         Event::Paste(text) => Some(Key::Paste(text.clone())),
-        Event::Resize(width, height) => Some(Key::Resize(*width, *height)),
+        // Use the same bounds as App::opening_frames, including a
+        // temporarily zero-sized terminal while the window is minimized.
+        Event::Resize(width, height) => {
+            Some(Key::Resize((*width).clamp(1, 500), (*height).clamp(1, 200)))
+        }
         _ => None,
     }
 }

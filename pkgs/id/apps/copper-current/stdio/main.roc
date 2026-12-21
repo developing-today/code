@@ -17,9 +17,9 @@ init = |seed| {
 update : Model, Str -> Model
 update = |model, line|
     if line == "quit" or line == "exit" {
-        { model & reply: "BYE" }
+        { ..model, reply: "BYE" }
     } else if line == "records" or line == "state" {
-        { model & reply: (Game.program.records)(model.game) }
+        { ..model, reply: (Game.program.records)(model.game) }
     } else {
         game = (Game.program.update)(model.game, 1, line)
         { game, reply: (Game.program.view)(game) }

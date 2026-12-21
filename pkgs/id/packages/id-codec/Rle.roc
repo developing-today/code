@@ -1,0 +1,71 @@
+## Pure byte run-length encoding for repetitive tiles and fixture data.
+Rle := {}.{
+    Run := { value : U8, count : U64 }.{}
+    Failure := [OverByteBudget, EmptyRun].{}
+
+    ## Coalesce adjacent equal bytes. The caller's budget and the 65,536-byte
+    ## SDK cap are checked before converting input.
+    encode : List(U8), U64 -> Try(List(Run), Failure)
+    encode = |bytes, max_bytes| {
+        if List.len(bytes) > budget(max_bytes) { Err(OverByteBudget) }
+        else { match List.first(bytes) {
+            Err(_) => Ok([])
+            Ok(first) => {
+                state = List.fold(List.drop_first(bytes, 1), { out: [], run: { value: first, count: 1 } }, |acc, value|
+                    if value == acc.run.value {
+                        { ..acc, run: { ..acc.run, count: acc.run.count + 1 } }
+                    } else {
+                        { out: List.append(acc.out, acc.run), run: { value, count: 1 } }
+                    }
+                )
+                Ok(List.append(state.out, state.run))
+            }
+        } }
+    }
+
+    ## Validate all run lengths and return the expanded byte count without
+    ## allocating the decoded buffer.
+    decoded_len : List(Run), U64 -> Try(U64, Failure)
+    decoded_len = |runs, max_bytes| {
+        cap = budget(max_bytes)
+        if List.len(runs) > cap { Err(OverByteBudget) }
+        else {
+            remaining = List.fold_until(runs, Ok(cap), |progress, run| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(left) =>
+                    if run.count == 0 { Break(Err(EmptyRun)) }
+                    else if run.count > left { Break(Err(OverByteBudget)) }
+                    else { Continue(Ok(left - run.count)) }
+            })
+            match remaining {
+                Err(reason) => Err(reason)
+                Ok(left) => Ok(cap - left)
+            }
+        }
+    }
+
+    ## Validate all run lengths before allocating output. Adjacent equal runs
+    ## are accepted; a zero-length run is not a valid encoded value.
+    decode : List(Run), U64 -> Try(List(U8), Failure)
+    decode = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(total) => Ok(List.fold(runs, List.with_capacity(total), |bytes, run|
+            List.concat(bytes, List.repeat(run.value, run.count))
+        ))
+    }
+
+    budget : U64 -> U64
+    budget = |requested| if requested < 65536 { requested } else { 65536 }
+}
+
+expect Rle.budget(128) == 128
+expect Rle.budget(100000) == 65536
+expect match Rle.encode([], 64) { Ok([]) => Bool.True, _ => Bool.False }
+expect match Rle.encode([7, 7, 7, 2, 9, 9], 64) { Ok([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 9, count: 2 }]) => Bool.True, _ => Bool.False }
+expect match Rle.encode([1, 2, 3], 2) { Err(Rle.Failure.OverByteBudget) => Bool.True, _ => Bool.False }
+expect match Rle.decoded_len([{ value: 7, count: 3 }, { value: 2, count: 2 }], 64) { Ok(5) => Bool.True, _ => Bool.False }
+expect match Rle.decoded_len([{ value: 7, count: 0 }], 64) { Err(Rle.Failure.EmptyRun) => Bool.True, _ => Bool.False }
+expect match Rle.decoded_len([{ value: 7, count: 5 }], 4) { Err(Rle.Failure.OverByteBudget) => Bool.True, _ => Bool.False }
+expect match Rle.decode([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 9, count: 2 }], 64) { Ok([7, 7, 7, 2, 9, 9]) => Bool.True, _ => Bool.False }
+expect match Rle.decode([{ value: 4, count: 2 }, { value: 4, count: 1 }], 64) { Ok([4, 4, 4]) => Bool.True, _ => Bool.False }
+expect match Rle.decode([{ value: 1, count: 0 }], 64) { Err(Rle.Failure.EmptyRun) => Bool.True, _ => Bool.False }

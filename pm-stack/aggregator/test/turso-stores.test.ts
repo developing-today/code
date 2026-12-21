@@ -310,19 +310,30 @@ test("ack retry repairs event and send ledgers after an interrupted write", asyn
     },
   };
   const store = new AlertsStore(flaky);
-  const { incident } = await store.postIncident({ source: "test", key: "retry-ack", severity: "critical", title: "retry" });
+  const { incident } = await store.postIncident({
+    source: "test",
+    key: "retry-ack",
+    severity: "critical",
+    title: "retry",
+  });
   await store.logSend({ class: "critical", objectRef: "retry-ack", incidentId: incident.id, outcome: "sent" });
 
   await expect(store.ackIncident(incident.id)).rejects.toThrow("injected acknowledgement event failure");
   expect((await store.getIncident(incident.id))?.status).toBe("acked");
-  expect(await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`)).toHaveLength(0);
+  expect(
+    await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`),
+  ).toHaveLength(0);
   expect((await store.listSends())[0].acted_on_at).toBeNull();
 
   expect((await store.ackIncident(incident.id)).transitioned).toBe(false);
-  expect(await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`)).toHaveLength(1);
+  expect(
+    await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`),
+  ).toHaveLength(1);
   expect((await store.listSends())[0].acted_on_at).not.toBeNull();
   expect((await store.ackIncident(incident.id)).transitioned).toBe(false);
-  expect(await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`)).toHaveLength(1);
+  expect(
+    await base.query(`select * from alerts_incident_events where incident_id = '${incident.id}' and kind = 'acked'`),
+  ).toHaveLength(1);
   db.close();
 });
 test("transport fails closed on HTTP and malformed envelopes", async () => {

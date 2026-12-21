@@ -362,9 +362,7 @@ class ReadyTests(Fixture):
     def test_torn_owner_with_a_fresh_write_counts_as_open(self):
         path = self.lock(f"C001@{self.package.name}")
         # A renewal caught mid-rewrite: the owner file is torn, but freshly written.
-        (path / "owner").write_text(
-            "worker-a 2026-10-22T10:00:00Z", encoding="utf-8"
-        )
+        (path / "owner").write_text("worker-a 2026-10-22T10:00:00Z", encoding="utf-8")
         # Renewal rewrites the owner in place, so the lock directory stays old.
         old = time.time() - 3600
         os.utime(path, (old, old))

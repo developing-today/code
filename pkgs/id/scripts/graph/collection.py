@@ -92,11 +92,18 @@ def _utf8_len(value):
         return None
 
 
-def label(value, limit=1024):
+def label(value, limit=1024, *, exact=False):
     if type(limit) is not int or not 1 <= limit <= 1024 * 1024:
         raise ValueError("missing or oversized label")
     size = _utf8_len(value) if isinstance(value, str) else None
     if size is None or not value.strip() or size > limit:
+        raise ValueError("missing or oversized label")
+    # Exact-spelling keys (relation, property key, source locator)
+    # refuse padded spellings (#23661): " cites" would otherwise be a
+    # lookalike key distinct from "cites" in exact-match lookups, the
+    # same class as names.py padded labels (#23646). Display text
+    # (file label, link note) keeps accepting padded prose.
+    if exact and value != value.strip():
         raise ValueError("missing or oversized label")
 
 
@@ -105,7 +112,7 @@ def _sources(sources):
             or not all(isinstance(source, str) for source in sources)):
         raise ValueError("sources must be a list of at most 64 strings")
     for source in sources:
-        label(source)
+        label(source, exact=True)
     return sorted(set(sources))
 
 
@@ -151,7 +158,7 @@ def validate(obj):
         if not isinstance(obj["sources"], list) or len(obj["sources"]) > 64:
             raise ValueError("bad sources")
         for source in obj["sources"]:
-            label(source)
+            label(source, exact=True)
         if obj["sources"] != sorted(set(obj["sources"])):
             raise ValueError("noncanonical sources")
     elif kind == "link":
@@ -165,12 +172,12 @@ def validate(obj):
             raise ValueError("expected canonical undirected endpoints")
         digest(obj["from"])
         digest(obj["to"])
-        label(obj["relation"], 128)
+        label(obj["relation"], 128, exact=True)
         if obj["note"] != "":
             label(obj["note"], 4096)
     elif kind == "property" and set(obj) == {"kind", "subject", "key", "value"}:
         digest(obj["subject"])
-        label(obj["key"], 128)
+        label(obj["key"], 128, exact=True)
         value = obj["value"]
         if not (type(value) is bool or (type(value) is int and abs(value) < 2**53)
                 or (isinstance(value, str) and _utf8_len(value) is not None
@@ -197,6 +204,13 @@ def inventory(objects):
         elif obj["from"] not in objects or obj["to"] not in objects:
             raise ValueError("unresolved link")
     return dict(sorted(sizes.items()))
+
+
+def reference_pack(objects):
+    header = encode({"objects": objects, "full": False})
+    if len(header) > MAX_HEADER:
+        raise ValueError("pack header too large")
+    return pack_magic(objects) + len(header).to_bytes(4, "big") + header
 
 
 def copy_exact(src, dst, size):
@@ -436,8 +450,11 @@ class Collection:
 
     def missing(self):
         """Ask for only absent or damaged hashes, never paths or private labels."""
+        return self.missing_from(self.objects())
+
+    def missing_from(self, objects):
         result = []
-        for key, size in inventory(self.objects()).items():
+        for key, size in inventory(objects).items():
             try:
                 self.write_content(dict(hash=key, size=size), None)
             except (FileNotFoundError, ValueError):
@@ -460,6 +477,11 @@ class Collection:
             objects = {i: o for i, o in objects.items() if o.get("hash") in wanted}
             if set(inventory(objects)) != wanted:
                 raise ValueError("unknown requested hash")
+        return self.pack_selected(path, objects, full)
+
+    def pack_selected(self, path, objects, full=False):
+        """Write a closed selection without widening it to other aliases."""
+        _require_bool(full, "full")
         sizes = inventory(objects)
         header = encode({"objects": objects, "full": full})
         if len(header) > MAX_HEADER or (full and sum(sizes.values()) > MAX_PACK):
@@ -471,7 +493,10 @@ class Collection:
                     self.write_content(dict(hash=key, size=size), out)
         return len(objects)
 
-    def unpack(self, path):
+    def unpack(self, path, *, expect_pin=None, require_full=False):
+        _require_bool(require_full, "require_full")
+        if expect_pin is not None:
+            digest(expect_pin)
         path = _require_path(path, "path")
         _require_regular_file(path, "path")
         with path.open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
@@ -491,6 +516,10 @@ class Collection:
             sizes = inventory(objects)
             if magic != pack_magic(objects):
                 raise ValueError("wrong pack version for descriptors")
+            if expect_pin is not None and cid(reference_pack(objects)) != expect_pin:
+                raise ValueError("pack does not match the expected reference pin")
+            if require_full and not header["full"]:
+                raise ValueError("expected a full response pack")
             staged = {}
             if header["full"]:
                 if sum(sizes.values()) > MAX_PACK:

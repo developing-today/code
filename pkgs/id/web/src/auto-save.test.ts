@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTOSAVE_DEBOUNCE_MS, AutoSaveManager, type SaveResult } from "./auto-save";
+import { AUTOSAVE_DEBOUNCE_MS, AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 
 /** A saveFn whose promises resolve only when the test says so. */
 function deferredSaveFn() {
@@ -299,5 +299,47 @@ describe("AutoSaveManager cancel during an in-flight save (#2437)", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(save.calls).toBe(1); // the #1616 follow-up must not run for a cancelled manager
     expect(mgr.state).toBe("idle"); // not "error"/"unsaved" — no state churn after cancel
+  });
+});
+
+describe("stale-base save indicator", () => {
+  it("distinguishes the stale-base response from other failed saves", () => {
+    const body = '{"reason":"stale_save_conflict","current_doc_id":"replacement"}';
+    expect(isStaleSaveConflict(409, body)).toBe(true);
+    expect(isStaleSaveConflict(500, body)).toBe(false);
+    expect(isStaleSaveConflict(409, '{"reason":"another_conflict"}')).toBe(false);
+    expect(isStaleSaveConflict(409, "invalid JSON")).toBe(false);
+    expect(isStaleSaveConflict(409, "null")).toBe(false);
+  });
+
+  it("keeps the refusal visible without treating the edit as saved or retrying it", async () => {
+    vi.useFakeTimers();
+    const button = document.createElement("button");
+    button.id = "save-btn";
+    document.body.append(button);
+    try {
+      const save = deferredSaveFn();
+      const manager = new AutoSaveManager(save.fn);
+      manager.onContentChange();
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+      expect(save.calls).toBe(1);
+      save.resolveNext({ ok: false, staleBase: true });
+      await flush();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(manager.state).toBe("conflict");
+      expect(button.textContent).toBe("save conflict");
+      expect(button.disabled).toBe(false);
+      expect(save.calls).toBe(1);
+
+      manager.onContentChange();
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+      save.resolveNext({ ok: true });
+      await flush();
+      expect(manager.state).toBe("saved");
+      manager.cancel();
+    } finally {
+      button.remove();
+      vi.useRealTimers();
+    }
   });
 });
