@@ -37,9 +37,15 @@ fn declared_payload_length_exceeding_remaining_bytes_is_truncated() {
 fn trailing_bytes_after_complete_value_are_rejected() {
     let mut encoded = ArrayAddress::new(vec![Some(b"ok".to_vec())]).encode();
     encoded.push(0x00);
-    assert_eq!(ArrayAddress::decode(&encoded), Err(DecodeError::TrailingBytes));
+    assert_eq!(
+        ArrayAddress::decode(&encoded),
+        Err(DecodeError::TrailingBytes)
+    );
 
     let mut empty_plus = ArrayAddress::empty().encode();
     empty_plus.extend_from_slice(&[1, 2, 3]);
-    assert_eq!(ArrayAddress::decode(&empty_plus), Err(DecodeError::TrailingBytes));
+    assert_eq!(
+        ArrayAddress::decode(&empty_plus),
+        Err(DecodeError::TrailingBytes)
+    );
 }

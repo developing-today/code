@@ -4,7 +4,9 @@ use id_core::array_address::{ArrayAddress, DecodeError};
 
 #[test]
 fn bad_tokens_are_rejected() {
-    for bad in ["foo", "B.abc", "~~", "~/", "/~", "b.ok/", "b.ok//~", "x.123"] {
+    for bad in [
+        "foo", "B.abc", "~~", "~/", "/~", "b.ok/", "b.ok//~", "x.123",
+    ] {
         assert_eq!(
             ArrayAddress::from_uri_tokens(bad),
             Err(DecodeError::BadToken),

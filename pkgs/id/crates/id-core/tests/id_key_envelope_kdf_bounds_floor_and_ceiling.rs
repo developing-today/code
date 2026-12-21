@@ -15,12 +15,12 @@ fn envelope_with_kdf(mem: u32, iters: u32, lanes: u32) -> Vec<u8> {
 #[test]
 fn out_of_range_kdf_parameters_are_rejected_before_running_argon2() {
     let bad_cases = [
-        (19_455, 2, 1),   // memory below floor
-        (262_145, 2, 1),  // memory above ceiling
-        (19_456, 1, 1),   // iterations below floor
-        (19_456, 11, 1),  // iterations above ceiling
-        (19_456, 2, 0),   // lanes below floor
-        (19_456, 2, 5),   // lanes above ceiling
+        (19_455, 2, 1),  // memory below floor
+        (262_145, 2, 1), // memory above ceiling
+        (19_456, 1, 1),  // iterations below floor
+        (19_456, 11, 1), // iterations above ceiling
+        (19_456, 2, 0),  // lanes below floor
+        (19_456, 2, 5),  // lanes above ceiling
     ];
 
     for (mem, iters, lanes) in bad_cases {

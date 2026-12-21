@@ -28,5 +28,8 @@ fn v1_constants_and_array_uris_roundtrip() {
             Some(b"a/b c".to_vec()),
         ]))
     );
-    assert_eq!(complex.to_string(), "id://r1/my%2Fns/v1/array/~/b./b.a%2Fb%20c");
+    assert_eq!(
+        complex.to_string(),
+        "id://r1/my%2Fns/v1/array/~/b./b.a%2Fb%20c"
+    );
 }

@@ -18,7 +18,10 @@ fn shorthand_error_classes_and_display_strings_are_stable() {
 
     let wrong_core = ShorthandError::ShorthandRequiresArrayCore { namespace: ns };
     assert_eq!(wrong_core.class(), "shorthand_requires_array_core");
-    assert_eq!(wrong_core.to_string(), "shorthand_requires_array_core: records");
+    assert_eq!(
+        wrong_core.to_string(),
+        "shorthand_requires_array_core: records"
+    );
 
     let too_large = ShorthandError::ExpansionTooLarge;
     assert_eq!(too_large.class(), "expansion_too_large");

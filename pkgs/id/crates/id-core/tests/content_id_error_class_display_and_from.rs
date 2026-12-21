@@ -28,9 +28,7 @@ fn content_id_error_classes_display_and_from_conversions_are_stable() {
     let unsupported_version = ContentIdError::from(IdShapeError::UnsupportedVersion { version: 2 });
     assert_eq!(unsupported_version.class(), "unsupported_shape");
 
-    let resource_limit = ContentIdError::from(IdShapeError::ResourceLimit {
-        detail: "too big",
-    });
+    let resource_limit = ContentIdError::from(IdShapeError::ResourceLimit { detail: "too big" });
     assert_eq!(resource_limit.class(), "resource_limit");
 
     let malformed = ContentIdError::from(IdShapeError::Malformed {

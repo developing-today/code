@@ -4,10 +4,7 @@ use id_core::id_uri_parse::{UriParseError, parse};
 
 #[test]
 fn bracketed_ip_literal_authority_fails_as_uri_parse_error() {
-    for bad in [
-        "id://[::1]/ns/v1/array",
-        "id://[fe80::1]/ns/v1/array",
-    ] {
+    for bad in ["id://[::1]/ns/v1/array", "id://[fe80::1]/ns/v1/array"] {
         assert_eq!(parse(bad), Err(UriParseError::UriParse));
     }
 }

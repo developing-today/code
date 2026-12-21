@@ -10,7 +10,8 @@ fn integer_sorts_before_decimal_which_sorts_before_binary_float() {
     let big_int = NumericValue::integer(BigInt::from_i64(1_000_000));
     let neg_dec = NumericValue::decimal(&BigInt::from_i64(-1), &BigInt::from_i64(9));
     let pos_dec = NumericValue::decimal(&BigInt::from_i64(999), &BigInt::from_i64(20));
-    let neg_bin = NumericValue::binary_float(true, &BigInt::from_u64(1), &BigInt::from_i64(30)).unwrap();
+    let neg_bin =
+        NumericValue::binary_float(true, &BigInt::from_u64(1), &BigInt::from_i64(30)).unwrap();
 
     assert_eq!(compare(&big_int, &neg_dec), Ok(Ordering::Less));
     assert_eq!(compare(&neg_dec, &big_int), Ok(Ordering::Greater));

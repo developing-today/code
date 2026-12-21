@@ -18,17 +18,37 @@ fn synthetic_header_envelope() -> Vec<u8> {
 fn invalid_magic_version_kdf_or_cipher_bytes_are_rejected_immediately() {
     let mut bad_magic = synthetic_header_envelope();
     bad_magic[0] = b'X';
-    assert!(decrypt(b"passphrase", &bad_magic).unwrap_err().to_string().contains("magic"));
+    assert!(
+        decrypt(b"passphrase", &bad_magic)
+            .unwrap_err()
+            .to_string()
+            .contains("magic")
+    );
 
     let mut bad_ver = synthetic_header_envelope();
     bad_ver[5] = 2;
-    assert!(decrypt(b"passphrase", &bad_ver).unwrap_err().to_string().contains("version"));
+    assert!(
+        decrypt(b"passphrase", &bad_ver)
+            .unwrap_err()
+            .to_string()
+            .contains("version")
+    );
 
     let mut bad_kdf = synthetic_header_envelope();
     bad_kdf[6] = 2;
-    assert!(decrypt(b"passphrase", &bad_kdf).unwrap_err().to_string().contains("KDF"));
+    assert!(
+        decrypt(b"passphrase", &bad_kdf)
+            .unwrap_err()
+            .to_string()
+            .contains("KDF")
+    );
 
     let mut bad_cipher = synthetic_header_envelope();
     bad_cipher[7] = 2;
-    assert!(decrypt(b"passphrase", &bad_cipher).unwrap_err().to_string().contains("cipher"));
+    assert!(
+        decrypt(b"passphrase", &bad_cipher)
+            .unwrap_err()
+            .to_string()
+            .contains("cipher")
+    );
 }

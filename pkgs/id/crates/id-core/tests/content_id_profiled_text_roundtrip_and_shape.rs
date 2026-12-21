@@ -3,9 +3,7 @@
 use id_core::content_id::{
     ContentIdError, ContentTextForm, format_content_text, parse_content_text, raw_content_id,
 };
-use id_core::id_shape::{
-    ArrayId, ContentId, HashProfile, Id, IdShape, IdShapeError, ParsePolicy,
-};
+use id_core::id_shape::{ArrayId, ContentId, HashProfile, Id, IdShape, IdShapeError, ParsePolicy};
 
 #[test]
 fn profiled_text_roundtrips_for_both_hash_profiles() {
@@ -29,8 +27,8 @@ fn profiled_text_roundtrips_for_both_hash_profiles() {
 #[test]
 fn profiled_parser_rejects_well_formed_non_content_id_shapes() {
     let array_text = Id::Array(ArrayId::new(vec![None]).unwrap()).to_text();
-    let err = parse_content_text(&array_text, ContentTextForm::Profiled, ParsePolicy::ALL)
-        .unwrap_err();
+    let err =
+        parse_content_text(&array_text, ContentTextForm::Profiled, ParsePolicy::ALL).unwrap_err();
     assert_eq!(
         err,
         ContentIdError::Shape(IdShapeError::UnsupportedShape {

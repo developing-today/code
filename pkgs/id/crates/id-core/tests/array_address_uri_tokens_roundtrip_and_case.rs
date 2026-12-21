@@ -6,7 +6,10 @@ use id_core::array_address::ArrayAddress;
 fn uri_tokens_and_display_match_canonical_forms() {
     assert_eq!(ArrayAddress::empty().to_uri_tokens(), "");
     assert_eq!(ArrayAddress::empty().to_string(), "");
-    assert_eq!(ArrayAddress::from_uri_tokens("").unwrap(), ArrayAddress::empty());
+    assert_eq!(
+        ArrayAddress::from_uri_tokens("").unwrap(),
+        ArrayAddress::empty()
+    );
 
     let addr = ArrayAddress::new(vec![
         None,

@@ -36,6 +36,12 @@ fn binary_floats_order_by_sign_then_effective_bit_length_then_msb_bits() {
 
 #[test]
 fn equivalent_unnormalized_binary_floats_compare_equal() {
-    assert_eq!(compare(&bf(false, 4, -2), &bf(false, 1, 0)), Ok(Ordering::Equal));
-    assert_eq!(compare(&bf(true, 0, 10), &bf(false, 0, -5)), Ok(Ordering::Equal));
+    assert_eq!(
+        compare(&bf(false, 4, -2), &bf(false, 1, 0)),
+        Ok(Ordering::Equal)
+    );
+    assert_eq!(
+        compare(&bf(true, 0, 10), &bf(false, 0, -5)),
+        Ok(Ordering::Equal)
+    );
 }

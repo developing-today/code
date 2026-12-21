@@ -20,11 +20,19 @@ fn iroh_legacy_hex_roundtrips_and_base32_zero_parses_in_both_cases() {
     let zero_b32_lower = "a".repeat(IROH_BASE32_LEN);
     let zero_b32_upper = "A".repeat(IROH_BASE32_LEN);
     assert_eq!(
-        parse_content_text(&zero_b32_lower, ContentTextForm::IrohLegacy, ParsePolicy::ALL),
+        parse_content_text(
+            &zero_b32_lower,
+            ContentTextForm::IrohLegacy,
+            ParsePolicy::ALL
+        ),
         Ok(zero_id)
     );
     assert_eq!(
-        parse_content_text(&zero_b32_upper, ContentTextForm::IrohLegacy, ParsePolicy::ALL),
+        parse_content_text(
+            &zero_b32_upper,
+            ContentTextForm::IrohLegacy,
+            ParsePolicy::ALL
+        ),
         Ok(zero_id)
     );
 }
@@ -41,8 +49,13 @@ fn iroh_legacy_rejects_wrong_lengths_and_bad_characters_without_panicking() {
         "z".repeat(64),
         "!".repeat(52),
     ] {
-        let err = parse_content_text(&bad, ContentTextForm::IrohLegacy, ParsePolicy::ALL)
-            .unwrap_err();
-        assert_eq!(err.class(), "malformed", "bad input len={} must be malformed", bad.len());
+        let err =
+            parse_content_text(&bad, ContentTextForm::IrohLegacy, ParsePolicy::ALL).unwrap_err();
+        assert_eq!(
+            err.class(),
+            "malformed",
+            "bad input len={} must be malformed",
+            bad.len()
+        );
     }
 }

@@ -29,7 +29,11 @@ fn server_override_applies_only_to_matching_server_and_falls_back_when_cleared()
 
     cfg.set_namespace_default(def.namespace.clone(), ShorthandPolicy::new(1));
     assert_eq!(
-        cfg.set_server_override(srv_a.clone(), def.namespace.clone(), ShorthandPolicy::new(3)),
+        cfg.set_server_override(
+            srv_a.clone(),
+            def.namespace.clone(),
+            ShorthandPolicy::new(3)
+        ),
         None
     );
 

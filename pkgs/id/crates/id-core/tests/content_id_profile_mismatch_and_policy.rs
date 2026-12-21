@@ -29,7 +29,10 @@ fn policy_excluding_raw_blake3_rejects_legacy_bytes_and_legacy_text() {
         profile: IROH_PROFILE.token().to_owned(),
     });
 
-    assert_eq!(parse_legacy_bytes(&[0u8; 32], atlas_only), Err(expected.clone()));
+    assert_eq!(
+        parse_legacy_bytes(&[0u8; 32], atlas_only),
+        Err(expected.clone())
+    );
     let zero_hex = "0".repeat(64);
     assert_eq!(
         parse_content_text(&zero_hex, ContentTextForm::IrohLegacy, atlas_only),

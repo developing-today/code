@@ -23,7 +23,10 @@ fn set_replace_and_clear_namespace_default_return_previous_values() {
     let srv = RegistryId::server("srv-1").unwrap();
     let ns = NamespaceId::new("notes").unwrap();
 
-    assert_eq!(cfg.set_namespace_default(ns.clone(), ShorthandPolicy::new(1)), None);
+    assert_eq!(
+        cfg.set_namespace_default(ns.clone(), ShorthandPolicy::new(1)),
+        None
+    );
     assert_eq!(cfg.policy_for(&srv, &ns), Ok(ShorthandPolicy::new(1)));
 
     assert_eq!(
@@ -32,7 +35,10 @@ fn set_replace_and_clear_namespace_default_return_previous_values() {
     );
     assert_eq!(cfg.policy_for(&srv, &ns), Ok(ShorthandPolicy::new(3)));
 
-    assert_eq!(cfg.clear_namespace_default(&ns), Some(ShorthandPolicy::new(3)));
+    assert_eq!(
+        cfg.clear_namespace_default(&ns),
+        Some(ShorthandPolicy::new(3))
+    );
     assert_eq!(cfg.clear_namespace_default(&ns), None);
     assert_eq!(
         cfg.policy_for(&srv, &ns),

@@ -7,7 +7,10 @@ fn wrong_length_envelopes_fail_with_length_error() {
     for len in [0usize, 1, 59, 107, 109, 256] {
         let buf = vec![0u8; len];
         let err = decrypt(b"passphrase", &buf).unwrap_err().to_string();
-        assert!(err.contains("length"), "expected length error for len={len}, got {err}");
+        assert!(
+            err.contains("length"),
+            "expected length error for len={len}, got {err}"
+        );
     }
 }
 

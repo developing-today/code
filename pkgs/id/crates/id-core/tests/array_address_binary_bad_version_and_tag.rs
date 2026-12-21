@@ -8,7 +8,10 @@ fn bad_version_bytes_are_rejected() {
         assert_ne!(bad, FORMAT_VERSION);
         let mut raw = vec![bad];
         raw.extend_from_slice(&0u64.to_be_bytes());
-        assert_eq!(ArrayAddress::decode(&raw), Err(DecodeError::BadVersion(bad)));
+        assert_eq!(
+            ArrayAddress::decode(&raw),
+            Err(DecodeError::BadVersion(bad))
+        );
     }
 }
 
@@ -18,7 +21,10 @@ fn unknown_slot_tags_are_rejected() {
         let mut raw = vec![FORMAT_VERSION];
         raw.extend_from_slice(&1u64.to_be_bytes());
         raw.push(bad_tag);
-        assert_eq!(ArrayAddress::decode(&raw), Err(DecodeError::UnknownTag(bad_tag)));
+        assert_eq!(
+            ArrayAddress::decode(&raw),
+            Err(DecodeError::UnknownTag(bad_tag))
+        );
     }
 }
 
@@ -28,5 +34,8 @@ fn unknown_tag_in_second_slot_after_valid_first_slot_is_rejected() {
     raw.extend_from_slice(&2u64.to_be_bytes());
     raw.push(0x00); // valid null slot
     raw.push(0x09); // invalid tag
-    assert_eq!(ArrayAddress::decode(&raw), Err(DecodeError::UnknownTag(0x09)));
+    assert_eq!(
+        ArrayAddress::decode(&raw),
+        Err(DecodeError::UnknownTag(0x09))
+    );
 }
