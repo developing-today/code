@@ -138,7 +138,9 @@ fn revoked_namespace_is_never_served_from_the_cache() {
         .unwrap();
 
     state.revoke(&authorizer(), &context(), 1, &name).unwrap();
-    assert!(cache
-        .resolve(&state, authority("example.test"), &name)
-        .is_err());
+    assert!(
+        cache
+            .resolve(&state, authority("example.test"), &name)
+            .is_err()
+    );
 }

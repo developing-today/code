@@ -57,6 +57,9 @@ App := {}.{
 seat_names : List(Str)
 seat_names = ["n", "e", "s", "w"]
 
+help_text : Str
+help_text = "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help"
+
 init : U64 -> Model
 init = |seed| deal({
     seed: if seed == 0 { 1 } else { seed % 1000000007 },
@@ -162,7 +165,7 @@ update = |m, _pid, raw| {
         }
         "bid" => handle_bid(m, List.first(cmd.args) ?? "")
         "play" => handle_play(m, List.first(cmd.args) ?? "")
-        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help" }
+        "help" => { ..m, last_msg: help_text }
         "quit" => { ..m, last_msg: "BYE bridge" }
         _ => { ..m, last_msg: "ERROR: unknown_command" }
     }
@@ -390,7 +393,7 @@ layout = |m, _w, _h| view(m)
 projection : Model -> List(Str)
 projection = |m| {
     own = seat_index(m.viewer)
-    [
+    before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
         "viewer ${m.viewer}",
         "north: ${visible_hand(m, 0, own)}",
@@ -404,8 +407,16 @@ projection = |m| {
         "trick: ${cards_text(m.trick_cards)}",
         "dummy visible: ${if m.dummy_visible { "yes" } else { "no" }}",
         "deck commitment ${m.commitment}",
-        m.last_msg,
     ]
+    reveal = if hand_complete(m) {
+        [
+            "revealed deck: ${cards_text(m.deck)}",
+            "reveal commitment: ${if deck_commitment_valid(m) { "verified" } else { "INVALID" }}",
+        ]
+    } else {
+        []
+    }
+    List.concat(List.concat(before_reveal, reveal), [m.last_msg])
 }
 
 visible_hand : Model, U64, U64 -> Str
@@ -424,8 +435,18 @@ auction_text = |m| {
     Str.join_with(List.map(seq(List.len(m.auction_calls)), |i| "${seat_name((dealer + i) % 4)}:${List.get(m.auction_calls, i) ?? "?"}"), " ")
 }
 
+hand_complete : Model -> Bool
+hand_complete = |m| List.len(m.played_cards) >= 52
+
+## The oracle is the same canonical preimage sealed at deal time. The deck
+## stays private during play and is disclosed only after all 52 cards are played.
+deck_commitment_valid : Model -> Bool
+deck_commitment_valid = |m|
+    m.commitment == sha256_hex(Str.to_utf8("bridge hand ${U64.to_str(m.hand_no)} ${cards_text(m.deck)}"))
+
 records : Model -> Str
-records = |m| encode_json_safe(RocJson.Object([
+records = |m| {
+    before_reveal = [
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
     { key: "hand_counts", value: RocJson.Array(List.map(m.hands, |hand| RocJson.Number(U64.to_str(List.len(hand))))) },
@@ -436,26 +457,56 @@ records = |m| encode_json_safe(RocJson.Object([
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
     { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
     { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "" }) },
-    { key: "hand_complete", value: RocJson.Bool(List.len(m.played_cards) >= 52) },
+    { key: "hand_complete", value: RocJson.Bool(hand_complete(m)) },
     { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
     { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
     { key: "played_players", value: RocJson.Array(List.map(m.played_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "tricks_taken", value: RocJson.Array(List.map(m.tricks_taken, |count| RocJson.Number(U64.to_str(count)))) },
     { key: "dummy_visible", value: RocJson.Bool(m.dummy_visible) },
-]))
+    ]
+    reveal = if hand_complete(m) {
+        [
+            { key: "revealed_deck", value: RocJson.Array(List.map(m.deck, |card| RocJson.String(card_name(card)))) },
+            { key: "reveal_commitment_valid", value: RocJson.Bool(deck_commitment_valid(m)) },
+        ]
+    } else {
+        []
+    }
+    encode_json_safe(RocJson.Object(List.concat(before_reveal, reveal)))
+}
 
 wants : Model -> Str
 wants = |_m| "{}"
 
+## Replay reproduces the last successful bid or play. Seat switches, help and
+## rejected commands change the visible message without adding to that log.
+## Only known messages can override replay. Never save raw user commands.
+is_notice : Str, Str -> Bool
+is_notice = |viewer, msg|
+    msg == "VIEWER ${viewer}" or msg == help_text or msg == "BYE bridge"
+    or List.any(seat_names, |seat| msg == "ERROR: not_your_turn ${seat}")
+    or List.any([
+        "invalid_viewer", "invalid_seed", "unknown_command", "auction_closed",
+        "spectator_cannot_bid", "invalid_call", "bid_not_higher", "double_without_contract",
+        "already_doubled", "double_same_partnership", "invalid_redouble", "hand_complete",
+        "no_contract", "spectator_cannot_play", "invalid_card", "card_not_in_hand", "must_follow_suit",
+    ], |reason| msg == "ERROR: ${reason}")
+
 snapshot : Model -> Str
-snapshot = |m| encode_json_safe(RocJson.Object([
-    { key: "v", value: RocJson.String("BRIDGE2") },
-    { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "viewer", value: RocJson.String(m.viewer) },
-    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
-    { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
-]))
+snapshot = |m| {
+    fields = [
+        { key: "v", value: RocJson.String("BRIDGE2") },
+        { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
+        { key: "viewer", value: RocJson.String(m.viewer) },
+        { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+        { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
+    ]
+    saved = if is_notice(m.viewer, m.last_msg) {
+        List.append(fields, { key: "notice", value: RocJson.String(m.last_msg) })
+    } else { fields }
+    encode_json_safe(RocJson.Object(saved))
+}
 
 restore : Str -> Model
 restore = |raw| {
@@ -466,13 +517,16 @@ restore = |raw| {
         match RocJson.decode(raw) {
             Err(_) => init(0)
             Ok(obj) => {
-                seed = json_u64_or(obj, "seed", 0)
+                seed = json_u64_or(obj, "seed", 1000000007)
                 viewer = json_str_or(obj, "viewer", "n")
                 version = json_str_or(obj, "v", "")
-                if (version != "BRIDGE1" and version != "BRIDGE2") or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+                if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
                     init(0)
                 } else {
-                    replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
+                    # A positive multiple of the modulus saves a zero remainder.
+                    # init(0) has a different meaning: choose the default deal.
+                    first = init(if seed == 0 { 1000000007 } else { seed })
+                    replayed = List.fold(json_array(obj, "auction_calls"), { model: first, valid: Bool.True }, |acc, value| {
                         call = json_as_str(value)
                         acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
                         next = update(acting, 0, "bid ${call}")
@@ -484,7 +538,10 @@ restore = |raw| {
                         next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
-                    if played.valid { { ..played.model, viewer: viewer } } else { init(0) }
+                    notice = json_str_or(obj, "notice", "")
+                    if !played.valid { init(0) }
+                    else if is_notice(viewer, notice) { { ..played.model, viewer, last_msg: notice } }
+                    else { { ..played.model, viewer } }
                 }
             }
         }
@@ -572,6 +629,36 @@ expect {
     and legacy.commitment == original.commitment
     and legacy.hands == original.hands
 }
+
+## Oracle: a restored game follows the same visible and public transcript
+## as uninterrupted play, including feedback between successful actions.
+expect {
+    steps = [
+        "bid 1C", "as e", "bid pass", "as s", "bid pass", "as w", "bid pass",
+        "as e", "play 8C", "as n", "as spectator", "play 9D", "help", "quit",
+    ]
+    start = init(41)
+    result = List.fold(steps, { live: start, loaded: start, exact: Bool.True }, |acc, command| {
+        live = update(acc.live, 1, command)
+        saved = snapshot(update(acc.loaded, 1, command))
+        loaded = restore(saved)
+        exact = view(loaded) == view(live) and records(loaded) == records(live) and snapshot(loaded) == saved
+        { live, loaded, exact: acc.exact and exact }
+    })
+    result.exact and result.loaded.dummy_visible and List.len(result.loaded.played_cards) == 1
+}
+
+## Oracle: a zero seed remainder is a real deal, distinct from the default
+## deal. Old saves without notice fields and unknown notices use replay.
+expect {
+    zero = init(1000000007)
+    legacy = restore("{\"v\":\"BRIDGE2\",\"seed\":41,\"viewer\":\"n\",\"auction_calls\":[],\"play_calls\":[]}")
+    unknown = restore("{\"v\":\"BRIDGE2\",\"seed\":41,\"viewer\":\"n\",\"notice\":\"forged\"}")
+    view(restore(snapshot(zero))) == view(zero)
+    and view(legacy) == view(init(41))
+    and view(unknown) == view(legacy)
+}
+
 bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
@@ -883,17 +970,32 @@ expect {
     and List.len(rejected.played_cards) == 0
 }
 
-## The final card completes the hand, closes the turn and preserves the
-## deferred-scoring state explicitly in the public record.
+## The oracle is the deal-time SHA-256 preimage: before the 52nd play public
+## records reveal no deck; after hand completion the full deck is disclosed
+## and its commitment must verify.
 expect {
-    state = { ..init(53), viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
+    dealt = init(53)
+    before = records(dealt)
+    completed_state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[], [], [], []], trick_cards: [], trick_players: [], played_cards: dealt.deck, played_players: List.repeat(0, 52) }
+    complete_record = records(completed_state)
+    completed_projection = Str.join_with(projection({ ..completed_state, viewer: "spectator" }), "\n")
+    tampered_deck = List.map(seq(52), |i| if i == 0 { (List.get(dealt.deck, i) ?? 0) + 1 } else { List.get(dealt.deck, i) ?? 0 })
+    tampered_record = records({ ..completed_state, deck: tampered_deck })
+    state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
     completed = update(state, 0, "play 5C")
     Str.contains(completed.last_msg, "HAND COMPLETE")
     and List.len(completed.trick_cards) == 0
     and Str.contains(records(completed), "\"hand_complete\":true")
+    and Str.contains(records(completed), "\"revealed_deck\"")
+    and Str.contains(records(completed), "\"reveal_commitment_valid\":true")
     and Str.contains(records(completed), "\"play_turn\":\"\"")
     and Str.contains(Str.join_with(projection(completed), "\n"), "play turn: -")
     and Str.contains(update(completed, 0, "play 2C").last_msg, "ERROR: hand_complete")
+    and !Str.contains(before, "revealed_deck")
+    and Str.contains(complete_record, "\"revealed_deck\"")
+    and Str.contains(complete_record, "\"reveal_commitment_valid\":true")
+    and Str.contains(completed_projection, "revealed deck:")
+    and Str.contains(tampered_record, "\"reveal_commitment_valid\":false")
 }
 
 ## Trick winner follows Bridge strain rules: a trump beats the led suit, and
@@ -956,4 +1058,3 @@ expect {
     and w.highest_contract == 0
     and w.auction_closed
 }
-

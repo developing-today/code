@@ -15,16 +15,18 @@
 # --report prints one census-readable line per binary:
 #   binary=<name> pin=<version|unpinned> running=<version|none>
 #   status=<match|drift|missing|unpinned> pending=<version|none>
-#   pending_status=<not-checked|pin-match|mismatch|missing|unreadable|unpinned>
+#   pending_status=<not-checked|pin-match|mismatch|missing|unreadable|unverified|integrity-mismatch|unpinned>
 # Running/pending versions come from executing the installed/staged
 # binary with the row's version_args and taking the first X.Y.Z token.
 # The report NEVER downloads, swaps, or restarts anything: it is the
 # read-only pin/running/pending leg the drift census (#14134 / #18344)
 # reads for the binaries the fleet keeper does not cover. Pass --stage-dir
 # to inspect a stage created by --stage; without it pending is not checked.
-# A pending pin-match reports the staged binary's version, not its artifact
-# checksum or provenance. Binaries are looked up in --bin-dir when given,
-# else on PATH.
+# A pending candidate is executed only when its bytes match the stage-time
+# SHA-256 recorded in .pinned-binaries.sha256. Missing manifest entries report
+# unverified; changed bytes report integrity-mismatch. This detects post-stage
+# mutation, not malicious rewriting of both a binary and its manifest.
+# Binaries are looked up in --bin-dir when given, else on PATH.
 #
 # --stage --stage-dir <new-dir> downloads each pinned artifact, verifies its
 # SHA-256 and reported version, and extracts binaries into a new directory.
@@ -267,6 +269,18 @@ validate() {
   [ "$errors" -eq 0 ]
 }
 
+stage_digest() {
+  # A --stage publication includes a digest for every extracted executable.
+  # Reject missing/duplicate/malformed entries rather than trusting a path
+  # supplied to --report --stage-dir.
+  local manifest="$1/.pinned-binaries.sha256" binary=$2
+  [ -f "$manifest" ] || return 1
+  awk -F '\t' -v name="$binary" '
+    $2 == name { count++; digest=$1; if (NF != 2 || digest !~ /^[0-9a-f]{64}$/) invalid=1 }
+    END { if (count == 1 && !invalid) print digest; else exit 1 }
+  ' "$manifest"
+}
+
 version_from_path() {
   # $1 = binary path, $2 = version_args (single word in the table).
   local path=$1 vargs=$2 out
@@ -289,7 +303,7 @@ running_version() {
 }
 
 report() {
-  local binary version url sha256 format vargs extra running status pin pending pending_status staged_version
+  local binary version url sha256 format vargs extra running status pin pending pending_status staged_version local_digest actual_digest
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
     pending="none"
     pending_status="not-checked"
@@ -314,15 +328,23 @@ report() {
         if [ ! -x "$STAGE_DIR/$binary" ]; then
           pending_status="missing"
         else
-          staged_version="$(version_from_path "$STAGE_DIR/$binary" "$vargs" || true)"
-          if [ -z "$staged_version" ]; then
-            pending_status="unreadable"
+          local_digest="$(stage_digest "$STAGE_DIR" "$binary" || true)"
+          actual_digest="$(sha256sum "$STAGE_DIR/$binary" | awk '{print $1}')"
+          if [ -z "$local_digest" ]; then
+            pending_status="unverified"
+          elif [ "$local_digest" != "$actual_digest" ]; then
+            pending_status="integrity-mismatch"
           else
-            pending="$staged_version"
-            if [ "$staged_version" = "$version" ]; then
-              pending_status="pin-match"
+            staged_version="$(version_from_path "$STAGE_DIR/$binary" "$vargs" || true)"
+            if [ -z "$staged_version" ]; then
+              pending_status="unreadable"
             else
-              pending_status="mismatch"
+              pending="$staged_version"
+              if [ "$staged_version" = "$version" ]; then
+                pending_status="pin-match"
+              else
+                pending_status="mismatch"
+              fi
             fi
           fi
         fi
@@ -410,6 +432,7 @@ PY
       echo "pinned-binaries: $binary: staged version mismatch (expected $version, got ${staged_version:-unavailable})" >&2
       return 1
     fi
+    printf '%s\t%s\n' "$(sha256sum "$STAGING_DIR/$binary" | awk '{print $1}')" "$binary" >>"$STAGING_DIR/.pinned-binaries.sha256"
     rm -f "$archive"
   done < <(rows)
   # A destination can appear while artifacts are downloading. GNU mv -n

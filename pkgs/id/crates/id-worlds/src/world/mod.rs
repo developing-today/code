@@ -36,6 +36,7 @@ pub(crate) mod audit;
 mod clock;
 mod coordinator;
 mod core;
+mod fanout;
 mod handle;
 mod handoff_operations;
 pub mod hotness;
@@ -46,6 +47,7 @@ mod metrics;
 pub mod native_handoff;
 pub mod overload;
 mod provider_broker;
+mod release_change;
 mod replica;
 mod replication;
 mod replication_receiver;
@@ -55,12 +57,15 @@ pub mod spill_gate;
 pub mod spill_pool;
 mod upgrade;
 mod util;
+mod ws_client;
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod admission_lock_tests;
+#[cfg(test)]
+mod charter_tests;
 #[cfg(test)]
 mod governance_grant_tests;
 
@@ -78,12 +83,14 @@ pub use admission_lease::{
 pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
-    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
+    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner,
+    ExportDispatchPermit, ExportReceipt, HandoffCompletion, HandoffStage, ImportReceipt,
+    ObserveOutcome, OwnerAssignment, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
+pub(crate) use fanout::LiveEvent;
+pub(crate) use handle::ProjectedLive;
 pub use handle::WorldHandle;
 pub use handoff_operations::{
     ClientRoute, HandoffOperations, HandoffOpsEntry, HandoffOpsSnapshot, OperationKind, OpsError,
@@ -96,12 +103,13 @@ pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
     CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS,
     JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB, JOURNAL_VERSION_CHAT_REFUSAL,
-    JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
-    JOURNAL_VERSION_GOVERNANCE_GRANTS, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
-    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
-    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP,
-    JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE,
-    JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_CONSTITUTION,
+    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_GOVERNANCE_GRANTS,
+    JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+    JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
+    JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP, JOURNAL_VERSION_MIRROR_RECEIPT,
+    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
+    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
     JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
     JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
     JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
@@ -123,6 +131,10 @@ pub use overload::{
     OverloadSignal,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
+pub use release_change::{
+    ActivationRecord, DowngradePlan, DowngradeRefusal, ReleaseChange, ReleaseId,
+    classify_release_change, plan_downgrade,
+};
 pub use replica::{
     ReplicaCursor, ReplicaFreshness, ReplicaRestore, parse_replica_journal,
     restore_replica_entries, restore_replica_entries_with_runtime, restore_replica_journal,
@@ -313,6 +325,27 @@ pub struct WorldEvent {
     pub kind: WorldEventKind,
 }
 
+/// Stable identity for one browser form submission, pinned to the form
+/// revision that supplied its answers. Replays of the same identity can
+/// return the host's recorded acknowledgement without delivering twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormSubmissionAttempt {
+    pub id: String,
+    pub revision: u32,
+}
+
+impl FormSubmissionAttempt {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.revision > 0
+            && !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }
+}
+
 /// Outcome of submitting a deferred result to a pending form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormSubmissionStatus {
@@ -492,6 +525,11 @@ pub struct BundleProvenance {
     /// The server trust-list decision that admitted this installed bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_trust: Option<TrustDecision>,
+    /// Optional local capability audit evidence bound to this release and
+    /// module. This is persisted with the install event but is not an
+    /// admission decision; consumers must revalidate provenance before use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_audit: Option<serde_json::Value>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
@@ -1534,6 +1572,10 @@ pub struct RestoredWorld {
     /// Inputs committed after the install or checkpoint, in order, to replay
     /// through it.
     pub replay: Vec<WorldEvent>,
+    /// Writer-recovery leaves synthesized from open journal presence. The
+    /// durable writer-open path must append these before exposing replication;
+    /// replica restore leaves this empty and preserves journaled presence.
+    pub recovery_events: Vec<WorldEvent>,
     /// Live presence reconstructed from journaled `players` events. Writer
     /// restore clears it after synthesizing the process-restart leaves;
     /// replica restore retains it at the verified cursor.
@@ -2190,6 +2232,14 @@ pub(crate) struct AdminEventHistory {
 /// through the journal/admin path.
 #[must_use]
 pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<WorldEvent> {
+    projected_event(scopes, event).map(std::borrow::Cow::into_owned)
+}
+
+// Unchanged payloads can stay shared. A redaction gets its own storage.
+fn projected_event(
+    scopes: WorldScopes,
+    event: &WorldEvent,
+) -> Option<std::borrow::Cow<'_, WorldEvent>> {
     match &event.kind {
         WorldEventKind::Chat(_) if !scopes.reads_chat() => None,
         WorldEventKind::System { .. } => None,
@@ -2200,9 +2250,9 @@ pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<Worl
             if let WorldEventKind::ProgramInstalled { seed, .. } = &mut shown.kind {
                 *seed = 0;
             }
-            Some(shown)
+            Some(std::borrow::Cow::Owned(shown))
         }
-        _ => Some(event.clone()),
+        _ => Some(std::borrow::Cow::Borrowed(event)),
     }
 }
 

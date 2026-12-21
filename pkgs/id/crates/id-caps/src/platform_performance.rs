@@ -283,10 +283,12 @@ pub fn assess_fixture_update_budget(
     ) && let Some(signed) = evidence
         && signed.evidence.fixture_digest != expected_fixture_digest
     {
-        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch {
-            expected: expected_fixture_digest.to_owned(),
-            observed: signed.evidence.fixture_digest.clone(),
-        });
+        return PerformanceBudgetStatus::Refused(
+            PerformanceEvidenceRefusal::FixtureDigestMismatch {
+                expected: expected_fixture_digest.to_owned(),
+                observed: signed.evidence.fixture_digest.clone(),
+            },
+        );
     }
     assessment
 }
@@ -671,12 +673,19 @@ mod tests {
         let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
         let host = facts.host_profile.as_str();
         let digest = facts.fixture_digest.as_str();
-        assert!(assess_fixture_update_budget(&declaration, Some(&signed), host, digest, 1).meets_budget());
+        assert!(
+            assess_fixture_update_budget(&declaration, Some(&signed), host, digest, 1)
+                .meets_budget()
+        );
         assert_eq!(
             assess_fixture_update_budget(&declaration, None, host, digest, 1),
             PerformanceBudgetStatus::Unknown,
         );
-        let other = if digest == "c".repeat(64) { "d".repeat(64) } else { "c".repeat(64) };
+        let other = if digest == "c".repeat(64) {
+            "d".repeat(64)
+        } else {
+            "c".repeat(64)
+        };
         assert_eq!(
             assess_fixture_update_budget(&declaration, Some(&signed), host, &other, 1),
             PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch {
@@ -701,11 +710,22 @@ mod tests {
             samples: std::num::NonZeroU32::new(samples).unwrap(),
             window_ms: std::num::NonZeroU64::new(window_ms).unwrap(),
         };
-        let assess = |sidecar, rate, floor| assess_sampled_fixture_update_budget(
-            &declaration, sidecar, &facts.host_profile, &facts.fixture_digest, rate, floor,
-        );
+        let assess = |sidecar, rate, floor| {
+            assess_sampled_fixture_update_budget(
+                &declaration,
+                sidecar,
+                &facts.host_profile,
+                &facts.fixture_digest,
+                rate,
+                floor,
+            )
+        };
 
-        assert!(assess(Some(&signed), 50_000, floor(5, 1_000)).unwrap().meets_budget());
+        assert!(
+            assess(Some(&signed), 50_000, floor(5, 1_000))
+                .unwrap()
+                .meets_budget()
+        );
         assert!(matches!(
             assess(Some(&signed), 50_001, floor(5, 1_000)),
             Ok(PerformanceBudgetStatus::BelowBudget { .. }),
@@ -719,7 +739,61 @@ mod tests {
                 }),
             );
         }
-        assert_eq!(assess(None, 1, floor(6, 1_001)), Ok(PerformanceBudgetStatus::Unknown));
+        assert_eq!(
+            assess(None, 1, floor(6, 1_001)),
+            Ok(PerformanceBudgetStatus::Unknown)
+        );
+    }
+
+    #[test]
+    fn sampling_floor_does_not_mask_mismatched_measurement_context() {
+        let declaration = declaration();
+        let facts = evidence(&declaration);
+        let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
+        let other_host = "runner-x86_64-b";
+        let other_fixture = "b".repeat(64);
+        let floor = PerformanceSamplingFloor {
+            samples: std::num::NonZeroU32::new(facts.sample_count + 1).unwrap(),
+            window_ms: std::num::NonZeroU64::new(facts.measurement_window_ms + 1).unwrap(),
+        };
+        let assess = |host: &str, fixture: &str| {
+            assess_sampled_fixture_update_budget(
+                &declaration,
+                Some(&signed),
+                host,
+                fixture,
+                facts.minimum_updates_per_second,
+                floor,
+            )
+        };
+
+        assert_eq!(
+            assess(&facts.host_profile, &facts.fixture_digest),
+            Err(InsufficientPerformanceSampling {
+                observed_samples: facts.sample_count,
+                observed_window_ms: facts.measurement_window_ms,
+            }),
+        );
+        assert_eq!(
+            assess(&facts.host_profile, &other_fixture),
+            Ok(PerformanceBudgetStatus::Refused(
+                PerformanceEvidenceRefusal::FixtureDigestMismatch {
+                    expected: other_fixture.clone(),
+                    observed: facts.fixture_digest.clone(),
+                },
+            )),
+        );
+        for fixture in [&facts.fixture_digest, &other_fixture] {
+            assert_eq!(
+                assess(other_host, fixture),
+                Ok(PerformanceBudgetStatus::Refused(
+                    PerformanceEvidenceRefusal::HostProfileMismatch {
+                        expected: other_host.to_owned(),
+                        observed: facts.host_profile.clone(),
+                    },
+                )),
+            );
+        }
     }
 
     #[test]

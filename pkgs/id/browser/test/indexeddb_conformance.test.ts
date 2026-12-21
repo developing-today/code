@@ -354,6 +354,73 @@ async function runInEngine(base: string): Promise<any> {
   }
 }
 
+if ((process.env.ID_INDEXEDDB_ENGINE ?? "chromium") === "chromium") {
+  test("indexeddb conformance: two same-origin tabs commit one immutable batch", { timeout: 180_000 }, async () => {
+    const server = await startServer();
+    try {
+      const { cdp, process: child, userDataDir } = await launchChromium();
+      try {
+        async function openTab() {
+          const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+          const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+          await cdp.send("Page.enable", {}, sessionId);
+          const loaded = cdp.waitEvent("Page.loadEventFired", sessionId);
+          await cdp.send("Page.navigate", { url: `${server.base}/` }, sessionId);
+          await loaded;
+          return { targetId, sessionId };
+        }
+        const first = await openTab();
+        const second = await openTab();
+        assert.notEqual(first.targetId, second.targetId);
+        async function evaluate(sessionId: string, expression: string) {
+          const response = await cdp.send("Runtime.evaluate", {
+            expression, awaitPromise: true, returnByValue: true,
+          }, sessionId);
+          assert.equal(response.exceptionDetails, undefined, JSON.stringify(response.exceptionDetails));
+          return response.result.value;
+        }
+        const setup = `(async () => {
+          const { IndexedDbStore } = await import("/src/indexeddb_store.js");
+          globalThis.tabStore = await IndexedDbStore.open("id-two-tab-batch", ["notes", "tags"]);
+          return location.origin;
+        })()`;
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, setup),
+          evaluate(second.sessionId, setup),
+        ]), [server.base, server.base]);
+        const batch = [
+          { namespace: "notes", id: "note", value: "initial" },
+          { namespace: "tags", id: "tag", value: "initial" },
+        ];
+        const commit = (id: string, value: string) =>
+          `tabStore.commitBatch(${JSON.stringify(id)}, ${JSON.stringify(batch.map((write) => ({ ...write, value })))})`;
+        const read = "Promise.all([tabStore.scan('notes'), tabStore.scan('tags')])";
+        const initial = [[["note", "initial"]], [["tag", "initial"]]];
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, commit("shared", "initial")),
+          evaluate(second.sessionId, commit("shared", "initial")),
+        ]), ["committed", "committed"]);
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, read), evaluate(second.sessionId, read),
+        ]), [initial, initial]);
+
+        assert.equal(await evaluate(first.sessionId, commit("later", "updated")), "committed");
+        assert.equal(await evaluate(second.sessionId, commit("shared", "initial")), "committed");
+        const updated = [[["note", "updated"]], [["tag", "updated"]]];
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, read), evaluate(second.sessionId, read),
+        ]), [updated, updated]);
+      } finally {
+        cdp.close();
+        child.kill("SIGKILL");
+        rmSync(userDataDir, { recursive: true, force: true });
+      }
+    } finally {
+      server.close();
+    }
+  });
+}
+
 // ----------------------------------------------------------------
 
 test("the shared fixture declares the adopted request-batch profile exactly once", () => {

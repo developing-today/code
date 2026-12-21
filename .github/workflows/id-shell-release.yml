@@ -50,6 +50,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ inputs.app }}-${{ inputs.platform }}
   cancel-in-progress: false
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   plan-tests:
     name: "release: shell plan contract"

@@ -306,6 +306,7 @@ pub fn export_trust_bundle(req: &TrustExportRequest, out_dir: &Path) -> Result<B
         // A trust bundle holds no key material in any location.
         key_location: "none".to_string(),
         cross_signing: None,
+        base_domain: None,
         certificates,
         files: Vec::new(),
         revocations: Vec::new(),

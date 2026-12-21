@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlparse
 
 from ghb_common import backup_root, load_plan, mirror_path, valid_mirror
@@ -25,6 +26,107 @@ FLEET_REPOS = (
 )
 REPO_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
 GIT_TIMEOUT_SECONDS = 1800
+
+# Push robustness (#25769): since 2026-12-10 every hosted publish of
+# developing-today/code has died on one bulk push — GitHub's remote
+# answers "Internal Server Error" and rejects a single ref, and the
+# one-shot bulk push lets that one ref hold every other ref (and the
+# mirror's main) hostage for days. A transient-looking bulk failure is
+# therefore retried with backoff, and a bulk push that still fails is
+# retried ref by ref so the refs GitHub accepts land and only the
+# refs it rejects are named in the failure.
+PUSH_ATTEMPTS = 3
+PUSH_RETRY_DELAY_SECONDS = (5, 20)
+TRANSIENT_PUSH_MARKERS = (
+    "Internal Server Error",
+    "remote rejected",
+    "Connection reset",
+    "Connection timed out",
+    "Operation timed out",
+    "timed out",
+    "502",
+    "503",
+)
+
+
+def _push_error_is_transient(exc):
+    return any(marker in str(exc) for marker in TRANSIENT_PUSH_MARKERS)
+
+
+def _push_once(source, destination, refspecs, *, prune=False):
+    args = ["--git-dir", source, "push"]
+    if prune:
+        args.append("--prune")
+    args.append(destination)
+    args.extend(refspecs)
+    _git(args)
+
+
+def _push_ref_by_ref(source, destination, expected, *, prune=False):
+    """Push every ref individually; return the refs that still fail.
+
+    Refs the destination already holds at the expected oid are
+    skipped. With prune, destination-only refs are deleted one by
+    one. A ref that fails even alone is a genuinely rejected ref
+    (the #25769 poison-ref shape), not collateral of a bulk failure.
+    """
+    try:
+        current = _refs(destination, remote=True)
+    except RuntimeError:
+        current = {}
+    failed = []
+    for ref in sorted(expected):
+        if current.get(ref) == expected[ref]:
+            continue
+        try:
+            _push_once(source, destination, [f"+{ref}:{ref}"])
+        except RuntimeError:
+            failed.append(ref)
+    if prune:
+        for ref in sorted(set(current) - set(expected)):
+            try:
+                _push_once(source, destination, [f":{ref}"])
+            except RuntimeError:
+                failed.append(f"{ref} (delete)")
+    return failed
+
+
+def _push(source, destination, expected, *, prune=False):
+    """Bulk-push all refs, with transient retry and per-ref isolation."""
+    refspecs = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
+    last_exc = None
+    for attempt in range(PUSH_ATTEMPTS):
+        try:
+            _push_once(source, destination, refspecs, prune=prune)
+            return
+        except RuntimeError as exc:
+            last_exc = exc
+            if not _push_error_is_transient(exc):
+                raise
+            if attempt + 1 < PUSH_ATTEMPTS:
+                delay = PUSH_RETRY_DELAY_SECONDS[
+                    min(attempt, len(PUSH_RETRY_DELAY_SECONDS) - 1)
+                ]
+                print(
+                    f"github-backup: push to {destination} failed with a "
+                    f"transient remote error (attempt {attempt + 1}/"
+                    f"{PUSH_ATTEMPTS}); retrying in {delay}s: {exc}",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+    failed = _push_ref_by_ref(source, destination, expected, prune=prune)
+    if failed:
+        raise RuntimeError(
+            f"push to {destination} failed for {len(failed)} ref(s) after "
+            f"bulk retry and per-ref isolation: {', '.join(failed[:5])}"
+            + ("…" if len(failed) > 5 else "")
+            + f"; bulk error: {last_exc}"
+        )
+    print(
+        f"github-backup: push to {destination} recovered by per-ref "
+        "isolation after the bulk push failed transiently",
+        file=sys.stderr,
+    )
 
 
 def _git(args, *, timeout=GIT_TIMEOUT_SECONDS):
@@ -212,16 +314,7 @@ def sync_mirror(source, destination):
         # Without --prune this first push transfers the replacement branch but
         # leaves the old default branch available until GitHub accepts the
         # metadata change.
-        _git(
-            [
-                "--git-dir",
-                source,
-                "push",
-                destination,
-                "+refs/heads/*:refs/heads/*",
-                "+refs/tags/*:refs/tags/*",
-            ]
-        )
+        _push(source, destination, expected)
         _gh(
             [
                 f"repos/{repository}",
@@ -231,17 +324,7 @@ def sync_mirror(source, destination):
                 f"default_branch={source_default.removeprefix('refs/heads/')}",
             ]
         )
-    _git(
-        [
-            "--git-dir",
-            source,
-            "push",
-            "--prune",
-            destination,
-            "+refs/heads/*:refs/heads/*",
-            "+refs/tags/*:refs/tags/*",
-        ]
-    )
+    _push(source, destination, expected, prune=True)
     actual = _refs(destination, remote=True)
     if actual != expected:
         missing = sorted(set(expected) - set(actual))

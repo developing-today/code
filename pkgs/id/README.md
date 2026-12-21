@@ -15,7 +15,8 @@ package's front door.
 
 ## Features
 
-- [Portable graph collections](scripts/graph/README.md) — share references or verified files, link objects, query with SPARQL and combine Atlas search with graph filters.
+- [Roc application libraries](packages/README.md) — look up a function, generate an editable app and build it for the browser, Linux terminal or ID world host. The [app development guide](book/development/app-development.md#build-an-editable-app-with-the-roc-kit) walks through the first save and restore.
+- [Native portable graphs](scripts/graph/README.md#native-graph-in-the-main-id-binary) — evaluate app proposals, query connected links and share selected records and verified content with `id graph`.
 - **P2P File Sharing**: Store and retrieve files using content-addressed hashes over the Iroh network
 - **Named Tags**: Reference files by human-readable names instead of hashes
 - **Metadata Tags**: Attach arbitrary key-value metadata to files with binary-safe keys/values and structured search syntax
@@ -326,6 +327,7 @@ it is — a valid world capability, minted by the host's admin with
 | `doc`           |                                | Publish documents; list events/frontier/history         |
 | `claim`         |                                | Tag claims on any subject (set, clear, search)          |
 | `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
+| `graph`         |                                | Evaluate app plans, query and share portable graph collections |
 | `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
 | `talk`          |                                | Talk pages: post on and list an object's discussion     |
 | `hosted`        |                                | Push to and pull from a hosted instance over the bridge |
