@@ -81,3 +81,41 @@ expect {
             _ => Bool.False
         }
 }
+
+focus_segment_matches : Focus.Plan, Focus.Segment -> Bool
+focus_segment_matches = |spec, part| {
+    duration = part.end_seconds - part.start_seconds
+    match (part.kind, Focus.position(spec, part.start_seconds), Focus.position(spec, part.end_seconds - 1)) {
+        (Focus.SegmentKind.Work, Ok(Focus.Phase.Working(a)), Ok(Focus.Phase.Working(b))) =>
+            a.block == part.block and b.block == part.block and a.remaining == duration and b.remaining == 1
+        (Focus.SegmentKind.Break, Ok(Focus.Phase.Resting(a)), Ok(Focus.Phase.Resting(b))) =>
+            a.block == part.block and b.block == part.block and a.remaining == duration and b.remaining == 1
+        _ => Bool.False
+    }
+}
+
+expect {
+    timeline_plan : Focus.Plan
+    timeline_plan = { work_seconds: 10, break_seconds: 4, blocks: 2 }
+    match Focus.timeline(timeline_plan) {
+        Ok(segments) => List.all(segments, |seg| focus_segment_matches(timeline_plan, seg))
+            and List.map(segments, |seg| (seg.block, seg.start_seconds, seg.end_seconds)) == [(1, 0, 10), (1, 10, 14), (2, 14, 24)]
+        _ => Bool.False
+    }
+}
+
+expect {
+    timeline_max : Focus.Plan
+    timeline_max = { work_seconds: 86_400, break_seconds: 86_400, blocks: 31 }
+    match (Focus.timeline(timeline_max), Focus.timeline({ ..timeline_max, break_seconds: 0 }),
+        Focus.timeline({ ..timeline_max, work_seconds: 0 }), Focus.total_seconds(timeline_max)) {
+        (Ok(full_timeline), Ok(work_only), Err(Focus.Failure.InvalidWork), Ok(total)) =>
+            List.len(full_timeline) == 61 and List.len(work_only) == 31
+            and List.all(full_timeline, |seg| focus_segment_matches(timeline_max, seg))
+            and match List.get(full_timeline, 60) {
+                Ok(last_seg) => last_seg.block == 31 and last_seg.end_seconds == total
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}

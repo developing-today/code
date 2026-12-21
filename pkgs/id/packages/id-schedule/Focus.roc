@@ -42,6 +42,33 @@ Focus := {}.{
         }
     }
 
+    SegmentKind := [Work, Break].{}
+    Segment := { block : U64, start_seconds : U64, end_seconds : U64, kind : SegmentKind }.{}
+
+    ## Enumerate nonempty half-open work and break intervals from plan start.
+    ## A break belongs to the work block preceding it. No trailing break.
+    timeline : Plan -> Try(List(Segment), Failure)
+    timeline = |plan| match validate_total(plan) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            cycle = plan.work_seconds + plan.break_seconds
+            per_block = List.map_with_index(List.repeat(Bool.True, plan.blocks), |_, i| {
+                block = i + 1
+                start_seconds = i * cycle
+                work_end = start_seconds + plan.work_seconds
+                work : Segment
+                work = { block, start_seconds, end_seconds: work_end, kind: SegmentKind.Work }
+                if block == plan.blocks or plan.break_seconds == 0 { [work] }
+                else {
+                    rest : Segment
+                    rest = { block, start_seconds: work_end, end_seconds: start_seconds + cycle, kind: SegmentKind.Break }
+                    [work, rest]
+                }
+            })
+            Ok(List.fold(per_block, [], |segments, next| List.concat(segments, next)))
+        }
+    }
+
     ## Blocks are numbered from one. There is never a break after the final
     ## block. A zero-second break goes directly to the next block.
     position : Plan, U64 -> Try(Phase, Failure)
