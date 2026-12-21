@@ -8,19 +8,10 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"
-id-core = { path = "../id-core", default-features = false, features = [
-  "world",
-] }
+id-core = { path = "../id-core", default-features = false, features = ["world"] }
 id-platform-html = { path = "../id-platform-html" }
 id-render = { path = "../id-render" }
-tokio = { version = "1", features = [
-  "io-util",
-  "net",
-  "rt",
-  "sync",
-  "macros",
-  "time",
-] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "macros", "time"] }
 
 [lints.rust]
 unsafe_code = "warn"
@@ -36,10 +27,10 @@ unused_qualifications = "warn"
 [lints.clippy]
 # Correctness lints indicate likely bugs: they stay at deny even
 # though the broader groups warn (workspace audit, #25105).
-correctness = { level = "deny", priority = 0 }
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

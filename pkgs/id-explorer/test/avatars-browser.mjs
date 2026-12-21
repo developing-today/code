@@ -63,6 +63,8 @@ try{
   await view.locator(".id-presets svg").waitFor();
   assert.equal(await view.locator(".id-presets canvas").evaluate(c=>c.width),9);
   const original=await view.locator(".id-presets svg").evaluate(n=>n.outerHTML);
+  const code=await view.locator(".id-presets").getByText(/V2 preset code/).innerText();
+  assert.match(code,/p2:[0-9a-z]{8}$/);
   assert.equal(await view.locator(".id-picture,.id-presets button").count(),0);
   assert.equal(await view.locator(".id-presets bdi").last().innerText(),classic);
   await guest.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true}));
@@ -113,6 +115,7 @@ try{
   await view.locator(".id-preview svg").waitFor();
   await view.locator(".id-presets summary").tap();
   assert.equal(await view.locator(".id-presets svg").evaluate(n=>n.outerHTML),original);
+  assert.equal(await view.locator(".id-presets").getByText(/V2 preset code/).innerText(),code);
   await guest.goto(origin+path+"&offline=1");
   assert.equal(await guest.locator("#profile").innerText(),"Profiles are available on Launchpad.");
   assert.deepEqual(errors,[]);

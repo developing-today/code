@@ -8,7 +8,7 @@
 //! Integration tests link the normal build — one instance — so the suite
 //! sits here, unchanged in what it checks.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Debug;
@@ -871,6 +871,59 @@ async fn test_log_entries_stream_each_position_once_in_order() {
     assert_eq!(entries_of(&store, &who, Some(1), Some(3)).await.len(), 2);
 }
 
+/// Counts wake-ups, so a test can see whether a poll asked to be woken.
+struct CountingWaker(std::sync::atomic::AtomicUsize);
+
+impl std::task::Wake for CountingWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// `LogEntries` reads the store synchronously, so `poll_next` must never return
+/// `Pending`: a `Pending` without a registered waker would hang the sync session
+/// that drains it (#25892). Polling by hand, with no executor, shows every step
+/// is ready, across page boundaries, and that the end stays ended.
+#[test]
+fn test_log_entries_never_poll_pending() {
+    let (_dir, store) = open();
+    let alice = key(7);
+    let who = author_of(&alice);
+    let events = chain_of(&alice, 5, None);
+    ingest_all(&store, &events);
+
+    let counter = Arc::new(CountingWaker(std::sync::atomic::AtomicUsize::new(0)));
+    let waker = std::task::Waker::from(counter.clone());
+    let mut context = std::task::Context::from_waker(&waker);
+    // A page of two makes the stream fetch three pages.
+    let mut stream = std::pin::pin!(LogEntries::new(store, *who.as_bytes(), None, None, 2));
+
+    let mut streamed = Vec::new();
+    loop {
+        match stream.as_mut().poll_next(&mut context) {
+            std::task::Poll::Ready(Some(entry)) => streamed.push(entry.unwrap()),
+            std::task::Poll::Ready(None) => break,
+            std::task::Poll::Pending => panic!("LogEntries returned Pending"),
+        }
+        assert!(streamed.len() <= events.len(), "the stream did not end");
+    }
+    assert_eq!(streamed.len(), events.len());
+    for (entry, event) in streamed.iter().zip(&events) {
+        assert_is_event(entry, event);
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            stream.as_mut().poll_next(&mut context),
+            std::task::Poll::Ready(None)
+        ));
+    }
+    assert_eq!(
+        counter.0.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a stream that is always ready has nothing to wake"
+    );
+}
+
 #[tokio::test]
 async fn test_a_log_longer_than_one_page_is_streamed_whole() {
     let (_dir, store) = open();
@@ -934,7 +987,7 @@ async fn test_shared_hosted_topic_fixture_matches_native_topic_store_across_a_fo
             .unwrap()
             .iter()
             .find(|event| event["name"] == name)
-            .expect("shared fixture event is present")["bytes_hex"]
+            .unwrap_or_else(|| panic!("shared fixture is missing {name}"))["bytes_hex"]
             .as_str()
             .unwrap()
             .as_bytes()

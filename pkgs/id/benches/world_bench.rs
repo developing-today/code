@@ -2432,14 +2432,15 @@ async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
     let ticks = 10_u64;
     let interval_nanos = 2_000_000_u64;
     let start = Instant::now() + Duration::from_millis(5);
-    let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)?;
+    let (mut rx, ticker) =
+        spawn_precise_ticker(start, ticks, interval_nanos).context("spawn ticker")?;
     let mut received = Vec::new();
     while let Some(deadline) = rx.recv().await {
         let lateness = Instant::now().saturating_duration_since(deadline);
         received.push((deadline, lateness));
     }
     let _ = ticker.join();
-    assert_eq!(u64::try_from(received.len())?, ticks);
+    assert_eq!(received.len(), ticks as usize);
     for (index, (deadline, lateness)) in received.iter().enumerate() {
         let expected = start + Duration::from_nanos(index as u64 * interval_nanos);
         assert_eq!(*deadline, expected);
@@ -2460,9 +2461,9 @@ async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
 
 /// Oracle: dropping the receiver ends the ticker thread promptly
 /// instead of letting it sleep out the whole schedule.
-fn check_precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
+async fn check_precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
     let start = Instant::now() + Duration::from_millis(5);
-    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000)?;
+    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).context("spawn ticker")?;
     drop(rx);
     std::thread::sleep(Duration::from_millis(200));
     assert!(ticker.is_finished());
@@ -2480,7 +2481,7 @@ fn bench_ticker_selfcheck() -> Result<()> {
         .build()?;
     runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order())?;
     println!("selfcheck precise_ticker_delivers_the_schedule_in_order ... ok");
-    check_precise_ticker_stops_when_the_driver_is_gone()?;
+    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone())?;
     println!("selfcheck precise_ticker_stops_when_the_driver_is_gone ... ok");
     Ok(())
 }
@@ -2491,12 +2492,16 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
-        check_precise_ticker_delivers_the_schedule_in_order().await
+    async fn precise_ticker_delivers_the_schedule_in_order() {
+        check_precise_ticker_delivers_the_schedule_in_order()
+            .await
+            .unwrap();
     }
 
-    #[test]
-    fn precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
+    #[tokio::test]
+    async fn precise_ticker_stops_when_the_driver_is_gone() {
         check_precise_ticker_stops_when_the_driver_is_gone()
+            .await
+            .unwrap();
     }
 }

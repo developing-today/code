@@ -22,6 +22,7 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
+  "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",
   "crates/id-store",
@@ -215,11 +216,7 @@ redb = "=5.0.1"
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.13", default-features = false, features = [
-  "blocking",
-  "json",
-  "rustls",
-] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 tempfile = "3"
 tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
@@ -388,7 +385,7 @@ unused_qualifications = "warn"
 # Correctness lints indicate likely bugs: they stay at deny even
 # though the broader groups warn (workspace audit, #25105).
 correctness = { level = "deny", priority = -1 }
-# Broader groups run first; correctness wins over them, individual lints last.
+# Enable standard lint groups
 all = { level = "warn", priority = -2 }
 pedantic = { level = "warn", priority = -2 }
 nursery = { level = "warn", priority = -2 }

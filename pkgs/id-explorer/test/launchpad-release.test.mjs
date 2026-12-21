@@ -186,8 +186,12 @@ test("oracle: the publish check tolerates propagation but preserves persistent d
     "--catalog-url", "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json",
     "--fail-on-drift",
   ].join(" ");
-  const trace = [command, "wait 2", command, "wait 5", command];
-  for (const codes of [[0], [3, 0], [1, 3, 0], [3, 3, 3], [1, 1, 1], [2], [3, 127]]) {
+  const delays = [2, 5, 10, 20, 30, 30, 30];
+  const trace = [command, ...delays.flatMap(delay => ["wait " + delay, command])];
+  for (const codes of [
+    [0], [3, 0], [1, 3, 0], [3, 3, 3, 0], [3, 1, 3, 3, 3, 3, 3, 0],
+    Array(8).fill(3), Array(8).fill(1), [2], [3, 127], [3, 3, 3, 2],
+  ]) {
     const result = spawnSync("bash", ["-c", harness, "--", ...codes.map(String)], {
       encoding: "utf8", timeout: 3000, env: { PATH: process.env.PATH, GITHUB_SHA: sha },
     });
@@ -234,6 +238,8 @@ test("oracle: a release census matches stable app IDs and exposes a stale revisi
     deployedMissingFromBundle: ["web-preview"],
     deployedExtra: ["unexpected-app"],
     idSetsClean: true,
+    aliasCollisions: { source: [], bundled: [], deployed: [] },
+    aliasMappingsClean: true,
   });
 });
 

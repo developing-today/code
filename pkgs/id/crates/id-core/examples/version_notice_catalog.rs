@@ -10,6 +10,15 @@ use serde_json::{Value, json};
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_REQUESTS: usize = 64;
 const USAGE: &str = "usage: version_notice_catalog CATALOG_JSON SECOND RESOURCE...";
+const HELP: &str = "\
+Usage: version_notice_catalog CATALOG_JSON SECOND RESOURCE...\n\
+\n\
+Review scheduled deprecation and announced sunset for 1 to 64 resource IDs.\n\
+SECOND is a Unix UTC second. CATALOG_JSON is a local JSON array of notices\n\
+with subject, deprecates_at, and optional sunsets_at fields.\n\
+\n\
+Prints JSON. It does not check whether a resource is available.\n\
+Options: -h, --help  Show this help.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +74,12 @@ fn review_catalog(source: &[u8], at: i64, subjects: &[&str]) -> Result<Value, Bo
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).take(MAX_REQUESTS + 3).collect();
+    if let [argument] = args.as_slice() {
+        if argument == "--help" || argument == "-h" {
+            println!("{HELP}");
+            return Ok(());
+        }
+    }
     let [path, second, subjects @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -107,6 +122,31 @@ mod tests {
         assert_eq!(output["results"][2]["phase"], "announced_sunset_reached");
         assert_eq!(output["results"][2]["deprecation"], "@10");
         assert_eq!(output["results"][3]["status"], "invalid_schedule");
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_reports_phase_boundaries_without_claiming_availability() -> Result<(), Box<dyn Error>>
+    {
+        let input = br#"[
+            {"subject":"app:v1","deprecates_at":10,"sunsets_at":20},
+            {"subject":"app:v2","deprecates_at":10}
+        ]"#;
+        for (at, with_sunset, without_sunset) in [
+            (9, "scheduled", "scheduled"),
+            (10, "deprecated", "deprecated"),
+            (19, "deprecated", "deprecated"),
+            (20, "announced_sunset_reached", "deprecated"),
+            (21, "announced_sunset_reached", "deprecated"),
+        ] {
+            let actual = review_catalog(input, at, &["app:v1", "app:v2"])?;
+            assert_eq!(actual["at"], at);
+            assert_eq!(actual["availability_evaluated"], false);
+            assert_eq!(actual["results"][0]["phase"], with_sunset, "at {at}");
+            assert_eq!(actual["results"][1]["phase"], without_sunset, "at {at}");
+            assert!(actual["results"][0]["sunset"].is_string());
+            assert!(actual["results"][1]["sunset"].is_null());
+        }
         Ok(())
     }
 

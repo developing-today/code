@@ -22,6 +22,7 @@ import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { produceExportSets } from "../src/export.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
 import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
@@ -531,9 +532,8 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(kvRows[0].key, "prefs.theme");
   assert.equal(kvRows[0].value, "dark");
 
-  const d1Tables = (
-    await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()
-  ).results.map((row) => row.name);
+  const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
+    .results.map((row) => row.name);
   assert.ok(d1Tables.includes("bridge_events"), "the D1 database owns the signed event log");
   for (const table of ["kv", "meta", "usage", "exports"]) {
     assert.equal(d1Tables.includes(table), false, `${table} remains out of tenant D1`);
@@ -548,4 +548,39 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(body.watermarks.events.watermark, (await new D1BridgeStore(tenantDb).appliedEvents()).length);
   assert.equal(body.state.watermark, body.watermarks.state);
   assert.deepEqual(body.state.kv, [{ key: "prefs.theme", value: "dark" }]);
+});
+
+test("produceExportSets deduplicates blobRefs and bounds concurrent R2 fetches", async () => {
+  const payloads = [BLOB_ALPHA, BLOB_BETA, new TextEncoder().encode("export fixture blob gamma")];
+  const byHash = new Map<string, Uint8Array>();
+  const refs: { hash: string }[] = [];
+  for (const bytes of payloads) {
+    const hash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    byHash.set(hash, bytes);
+    refs.push({ hash }, { hash }); // duplicate entries must fetch once
+  }
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetchCounts = new Map<string, number>();
+  const sets = await produceExportSets(
+    [],
+    refs,
+    async (hash) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      fetchCounts.set(hash, (fetchCounts.get(hash) ?? 0) + 1);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return byHash.get(hash) ?? null;
+    },
+    { concurrency: 2 },
+  );
+
+  assert.equal(sets.object_count, 0);
+  assert.equal(sets.blob_count, 0);
+  assert.ok(maxInFlight <= 2, `expected maxInFlight <= 2, got ${maxInFlight}`);
+  for (const [hash, count] of fetchCounts) {
+    assert.equal(count, 1, `expected blob ${hash} to be fetched once, got ${count}`);
+  }
 });

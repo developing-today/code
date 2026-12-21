@@ -25,7 +25,7 @@ const KEY: &str = "repo-health:v1:fix:developing-today/code:issue:7709";
 const QUARANTINE: &str = "quarantined by claim path: packet failed validation (#5444): payload.dedupe: must have checked_at and basis as non-empty strings";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Fault {
+pub(crate) enum Fault {
     None,
     /// Refuse the first `UPDATE tasks` with HTTP 503 before it runs.
     RejectUpdate,
@@ -37,13 +37,13 @@ enum Fault {
     ReclaimBeforeHeartbeat,
 }
 
-struct Double {
-    url: String,
-    path: std::path::PathBuf,
+pub(crate) struct Double {
+    pub(crate) url: String,
+    pub(crate) path: std::path::PathBuf,
     log: Arc<Mutex<Vec<String>>>,
 }
 
-fn start(name: &str, fault: Fault) -> Double {
+pub(crate) fn start(name: &str, fault: Fault) -> Double {
     let path = std::env::temp_dir().join(format!("hrana-double-{}-{name}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind double");
@@ -224,7 +224,7 @@ fn backend(d: &Double) -> TursoBackend {
     TursoBackend::new(d.url.clone(), "test".to_string(), ureq::agent())
 }
 
-fn direct(d: &Double) -> Connection {
+pub(crate) fn direct(d: &Double) -> Connection {
     Connection::open(&d.path).expect("direct connection")
 }
 
@@ -483,7 +483,7 @@ fn claimed_row_is_refused_without_mutation_13579() {
     assert_eq!(logged(&d, "INSERT INTO events"), 0);
 }
 
-fn seed_claimable(d: &Double, key: &str) -> i64 {
+pub(crate) fn seed_claimable(d: &Double, key: &str) -> i64 {
     schema(d);
     // A guard-valid packet: defect_payload() plus the dedupe block
     // the claim guard requires (its absence is the #7709 defect the
@@ -1090,4 +1090,81 @@ fn open_stream_holds_the_writer_until_ended_13579() {
     assert!(!writer_free(&d), "a second writer must wait");
     tx.end_stream(false).expect("rollback");
     assert!(writer_free(&d));
+}
+
+/// #26841: make the next `n` claim UPDATEs on `tasks` match no row,
+/// exactly as a competing claimer taking the picked row first does
+/// (RAISE(IGNORE) skips the row, so the statement reports 0 rows).
+fn lose_claim_races(d: &Double, n: i64) {
+    direct(d)
+        .execute_batch(&format!(
+            "CREATE TABLE lose_n (n INTEGER NOT NULL); INSERT INTO lose_n VALUES ({n}); \
+             CREATE TRIGGER lose_claim_race BEFORE UPDATE ON tasks \
+             WHEN NEW.status = 'claimed' AND (SELECT n FROM lose_n) > 0 \
+             BEGIN UPDATE lose_n SET n = n - 1; SELECT RAISE(IGNORE); END;"
+        ))
+        .expect("install race-loss fault on the disposable D1 double");
+}
+
+fn claim_req_26841() -> Value {
+    json!({
+        "worker": "repo-worker-code",
+        "queue": "repo",
+        "lane": "any-a",
+        "lease_seconds": 2700,
+        "session_id": "ses_contention_26841",
+    })
+}
+
+#[test]
+fn claim_reports_race_losses_before_a_win_26841() {
+    // Oracle: one lost race, then the re-pick wins. The response
+    // carries race_losses = 1 and no contention outcome.
+    let d = start("race-loss-26841", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:2684100a",
+    );
+    lose_claim_races(&d, 1);
+    let out = verb_claim(&backend(&d), &claim_req_26841());
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["row"]["id"], id, "{out}");
+    assert_eq!(out["row"]["status"], "claimed");
+    assert_eq!(out["race_losses"], 1, "{out}");
+    assert!(out.get("outcome").is_none(), "{out}");
+}
+
+#[test]
+fn claim_reports_contention_exhaustion_26841() {
+    // Oracle: every re-pick loses until the 32-race budget runs out.
+    // The null row says contention_exhausted with race_losses = 32,
+    // while the row stays queued and claimable.
+    let d = start("race-exhausted-26841", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:2684100b",
+    );
+    lose_claim_races(&d, 100);
+    let out = verb_claim(&backend(&d), &claim_req_26841());
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(out["row"].is_null(), "{out}");
+    assert_eq!(out["race_losses"], 32, "{out}");
+    assert_eq!(out["outcome"], "contention_exhausted", "{out}");
+    let status: String = direct(&d)
+        .query_row("SELECT status FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+        .expect("task status");
+    assert_eq!(status, "queued");
+}
+
+#[test]
+fn quiet_claim_reports_zero_race_losses_26841() {
+    // Oracle: an uncontended empty pick reports race_losses = 0 and
+    // no contention outcome, so clients keep the count-based line.
+    let d = start("race-quiet-26841", Fault::None);
+    schema(&d);
+    let out = verb_claim(&backend(&d), &claim_req_26841());
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(out["row"].is_null(), "{out}");
+    assert_eq!(out["race_losses"], 0, "{out}");
+    assert!(out.get("outcome").is_none(), "{out}");
 }

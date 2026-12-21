@@ -248,10 +248,11 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #21916: one build at four cores remained connected but hit
-            # the 350-minute step limit while compiling late checks. Split
-            # the same four-vCPU budget across two builds to reduce wall
-            # time; disk reclaim, swap, and watchdog telemetry remain on.
+            # #20442: the full check lost the runner ("received a shutdown
+            # signal") while several Rust workspace derivations compiled
+            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
+            # builds of two cores each keep about the same CPU in use with
+            # half as many rustc processes resident.
             max-jobs = 2
             cores = 2
       # #20442: drop preinstalled toolchains this job never uses (the
@@ -299,6 +300,21 @@ jobs:
             exit 2
           fi
           .github/scripts/check-id-source-snapshot.sh verify "$GITHUB_WORKSPACE" "$RUNNER_TEMP/id-source-manifest.txt" "$src"
+      - name: Verify Cargo workspace manifest before full compilation
+        run: |
+          set -euo pipefail
+          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
+          printf '%s\n' "$cargo_json"
+          printf '%s\n' "$cargo_json" | python3 -c '
+          import json
+          import sys
+
+          expected = {"success": "true"}
+          actual = json.load(sys.stdin)
+          if actual != expected:
+              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
+          '
+
       # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
       # #1372 shape): heartbeat every 5 minutes naming the phase,
       # output tee'd to flake-check.log (uploaded below even when the

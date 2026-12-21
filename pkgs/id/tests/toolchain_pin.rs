@@ -101,10 +101,13 @@ fn test_roc_examples_and_nix_package_share_the_compiler_pin() {
         "nix/roc.nix must derive its download tag from nix/roc-version"
     );
 
+    let build_midway = fs::read_to_string(root.join("scripts/build-midway.sh")).unwrap();
     for build_script in ROC_EXAMPLE_BUILDS {
         let script = fs::read_to_string(root.join(build_script)).unwrap();
+        let delegates_to_midway =
+            script.contains("scripts/build-midway.sh") && build_midway.contains("roc-toolchain.sh");
         assert!(
-            script.contains("roc-toolchain.sh"),
+            script.contains("roc-toolchain.sh") || delegates_to_midway,
             "{build_script} must check the shared Roc compiler pin"
         );
     }

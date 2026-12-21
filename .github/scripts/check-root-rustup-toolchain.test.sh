@@ -60,6 +60,38 @@ else
   echo "ok: root TOML-selected toolchain passes and is reported"
 fi
 
+# rustup precedes the answer with `info:` notice lines when it syncs
+# the channel on first use in the directory; the check must select the
+# active-toolchain line, not the first token of the whole capture
+# (#25915).
+set +e
+output="$(env -u RUSTUP_TOOLCHAIN PATH="$FAKE_BIN:$PATH" RUSTUP_LOG="$TMP/info-lines.log" \
+  FAKE_ACTIVE_TOOLCHAIN="info: syncing channel updates for '1.99.1-x86_64-unknown-linux-gnu'
+info: latest update on 2026-12-01, rust version 1.99.1 (000000000 2026-12-01)
+$GOOD_ACTIVE" FAKE_RUSTUP_SHOW=INFO_RUSTUP_SHOW \
+  bash "$CHECK" --root "$ROOT" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+  note_fail "info-prefixed rustup output should pass: $output"
+elif [[ $output != *"active toolchain matches"* ]]; then
+  note_fail "info-prefixed rustup output should report the match: $output"
+else
+  echo "ok: rustup info lines before the answer are ignored"
+fi
+
+set +e
+output="$(env -u RUSTUP_TOOLCHAIN PATH="$FAKE_BIN:$PATH" RUSTUP_LOG="$TMP/info-only.log" \
+  FAKE_ACTIVE_TOOLCHAIN="info: syncing channel updates for '1.99.1-x86_64-unknown-linux-gnu'" \
+  FAKE_RUSTUP_SHOW=INFO_ONLY_RUSTUP_SHOW bash "$CHECK" --root "$ROOT" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] || [[ $output != *"no active toolchain line"* ]] || [[ $output != *"INFO_ONLY_RUSTUP_SHOW"* ]]; then
+  note_fail "output with no active toolchain line should fail closed: $output"
+else
+  echo "ok: missing active toolchain line fails closed"
+fi
+
 set +e
 output="$(env PATH="$FAKE_BIN:$PATH" RUSTUP_LOG="$TMP/env.log" \
   RUSTUP_TOOLCHAIN=stable FAKE_ACTIVE_TOOLCHAIN="$GOOD_ACTIVE" \

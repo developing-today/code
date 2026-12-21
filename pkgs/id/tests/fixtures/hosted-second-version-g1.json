@@ -382,16 +382,8 @@
       "now_ms": 1000000
     },
     "batch_order": ["B", "A", "B", "invalid_signature_A"],
-    "expected_outcomes": [
-      "waiting",
-      "accepted+released:b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18",
-      "duplicate",
-      "refused:malformed"
-    ],
-    "expected_applied": [
-      "eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c",
-      "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"
-    ],
+    "expected_outcomes": ["waiting", "accepted+released:b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18", "duplicate", "refused:malformed"],
+    "expected_applied": ["eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c", "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"],
     "expected_waiting": [],
     "visible_projection": {
       "chains": [

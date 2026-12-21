@@ -114,7 +114,8 @@ pub enum CaptureError {
     /// Sealing was requested with no pending frames.
     #[error("no pending frames to seal")]
     EmptySegment,
-    /// The sealed segment would exceed the blob size limit.
+    /// The sealed segment would exceed the blob size limit, or its
+    /// uncompressed body would exceed replay's body limit (#25095).
     #[error("sealed segment exceeds the blob size limit")]
     SegmentTooLarge,
     /// The sequence counter would overflow.
@@ -666,8 +667,24 @@ impl CaptureRing {
     /// The ring is reset only after both signatures succeed, so a failed
     /// seal leaves every pending frame in place.
     pub fn seal(&mut self, sealer: &mut SegmentSealer) -> Result<SealedSegment, CaptureError> {
+        self.seal_with_body_limit(sealer, MAX_SEGMENT_BODY_BYTES)
+    }
+
+    /// Seal with an explicit uncompressed-body limit (#25095): replay
+    /// refuses to inflate a body past [`MAX_SEGMENT_BODY_BYTES`], so a
+    /// body that would cross the limit is refused here, before anything
+    /// is compressed, signed or committed, and the pending frames stay
+    /// in place for a retry or explicit handling.
+    fn seal_with_body_limit(
+        &mut self,
+        sealer: &mut SegmentSealer,
+        replay_body_limit: u64,
+    ) -> Result<SealedSegment, CaptureError> {
         if self.pending.is_empty() {
             return Err(CaptureError::EmptySegment);
+        }
+        if uncompressed_body_bytes(self.pending.iter().map(Vec::len))? > replay_body_limit {
+            return Err(CaptureError::SegmentTooLarge);
         }
         let frame_count =
             u32::try_from(self.pending.len()).map_err(|_e| CaptureError::SegmentFull)?;
@@ -789,6 +806,27 @@ fn segment_logical_id(journal_id: &JournalId, first_seq: u64) -> LogicalBlobId {
     hasher.update(journal_id.content_id().digest());
     hasher.update(&first_seq.to_le_bytes());
     LogicalBlobId::new(*hasher.finalize().as_bytes())
+}
+
+/// Uncompressed length of the segment body for frames of the given
+/// lengths: the [`BODY_HEADER_LEN`] header plus a 4-byte length prefix
+/// and the payload of every frame (#25095). This is the length replay's
+/// inflation bound ([`MAX_SEGMENT_BODY_BYTES`]) is measured against.
+fn uncompressed_body_bytes(
+    frame_lengths: impl IntoIterator<Item = usize>,
+) -> Result<u64, CaptureError> {
+    let mut bytes = BODY_HEADER_LEN as u64;
+    for frame_len in frame_lengths {
+        if frame_len > MAX_FRAME_BYTES {
+            return Err(CaptureError::FrameTooLarge { len: frame_len });
+        }
+        let frame_len = u64::try_from(frame_len).map_err(|_error| CaptureError::SegmentTooLarge)?;
+        bytes = bytes
+            .checked_add(4)
+            .and_then(|total| total.checked_add(frame_len))
+            .ok_or(CaptureError::SegmentTooLarge)?;
+    }
+    Ok(bytes)
 }
 
 fn compress_body(
@@ -1063,5 +1101,174 @@ impl ReplayCursor {
         self.next_seq = commit.first_seq + u64::from(commit.frame_count);
         self.state = state;
         Ok(ReplayedSegment { commit, frames })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use id_core::graph::journal::{JournalCheckpointPolicy, JournalGenesis, JournalScope};
+
+    const MAC_KEY: [u8; 32] = [7; 32];
+
+    fn graph() -> LogicalGraphId {
+        LogicalGraphId::new([9; 32])
+    }
+
+    fn writer() -> SigningKey {
+        SigningKey::from_bytes(&[41; 32])
+    }
+
+    fn writer_set() -> WriterSetSpec {
+        WriterSetSpec {
+            epoch: 0,
+            writers: std::iter::once(writer().verifying_key().to_bytes()).collect(),
+        }
+    }
+
+    fn genesis() -> id_core::graph::journal::OpenedJournalGenesis {
+        JournalGenesis {
+            scope: JournalScope::Session {
+                session_id: "capture-limit".to_owned(),
+            },
+            mode: JournalMode::StrictChain,
+            app_module_hash: raw_content_id(b"capture-limit"),
+            initial_writer_set: writer_set(),
+            checkpoint_policy: JournalCheckpointPolicy {
+                max_entries: 8,
+                quorum_m: 1,
+                witness_keys: std::iter::once(writer().verifying_key().to_bytes()).collect(),
+            },
+        }
+        .sign(graph(), "ctx", "writer", &writer())
+        .unwrap()
+    }
+
+    fn zlib_header_with_fcheck(cmf: u8, flg: u8) -> [u8; 2] {
+        let flags = flg & 0xe0;
+        let header = (u16::from(cmf) << 8) | u16::from(flags);
+        let fcheck = ((31 - header % 31) % 31) as u8;
+        [cmf, flags | fcheck]
+    }
+
+    #[test]
+    fn zlib_decoder_rejects_invalid_rfc1950_framing() {
+        let first_seq = 7;
+        let frames = vec![b"capture frame".to_vec()];
+        let valid = compress_body(first_seq, 1, &frames).unwrap();
+        let commit = SegmentCommit {
+            first_seq,
+            frame_count: 1,
+            blob_id: EnvelopeId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [0; 32],
+            )),
+            prev_state: [0; 32],
+            state: [0; 32],
+        };
+        assert_eq!(decompress_body(&valid, &commit, true).unwrap().frames, frames);
+
+        let mut bad_fcheck = valid.clone();
+        bad_fcheck[1] ^= 1;
+        assert_ne!(u16::from_be_bytes([bad_fcheck[0], bad_fcheck[1]]) % 31, 0);
+
+        let bad_cinfo_cmf = (valid[0] & 0x0f) | 0x80;
+        let bad_cinfo_header = zlib_header_with_fcheck(bad_cinfo_cmf, valid[1]);
+        assert_eq!(u16::from_be_bytes(bad_cinfo_header) % 31, 0);
+        assert!(bad_cinfo_header[0] >> 4 > 7);
+        let mut bad_cinfo = valid.clone();
+        bad_cinfo[..2].copy_from_slice(&bad_cinfo_header);
+
+        let fdict_header = zlib_header_with_fcheck(valid[0], valid[1] | 0x20);
+        assert_ne!(fdict_header[1] & 0x20, 0);
+        assert_eq!(u16::from_be_bytes(fdict_header) % 31, 0);
+        let mut fdict = Vec::with_capacity(valid.len() + 4);
+        fdict.extend_from_slice(&fdict_header);
+        fdict.extend_from_slice(&0x1234_5678_u32.to_be_bytes());
+        fdict.extend_from_slice(&valid[2..]);
+
+        let mut bad_adler = valid.clone();
+        *bad_adler.last_mut().expect("zlib stream has an Adler-32 trailer") ^= 1;
+
+        for (name, bytes) in [
+            ("bad FCHECK", bad_fcheck),
+            ("CINFO above seven with valid FCHECK", bad_cinfo),
+            ("FDICT with a big-endian DICTID", fdict),
+            ("Adler-32 mismatch", bad_adler),
+        ] {
+            assert!(
+                matches!(decompress_body(&bytes, &commit, true), Err(CaptureError::Mismatch(_))),
+                "decoder accepted invalid zlib framing: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn replay_body_length_counts_header_and_each_frame_prefix_at_the_real_limit() {
+        // Oracle: the body is a 12-byte header plus a 4-byte prefix and payload
+        // for every frame. 4095 max frames plus this final payload is exactly
+        // 256 MiB; one more payload byte crosses the replay limit.
+        let full_frames = std::iter::repeat_n(MAX_FRAME_BYTES, 4095);
+        let exact = full_frames.clone().chain(std::iter::once(49_140));
+        assert_eq!(
+            uncompressed_body_bytes(exact).unwrap(),
+            MAX_SEGMENT_BODY_BYTES
+        );
+
+        let over = std::iter::repeat_n(MAX_FRAME_BYTES, 4095).chain(std::iter::once(49_141));
+        assert_eq!(
+            uncompressed_body_bytes(over).unwrap(),
+            MAX_SEGMENT_BODY_BYTES + 1
+        );
+        let all_full = std::iter::repeat_n(MAX_FRAME_BYTES, 4096);
+        assert!(uncompressed_body_bytes(all_full).unwrap() > MAX_SEGMENT_BODY_BYTES);
+    }
+
+    #[test]
+    fn over_limit_seal_refuses_before_commit_and_keeps_frames_for_boundary_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let genesis = genesis();
+        let mut journal = SegmentSealer::new(
+            graph(),
+            genesis.id,
+            JournalMode::StrictChain,
+            writer_set(),
+            writer(),
+        );
+        let frames = vec![b"first".to_vec(), b"second".to_vec()];
+        let body_bytes = uncompressed_body_bytes(frames.iter().map(Vec::len)).unwrap();
+        let mut ring = CaptureRing::create(
+            dir.path().join("ring"),
+            MAC_KEY,
+            CaptureConfig::DEFAULT,
+            1,
+            genesis_state(&genesis.id),
+        )
+        .unwrap();
+        for (index, frame) in frames.iter().enumerate() {
+            assert_eq!(
+                ring.append(frame, index as u64 + 1).unwrap(),
+                index as u64 + 1
+            );
+        }
+
+        let refused = ring.seal_with_body_limit(&mut journal, body_bytes - 1);
+        assert!(
+            matches!(refused, Err(CaptureError::SegmentTooLarge)),
+            "one byte over the configured body limit must refuse before sealing"
+        );
+        assert_eq!(ring.pending(), frames.as_slice());
+        assert_eq!(ring.next_seq(), 3);
+        assert_eq!(journal.next_entry_seq(), 1);
+        assert_eq!(journal.head(), genesis.id);
+
+        let sealed = ring.seal_with_body_limit(&mut journal, body_bytes).unwrap();
+        let mut replay = ReplayCursor::new(&genesis.id);
+        let verified = replay
+            .apply(&sealed.entry, &sealed.blob, &sealed.bytes)
+            .unwrap();
+        assert_eq!(verified.frames, frames);
+        assert_eq!(replay.next_seq(), 3);
     }
 }

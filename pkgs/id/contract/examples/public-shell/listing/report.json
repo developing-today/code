@@ -20,13 +20,30 @@
         "kind": "recorded-session",
         "path": "sessions/join-read-act.jsonl"
       },
-      "exclusions": ["hardware-release", "rendering-certification"],
+      "exclusions": [
+        "hardware-release",
+        "rendering-certification"
+      ],
       "name": "external-example-join-read-act",
       "statement": {
-        "presents": ["event", "records", "snapshot", "view"],
+        "presents": [
+          "event",
+          "records",
+          "snapshot",
+          "view"
+        ],
         "providers": [],
-        "sends": ["chat", "join", "records", "resize"],
-        "workflow": ["join", "records", "chat"]
+        "sends": [
+          "chat",
+          "join",
+          "records",
+          "resize"
+        ],
+        "workflow": [
+          "join",
+          "records",
+          "chat"
+        ]
       },
       "target": "x86_64-unknown-linux-gnu"
     },
@@ -50,13 +67,26 @@
         "kind": "recorded-session",
         "path": "sessions/reconnect.jsonl"
       },
-      "exclusions": ["hardware-release", "rendering-certification"],
+      "exclusions": [
+        "hardware-release",
+        "rendering-certification"
+      ],
       "name": "external-example-reconnect",
       "statement": {
-        "presents": ["event", "snapshot", "view"],
+        "presents": [
+          "event",
+          "snapshot",
+          "view"
+        ],
         "providers": [],
-        "sends": ["chat", "join"],
-        "workflow": ["join", "chat"]
+        "sends": [
+          "chat",
+          "join"
+        ],
+        "workflow": [
+          "join",
+          "chat"
+        ]
       },
       "target": "x86_64-unknown-linux-gnu"
     },
@@ -80,13 +110,27 @@
         "kind": "recorded-session",
         "path": "sessions/stale-state-and-handoff.jsonl"
       },
-      "exclusions": ["hardware-release", "rendering-certification"],
+      "exclusions": [
+        "hardware-release",
+        "rendering-certification"
+      ],
       "name": "external-example-stale-state-and-handoff",
       "statement": {
-        "presents": ["error", "input_refused", "snapshot", "view"],
+        "presents": [
+          "error",
+          "input_refused",
+          "snapshot",
+          "view"
+        ],
         "providers": [],
-        "sends": ["input", "join"],
-        "workflow": ["join", "input"]
+        "sends": [
+          "input",
+          "join"
+        ],
+        "workflow": [
+          "join",
+          "input"
+        ]
       },
       "target": "x86_64-unknown-linux-gnu"
     }
@@ -94,24 +138,24 @@
   "contract": {
     "digest": {
       "algorithm": "blake3",
-      "value": "dc9706605be71b33f7809698a87991e2d77b3966cb7d22a8f4eb850879b03a9a"
+      "value": "9af00f03ceaa84b9f4a4da036bf510ed7938fff61d60e5ac512ba8cc3ecc9145"
     },
     "name": "id-shell",
-    "revision": 27,
+    "revision": 29,
     "version": 1
   },
   "kit": {
     "name": "id-world-contract-checker",
     "source_digest": {
       "algorithm": "blake3",
-      "value": "66d3a0260d0269a047dbbae7488975a7d24e57e67e64bf534cdb0a85ed3daac1"
+      "value": "fc217d89ffa81f347fb95138f136fdb6c0e85880d539fec9af83d2115aab5744"
     },
     "version": "0.1.0"
   },
   "manifest": {
     "digest": {
       "algorithm": "blake3",
-      "value": "d964670cfbf7b792fafe68098b2134dfb031bfb5fdd6f7ef3fea4afbd2943801"
+      "value": "a1d03d4c914a67304b33ee8ea606105debb3d276f2751cf4499aae20594c5847"
     },
     "path": "suite.json"
   },
@@ -125,7 +169,11 @@
         "evidence": [
           "pkgs/id/crates/id-worlds/src/shell_contract/tests.rs::the_shipped_suite_passes_on_its_recorded_sessions"
         ],
-        "expected": ["join produces a snapshot", "records returns a page", "chat commits an event"],
+        "expected": [
+          "join produces a snapshot",
+          "records returns a page",
+          "chat commits an event"
+        ],
         "id": "join-read-act",
         "outcome": "unverified"
       },
@@ -147,7 +195,10 @@
           "pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::retained_resume_token_is_a_catch_up_patch_with_full_view_parity",
           "pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::unknown_resume_tokens_fall_back_to_a_full_view"
         ],
-        "expected": ["a retained token catches up from its prior view", "an unknown token falls back to a full view"],
+        "expected": [
+          "a retained token catches up from its prior view",
+          "an unknown token falls back to a full view"
+        ],
         "id": "history-identity-reconnect-or-resnapshot",
         "outcome": "unverified"
       },
@@ -155,7 +206,11 @@
         "evidence": [
           "pkgs/id/crates/id-worlds/src/world_session/contract_tests.rs::agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected"
         ],
-        "expected": ["stale input is rejected", "the current view is returned", "the world sequence does not advance"],
+        "expected": [
+          "stale input is rejected",
+          "the current view is returned",
+          "the world sequence does not advance"
+        ],
         "id": "stale-state",
         "outcome": "unverified"
       },

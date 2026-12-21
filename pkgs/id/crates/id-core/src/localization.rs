@@ -94,6 +94,26 @@ pub struct ValidatedOverlay {
     overlay_policy: Arc<OverlayPolicy>,
 }
 
+impl ValidatedOverlay {
+    /// The locale this overlay translates into.
+    #[must_use]
+    pub const fn locale(&self) -> &LanguageIdentifier {
+        &self.locale
+    }
+
+    /// The overlay's stable record identity.
+    #[must_use]
+    pub fn overlay_id(&self) -> &str {
+        &self.overlay_id
+    }
+
+    /// The publisher shown when the overlay is selected.
+    #[must_use]
+    pub fn publisher_id(&self) -> &str {
+        &self.publisher_id
+    }
+}
+
 /// Whether a result came from the package, an overlay, or a named fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +226,18 @@ pub enum LocalizationError {
 }
 
 impl MessageCatalog {
+    /// The application that owns this catalog.
+    #[must_use]
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    /// The packaged base locale.
+    #[must_use]
+    pub const fn base_locale(&self) -> &LanguageIdentifier {
+        &self.base_locale
+    }
+
     /// Validate a packaged base catalog and its translatable/protected IDs.
     pub fn new(
         app_id: impl Into<String>,
@@ -754,7 +786,9 @@ long-label = عنوان عربي طويل { $value }
             .unwrap();
         let args = MessageArguments::new();
         let requested = "ZH-HANT-tw";
-        let displayed = catalog.resolve(requested, Some(&overlay), "empty-state", &args).unwrap();
+        let displayed = catalog
+            .resolve(requested, Some(&overlay), "empty-state", &args)
+            .unwrap();
         assert_eq!(displayed.requested_locale, requested);
         assert_eq!(displayed.resolved_locale, "zh-Hant-TW");
         assert_eq!(displayed.status, ResolutionStatus::CommunityOverlay);
@@ -765,7 +799,9 @@ long-label = عنوان عربي طويل { $value }
         ));
 
         for different in ["zh-Hans-TW", "zh-Hant-HK", "zh-Hant", "zh"] {
-            let fallback = catalog.resolve(different, Some(&overlay), "empty-state", &args).unwrap();
+            let fallback = catalog
+                .resolve(different, Some(&overlay), "empty-state", &args)
+                .unwrap();
             assert_eq!(fallback.requested_locale, different);
             assert_eq!(fallback.resolved_locale, "en-US");
             assert_eq!(fallback.status, ResolutionStatus::UnsupportedLocaleFallback);

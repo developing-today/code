@@ -13,17 +13,8 @@ mode = "adapter"
 route = "/ssh-viewer"
 
 [platforms]
-supported = [
-  "roc-world",
-  "roc-web-wasm",
-  "roc-stdio",
-  "roc-html",
-  "roc-gopher",
-  "roc-gemini",
-  "roc-telnet",
-  "roc-ssh",
-]
-default_surface = "text"
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/ssh-viewer-web.wasm"
 purity = "impure"

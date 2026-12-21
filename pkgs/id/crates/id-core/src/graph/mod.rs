@@ -7,29 +7,40 @@
 //! is not reachable from its crate root. A module that does not exist
 //! yet is never declared.
 
+pub mod accelerator;
 pub mod append_list;
+pub mod app_kinds;
 pub mod attribute;
+pub mod blob_migration;
 pub mod blob_object;
+pub mod board_intake;
 pub mod board_view;
+pub mod checkpoint_split_view;
 pub mod comment_projection;
 pub mod cross_signing;
 pub mod cursor;
+pub mod datalog;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
+pub mod external_write;
 pub mod federated_delete;
 pub mod feed_cursor;
+pub mod graphql_guard;
 pub mod journal;
 pub mod journal_batch;
+pub mod journal_handover;
+pub mod journal_reconcile;
 pub mod link_display;
 pub mod live_query;
 pub mod live_sub;
 pub mod live_sub_wire;
 pub mod moderation_label;
-pub mod namespace_binding;
-pub mod namespace_delegation;
+pub mod moderation_mute_list;
 pub mod navigation;
 pub mod navigation_wire;
+pub mod namespace_binding;
+pub mod namespace_delegation;
 pub mod query;
 pub mod reach;
 pub mod record;

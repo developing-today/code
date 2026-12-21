@@ -49,10 +49,12 @@ use crate::world::{
 };
 use crate::world_session::{WorldService, module_hash};
 
-mod file_journal;
-pub use file_journal::{FileJournal, world_bound_to_partition};
-
+mod journal_io;
 mod template;
+
+pub use journal_io::{FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to_partition};
+#[cfg(test)]
+use journal_io::{nearest_existing_ancestor, sync_created_journal_dirs};
 
 pub use template::{TEMPLATE_GAPS_FILE, TemplateResume, TemplateWorld, template_source_from_dir};
 #[cfg(feature = "sandbox-exec")]
@@ -171,17 +173,6 @@ pub fn record_world_tombstone(
         .with_context(|| format!("durably recording deletion of world {world_id:?}"))?;
     Ok(record)
 }
-
-/// Appends per sync in [`JournalAckMode::Batched`]: the journal issues
-/// one `sync_data` per this many appends (counted across `append` and
-/// `append_batch` entries), so at most `JOURNAL_ACK_BATCH_SIZE - 1`
-/// acknowledged appends are ever waiting on their batch's sync. The
-/// bound is the mode's whole loss window — an OS crash can drop the
-/// unsynced tail, never more than one partial batch — so it is a
-/// durability choice, not a tuning knob: 64 inputs is ~3 s of one
-/// world's F12.12 input rate (20 ev/s), small enough to lose, large
-/// enough to cut syncs per input by ~64x where sync latency binds.
-pub const JOURNAL_ACK_BATCH_SIZE: u64 = 64;
 
 /// Content-addressed module files for one world.
 #[derive(Clone, Debug)]
@@ -710,10 +701,7 @@ async fn open_world_inner(
                 entries.clone(),
             )?
             .core;
-            // Derive the next append stamp from repaired history, including an
-            // orphan stamp. Never reuse an operation id already in the journal.
-            recovery_append.push(core.append_stamp());
-            recovery_append.push(JournalEntry::System {
+            let recovery_event = JournalEntry::System {
                 event: crate::world::WorldEvent {
                     sequence: 0,
                     participant_id: 0,
@@ -721,7 +709,25 @@ async fn open_world_inner(
                         event: text.clone(),
                     },
                 },
-            });
+            };
+            // Validate against the original durable prefix, before replaying
+            // this new mutation can advance a standing barrier. This also
+            // fences function-intent-only recovery with no presence leaves.
+            let lease = core.write_lease();
+            lease
+                .check_writer(
+                    crate::world::DO_WRITE_LEASE_HOLDER,
+                    lease.epoch,
+                    core.clock().now_ms(),
+                )
+                .map_err(anyhow::Error::new)
+                .context("function-intent recovery is fenced by its write lease")?;
+            core.check_replay_barrier(&recovery_event)
+                .map_err(anyhow::Error::new)?;
+            // Derive the next append stamp from repaired history, including an
+            // orphan stamp. Never reuse an operation id already in the journal.
+            recovery_append.push(core.append_stamp());
+            recovery_append.push(recovery_event);
             entries.extend(recovery_append.iter().cloned());
         }
         entries
@@ -784,13 +790,79 @@ async fn open_world_inner(
         },
     };
     report.sequence = restored.core.current_sequence();
+    // A writer restore synthesized these process-restart leaves into the
+    // replayed program state. Prepare and fence their journal mutation before
+    // performing any other startup repair that clears a pending-intent marker.
+    // Otherwise a failed lease check could leave one recovery append durable
+    // while its sidecar remains pending for the next open.
+    let mut presence_recovery_append = Vec::new();
+    let mut presence_recovery_stamp = None;
+    if !restored.recovery_events.is_empty() {
+        let lease = restored.core.write_lease();
+        lease
+            .check_writer(
+                crate::world::DO_WRITE_LEASE_HOLDER,
+                lease.epoch,
+                restored.core.clock().now_ms(),
+            )
+            .map_err(anyhow::Error::new)
+            .context("writer presence recovery is fenced by its write lease")?;
+        for event in &restored.recovery_events {
+            restored
+                .core
+                .check_replay_barrier(&JournalEntry::System {
+                    event: event.clone(),
+                })
+                .map_err(anyhow::Error::new)?;
+        }
+        let stamp = restored.core.append_stamp();
+        presence_recovery_stamp = Some(stamp.clone());
+        presence_recovery_append.push(stamp);
+        presence_recovery_append.extend(
+            restored
+                .recovery_events
+                .iter()
+                .cloned()
+                .map(|event| JournalEntry::System { event }),
+        );
+    }
+    #[cfg(feature = "sandbox-exec")]
+    if !recovery_append.is_empty() {
+        journal.append_batch(&recovery_append)?;
+        report.journal_entries = report
+            .journal_entries
+            .checked_add(recovery_append.len())
+            .context("counting pending function-intent recovery entries")?;
+    }
+    if !presence_recovery_append.is_empty() {
+        journal.append_batch(&presence_recovery_append)?;
+        // Startup repair is a recovery boundary even for relaxed journal ack
+        // modes: replication must not expose it until the bytes are durable.
+        journal.sync()?;
+        report.journal_entries = report
+            .journal_entries
+            .checked_add(presence_recovery_append.len())
+            .context("counting durable writer-recovery journal entries")?;
+        if let Some(stamp) = presence_recovery_stamp.as_ref() {
+            restored.core.note_append_stamp(stamp);
+        }
+        let added_position = u64::try_from(presence_recovery_append.len())
+            .context("counting durable writer-recovery journal entries")?;
+        let position = restored
+            .core
+            .replayed_position()
+            .checked_add(added_position)
+            .context("advancing the restored journal position after recovery")?;
+        restored.core.note_replayed_position(position);
+        restored.core.since_checkpoint = restored
+            .core
+            .since_checkpoint
+            .saturating_add(added_position - 1);
+    }
     #[cfg(feature = "sandbox-exec")]
     if let Some(functions) = function_tick_runtime.as_mut() {
-        if !recovery_append.is_empty() {
-            journal.append_batch(&recovery_append)?;
-        }
-        // A previous append may have survived before its pending-clear did.
-        // Force durability even in relaxed ack modes before clearing it now.
+        // Capture the cursor after ALL startup repair, including presence,
+        // before clearing the pending function intent.
         let position = journal.function_tick_position()?;
         save_function_tick_runtime(dir, &functions.driver, &functions.resolver, position, None)?;
         functions.pending_intent = None;
@@ -1673,7 +1745,6 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::file_journal::{nearest_existing_ancestor, sync_created_journal_dirs};
     #[cfg(feature = "sandbox-exec")]
     use super::template::{
         remove_template_gaps, remove_template_gaps_with_dir_sync, write_template_gaps,
@@ -3256,6 +3327,56 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), expected);
     }
 
+    // A failed parent-directory sync happens after rename: the live path may
+    // already name the replacement, while a crash could still restore the
+    // previous directory entry. Fail closed so no later append is acknowledged
+    // across that uncertain durability boundary. The injected error is the
+    // oracle; the test does not claim to simulate a power loss.
+    #[test]
+    fn journal_directory_sync_failure_refuses_later_appends() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let (mut journal, mut entries) = FileJournal::open(&path, "w").unwrap();
+        let before = JournalEntry::CapsGranted {
+            granted: vec!["before-directory-sync-failure".to_owned()],
+        };
+        journal.append(&before).unwrap();
+        entries.push(before);
+
+        let compacted = JournalEntry::CapsGranted {
+            granted: vec!["compacted-before-failed-directory-sync".to_owned()],
+        };
+        entries.push(compacted);
+        let error = journal
+            .compact_with_directory_sync(&entries, |_| {
+                Err(std::io::Error::other("injected directory sync failure"))
+            })
+            .expect_err("a failed directory sync cannot report compaction success");
+        assert!(format!("{error:#}").contains("sync world directory"));
+
+        let replacement = entries.iter().flat_map(journal_line).collect::<Vec<_>>();
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+        let after = JournalEntry::CapsGranted {
+            granted: vec!["must-not-be-acknowledged".to_owned()],
+        };
+        let append_error = journal
+            .append(&after)
+            .expect_err("the journal stays unusable after uncertain directory durability");
+        assert!(
+            append_error
+                .to_string()
+                .contains("unusable after a failed compaction")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(
+            replayed, entries,
+            "only the fully renamed replacement replays"
+        );
+    }
+
     // The production cap leaves ordinary appends untouched, and a capped
     // journal does not disturb a healthy neighbour (the DoS probe shape).
     #[test]
@@ -3476,6 +3597,142 @@ mod tests {
             }
         }
         world.shutdown().await.unwrap();
+    }
+
+    // Oracle: the durable recovery-entry oracle — writer restore must append
+    // one stamped players-left event for each process-orphaned presence before
+    // open_world returns, and a second reopen must not append it again.
+    #[tokio::test]
+    async fn writer_restore_journals_synthetic_presence_leave_once() {
+        let dir = TempDir::new().unwrap();
+        // Seed the crash image directly: a capability and its journaled join,
+        // with no leave (the process died while the participant was present).
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (participant, _) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        let (mut journal, _) =
+            FileJournal::open(&dir.path().join("journal.jsonl"), "lobby").unwrap();
+        journal
+            .append(&core.issued_entry(participant.id).unwrap())
+            .unwrap();
+        journal
+            .append(&JournalEntry::System {
+                event: crate::world::WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: WorldEventKind::System {
+                        event: crate::world::presence_event(participant.id, "ann", true),
+                    },
+                },
+            })
+            .unwrap();
+        drop(journal);
+
+        let (restarted, report) = open_world(
+            dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(Some("admin")),
+        )
+        .await
+        .unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let recovered = read_journal_entries(&journal_path).unwrap();
+        assert!(recovered.iter().any(|entry| matches!(
+            entry,
+            JournalEntry::System { event }
+                if matches!(
+                    &event.kind,
+                    WorldEventKind::System { event }
+                        if event == &crate::world::presence_event(participant.id, "ann", false)
+                )
+        )));
+        assert!(matches!(
+            recovered.get(recovered.len().saturating_sub(2)),
+            Some(JournalEntry::AppendStamp { .. })
+        ));
+        assert_eq!(
+            report.journal_entries,
+            recovered.len(),
+            "open report counts the durable recovery entries"
+        );
+        let recovered_bytes = std::fs::read(&journal_path).unwrap();
+        restarted.world().shutdown().await.unwrap();
+        drop(restarted);
+
+        let (reopened, report) = open_world(
+            dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(Some("admin")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&journal_path).unwrap(), recovered_bytes);
+        assert_eq!(report.journal_entries, recovered.len());
+        reopened.world().shutdown().await.unwrap();
+    }
+
+    // Oracle: a writer without append authority must refuse recovery and
+    // leave the original crash image byte-identical, not publish the cleanup
+    // using another holder's stamp.
+    #[tokio::test]
+    async fn writer_presence_recovery_respects_native_write_lease() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (participant, _) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        let (mut journal, _) = FileJournal::open(&path, "lobby").unwrap();
+        journal
+            .append(&core.issued_entry(participant.id).unwrap())
+            .unwrap();
+        journal
+            .append(&JournalEntry::System {
+                event: crate::world::WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: WorldEventKind::System {
+                        event: crate::world::presence_event(participant.id, "ann", true),
+                    },
+                },
+            })
+            .unwrap();
+        journal
+            .append(&JournalEntry::LeaseHandedOff {
+                from: crate::world::DO_WRITE_LEASE_HOLDER.to_owned(),
+                to: "native-1".to_owned(),
+                epoch: 1,
+                expires_at_ms: Some(u64::MAX),
+                position: 1,
+            })
+            .unwrap();
+        drop(journal);
+        let before = std::fs::read(&path).unwrap();
+        let result = open_world(
+            dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await;
+        let error = match result {
+            Err(error) => error,
+            Ok((opened, _)) => {
+                opened.world().shutdown().await.unwrap();
+                panic!("writer recovery must refuse a native-held lease");
+            }
+        };
+        assert!(
+            format!("{error:#}").contains("presence recovery is fenced"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[cfg(feature = "sandbox-exec")]

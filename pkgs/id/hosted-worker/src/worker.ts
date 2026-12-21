@@ -30,7 +30,6 @@ import {
   publicPlaneStub,
   tenantOpsStub,
   userStub,
-  type BlobsEnv,
   type ObjectNamespaceLike,
   type TenantWorkerNamespaceLike,
   parseBindingId,
@@ -63,6 +62,7 @@ import { HDR_ACTOR_ID, HDR_ACTOR_ROLE, HDR_TRIGGER } from "./tenant-ops.ts";
 import type { D1Binding } from "./d1-bridge-store.ts";
 import { handleInitialBindingRequest } from "./initial-binding-route.ts";
 import { handleRebindRequest } from "./rebind-route.ts";
+import { handleCapabilitiesRequest, type CapabilitiesEnv } from "./capabilities.ts";
 
 export { UserDO } from "./user-do.ts";
 // The tenancy control plane's per-tenant operations object (E2 of
@@ -77,7 +77,7 @@ export { TenantOpsDO } from "./tenant-ops.ts";
 // the scheduled handler drives its GC sweep.
 export { PublicPlaneDO } from "./public-plane-do.ts";
 
-interface Env extends BlobsEnv {
+interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
@@ -131,11 +131,7 @@ interface Env extends BlobsEnv {
 async function tenantWorkerFetch(req: Request, env: Env): Promise<Response> {
   const databaseId = env.TENANT_DB_ID;
   if (!databaseId || req.headers.get(HDR_TENANT_DATABASE_ID) !== databaseId) {
-    throw new FailClosed(
-      503,
-      "tenant_worker_mismatch",
-      "tenant Worker binding does not match the routed database; failing closed",
-    );
+    throw new FailClosed(503, "tenant_worker_mismatch", "tenant Worker binding does not match the routed database; failing closed");
   }
   if (req.headers.has("authorization") || req.headers.get(HDR_ROUTED) !== "restricted") {
     throw new FailClosed(403, "invalid_tenant_worker_route", "tenant Worker accepts only front-door routed requests");
@@ -192,6 +188,8 @@ async function tenantOpsFetch(
   headers.delete(HDR_ACTOR_ROLE);
   headers.delete(HDR_ACTOR_ID);
   headers.delete(HDR_TRIGGER);
+  headers.delete("x-hosted-front-door");
+  headers.set("x-hosted-front-door", "1");
   headers.set(HDR_ACTOR_ROLE, "owner");
   headers.set(HDR_ACTOR_ID, bindingId);
   const forwarded = new Request(req.url, {
@@ -385,6 +383,18 @@ export default {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
       const url = new URL(req.url);
+      // Read-only, non-secret runtime capability diagnostics (#28660):
+      // stays reachable even when FRONT_DOOR_CALLERS is unconfigured so
+      // operators can distinguish unentitled tiers from outages.
+      if (url.pathname === "/v1/capabilities") {
+        return handleCapabilitiesRequest(req, env, {
+          hasPrimaryUserNamespace: Boolean(
+            env.USERS &&
+              typeof env.USERS.get === "function" &&
+              typeof env.USERS.jurisdiction === "function",
+          ),
+        });
+      }
       if (url.pathname.startsWith("/v1/internal/bindings/")) {
         return await handleRebindRequest(req, env);
       }
@@ -423,11 +433,8 @@ export default {
       // The central tenant row owns the active routing jurisdiction. The
       // authenticated caller's jurisdiction is a consistency check and the
       // pre-tenant-row fallback; HOSTED_DIRECTORY never chooses the route.
-      if (
-        binding.tenantJurisdiction !== null &&
-        binding.tenantJurisdiction !== undefined &&
-        binding.tenantJurisdiction !== caller.jurisdiction
-      ) {
+      if (binding.tenantJurisdiction !== null && binding.tenantJurisdiction !== undefined &&
+          binding.tenantJurisdiction !== caller.jurisdiction) {
         throw new FailClosed(
           403,
           "registry_jurisdiction_mismatch",
@@ -486,7 +493,12 @@ export default {
         // bound memory for chunked bodies too.
         const limit = requestBodyLimit(env.USER_CEILING_BYTES);
         const declared = req.headers.get("content-length");
-        if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
+        if (declared !== null) {
+          if (!/^\d+$/.test(declared.trim())) {
+            throw new FailClosed(400, "invalid_content_length", "content-length must be a non-negative integer");
+          }
+          if (Number(declared.trim()) > limit) throw bodyTooLarge(limit);
+        }
       }
       // Owner-scoped tenancy routes ride the same authenticated
       // edge: the registry check above already gated them, and the
@@ -533,11 +545,7 @@ export default {
         throw new FailClosed(503, "tenant_d1_database_missing", "D1 tenant has no database id in the central registry");
       }
       if (tenantDatabaseId !== null && binding.tenantBackend !== "d1") {
-        throw new FailClosed(
-          503,
-          "invalid_tenant_database_record",
-          "central registry associates a D1 id with a non-D1 tenant",
-        );
+        throw new FailClosed(503, "invalid_tenant_database_record", "central registry associates a D1 id with a non-D1 tenant");
       }
       // A D1 database id selects the script identity, but does not
       // prove that its script-local UserDO contains this tenant's
@@ -562,7 +570,8 @@ export default {
       // closed on it.
       headers.delete("x-iroh-id");
       headers.delete(HDR_IROH);
-      if (caller.irohId !== undefined) headers.set(HDR_IROH, caller.irohId);
+      const effectiveIrohId = binding.irohId ?? caller.irohId;
+      if (effectiveIrohId !== undefined) headers.set(HDR_IROH, effectiveIrohId);
       // The binding's client-side-encryption choice (§7 of the
       // #2258 spec): resolved from the authenticated caller record
       // like the ID key (#15479) — the record is its source —

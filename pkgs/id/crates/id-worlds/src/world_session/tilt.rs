@@ -63,8 +63,7 @@ mod tests {
 
     #[test]
     fn normalized_sample_preserves_axes_units_and_activation_clock() {
-        let sample = AngularRateSample::new(0.25, -0.5, 1.0, 42_000)
-            .expect("finite normalized sample should be accepted");
+        let sample = AngularRateSample::new(0.25, -0.5, 1.0, 42_000).unwrap();
 
         // Oracle: construction preserves each normalized component and the
         // activation-relative microsecond timestamp without reinterpretation.
@@ -103,8 +102,7 @@ mod tests {
             z in any::<f64>().prop_filter("finite angular rate", |v| v.is_finite()),
             elapsed_us in any::<u64>(),
         ) {
-            let sample = AngularRateSample::new(x, y, z, elapsed_us)
-                .map_err(|error| TestCaseError::fail(format!("finite sample rejected: {error:?}")))?;
+            let sample = AngularRateSample::new(x, y, z, elapsed_us).unwrap();
 
             // Oracle: the normalized contract is an identity mapping for all
             // finite axis rates and every activation-relative timestamp.

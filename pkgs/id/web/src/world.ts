@@ -12,6 +12,7 @@ import {
   type VerifiedWorldRelease,
 } from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
+import { renderWorldDocuments } from "./world-documents-list";
 import { decodeViewPatchAsync } from "./screen-codec";
 import { parseWorldSeed } from "./world-seed";
 import {
@@ -41,6 +42,83 @@ import {
   type ZoomSnapshot,
 } from "./world-viewport";
 
+/* ------------------------------------------------------------------ */
+/* Reconnect backoff + telemetry (#26266).                             */
+/*                                                                     */
+/* Keepalive: this client sends no application-level keepalive — the   */
+/* browser WebSocket API exposes no ping frame, and no empty-string    */
+/* keepalive is sent on this socket. Liveness is the socket's close    */
+/* event; recovery is the reconnect below.                             */
+/*                                                                     */
+/* Backoff: the nominal delay for attempt n is                         */
+/* min(BASE * 2^n, MAX) — the schedule this client has always used —   */
+/* jittered into [nominal / 2, nominal] so a fleet of clients dropped  */
+/* by the same server restart does not retry in lockstep. Delays are   */
+/* therefore always inside those documented bounds.                    */
+/* ------------------------------------------------------------------ */
+
+export const WORLD_RECONNECT_BASE_MS = 500;
+export const WORLD_RECONNECT_MAX_MS = 10_000;
+
+export interface WorldReconnectTelemetry {
+  /** Reconnect attempts since the last successful open. */
+  attempts: number;
+  /** Delay scheduled for the most recent attempt, or null before any. */
+  lastDelayMs: number | null;
+  /** Close code of the most recent disconnect, or null before any. */
+  lastCloseCode: number | null;
+  /** Close reason of the most recent disconnect ("" when none given). */
+  lastCloseReason: string;
+  /** Total reconnect attempts over this page's lifetime. */
+  totalAttempts: number;
+}
+
+export function createWorldReconnectTelemetry(): WorldReconnectTelemetry {
+  return { attempts: 0, lastDelayMs: null, lastCloseCode: null, lastCloseReason: "", totalAttempts: 0 };
+}
+
+/** Nominal (unjittered) backoff for a 0-based attempt, capped. */
+export function worldReconnectNominalDelayMs(attempt: number): number {
+  const n = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  return Math.min(WORLD_RECONNECT_BASE_MS * 2 ** n, WORLD_RECONNECT_MAX_MS);
+}
+
+/**
+ * Jittered delay for a 0-based attempt, always within
+ * [nominal / 2, nominal]. `random` is injectable for tests.
+ */
+export function worldReconnectDelayMs(attempt: number, random: () => number = Math.random): number {
+  const nominal = worldReconnectNominalDelayMs(attempt);
+  const fraction = Math.min(1, Math.max(0, random()));
+  return Math.round(nominal / 2 + fraction * (nominal / 2));
+}
+
+/**
+ * Record one disconnect: bumps the attempt counters, stores the close
+ * code/reason and the delay about to be scheduled, and returns that
+ * delay. The attempt index used for backoff is the count of attempts
+ * already made since the last open, so the first disconnect waits on
+ * the attempt-0 bounds, exactly as the pre-telemetry code did.
+ */
+export function recordWorldReconnect(
+  telemetry: WorldReconnectTelemetry,
+  close: { code: number | null; reason: string },
+  random: () => number = Math.random,
+): number {
+  const delay = worldReconnectDelayMs(telemetry.attempts, random);
+  telemetry.attempts += 1;
+  telemetry.totalAttempts += 1;
+  telemetry.lastDelayMs = delay;
+  telemetry.lastCloseCode = close.code;
+  telemetry.lastCloseReason = close.reason;
+  return delay;
+}
+
+/** A successful open ends the outage: the backoff attempt count resets. */
+export function noteWorldReconnectOpen(telemetry: WorldReconnectTelemetry): void {
+  telemetry.attempts = 0;
+}
+
 type WorldFrame = {
   type:
     | "snapshot"
@@ -55,7 +133,10 @@ type WorldFrame = {
     | "module_installed"
     | "compiled"
     | "form_result_status"
+    | "gap_reset"
     | "error";
+  after?: number;
+  oldest_retained?: number;
   snapshot?: {
     world_id: string;
     current_sequence: number;
@@ -94,6 +175,7 @@ type WorldFrame = {
   participant_id?: number;
   display_name?: string;
   message?: string;
+  code?: string;
 };
 
 function element<T extends HTMLElement>(root: HTMLElement, selector: string): T | null {
@@ -407,7 +489,12 @@ function initWorld(): void {
   let documentsPages = 0;
   let documentsPending = false;
   let documentPending = false;
-  let reconnects = 0;
+  const reconnectTelemetry = createWorldReconnectTelemetry();
+  // Diagnostics exposure (#26266): a live snapshot for the console /
+  // support tooling; updated on every disconnect and successful open.
+  (window as unknown as Record<string, unknown>).idWorldReconnectTelemetry = () => ({
+    ...reconnectTelemetry,
+  });
   let intentionalClose = false;
   let hostMode = false;
   // Bumped when a host-view load starts and when the user leaves host
@@ -434,13 +521,13 @@ function initWorld(): void {
   const persistOfflineSnapshot = () => {
     if (offlineSnapshot) saveWorldSnapshot(localStorage, window.location.host, offlineWorld, offlineSnapshot);
   };
-  const renderParticipants = (list: Array<{ id: number; display_name: string }>) => {
+  const renderParticipants = (list: Array<{ id: number; display_name: string }>, offline = false) => {
     participants.replaceChildren();
     for (const participant of list) {
       const tag = document.createElement("span");
-      tag.className = "badge badge-outline mr-2";
+      tag.className = `badge badge-outline mr-2${offline ? " opacity-60" : ""}`;
       tag.dataset.participant = String(participant.id);
-      tag.textContent = participant.display_name;
+      tag.textContent = offline ? `${participant.display_name} (offline)` : participant.display_name;
       participants.append(tag);
     }
   };
@@ -459,7 +546,7 @@ function initWorld(): void {
     requiresFreshSnapshot = true;
     if (!stored) return;
     cursor = stored.sequence;
-    renderParticipants(stored.participants);
+    renderParticipants(stored.participants, true);
     if (stored.view?.kind === "surface" && renderWorldSurface(view, stored.view.surface)) {
       renderedSurface = stored.view.surface;
       renderedViewRevision = stored.view_revision;
@@ -637,8 +724,8 @@ function initWorld(): void {
       .split(/[\n,]/)
       .map((id) => id.trim())
       .filter(Boolean);
-    const maxObjects = Number(workingSetMaxObjects.value);
-    const maxBytes = Number(workingSetMaxBytes.value);
+    const maxObjects = workingSetMaxObjects.valueAsNumber;
+    const maxBytes = workingSetMaxBytes.valueAsNumber;
     if (
       ids.length === 0 ||
       ids.length > 64 ||
@@ -651,7 +738,9 @@ function initWorld(): void {
       maxBytes < 0 ||
       maxBytes > 786432
     ) {
-      invalidateWorkingSetPlan("Enter up to 64 unique non-empty IDs and safe non-negative integer limits.");
+      // The form needs correction, not a fresh login or records request.
+      workingSetResults.replaceChildren();
+      workingSetStatus.textContent = "Enter up to 64 unique non-empty IDs and safe non-negative integer limits.";
       return;
     }
     const request: OfflineWorkingSetRequest & { requestId: number } = {
@@ -1176,6 +1265,35 @@ function initWorld(): void {
         }
         break;
       }
+      case "gap_reset": {
+        if (
+          (frame.after !== undefined && !isSafeNonNegativeInteger(frame.after)) ||
+          (frame.oldest_retained !== undefined && !isSafeNonNegativeInteger(frame.oldest_retained))
+        ) {
+          rejectFrame();
+          return;
+        }
+        requiresFreshSnapshot = true;
+        cursor = 0;
+        resumeToken = null;
+        renderedSurface = null;
+        renderedViewRevision = null;
+        recordsPending = false;
+        recordsRefetch = false;
+        documentsPending = false;
+        documentPending = false;
+        appendLine(log, "Stream history gap detected; requesting fresh world snapshot…");
+        setStatus("Resyncing snapshot…");
+        if (socket?.readyState === WebSocket.OPEN && capability.value.trim()) {
+          const stale = socket;
+          socket = null;
+          stale.close();
+          void connect();
+        } else {
+          sendViewport(true);
+        }
+        break;
+      }
       case "error": {
         // #7924: a present message must be a string; never display a
         // coerced non-string value.
@@ -1195,6 +1313,18 @@ function initWorld(): void {
             workingSetStatus.textContent = "Selected records request failed. No objects are marked ready.";
           if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
         }
+        // #26637: a records-specific failure terminates that pagination
+        // chain. Release coalescing so the next refresh can send a fresh
+        // first page; unrelated errors leave the chain intact.
+        if (frame.code === "records_fetch_failed" && recordsPending) {
+          records = {};
+          recordsAfter = null;
+          recordsPending = false;
+          recordsRefetch = false;
+          liveRecordsReady = false;
+          liveRecordsWorld = null;
+          if (workingSetPlanButton) workingSetPlanButton.disabled = true;
+        }
         setStatus(frame.message ?? "World request failed", "error");
         appendLine(log, `error: ${frame.message ?? "world request failed"}`);
         break;
@@ -1204,15 +1334,7 @@ function initWorld(): void {
 
   const renderDocumentsList = () => {
     if (!documentsList) return;
-    documentsList.textContent = "";
-    for (const docName of documentsNames) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "btn btn-ghost btn-xs block";
-      item.textContent = docName;
-      item.addEventListener("click", () => requestDocument(docName));
-      documentsList.append(item);
-    }
+    renderWorldDocuments(documentsList, documentsNames, requestDocument);
   };
 
   const requestDocument = (docName: string) => {
@@ -1291,6 +1413,9 @@ function initWorld(): void {
   };
 
   view.addEventListener("keydown", (event: KeyboardEvent) => {
+    // An IME owns interim keystrokes even when the browser reports a
+    // printable key or Enter instead of a special Process/Dead key.
+    if (event.isComposing) return;
     // The paste shortcut belongs to the browser, not the terminal encoder:
     // encoding Ctrl+V as the C0 byte 0x16 and preventing default would
     // cancel the paste event the listener below forwards as a paste frame,
@@ -1565,7 +1690,7 @@ function initWorld(): void {
     setStatus("Connecting…");
     ws.addEventListener("open", () => {
       if (ws !== socket) return;
-      reconnects = 0;
+      noteWorldReconnectOpen(reconnectTelemetry);
       // #10927 slice 2: a restored offline cursor or disconnected socket
       // carries no proof of journal continuity, so request a fresh host
       // snapshot. Resume tokens are only offered on a continuous live page.
@@ -1605,9 +1730,10 @@ function initWorld(): void {
       sessionJoined = false;
       invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
       renderSavedOfflineWorkingSet(selectedWorld());
+      renderParticipants(offlineSnapshot?.participants ?? [], true);
       setStatus("World connection failed", "error");
     });
-    ws.addEventListener("close", () => {
+    ws.addEventListener("close", (event) => {
       if (ws !== socket) return;
       socket = null;
       sessionJoined = false;
@@ -1619,13 +1745,21 @@ function initWorld(): void {
       documentPending = false;
       invalidateWorkingSetPlan("Disconnected. Join again to refresh authorization and local availability.");
       renderSavedOfflineWorkingSet(selectedWorld());
+      renderParticipants(offlineSnapshot?.participants ?? [], true);
       if (intentionalClose) return;
       // The server may have restarted or rebuilt its journal while this
       // socket was down. Without a durable history identity, the next
       // connection must re-snapshot instead of replaying from this cursor.
       requiresFreshSnapshot = true;
       setStatus("Disconnected; retrying…", "error");
-      const wait = Math.min(500 * 2 ** reconnects++, 10_000);
+      const wait = recordWorldReconnect(reconnectTelemetry, {
+        code: typeof event.code === "number" ? event.code : null,
+        reason: typeof event.reason === "string" ? event.reason : "",
+      });
+      console.info(
+        `[world] reconnect attempt ${reconnectTelemetry.attempts} in ${wait}ms ` +
+          `(close code ${reconnectTelemetry.lastCloseCode ?? "unknown"}${reconnectTelemetry.lastCloseReason ? `: ${reconnectTelemetry.lastCloseReason}` : ""})`,
+      );
       window.setTimeout(() => {
         if (!intentionalClose && socket === null && capability.value.trim()) void connect();
       }, wait);

@@ -70,7 +70,8 @@ pub struct RenegotiationFinding {
 }
 
 fn allows_pre_tls13(p: &TlsProfile) -> bool {
-    p.min_version < TlsVersion::Tls13 && p.max_version >= TlsVersion::Tls12 || p.max_version < TlsVersion::Tls13
+    p.min_version < TlsVersion::Tls13 && p.max_version >= TlsVersion::Tls12
+        || p.max_version < TlsVersion::Tls13
 }
 
 /// Run the lint over TLS profile snapshots. Findings follow
@@ -95,7 +96,8 @@ pub fn lint(profiles: &[TlsProfile]) -> Vec<RenegotiationFinding> {
                 });
             }
         }
-        let negotiates_tls12 = p.min_version <= TlsVersion::Tls12 && p.max_version >= TlsVersion::Tls12;
+        let negotiates_tls12 =
+            p.min_version <= TlsVersion::Tls12 && p.max_version >= TlsVersion::Tls12;
         if negotiates_tls12 && !p.renegotiation_info_enforced {
             findings.push(RenegotiationFinding {
                 rule: RenegotiationRule::RenegotiationInfoNotEnforced,
