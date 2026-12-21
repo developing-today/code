@@ -16,6 +16,19 @@ EditSpan := {}.{
         }
     }
 
+    ## Inclusive byte start of the longest whole-scalar suffix within budget.
+    ## Returns the full input length for an empty suffix.
+    suffix_boundary : Str, U64 -> Try(U64, Failure)
+    suffix_boundary = |text, budget| {
+        bytes = Str.to_utf8(text)
+        length = List.len(bytes)
+        if length > 4096 { Err(Failure.TooManyBytes) }
+        else {
+            start = if budget < length { length - budget } else { 0 }
+            Ok(advance_boundary(bytes, start))
+        }
+    }
+
     ## All offsets are UTF-8 scalar boundaries. End offsets are exclusive.
     ## This is not a shortest edit script or a grapheme-aware diff.
     between : Str, Str -> Try(Span, Failure)
@@ -40,6 +53,12 @@ is_continuation : List(U8), U64 -> Bool
 is_continuation = |bytes, i| {
     b = List.get(bytes, i) ?? 0
     b >= 128 and b < 192
+}
+
+advance_boundary : List(U8), U64 -> U64
+advance_boundary = |bytes, at| {
+    if is_continuation(bytes, at) { advance_boundary(bytes, at + 1) }
+    else { at }
 }
 
 common_front : List(U8), List(U8), U64, U64 -> U64

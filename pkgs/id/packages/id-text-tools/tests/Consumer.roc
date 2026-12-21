@@ -101,3 +101,29 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    text = "Aé猫🙂Z"
+    starts = [11.U64, 10, 10, 10, 10, 6, 6, 6, 3, 3, 1, 0]
+    List.all(List.map_with_index(starts, |expected, budget| match EditSpan.suffix_boundary(text, budget) {
+        Ok(actual) => actual == expected
+        _ => Bool.False
+    }), |covered| covered)
+}
+
+expect match (EditSpan.suffix_boundary("", 0),
+    EditSpan.suffix_boundary("猫", 18446744073709551615),
+    EditSpan.suffix_boundary("猫", 0)) {
+    (Ok(0), Ok(0), Ok(3)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    maxed = Str.repeat("é", 2048)
+    oversized = Str.repeat("é", 2049)
+    match (EditSpan.suffix_boundary(maxed, 4095), EditSpan.suffix_boundary(maxed, 4096),
+        EditSpan.suffix_boundary(oversized, 0)) {
+        (Ok(2), Ok(0), Err(EditSpan.Failure.TooManyBytes)) => Bool.True
+        _ => Bool.False
+    }
+}
