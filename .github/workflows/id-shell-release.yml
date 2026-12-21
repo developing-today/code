@@ -68,7 +68,7 @@ jobs:
     needs: plan-tests
     if: inputs.platform != 'android'
     # nixpkgs evaluates the supported Darwin package for Apple Silicon.
-    runs-on: ${{ inputs.platform == 'macos-aarch64' && 'macos-14' || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.platform == 'macos-aarch64' && 'macos-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
