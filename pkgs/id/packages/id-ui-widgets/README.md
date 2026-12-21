@@ -62,3 +62,10 @@ supplied gear, and equipped assignments. It keeps empty slots visible
 and lists only compatible alternatives in supplied order. Invalid,
 duplicate, or stale assignments are refused. It doesn't equip an item,
 infer ownership, or change inventory.
+
+`Dialogue.choose_row(prompt, choices, row, shown_id)` lets a host
+resolve a numbered option against freshly supplied choices. Rows are
+one-based and disabled rows retain their numbers. Pass the option ID
+actually shown for that number: if a refreshed list moved or disabled
+that choice, the helper refuses instead of selecting a different one.
+It returns an ID only and does not bind keys or run game effects.

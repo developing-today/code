@@ -72,3 +72,26 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (
+    Dialogue.choose_row(prompt, choices, 1, "trade"),
+    Dialogue.choose_row(prompt, choices, 2, "charter"),
+    Dialogue.choose_row(prompt, choices, 3, "leave"),
+    Dialogue.choose_row(prompt, choices, 0, "trade"),
+    Dialogue.choose_row(prompt, choices, 18446744073709551615, "leave"),
+) {
+    (Ok("trade"), Err(Dialogue.Failure.Unavailable), Ok("leave"), Err(Dialogue.Failure.Unavailable),
+        Err(Dialogue.Failure.Unavailable)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    fresh : List(Dialogue.Choice)
+    fresh = [{ id: "new", label: "New", availability: Dialogue.Availability.Enabled },
+        { id: "trade", label: "Trade", availability: Dialogue.Availability.Enabled }]
+    match (Dialogue.choose_row(prompt, fresh, 1, "trade"), Dialogue.choose_row(prompt, fresh, 2, "trade"),
+        Dialogue.choose_row(" ", fresh, 1, "new")) {
+        (Err(Dialogue.Failure.Unavailable), Ok("trade"), Err(Dialogue.Failure.BadPrompt)) => Bool.True
+        _ => Bool.False
+    }
+}

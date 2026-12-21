@@ -51,6 +51,21 @@ Dialogue := {}.{
         }
     }
 
+    ## Resolve a one-based displayed row against the fresh list. Disabled
+    ## rows still occupy a number. Refuse stale row-to-ID bindings.
+    choose_row : Str, List(Choice), U64, Str -> Try(Str, Failure)
+    choose_row = |prompt, choices, row, shown_id| match validate(prompt, choices) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            if row == 0 or row > List.len(choices) { Err(Failure.Unavailable) }
+            else { match List.get(choices, row - 1) {
+                Ok(choice) => if choice.id == shown_id and is_enabled(choice) { Ok(choice.id) }
+                    else { Err(Failure.Unavailable) }
+                Err(_) => Err(Failure.Unavailable)
+            } }
+        }
+    }
+
     ## Number of enabled choices in a projected dialogue panel.
     enabled_count : Panel -> U64
     enabled_count = |panel| List.len(List.keep_if(panel.choices, is_enabled))
