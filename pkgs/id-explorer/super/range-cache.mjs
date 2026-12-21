@@ -31,6 +31,7 @@ export function createNodeCache({maxBytes=DEFAULT_NODE_CACHE_BYTES,maxNodes=DEFA
       return entry
     },
     set(key,entry) {
+      if(!entry || !uint(entry.bytes))return {stored:false,evicted:0}
       if(maxNodes===0 || entry.bytes>maxBytes)return {stored:false,evicted:0}
       const prev=entries.get(key)
       if(prev){bytes-=prev.bytes;entries.delete(key)}
@@ -46,6 +47,7 @@ export function createNodeCache({maxBytes=DEFAULT_NODE_CACHE_BYTES,maxNodes=DEFA
       bytes+=entry.bytes
       return {stored:true,evicted}
     },
+    has(key) {return entries.has(key)},
     delete(key) {
       const prev=entries.get(key)
       if(!prev)return false
@@ -75,13 +77,28 @@ export function rangeCache({owner,root,get,authorize,graph,pageBytes=256*1024,
   requireValue(nodes && typeof nodes.get==='function' && typeof nodes.set==='function' &&
     typeof nodes.delete==='function' && typeof nodes.clear==='function' &&
     typeof nodes.stats==='function','Invalid node cache')
-  const epochTag=String(cacheEpoch)
-  const ownedNodeKeys=new Set()
+  const ownedNodeKeys=new Map()
   const pages=new Map(), loading=new Map()
   let bytes=0, active=0, hits=0, misses=0, joins=0, evictions=0, pulls=0
-  let nodeHits=0, nodeMisses=0, nodeEvictions=0
+  let nodeHits=0, nodeMisses=0, nodeEvictions=0, ownedNodeBytes=0
   let closed=false, generation=new AbortController(), loadedGraph=graph??null
-  const nodeKey=id=>JSON.stringify([owner,file.id,file.size,file.level,epochTag,id])
+  const nodeKey=id=>JSON.stringify([owner,file.id,file.size,file.level,typeof cacheEpoch,cacheEpoch,id])
+  function trackOwned(key,entryBytes) {
+    const prev=ownedNodeKeys.get(key)
+    if(prev!==undefined)ownedNodeBytes-=prev
+    ownedNodeKeys.set(key,entryBytes)
+    ownedNodeBytes+=entryBytes
+  }
+  function untrackOwned(key) {
+    const prev=ownedNodeKeys.get(key)
+    if(prev!==undefined){ownedNodeKeys.delete(key);ownedNodeBytes-=prev}
+  }
+  function pruneOwned() {
+    if(typeof nodes.has!=='function')return
+    for(const [key,entryBytes] of ownedNodeKeys) {
+      if(!nodes.has(key)){ownedNodeKeys.delete(key);ownedNodeBytes-=entryBytes}
+    }
+  }
 
   function check(epoch,signal) {
     signal?.throwIfAborted()
@@ -154,11 +171,13 @@ export function rangeCache({owner,root,get,authorize,graph,pageBytes=256*1024,
         nodeHits++
       } else {
         nodeMisses++
+        untrackOwned(key)
         const body=await fetchNode(node.id)
         manifest=verifyManifest(node,body,codec)
         check(epoch)
         const res=nodes.set(key,manifest)
-        if(res.stored)ownedNodeKeys.add(key)
+        if(res.stored)trackOwned(key,manifest.bytes)
+        if(res.evicted>0)pruneOwned()
         nodeEvictions+=res.evicted
       }
       for(const child of manifest.children) {
@@ -224,19 +243,20 @@ export function rangeCache({owner,root,get,authorize,graph,pageBytes=256*1024,
     pages.clear()
     loading.clear()
     if(nodeCache) {
-      for(const key of ownedNodeKeys)nodes.delete(key)
+      for(const key of ownedNodeKeys.keys())nodes.delete(key)
     } else {
       nodes.clear()
     }
     ownedNodeKeys.clear()
+    ownedNodeBytes=0
     bytes=0
     old.abort()
   }
   function close(){closed=true;clear()}
   const stats=()=>{
-    const ns=nodes.stats()
+    pruneOwned()
     return {hits,misses,joins,evictions,pulls,bytes,pages:pages.size,loading:loading.size,active,closed,
-      nodeHits,nodeMisses,nodeEvictions,nodeBytes:ns.bytes,nodes:ns.nodes}
+      nodeHits,nodeMisses,nodeEvictions,nodeBytes:ownedNodeBytes,nodes:ownedNodeKeys.size}
   }
   return {read,clear,close,stats}
 }
