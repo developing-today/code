@@ -13,3 +13,10 @@ The integer luminance table comes from the existing
 The library does not composite transparency, decide whether text is large,
 or establish accessibility of a full interface. Existing app callers are
 unchanged until they explicitly migrate.
+
+`Contrast.first_meeting(background, candidates, target)` chooses the
+first preferred opaque foreground that meets the existing `AaNormal`,
+`AaLarge`, `AaaNormal`, or `AaaLarge` contrast threshold. It uses the
+unrounded flags, preserves palette priority, and returns `NoMatch`
+rather than choosing a fallback outside the list. Supply at most 64
+candidates. This checks the provided colors only, not the full UI.
