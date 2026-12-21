@@ -98,3 +98,10 @@ window and rebases its start to zero. Notes crossing either boundary
 are shortened, edge and inner silence are kept, and invalid ranges or
 malformed input are refused. It clips a monophonic note timeline only;
 it does not transform a tempo map or play audio.
+
+`Arrangement.clip_with_tempos(score, start, stop)` applies the same
+clipping to the note timeline and seeds output tick zero with the BPM
+active at the source start tick. Strictly interior changes are rebased;
+the stop boundary is excluded. Empty clips keep their opening tempo.
+Invalid or out-of-source tempo markers are rejected before returning a
+score. This preserves tempo directions and exact tick positions.

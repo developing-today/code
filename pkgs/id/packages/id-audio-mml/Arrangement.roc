@@ -124,6 +124,33 @@ Arrangement := {}.{
     Score := { timeline : Track.Timeline, tempos : List(TempoMap.Change) }.{}
     TempoFailure := [InvalidTempo, TooManyTempos, InvalidArrangement(Failure)].{}
 
+    ClipScoreFailure := [InvalidTempoMap, InvalidClip(ClipFailure)].{}
+
+    ## Seed tick zero with the tempo active at the requested start.
+    ## Retain only strictly interior markers; the stop tick is excluded.
+    clip_with_tempos : Score, U64, U64 -> Try(Score, ClipScoreFailure)
+    clip_with_tempos = |score, start, stop| match clip(score.timeline, start, stop) {
+        Err(reason) => Err(ClipScoreFailure.InvalidClip(reason))
+        Ok(timeline) => match TempoMap.at(score.tempos, 0) {
+            Err(_) => Err(ClipScoreFailure.InvalidTempoMap)
+            Ok(_) => if List.any(score.tempos, |change| change.tick > score.timeline.length_ticks) {
+                Err(ClipScoreFailure.InvalidTempoMap)
+            } else {
+                bpm = List.fold(score.tempos, 120.U64, |active, change|
+                    if change.tick <= start { change.bpm } else { active })
+                opening : TempoMap.Change
+                opening = { tick: 0, bpm }
+                inside = List.keep_if(score.tempos, |change| change.tick > start and change.tick < stop)
+                rebased = List.map(inside, |change| {
+                    shifted : TempoMap.Change
+                    shifted = { tick: change.tick - start, bpm: change.bpm }
+                    shifted
+                })
+                Ok({ timeline, tempos: List.concat([opening], rebased) })
+            }
+        }
+    }
+
     StretchScoreFailure := [InvalidTempoMap, InvalidStretch(StretchFailure)].{}
 
     ## Stretch a score's note and tempo-change positions together, while

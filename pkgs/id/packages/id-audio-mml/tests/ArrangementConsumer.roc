@@ -283,3 +283,36 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    tempo_clip_input : Arrangement.Score
+    tempo_clip_input = { timeline: { length_ticks: 24, events: [{ start_tick: 2, duration_ticks: 14, midi: 60 }] },
+        tempos: [{ tick: 0, bpm: 120 }, { tick: 4, bpm: 100 }, { tick: 8, bpm: 160 },
+            { tick: 12, bpm: 90 }, { tick: 20, bpm: 200 }] }
+    match (Arrangement.clip_with_tempos(tempo_clip_input, 6, 12), Arrangement.clip_with_tempos(tempo_clip_input, 8, 8)) {
+        (Ok(window), Ok(empty_window)) => match Midi.encode_with_tempos(window.timeline, window.tempos) {
+            Ok(bytes) => window.timeline.length_ticks == 6
+                and List.map(window.timeline.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(0, 6, 60)]
+                and List.map(window.tempos, |change| (change.tick, change.bpm)) == [(0, 100), (2, 160)]
+                and empty_window.timeline.length_ticks == 0
+                and List.map(empty_window.tempos, |change| (change.tick, change.bpm)) == [(0, 160)]
+                and List.take_first(bytes, 4) == [77, 84, 104, 100]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    tempo_clip_quiet : Track.Timeline
+    tempo_clip_quiet = { length_ticks: 8, events: [] }
+    match (
+        Arrangement.clip_with_tempos({ timeline: tempo_clip_quiet, tempos: [{ tick: 1, bpm: 120 }] }, 0, 4),
+        Arrangement.clip_with_tempos({ timeline: tempo_clip_quiet, tempos: [{ tick: 0, bpm: 120 }, { tick: 9, bpm: 160 }] }, 1, 4),
+        Arrangement.clip_with_tempos({ timeline: tempo_clip_quiet, tempos: [{ tick: 0, bpm: 120 }] }, 0, 9),
+    ) {
+        (Err(Arrangement.ClipScoreFailure.InvalidTempoMap), Err(Arrangement.ClipScoreFailure.InvalidTempoMap),
+            Err(Arrangement.ClipScoreFailure.InvalidClip(Arrangement.ClipFailure.InvalidWindow))) => Bool.True
+        _ => Bool.False
+    }
+}
