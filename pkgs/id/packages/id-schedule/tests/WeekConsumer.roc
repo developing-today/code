@@ -79,3 +79,29 @@ expect match (WeekWindow.combined([], { day: 0, minute: 0 }),
         Err(WeekWindow.ManyFailure.InvalidCurrent)) => Bool.True
     _ => Bool.False
 }
+
+# Independently flattened coverage, without calling the single-window helper
+# or evaluating the production boundary algorithm.
+week_oracle : U64 -> (Bool, U64)
+week_oracle = |tick| {
+    if tick < 40 { (Bool.True, 40 - tick) }
+    else if tick < 2980 { (Bool.False, 2980 - tick) }
+    else if tick < 2982 { (Bool.True, 2982 - tick) }
+    else if tick < 10070 { (Bool.False, 10070 - tick) }
+    else { (Bool.True, 10120 - tick) }
+}
+
+expect {
+    windows = [when(2, 100, 2), when(0, 25, 15), when(6, 1430, 30),
+        when(0, 20, 10), when(0, 20, 10)]
+    days = List.map_with_index(List.repeat(Bool.True, 7), |_, index| index)
+    minutes = List.map_with_index(List.repeat(Bool.True, 1440), |_, index| index)
+    List.all(days, |day| List.all(minutes, |minute| {
+        (active, distance) = week_oracle(day * 1440 + minute)
+        match WeekWindow.combined(windows, { day, minute }) {
+            Ok(WeekWindow.Position.Open(actual)) => active and actual == distance
+            Ok(WeekWindow.Position.Closed(actual)) => !active and actual == distance
+            _ => Bool.False
+        }
+    }))
+}
