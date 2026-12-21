@@ -71,4 +71,27 @@ Cursor := {}.{
             }
         }
     }
+
+    ## True when the local cursor is already caught up with `head` under valid bounds.
+    is_caught_up : U64, U64, U64 -> Bool
+    is_caught_up = |committed, pruned_through, head| match resume(committed, pruned_through, head) {
+        CaughtUp => Bool.True
+        _ => Bool.False
+    }
+
+    ## True when the local cursor fell behind `pruned_through` and requires a fresh snapshot.
+    needs_snapshot : U64, U64, U64 -> Bool
+    needs_snapshot = |committed, pruned_through, head| match resume(committed, pruned_through, head) {
+        Snapshot => Bool.True
+        _ => Bool.False
+    }
+
+    ## Number of events `committed` trails behind `head`, saturating at 0 when ahead or equal.
+    lag : U64, U64 -> U64
+    lag = |committed, head| if head > committed { head - committed } else { 0 }
 }
+
+expect Cursor.is_caught_up(5, 2, 5) and !Cursor.is_caught_up(4, 2, 5) and !Cursor.is_caught_up(5, 6, 5)
+expect Cursor.needs_snapshot(1, 3, 5) and !Cursor.needs_snapshot(3, 3, 5)
+expect Cursor.lag(3, 10) == 7 and Cursor.lag(10, 10) == 0 and Cursor.lag(12, 10) == 0
+expect Cursor.inspect(5, 6) == Apply(6) and Cursor.inspect(5, 8) == Gap(6) and Cursor.inspect(5, 5) == Duplicate
