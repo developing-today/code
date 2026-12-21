@@ -189,3 +189,35 @@ expect match (
         }
     _ => Bool.False
 }
+
+measurement_case : U64 -> Bool
+measurement_case = |seed| {
+    size = seed % 33
+    base_bytes = List.map_with_index(List.repeat(0.U8, size), |_, at|
+        U64.to_u8_wrap((at * 17 + seed) % 256))
+    target_bytes = List.map_with_index(base_bytes, |byte, at|
+        if (at * 7 + seed) % 11 < seed / 26 {
+            if byte == 255 { 0 } else { byte + 1 }
+        } else { byte })
+    match (
+        FrameDelta.measure_between(base_bytes, target_bytes, size),
+        FrameDelta.encode_between(base_bytes, target_bytes, size),
+        FrameDelta.between(base_bytes, target_bytes, size),
+    ) {
+        (Ok(measured), Ok(wire), Ok(edits)) => {
+            expected_choice = match measured.smaller {
+                FrameDelta.Storage.Raw => List.len(wire) >= size
+                FrameDelta.Storage.Sparse => List.len(wire) < size
+            }
+            measured.raw_bytes == size and measured.sparse_bytes == List.len(wire)
+                and measured.changed == List.len(edits) and expected_choice
+                and match FrameDelta.decode_and_apply(base_bytes, wire, size) {
+                    Ok(rebuilt) => rebuilt == target_bytes
+                    Err(_) => Bool.False
+                }
+        }
+        _ => Bool.False
+    }
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 256), |_, index| index), measurement_case)
