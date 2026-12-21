@@ -5,8 +5,11 @@ Argument contract (#3352): this script declares its whole command line —
 `--plane {laptop,sandbox,cloudflare}` (repeatable, default all three),
 `--fixture PATH` (a JSON observation snapshot; tests use this instead of
 live collection), `--format {json,text}`, `--root PATH`, `--window-s`
-and `--now`. It parses strictly against that declaration before it runs
-any collector. Anything unaccounted for is a usage error with exit 2.
+and `--now`. A sandbox fixture is keyed by binary and supplies `pinned`,
+`running`, optional `lag_s`, `overrides`, and `held`; absent observations
+stay visible as unreadable rows. The script parses strictly against that
+declaration before it runs any collector. Anything unaccounted for is a
+usage error with exit 2.
 
 Oracle: the design of record
 `doc/2026-11-24T06-25-30Z_design_auto-update-system/` section 4 —
@@ -487,14 +490,57 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
     return rows
 
 
-def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only version probes)."""
-    pinned = sandbox_pins(root)
+def collect_sandbox(
+    root: Path, window_s: int, fixture: dict | None = None
+) -> list[Row]:
+    """Seat binaries vs their bootstrap pins, or caller-supplied observations.
+
+    A sandbox fixture maps each binary name to the same pinned/running/lag
+    fields used by the laptop fixture, with optional overrides and held
+    updates. Supplying any fixture selects fixture mode: missing sandbox
+    observations stay visible as unreadable rows and no seat binaries are
+    probed.
+    """
+    sandbox_fixture = (fixture or {}).get("sandbox")
+    fixture_mode = fixture is not None
+    if fixture_mode and not isinstance(sandbox_fixture, dict):
+        sandbox_fixture = {}
+    pinned = {} if fixture_mode else sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
-        pin = pinned.get(name, "unreadable")
-        running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
-        rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
+        observation = sandbox_fixture.get(name) if fixture_mode else None
+        if fixture_mode:
+            if isinstance(observation, dict):
+                pin = observation.get("pinned", "unreadable")
+                running = observation.get("running", "unreadable")
+                lag = observation.get("lag_s")
+                overrides = observation.get("overrides", [])
+                held = observation.get("held", [])
+            else:
+                pin, running, lag, overrides, held = (
+                    "unreadable",
+                    "unreadable",
+                    None,
+                    [],
+                    [],
+                )
+        else:
+            pin = pinned.get(name, "unreadable")
+            running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
+            lag, overrides, held = None, [], []
+        if not isinstance(pin, str) or not pin:
+            pin = "unreadable"
+        if not isinstance(running, str) or not running:
+            running = "unreadable"
+        if not isinstance(lag, int) or isinstance(lag, bool):
+            lag = None
+        if not isinstance(overrides, list):
+            overrides = []
+        if not isinstance(held, list):
+            held = []
+        rows.append(
+            evaluate("sandbox", name, pin, running, lag, window_s, overrides, held)
+        )
     return rows
 
 
@@ -571,7 +617,7 @@ def build(
     if "laptop" in planes:
         rows += collect_laptop(root, now, window_s, fixture)
     if "sandbox" in planes:
-        rows += collect_sandbox(root, window_s)
+        rows += collect_sandbox(root, window_s, fixture)
     if "cloudflare" in planes:
         rows += collect_cloudflare(
             root, now, (fixture or {}).get("cloudflare"), window_s
