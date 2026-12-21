@@ -1,1 +1,1 @@
-package [Graph] { lib: "../../examples/roc-world/package.roc" }
+package [Graph, RunGraph] { lib: "../../examples/roc-world/package.roc" }

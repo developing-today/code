@@ -3,7 +3,7 @@
 // other owners' cache entries must not be accepted as ordinary save names.
 const keys = new Set([
   "id.crew.v1", "id.tables.workspace.v1", "id.sky-courier.v1", "id.signal-loom.best.v1",
-  "id.reach.v1", "id.reach.sprint.v1", "aurora.lastRescue.v1", "aurora.wake.v1",
+  "id.reach.v1", "id.reach.sprint.v1", "aurora.lastRescue.v1", "aurora.wake.v1", "aurora.wake.records.v1",
   "id.live.personal.v1.driftline", "id-midway/players/v1",
   "id.loomdeep.lantern.LT1", "id.loomdeep.lantern.livery", "id.loomdeep.hollow.selected",
   "id.skins.v1.pacifism/pilot", "id.pacifism.settings.v1", "id.sprite-studio.packs.v1",

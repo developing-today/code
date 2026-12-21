@@ -49,5 +49,13 @@ fn signed_envelope_optional_subject_graph_predecessor_roundtrip() {
     assert_eq!(decoded.body.graph, Some(graph));
     assert_eq!(decoded.body.predecessor, Some(pred));
     assert_eq!(decoded.body.graph.unwrap().as_bytes(), &[0x5a; 32]);
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, EnvelopeError::BadKey, IdShapeError::DigestMismatch, signature_preimage);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        EnvelopeError::BadKey,
+        IdShapeError::DigestMismatch,
+        signature_preimage,
+    );
 }

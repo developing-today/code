@@ -114,16 +114,25 @@ class DocsWorkflowTests(unittest.TestCase):
                 assert isinstance(triggers, dict)
 
                 # Docs workflows are main/manual only except id-docs' narrow,
-                # path-filtered roster freshness guard (#22627).
+                # path-filtered roster and browser catalog validation.
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
                 if filename == "id-docs.yml":
+                    self.assertIn(
+                        "python3 -B pkgs/id-explorer/catalog.py --write",
+                        raw_text,
+                    )
                     self.assertEqual(
                         triggers.get("pull_request", {}).get("paths"),
                         [
                             ".github/workflows/id-docs.yml",
                             "pkgs/id/apps/**/app.toml",
+                            "pkgs/id/apps/**/web/build.sh",
+                            "pkgs/id/examples/tutorials/notes-wall/app.toml",
+                            "pkgs/id/examples/tutorials/notes-wall/web/build.sh",
+                            "pkgs/id-explorer/catalog.py",
+                            "pkgs/id-explorer/services/**/index.html",
                             "pkgs/id/book/reference/app-roster.md",
                             "pkgs/id/scripts/app_roster.py",
                             "pkgs/id/scripts/test_app_roster.py",

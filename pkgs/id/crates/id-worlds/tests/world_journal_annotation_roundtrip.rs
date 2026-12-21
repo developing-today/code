@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -105,14 +105,17 @@ impl PrepareHook for TagPrepare {
         "world"
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("world", "shard", b"west-1".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("world", "shard", b"west-1".to_vec()).unwrap(),
+        ])
     }
 }
 
 #[test]
 fn world_journal_preserves_prepare_annotations_on_commit_and_replay() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut journal, _initial) = FileJournal::open(&tmp.path().join("world.journal"), "world-ann").unwrap();
+    let (mut journal, _initial) =
+        FileJournal::open(&tmp.path().join("world.journal"), "world-ann").unwrap();
     let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_alice(),
@@ -122,13 +125,25 @@ fn world_journal_preserves_prepare_annotations_on_commit_and_replay() {
     );
     pipeline.register_prepare(Arc::new(TagPrepare(HookId::new("shard-tag").unwrap())));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(3)));
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(3)),
+    );
 
-    let c = admission.admit_append(&mut journal, op("wj-ann-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    let r = admission.admit_append(&mut journal, op("wj-ann-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+    let c = admission
+        .admit_append(&mut journal, op("wj-ann-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    let r = admission
+        .admit_append(&mut journal, op("wj-ann-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
 
     match c {
-        WorldJournalAdmissionOutcome::Committed { annotations, .. } => assert_eq!(annotations[0].value(), b"west-1"),
+        WorldJournalAdmissionOutcome::Committed { annotations, .. } => {
+            assert_eq!(annotations[0].value(), b"west-1")
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
     match r {

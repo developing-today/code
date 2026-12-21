@@ -984,6 +984,99 @@ function darts(scene,lines) {
   return [2,3];
 }
 
+function defaultBoard(scene, id, lines) {
+  if (!Array.isArray(lines) || lines.length < 4) return null;
+  const isRow = raw => {
+    const trimmed = String(raw || "").trimEnd();
+    if (trimmed.length < 4 || trimmed.length > 64) return false;
+    if (/^[A-Za-z][A-Za-z0-9 _-]{1,24}:\s/.test(trimmed)) return false;
+    if (/[a-z]{3,}/i.test(trimmed)) return false;
+    return /^[0-9A-Za-z.*#@$%+!~?=<>^v\-_|[\]/\\() ]+$/.test(trimmed);
+  };
+  let bestStart = -1, bestLen = 0, curStart = -1, curLen = 0, curWidth = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const trimmed = String(lines[i] || "").trimEnd();
+    const ok = isRow(trimmed);
+    if (ok && (curLen === 0 || Math.abs(trimmed.length - curWidth) <= 1)) {
+      if (curLen === 0) { curStart = i; curWidth = trimmed.length; }
+      curLen++;
+    } else {
+      if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = ok ? i : -1;
+      curLen = ok ? 1 : 0;
+      curWidth = ok ? trimmed.length : 0;
+    }
+  }
+  if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 1 || bestLen < 3) return null;
+
+  const slice = lines.slice(bestStart, bestStart + bestLen)
+    .filter(l => !/^\s*[+-]{4,}\s*$/.test(l));
+  if (slice.length < 3) return null;
+  const rows = slice.map(raw => {
+    const stripped = raw.replace(/^\s*\|/, "").replace(/\|\s*$/, "");
+    if (stripped.includes("|")) return stripped.split("|").map(cell => cell.trim() || " ");
+    const spaced = stripped.trim().split(/\s+/);
+    if (spaced.length >= 4 && spaced.every(tok => tok.length <= 3)) return spaced;
+    return [...stripped];
+  });
+  const rowCount = rows.length;
+  const colCount = Math.max(...rows.map(r => r.length));
+  if (colCount < 3) return null;
+  const distinct = new Set(rows.flat().map(tok => tok.trim()).filter(Boolean));
+  if (distinct.size < 1) return null;
+
+  const {c, t} = scene;
+  sky(scene);
+  const maxW = 440, maxH = 236;
+  const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
+  const boardW = cell * colCount, boardH = cell * rowCount;
+  const left = Math.round((480 - boardW) / 2);
+  const top = Math.round((288 - boardH) / 2) + 8;
+  deck(scene, left - 8, top - 24, boardW + 16, boardH + 32);
+  label(c, String(id || "").replaceAll("-", " ").toUpperCase(), 240, top - 12, 11, t.light, boardW);
+
+  for (let r = 0; r < rowCount; r++) {
+    for (let col = 0; col < rows[r].length; col++) {
+      const token = String(rows[r][col] ?? "").trim();
+      const x = left + col * cell + cell / 2;
+      const y = top + r * cell + cell / 2;
+      const w = Math.max(4, cell - 2);
+      const h = Math.max(4, cell - 2);
+      const corner = Math.min(t.corner, Math.max(2, Math.floor(cell * 0.2)));
+      if (!token || token === ".") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
+        if (token === ".") oval(c, x, y, Math.max(1.2, cell * 0.08), Math.max(1.2, cell * 0.08), t.rim + "88");
+      } else if (token === "#" || token === "█") {
+        tintTile(scene, x, y, w, h);
+      } else if (token === "~") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, "#185789");
+        line(c, x - w * 0.3, y, x + w * 0.3, y, Math.max(1.5, cell * 0.1), "#77def7");
+      } else if (token === "@" || token === "H") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+        medallion(scene, 0, x, y, Math.max(5, cell * 0.42));
+      } else if (token === "*" || token === "$" || token === "+" || token === "G") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+        if (token === "*") star(c, x, y, Math.max(4, cell * 0.38), gold);
+        else {
+          box(c, x - w * 0.36, y - h * 0.36, w * 0.72, h * 0.72, corner, token === "+" ? "#68ffcd" : gold);
+          label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), ink);
+        }
+      } else if (token === "!" || token === "X") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, "#ff4864");
+        label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), white);
+      } else {
+        const num = /^\d+$/.test(token) ? Number(token) : -1;
+        const fill = num === 0 ? "#1f3258" : num === 1 ? "#68dffa" : num > 1 ? t.haze : t.rim + "44";
+        const fg = num === 1 ? ink : white;
+        box(c, x - w / 2, y - h / 2, w, h, corner, fill);
+        label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, w - 2);
+      }
+    }
+  }
+  return [bestStart, bestStart + bestLen - 1];
+}
+
 export function draw(c,id,lines,style) {
   const t=Object.hasOwn(themes,style?.tiles)?themes[style.tiles]:themes.dusk;
   const avatars=animals.map((fallback,i)=>{
@@ -1011,6 +1104,6 @@ export function draw(c,id,lines,style) {
     case "coral-casino": return coral(scene,lines);
     case "summit-bluff": return bluff(scene,lines);
     case "harbor-auction": return harbor(scene,lines);
-    default: return null;
+    default: return defaultBoard(scene,id,lines);
   }
 }

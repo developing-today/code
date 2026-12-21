@@ -25,10 +25,22 @@ fn explain_minimal_document_reports_sources_digest_and_display() {
 
     assert_eq!(exp.entry("schema_version").unwrap().source, SOURCE_DOCUMENT);
     assert_eq!(exp.entry("config_id").unwrap().value, "\"cfg-explain\"");
-    assert_eq!(exp.entry("behavior.max_hops").unwrap().source, "mode:single-node");
-    assert_eq!(exp.entry("fanout.deadline_ms").unwrap().source, SOURCE_DEFAULT);
-    assert_eq!(exp.entry("storage.local_store.adapter").unwrap().source, SOURCE_DEFAULT);
-    assert_eq!(exp.entry("namespaces.registry").unwrap().source, SOURCE_DEFAULT);
+    assert_eq!(
+        exp.entry("behavior.max_hops").unwrap().source,
+        "mode:single-node"
+    );
+    assert_eq!(
+        exp.entry("fanout.deadline_ms").unwrap().source,
+        SOURCE_DEFAULT
+    );
+    assert_eq!(
+        exp.entry("storage.local_store.adapter").unwrap().source,
+        SOURCE_DEFAULT
+    );
+    assert_eq!(
+        exp.entry("namespaces.registry").unwrap().source,
+        SOURCE_DEFAULT
+    );
 
     for fixed in [
         "gates.signature_verification",

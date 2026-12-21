@@ -49,6 +49,57 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
         }
     }
 
+    ## Apply a bounded edit list for current handles from this registry,
+    ## in strictly increasing entity-ID order. Errors expose no partial world.
+    ## As with select_rows, at most 256 rows are accepted in one call.
+    put_rows : ComponentWorld(a), List({ handle : Entities.Handle, value : a }), U64 -> Try(ComponentWorld(a), [OverBudget, NonIncreasing, Stale, Full])
+    put_rows = |world, edits, max_rows| {
+        requested = List.len(edits)
+        if requested > max_rows or requested > 256 { Err(OverBudget) }
+        else {
+            applied = List.fold_until(edits, Ok({ prior: 0, first: Bool.True, next: world }), |progress, edit| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(state) => {
+                    if !state.first and edit.handle.id <= state.prior { Break(Err(NonIncreasing)) }
+                    else match put(state.next, edit.handle, edit.value) {
+                        Err(Stale) => Break(Err(Stale))
+                        Err(Full) => Break(Err(Full))
+                        Ok(next) => Continue(Ok({ prior: edit.handle.id, first: Bool.False, next }))
+                    }
+                }
+            })
+            match applied {
+                Err(reason) => Err(reason)
+                Ok(state) => Ok(state.next)
+            }
+        }
+    }
+
+    ## Remove one component without retiring its entity. Return the
+    ## previous value and keep the live handle available for later put.
+    take_component : ComponentWorld(a), Entities.Handle ->
+        Try({ world : ComponentWorld(a), value : a }, [Stale, Missing])
+    take_component = |world, handle| {
+        if !is_live(world, handle) { Err(Stale) }
+        else match SparseSet.remove(world.components, handle.id) {
+            Ok(removed) => Ok({ world: { ..world, components: removed.store }, value: removed.value })
+            Err(Missing) => Err(Missing)
+            Err(Outside) => Err(Stale)
+        }
+    }
+
+    ## Exchange the existing components of two live entities in this
+    ## registry. A recycled ID is not a substitute for a live handle.
+    swap_components : ComponentWorld(a), Entities.Handle, Entities.Handle -> Try(ComponentWorld(a), [Stale, Missing])
+    swap_components = |world, left, right| {
+        if !is_live(world, left) or !is_live(world, right) { Err(Stale) }
+        else match SparseSet.swap_values(world.components, left.id, right.id) {
+            Ok(components) => Ok({ ..world, components })
+            Err(Missing) => Err(Missing)
+            Err(Outside) => Err(Stale)
+        }
+    }
+
     ## Stable read-only component rows for a locally owned world. Keep
     ## current generations and skip entities without a component.
     ## Interpret the roster only in its originating registry lineage.

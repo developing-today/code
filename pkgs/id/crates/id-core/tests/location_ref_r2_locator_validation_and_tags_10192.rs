@@ -24,11 +24,17 @@ fn r2_locator_accepts_hierarchical_key_and_rejects_bad_segments() {
 
     assert!(matches!(
         R2Locator::new("a/b", "bkt", "k").unwrap_err(),
-        LocationError::InvalidField { field: "account", .. }
+        LocationError::InvalidField {
+            field: "account",
+            ..
+        }
     ));
     assert!(matches!(
         R2Locator::new("acct", "bkt with space", "k").unwrap_err(),
-        LocationError::InvalidField { field: "bucket", .. }
+        LocationError::InvalidField {
+            field: "bucket",
+            ..
+        }
     ));
     assert!(matches!(
         R2Locator::new("acct", "bkt", "bad\nkey").unwrap_err(),

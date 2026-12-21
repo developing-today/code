@@ -15,7 +15,6 @@ export function createEditorTagLoadGuard(currentPanel: () => TagPanel | null) {
     }
 
     const request = ++revision;
-    return () =>
-      request === revision && currentPanel() === panel && panel.dataset.filename === encoded;
+    return () => request === revision && currentPanel() === panel && panel.dataset.filename === encoded;
   };
 }

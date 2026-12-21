@@ -275,6 +275,9 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 		// one -- which is how an UnsupportedProtocolVersionError reaches the
 		// code that knows to retry.
 		if he.rpc != nil && he.id != nil && sameID(he.id, msg) {
+			if he.isLegacySessionGone() {
+				return he
+			}
 			t.push(he.Body)
 			return nil
 		}
@@ -875,9 +878,13 @@ func (t *HTTPTransport) Resume(h HTTPHandoff) {
 // the transport seam for legacy session recovery (#1637): the client calls
 // it when a request has failed with 404 for the session, and the fresh
 // initialize that follows must go out with no session id -- and no later
-// request may echo the dead one. It reports whether a session was held at
-// all: a stateless legacy server holds none, and its 404s are ordinary
-// errors, not a forgotten session.
+// request may echo the dead one. The negotiated version goes with the
+// session (#26622): it was settled with the dead session's server, and a
+// restarted upstream may no longer accept it, so the recovery initialize
+// must not carry it either; the replacement handshake settles a fresh
+// one. It reports whether a session was held at all: a stateless legacy
+// server holds none, and its 404s are ordinary errors, not a forgotten
+// session.
 func (t *HTTPTransport) forgetSession() bool {
 	t.sessionMu.Lock()
 	if t.sessionID == "" {
@@ -885,6 +892,7 @@ func (t *HTTPTransport) forgetSession() bool {
 		return false
 	}
 	t.sessionID = ""
+	t.negotiated = ""
 	cancel := t.getStreamCancel
 	t.getStreamCancel = nil
 	t.getStream = false
@@ -951,6 +959,13 @@ func (e *HTTPStatusError) RPCCode() (int, bool) {
 		return 0, false
 	}
 	return e.rpc.Code, true
+}
+
+const legacyUnknownSessionMessage = "no such session; send initialize without Mcp-Session-Id to start one"
+
+func (e *HTTPStatusError) isLegacySessionGone() bool {
+	return e.Status == http.StatusNotFound && e.rpc != nil &&
+		e.rpc.Code == -32600 && e.rpc.Message == legacyUnknownSessionMessage
 }
 
 // parseRPCError reads a JSON-RPC error response out of a body.

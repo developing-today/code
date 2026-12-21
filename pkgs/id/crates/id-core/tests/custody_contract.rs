@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::custody::{CUSTODY_STATES, CustodyState};
 use id_core::existence_receipt::{TAG_ACCEPTED, TAG_RETAINED_UNTIL};

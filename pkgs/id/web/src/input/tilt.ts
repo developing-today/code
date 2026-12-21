@@ -39,9 +39,14 @@ export function normalizeRotationRate(
 ): AngularRateSample | null {
   if (
     rate === null ||
-    rate.alpha === null || rate.beta === null || rate.gamma === null ||
-    !Number.isFinite(rate.alpha) || !Number.isFinite(rate.beta) || !Number.isFinite(rate.gamma) ||
-    !Number.isFinite(elapsedSinceActivationMs) || elapsedSinceActivationMs < 0
+    rate.alpha === null ||
+    rate.beta === null ||
+    rate.gamma === null ||
+    !Number.isFinite(rate.alpha) ||
+    !Number.isFinite(rate.beta) ||
+    !Number.isFinite(rate.gamma) ||
+    !Number.isFinite(elapsedSinceActivationMs) ||
+    elapsedSinceActivationMs < 0
   ) {
     return null;
   }
@@ -189,14 +194,17 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
 
 /** Create a provider backed by the browser's optional DeviceMotion API. */
 export function createBrowserTiltProviderFromWindow() {
-  const motionType = globalThis.DeviceMotionEvent as typeof DeviceMotionEvent & {
-    requestPermission?: () => Promise<PermissionResult>;
-  } | undefined;
+  const motionType = globalThis.DeviceMotionEvent as
+    | (typeof DeviceMotionEvent & {
+        requestPermission?: () => Promise<PermissionResult>;
+      })
+    | undefined;
   const supported = typeof window !== "undefined" && motionType !== undefined;
   return createBrowserTiltProvider({
     supported,
     addMotionListener: (listener) => window.addEventListener("devicemotion", listener as unknown as EventListener),
-    removeMotionListener: (listener) => window.removeEventListener("devicemotion", listener as unknown as EventListener),
+    removeMotionListener: (listener) =>
+      window.removeEventListener("devicemotion", listener as unknown as EventListener),
     addLifecycleListeners: (deactivate) => {
       const onBlur = () => deactivate();
       const onVisibilityChange = () => {

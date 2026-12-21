@@ -216,4 +216,27 @@ public class HostedLinksTest {
         assertEquals(Catalog.STORE, HostedLinks.share(Catalog.STORE + "?id=one&id=two"));
         assertNull(HostedLinks.share("https://example.org/try/store/?id=chess"));
     }
+
+    @Test public void irohRelayPingAllowsOnlyKnownRelaysFromHostedPages() {
+        String hosted = Catalog.ORIGIN + "/try/player/?app=irc";
+        for (String relay : new String[]{
+                "https://use1-1.relay.n0.iroh.link/ping",
+                "https://usw1-1.relay.n0.iroh.link/ping",
+                "https://euc1-1.relay.n0.iroh.link/ping",
+                "https://aps1-1.relay.n0.iroh.link/ping"
+        }) {
+            assertTrue(relay, HostedLinks.irohRelayPing(hosted, relay));
+            assertFalse(relay, HostedLinks.irohRelayPing("https://example.org/", relay));
+            assertFalse(relay, HostedLinks.irohRelayPing(Catalog.STORE + "?android=" + DIGEST, relay));
+        }
+        assertFalse(HostedLinks.irohRelayPing(hosted, "http://use1-1.relay.n0.iroh.link/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/other"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://evil.example/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://user@use1-1.relay.n0.iroh.link/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link:8443/ping"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping?leak=1"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping?token=secret"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping#frag"));
+        assertFalse(HostedLinks.irohRelayPing(hosted, null));
+    }
 }
