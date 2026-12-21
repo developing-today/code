@@ -9,4 +9,23 @@ CivilDay := {}.{
         last = Recurrence.day_index({ year: 9999, month: 12, day: 31 }) ?? 0
         if index > last { Err(Outside) } else { Ok(Ordinal.date_at(index)) }
     }
+    ## Advance or rewind whole civil days. Reject dates and offsets outside
+    ## the supported calendar without negating the minimum signed integer.
+    add_days : Recurrence.Date, I64 -> Try(Recurrence.Date, [InvalidDate, Outside])
+    add_days = |date, days| match Recurrence.day_index(date) {
+        Err(_) => Err(InvalidDate)
+        Ok(index) => {
+            last = Recurrence.day_index({ year: 9999, month: 12, day: 31 }) ?? 0
+            if days < 0 {
+                magnitude = I64.to_u64_wrap(-(days + 1)) + 1
+                if magnitude > index { Err(Outside) }
+                else { Ok(Ordinal.date_at(index - magnitude)) }
+            } else {
+                magnitude = I64.to_u64_wrap(days)
+                if magnitude > last - index { Err(Outside) }
+                else { Ok(Ordinal.date_at(index + magnitude)) }
+            }
+        }
+    }
+
 }

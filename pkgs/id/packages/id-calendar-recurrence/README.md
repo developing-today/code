@@ -48,3 +48,8 @@ For a portable import backed by an existing trusted journal log, use `ImportAcce
 `Recurrence.day_index(date)` for Gregorian years 1 through 9999,
 using zero for 0001-01-01. It rejects indexes beyond 9999-12-31.
 This is civil-date arithmetic, not a time zone or Unix timestamp.
+
+`CivilDay.add_days(date, days)` moves by a signed number of whole
+civil days. It rejects invalid input dates and results outside
+0001-01-01 through 9999-12-31. It does not add elapsed hours or
+account for time zones or daylight-saving transitions.
