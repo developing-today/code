@@ -2,7 +2,209 @@
 // responsible for the clock, physics, scores, and all move validation.
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
+const clubGame = (family,mode,name,hint,keys,caps=[]) =>
+  ({...game(name,hint,keys,caps),family,mode});
+const playhouse = (family, name, hint, actions, caps=[]) => {
+  const solo = ["arcade","console","puzzles"].includes(family);
+  const keys = [...actions, ...(solo ? [] : [["u","Players"]]), ["v","Level"]];
+  return { ...clubGame(family,solo ? "Solo" : "1–4 players",name,hint,keys,caps), playhouse:true };
+};
 export const midway = new Map([
+  ["ribbon-rush", playhouse("arcade","Ribbon Rush",
+    "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Keep steering before the next beat. Walls end the run. X sheds the tail once.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Shed"]], ["time.tick"])],
+  ["orbit-sweep", playhouse("arcade","Orbit Sweep",
+    "Catch eight stars before the storm ends. Stars keep falling once you move. Pulse to clear debris.",
+    [["a","Left"],["d","Right"],["w","Catch"],["x","Pulse"]], ["time.tick"])],
+  ["artillery-wind", playhouse("arcade","Artillery Duel",
+    "Set angle and power, read the wind, and land a shell beside the enemy cannon. Every landing digs a crater. The enemy fires back and aims closer every volley.",
+    [["w","Angle +"],["s","Angle −"],["a","Power −"],["d","Power +"],["x","Fire"]])],
+  ["binairo", playhouse("puzzles","Binairo",
+    "Fill every square with 0 or 1. Each row and column needs equal counts, no three alike side by side, and no twin lines. X cycles the square. A ! marks a broken line.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Mark"]])],
+  ["tents-and-trees", playhouse("puzzles","Tents and Trees",
+    "Put one tent beside each tree. Tents never touch, even corner to corner. The numbers count tents in each row and column. X places a tent, F marks grass.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Tent"],["f","Grass"]])],
+  ["shikaku", playhouse("puzzles","Shikaku",
+    "Split the grid into rectangles. Each holds exactly one number, equal to its size. X marks a corner, X again draws the rectangle, F removes one.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Corner"],["f","Remove"]])],
+  ["elevator-dispatch", playhouse("puzzles","Elevator Dispatch",
+    "Tune how calls are handed to the cars, then run the day. Beat the nearest-car baseline's total wait. W and S pick a setting, A and D change it.",
+    [["w","Pick up"],["s","Pick down"],["a","Lower"],["d","Raise"],["n","Step"],["g","Run day"],["e","Edit"]])],
+  ["wildfire-spread", playhouse("puzzles","Wildfire Spread",
+    "Wind, fuel and moisture drive a seeded fire. Clear firebreaks to save the target share of the forest before it burns out. Crews keep two squares from the flames.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Break"],["n","Step"],["g","Burn"]])],
+  ["epidemic-grid", playhouse("puzzles","Epidemic Grid",
+    "Place patient zero, set transmission, recovery and mobility, then watch the outbreak spread and fade on the chart. T, R and M step the knobs.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Patient zero"],["t","Transmission"],["r","Recovery"],["m","Mobility"],["n","Step"],["g","Run"]])],
+  ["fish-tank-sim", playhouse("puzzles","Fish Tank",
+    "Keep an aquarium healthy for eight days. Feed the fish, plant weeds that clean the water and change the water when it gets dirty. P runs the clock.",
+    [["a","Left"],["d","Right"],["f","Feed"],["g","Plant"],["c","Change water"],["p","Run"],["n","Step"]], ["time.tick"])],
+  ["bridge-builder", playhouse("puzzles","Bridge Builder",
+    "Brace the deck with beams and cables under a budget, then send the truck. Overloaded members break and failures cascade. H, U, R and L add members from the cursor.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
+  ["window-tax", playhouse("puzzles","Window Tax",
+    "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],
+  ["lantern-logic", playhouse("puzzles","Lantern Logic",
+    "Light a lantern on every hidden switch. Row and column numbers count the switches, switches never touch, and windows count the switches around them.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Lantern"],["z","Dot"]])],
+  ["minesweeper", playhouse("puzzles","Mine Sweep",
+    "Open every safe square of the minefield. Numbers count the neighbouring mines. The first opening is always clear. Flag suspects, then open around a number whose flags match.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Open"],["f","Flag"]])],
+  ["reef-rush", playhouse("puzzles","Reef Rush",
+    "Steer a school of 48 fish with a lure around a shrinking reef into four kelp beds in turn. Each swim is ten ticks. Half the school must be in a bed to feed it.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"],["r","Retry"]])],
+  ["cave-copter", playhouse("arcade","Cave Copter",
+    "X starts the engine and X again cuts it. Climb while it runs, fall while it is off, and keep clear of the rock. The cave narrows every 50 columns. Fly 240 to win.",
+    [["x","Engine"]], ["time.tick"])],
+  ["maze-race", playhouse("arcade","Maze Race",
+    "Collect every key, then reach the door before the solver ghost. It walks the shortest route through the keys at a fixed pace. Your first move starts the clock.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"]], ["time.tick"])],
+  ["particle-playground", playhouse("arcade","Particle Playground",
+    "Steer a falling particle stream into the cup. Place gravity wells and bumpers, aim the emitter and set the drag. P runs the clock and N steps a beat.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["q","Well"],["b","Bumper"],["e","Aim"],["r","Drag"],["p","Run"],["n","Step"]], ["time.tick"])],
+  ["domino-topple", playhouse("arcade","Domino Topple",
+    "Lay dominoes, turners, forks and balls, then tip the starter. Knock down every flag with the chain. F changes the piece under the cursor and X tips the starter.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["f","Piece"],["c","Clear"],["x","Tip"]], ["time.tick"])],
+  ["marble-roll", playhouse("arcade","Marble Roll",
+    "Tilt the marble down the course to the goal before par. Open edges drop it back to the last checkpoint and a moving platform crosses the gap. X levels the course.",
+    [["a","Tilt left"],["w","Tilt up"],["s","Tilt down"],["d","Tilt right"],["x","Level"]], ["time.tick"])],
+  ["river-crossing", playhouse("arcade","River Crossing",
+    "Hop across the road, then ride logs and turtles over the river into the three bays. Cars, water and diving turtles cost a life. Each life has 40 beats.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"]], ["time.tick"])],
+  ["tower-defense-grid", playhouse("arcade","Tower Defense",
+    "Build and raise towers beside the walkers' route, then send six waves. Each tower reroutes the walkers. A walker that reaches the right gate costs a life.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Build"],["f","Wave"]], ["time.tick"])],
+  ["orbit-arcade", playhouse("arcade","Gravity Gunner",
+    "Shoot six satellites around a central mass. Inner rings orbit faster. Burn out or in to change rings and phase. Shots curve along their ring. Dodge or shoot the backwards debris.",
+    [["w","Burn out"],["s","Burn in"],["x","Fire"]], ["time.tick"])],
+  ["domino-docks", playhouse("boards","Domino Docks",
+    "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
+    [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"]])],
+  ["ice-crown", playhouse("boards","Ice Crown",
+    "Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["brass-darts", playhouse("sports","Brass Darts",
+    "Aim for a sector and a ring. Throw three darts per visit. Count down from 101, finishing exactly on a double or bull. Closest wins after eight rounds.",
+    [["a","Left"],["d","Right"],["w","Ring +"],["s","Ring −"],["x","Throw"]])],
+  ["vault-dice", playhouse("dice","Vault Dice",
+    "Roll up to three times. Hold dice to form pairs, triples and runs. Choose each of six contracts once.",
+    [["x","Roll"],["a","Left"],["d","Right"],["z","Hold"],["w","Previous"],["s","Next"],["f","Bank"]])],
+  ["poker-dice", playhouse("dice","Poker Dice",
+    "Roll five dice, hold any of them and re-roll up to twice. Stand on the best poker hand. Every seat plays eight hands and the highest total wins.",
+    [["x","Roll"],["a","Left"],["d","Right"],["z","Hold"],["f","Stand"]])],
+  ["lantern-lanes", playhouse("sports","Lantern Lanes",
+    "Aim at a pocket beside the headpin, choose power and spin, then roll. Strike or spare for a bonus. Frame ten can grant two extra rolls.",
+    [["a","Left"],["d","Right"],["w","Power"],["s","Spin"],["x","Roll"]])],
+  ["tide-merge", playhouse("puzzles","Tide Merge",
+    "Slide matching shells together to grow larger shells. Meet each lighthouse target to sail to a fresh inlet. Every slide brings a shell on the current. X shifts the incoming tide.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Surge"]])],
+  ["pipe-puzzle", playhouse("puzzles","Pipe Puzzle",
+    "Turn pipe tiles to join the source on the left to the drain on the right. Water starts flowing a few beats after your first move. A leak or a spill ends the run. F pours one square now for a bonus.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Rotate"],["f","Pour"]], ["time.tick"])],
+  ["rune-caverns", playhouse("console","Rune Caverns",
+    "Find each key to open the amber stairs. Walk into a foe to strike. Drink a tonic for health or use a frost rune to freeze nearby foes.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Wait"],["z","Tonic"],["f","Frost"]])],
+  ["euchre-table", playhouse("cards","Euchre Table",
+    "Partners sit opposite. Call the upcard suit or pass. If all pass, choose another suit. The dealer must call in round two. Follow suit, counting the matching-color jack as trump. First team to 10 wins.",
+    [["a","Left"],["d","Right"],["x","Reveal / Play"],["z","Pass"],["f","Alone"]])],
+  ["quarry-four", playhouse("boards","Quarry Four",
+    "Drop a stone in the marked column. Connect four horizontally, vertically or diagonally before the quarry fills.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["compass-flip", playhouse("boards","Compass Flip",
+    "Place a disc to bracket a line of rival colors. Every enclosed line flips. Most discs wins when nobody can move.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["citadel-race", playhouse("boards","Citadel Race",
+    "March one square toward the opposite edge, capturing diagonally. Reach that edge or be the last army standing. The marked pawn moves to the bracketed square.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["coral-casino", playhouse("casino","Coral Casino",
+    "Six rounds against a shared dealer. Stake two play chips per hand. Naturals win three. Double on your first two cards for one more card. Most chips wins.",
+    [["x","Deal / Hit"],["z","Stand"],["d","Double"]])],
+  ["summit-bluff", playhouse("dice","Summit Bluff",
+    "Three dice per player. Bid the total count of a face at the table, raising the previous bid, or challenge it. No wilds. Loser gives up a die. Last cup wins.",
+    [["a","Lower"],["d","Raise"],["w","+6"],["s","−6"],["x","Reveal / Bid"],["z","Challenge"]])],
+  ["harbor-auction", playhouse("cards","Harbor Auction",
+    "Bid one of your 13 ranks face down for each cargo. High bid wins. Tied highs carry the prize forward. Use every rank once and collect the most cargo.",
+    [["a","Left"],["d","Right"],["x","Reveal / Bid"]])],
+  ["burrow-bell", playhouse("arcade","Burrow Bell",
+    "Dig to three * chimes and bring them home to H. The shade keeps hunting. Ring X to freeze it. Collect + for bonus ore.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Ring"]], ["time.tick"])],
+  ["volt-vault", playhouse("console","Volt Vault",
+    "W jumps. Stay airborne to coast forward. Grab * and exit each tower. Pulse X to disable the hovering sentry !.",
+    [["a","Left"],["d","Right"],["w","Jump"],["s","Wait"],["x","Pulse"]], ["time.tick"])],
+  ["comet-rally", playhouse("arcade","Comet Rally",
+    "Keep racing between taps. Steer through gates, charge on +, then boost down clear straights. Avoid # debris.",
+    [["a","Left"],["d","Right"],["w","Throttle"],["s","Brake"],["x","Boost"]], ["time.tick"])],
+  ["morris-mill", clubGame("boards","Hotseat","Morris Mill",
+    "Take turns placing three stones each. Then select your stone and slide one step along a track. Three in a row wins.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Play"],["z","Cancel"]])],
+  ["pebble-sow", clubGame("boards","Hotseat","Pebble Sow",
+    "Select a pool in your row and sow its pebbles. Land in your bank to play again, or finish in an empty pool on your side to take the pebbles opposite.",
+    [["a","Left"],["d","Right"],["x","Sow"]])],
+  ["lantern-boxes", clubGame("boards","Hotseat","Lantern Boxes",
+    "Cycle through open edges and light one at a time. Close the fourth side of a square to claim it and play again. One edge can earn two lanterns.",
+    [["a","Prev"],["d","Next"],["x","Light"]])],
+  ["twelve-bridges", clubGame("boards","Hotseat","Twelve Bridges",
+    "Draw a colour, then cross a bridge of that colour, or any bridge when none matches. The bridge burns behind you, and the rival's island is off limits. A player with no bridge left loses before the next draw.",
+    [["a","Prev"],["d","Next"],["x","Cross"]])],
+  ["crown-crossing", clubGame("boards","Hotseat","Crown Crossing",
+    "Move the cursor to your pawn. Walk straight into an empty square or capture one step diagonally forward. Reach the far rank or block every rival pawn to win.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"]])],
+  ["orchard-eights", clubGame("cards","Solo","Orchard Eights",
+    "Match the centre card by rank or active suit. Choose the next suit before playing a wild eight. Draw or pass only when blocked.",
+    [["a","Left"],["d","Right"],["w","Suit"],["x","Play"],["z","Draw"]])],
+  ["pyramid-sun", clubGame("cards","Solo","Pyramid Sun",
+    "Take free cards totalling 13. A king clears alone. Use the visible sun card as a partner or rotate the reserve. Finish in twelve turns.",
+    [["a","Left"],["d","Right"],["x","Pick"],["z","Use sun"],["w","Rotate"]])],
+  ["pairs-parlor", clubGame("cards","Hotseat","Pairs Parlor",
+    "Reveal two cards. Matching pairs score and earn another turn. After a miss, both players can study the cards before pressing Flip to hand over.",
+    [["a","Left"],["d","Right"],["w","Up"],["s","Down"],["x","Flip"]])],
+  ["crest-tricks", clubGame("cards","Solo","Crest Tricks",
+    "Play one card per trick. Follow suit whenever possible. Hearts are trump and aces are high. The winner leads next.",
+    [["a","Left"],["d","Right"],["x","Play"]])],
+  ["shutter-nine", clubGame("dice","Solo","Shutter Nine",
+    "Move along the shutters and pick open numbers that add up to the roll. Shut the set to roll again. Closing 7, 8 and 9 switches to one die.",
+    [["a","Left"],["d","Right"],["x","Pick"],["z","Shut"]])],
+  ["pig-picnic", clubGame("dice","Hotseat","Pig Picnic",
+    "Roll to grow your basket or pack it to score and pass the die. A one costs the basket and ends your turn. Reach 30 to pack automatically and win.",
+    [["x","Roll"],["z","Pack"]])],
+  ["summit-dice", clubGame("dice","Solo","Summit Dice",
+    "Choose the left or right die to climb its trail. Doubles climb twice. Spend a rope to use both dice on a split roll. Finished trails waste steps.",
+    [["a","Left"],["d","Right"],["x","Rope"]])],
+  ["fleet-five", clubGame("dice","Solo","Fleet Five",
+    "Hold dice to collect a ship (6), captain (5) and crew (4). The other two dice are cargo. Bank a complete ship early or take up to three rolls per voyage.",
+    [["a","Left"],["d","Right"],["x","Hold"],["z","Roll"],["b","Bank"]])],
+  ["velvet-twenty-one", clubGame("casino","Solo","Velvet Twenty-One",
+    "Start with 10 fictional chips. X deals for two chips, then hits. Z stands and D doubles on two cards. Finish ahead after five hands.",
+    [["x","Play"],["z","Stand"],["d","Double"]])],
+  ["moon-wheel", clubGame("casino","Solo","Moon Wheel",
+    "A/D cycles bet types. W/S selects a dozen, number, split or street. X spins for one fictional chip. Finish above six chips.",
+    [["a","Prev"],["d","Next"],["w","Pick +"],["s","Pick -"],["x","Spin"]])],
+  ["twin-banco", clubGame("casino","Solo","Twin Banco",
+    "Choose Player, Bank or Tie, then X deals for one fictional chip. Bank wins on six push Bank bets. Finish above six chips.",
+    [["a","Player"],["d","Bank"],["w","Tie"],["s","Stake"],["x","Deal"]])],
+  ["gilded-draw", clubGame("casino","Solo","Gilded Draw",
+    "X deals for one fictional chip. A/D moves, Z locks or frees the selected card, then X replaces the rest. Finish above five chips.",
+    [["a","Left"],["d","Right"],["z","Hold"],["x","Play"]])],
+  ["honey-run", clubGame("arcade","Solo","Honey Run",
+    "Fly to different flowers to grow your pollen chain. Avoid wasps and spent blooms, then meet the hive on the top rail to bank 10 honey before dusk.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Hover"]], ["time.tick"])],
+  ["pinwheel-pier", clubGame("arcade","Solo","Pinwheel Pier",
+    "Nudge both marbles into pins for points. Pulse the flippers as the marbles reach the drain to earn two points each. Reach 16 before you run out of rounds.",
+    [["a","Left"],["s","Brake"],["d","Right"],["x","Flip"]], ["time.tick"])],
+  ["rain-diver", clubGame("arcade","Solo","Rain Diver",
+    "Collect updrafts and dive before the rising water seals the exit. A gust crosses three rows through solid grates. Keep one gust in reserve to land.",
+    [["a","Left"],["d","Right"],["s","Dive"],["w","Drift"],["x","Gust"]], ["time.tick"])],
+  ["paper-comet", clubGame("console","Solo","Paper Comet",
+    "Each pass starts on your first move, then glides automatically. Glide down one, dive down two or fold up one. A thermal lifts you two rows and a perch restores one fold. Reach each flag.",
+    [["w","Fold"],["d","Glide"],["s","Dive"]], ["time.tick"])],
+  ["crank-castle", clubGame("console","Simultaneous","Crank Castle",
+    "A and D wind for Amber, J and L for Blue. Queue X or M to catch your color's ring after the floor moves. Catch both to climb, and clear five floors before beat 45 ends.",
+    [["a","A Left"],["d","A Right"],["x","A Hook"],["j","B Left"],["l","B Right"],["m","B Hook"]], ["time.tick"])],
+  ["glimmer-otter", clubGame("console","Solo","Glimmer Otter",
+    "Move with WASD. Water costs air and arrows sweep you one more tile. Brace with X before moving to resist a current for one extra air. Surface on land and bring all three pearls to H.",
+    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"]])],
   ["night-ferryman", game("Night Ferryman",
     "Board one passenger per beat at P. Row against the current, then press X to land everyone at H. Rescue five before the river floods.",
     [...arrows,["x","Ferry"],["z","Anchor"]], ["time.tick"])],
@@ -25,6 +227,9 @@ export const midway = new Map([
   ["switchback", game("Switchback",
     "W starts the run. Steer with A/D and stay in low gear for bends. Press X on JUMP to clear the next gap.",
     [["a","←"],["w","Go / fast"],["s","Slow"],["d","→"],["x","Jump"]], ["time.tick"])],
+  ["slipstream-sleds", game("Slipstream Sleds",
+    "Hotseat: choose Coast, Draft or Boost for both riders to resolve a round. Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 heat to boost in turns. Race to 12; reset to rematch.",
+    [["a","P1 Coast"],["s","P1 Draft"],["d","P1 Boost"],["j","P2 Coast"],["k","P2 Draft"],["l","P2 Boost"]])],
   ["lantern-karts", game("Lantern Karts",
     "Three laps. A uses WASD and X, B uses IJKL and M. Draft behind a rival or collect stars to charge a boost. Slow for water.",
     [["a","A ←"],["w","A fast"],["s","A slow"],["d","A →"],["x","A boost"],
@@ -70,16 +275,20 @@ export function gameKey(key) {
 // generates one order, even when the browser paints faster than the game.
 export function gamepadEdges(pads, previous, dual) {
   const held = new Set(), events = [];
+  if (!pads || typeof pads[Symbol.iterator] !== "function") return {held,events};
+  const prev = previous && typeof previous.has === "function" ? previous : new Set();
   const bindings = [[14,"a","j"],[12,"w","i"],[13,"s","k"],[15,"d","l"],
     [0,"x","m"],[1,"z"],[2,"f"],[3,"b"],[4,"h"],[5,"p"]];
   let seat = 1;
   for (const pad of pads) {
     if (!pad || pad.mapping !== "standard") continue;
+    const buttons = pad.buttons;
+    if (!buttons || typeof buttons !== "object") continue;
     for (const binding of bindings) {
       const key = binding[seat];
-      if (!key || !pad.buttons[binding[0]]?.pressed) continue;
+      if (!key || !buttons[binding[0]]?.pressed) continue;
       held.add(key);
-      if (!previous.has(key)) events.push(key);
+      if (!prev.has(key)) events.push(key);
     }
     if (!dual || ++seat > 2) break;
   }
@@ -87,18 +296,35 @@ export function gamepadEdges(pads, previous, dual) {
 }
 
 export function watchControllers(surface, id, send) {
-  if (!navigator.getGamepads) return;
-  let held = new Set(), frame;
+  if (!surface || typeof globalThis.navigator?.getGamepads !== "function") return () => {};
+  let held = new Set(), frame = null;
   function poll() {
+    frame = null;
     let pads;
-    try { pads = navigator.getGamepads(); } catch { return; }
-    const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash");
+    try { pads = globalThis.navigator.getGamepads(); } catch { return; }
+    const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash" || midway.get(id)?.mode === "Simultaneous");
     held = state.held;
     for (const key of state.events) send(key);
     frame = requestAnimationFrame(poll);
   }
-  surface.addEventListener("focus",()=>{ frame=requestAnimationFrame(poll); });
-  surface.addEventListener("blur",()=>{ cancelAnimationFrame(frame); held.clear(); });
+  const onFocus = () => {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(poll);
+  };
+  const onBlur = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    held.clear();
+  };
+  surface.addEventListener("focus", onFocus);
+  surface.addEventListener("blur", onBlur);
+  return () => {
+    onBlur();
+    surface.removeEventListener?.("focus", onFocus);
+    surface.removeEventListener?.("blur", onBlur);
+  };
 }
 
 // Decorate the guest's text without reconstructing game state. Keep the
@@ -112,8 +338,8 @@ const ranges = new Map([
 ]);
 export function highlightBoard(surface, id) {
   const pre = surface.querySelector(".plain-pre");
-  if (!pre || !ranges.has(id)) return;
-  const [start,end] = ranges.get(id);
+  if (!pre || !midway.has(id)) return;
+  const [start,end] = ranges.get(id) ?? [-1,-1];
   const duo = id === "tide-lines" || id === "cairn";
   const colors = new Map();
   for (const [tone, chars] of [

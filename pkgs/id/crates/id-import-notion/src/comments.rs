@@ -32,8 +32,11 @@
 //!   `false`; a transport that cannot see resolution records no
 //!   resolved facts rather than inventing them.
 //!
-//! Comment attachments are blobs (§4) named by the comment claim; the
-//! fetch itself is a follow-up slice, not this one.
+//! Attachment status preserves what the response reported. Comment claims
+//! never store temporary URLs. [`convert_comments`] downloads nothing;
+//! [`convert_comments_with_attachments`] also fetches each attachment's bytes
+//! through a [`FileFetcher`] at conversion time and records, per attachment,
+//! either its content-addressed blob or the reason it is missing (#22232).
 
 use std::collections::BTreeMap;
 
@@ -41,6 +44,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::content::FileFetcher;
 use crate::{Manifest, NotionApi, crawl_pages, required_string};
 
 /// Whether the acquisition path could see a page's comments (§2.4).
@@ -87,6 +91,38 @@ pub struct CommentClaim {
     /// default when the transport cannot see resolution (§2.4).
     #[serde(default)]
     pub resolved: bool,
+    /// Number of attachment descriptors reported by the response, not
+    /// the number of acquired blobs. Absent when not reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_attachment_count: Option<usize>,
+    /// Whether the response says uploads were still pending. Absence does
+    /// not imply that all attachments were available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pending_attachments: Option<bool>,
+    /// Per-attachment acquisition outcome, in response order. Filled only
+    /// by [`convert_comments_with_attachments`]; empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<CommentAttachment>,
+}
+
+/// One comment attachment's acquisition outcome (§4). Exactly one of
+/// `blob_hash` (with `size_bytes`) and `missing` is set. The blob is named by
+/// the lowercase hex BLAKE3-256 digest of its exact bytes, like page files;
+/// the temporary URL it came from is never recorded.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommentAttachment {
+    /// Position in the response's `attachments` array.
+    pub index: usize,
+    /// The response's attachment category (such as `image`), when given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    /// Why the bytes were not acquired, with any URL removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
 }
 
 /// The result of converting one page's comments: its claims plus the
@@ -97,6 +133,10 @@ pub struct CommentConversion {
     pub note_id: String,
     pub claims: Vec<CommentClaim>,
     pub coverage: CommentsCoverage,
+    /// Attachment bytes by blob hash, fetched by
+    /// [`convert_comments_with_attachments`]. Empty for
+    /// [`convert_comments`] and for a page whose coverage is unavailable.
+    pub blobs: BTreeMap<String, Vec<u8>>,
 }
 
 /// Convert one inventoried page's comments to claims on its note,
@@ -118,6 +158,43 @@ pub struct CommentConversion {
 /// corpus reproduces identical artifacts (§8 check 3).
 pub fn convert_comments(
     api: &mut impl NotionApi,
+    manifest: &mut Manifest,
+    page_id: &str,
+) -> Result<CommentConversion> {
+    convert_page_comments(api, None, manifest, page_id)
+}
+
+/// [`convert_comments`], also fetching every comment attachment (#22232).
+///
+/// Each attachment's fresh URL is handed to `fetcher` once and never stored.
+/// A fetched attachment is recorded on its claim by blob hash and size, and
+/// its bytes are returned in [`CommentConversion::blobs`] (identical bytes
+/// share one entry). An attachment whose URL is absent, whose upload is still
+/// pending, or whose fetch fails is recorded as missing with the reason, so a
+/// claim never implies more than was acquired. A page whose coverage turns out
+/// unavailable returns no claims and no blobs.
+///
+/// # Errors
+///
+/// The same as [`convert_comments`]; a failed attachment fetch is recorded,
+/// not returned as an error.
+pub fn convert_comments_with_attachments(
+    api: &mut impl NotionApi,
+    fetcher: &mut impl FileFetcher,
+    manifest: &mut Manifest,
+    page_id: &str,
+) -> Result<CommentConversion> {
+    convert_page_comments(
+        api,
+        Some(fetcher as &mut dyn FileFetcher),
+        manifest,
+        page_id,
+    )
+}
+
+fn convert_page_comments(
+    api: &mut impl NotionApi,
+    mut fetcher: Option<&mut dyn FileFetcher>,
     manifest: &mut Manifest,
     page_id: &str,
 ) -> Result<CommentConversion> {
@@ -156,9 +233,11 @@ pub fn convert_comments(
             note_id,
             claims: Vec::new(),
             coverage: CommentsCoverage::Unavailable,
+            blobs: BTreeMap::new(),
         });
     }
     let mut raw_comments = Vec::new();
+    let mut blobs = BTreeMap::new();
     let page_responses = crawl_pages(|cursor| api.comments(page_id, cursor))?;
     collect_comments(
         &mut raw_comments,
@@ -167,6 +246,10 @@ pub fn convert_comments(
         page_id,
         page_id,
         manifest,
+        &mut Acquisition {
+            fetcher: fetcher.as_deref_mut(),
+            blobs: &mut blobs,
+        },
     )?;
     for block_id in descendant_blocks(manifest, page_id) {
         let block_responses = match crawl_pages(|cursor| api.comments(&block_id, cursor)) {
@@ -190,6 +273,7 @@ pub fn convert_comments(
                     note_id,
                     claims: Vec::new(),
                     coverage: CommentsCoverage::Unavailable,
+                    blobs: BTreeMap::new(),
                 });
             }
         };
@@ -200,6 +284,10 @@ pub fn convert_comments(
             page_id,
             &block_id,
             manifest,
+            &mut Acquisition {
+                fetcher: fetcher.as_deref_mut(),
+                blobs: &mut blobs,
+            },
         )?;
     }
     let claims = chain_replies(raw_comments)?;
@@ -214,6 +302,7 @@ pub fn convert_comments(
         note_id,
         claims,
         coverage: CommentsCoverage::Covered,
+        blobs,
     })
 }
 
@@ -256,6 +345,7 @@ fn collect_comments(
     page_id: &str,
     queried_id: &str,
     manifest: &Manifest,
+    acquisition: &mut Acquisition<'_, '_, '_>,
 ) -> Result<()> {
     for response in responses {
         let results = response
@@ -263,10 +353,80 @@ fn collect_comments(
             .and_then(Value::as_array)
             .context("Notion comments response is missing results array")?;
         for raw in results {
-            raw_comments.push(parse_comment(raw, note_id, page_id, queried_id, manifest)?);
+            let mut parsed = parse_comment(raw, note_id, page_id, queried_id, manifest)?;
+            if let Some(fetcher) = acquisition.fetcher.as_deref_mut() {
+                parsed.claim.attachments = fetch_attachments(raw, fetcher, acquisition.blobs);
+            }
+            raw_comments.push(parsed);
         }
     }
     Ok(())
+}
+
+/// Where attachment bytes go during one page's conversion: no fetcher means
+/// attachments are only counted, never downloaded.
+/// The fetcher's own lifetime `'d` is kept apart from the borrow `'f`, so a
+/// caller can lend it once per anchor without fixing it for the whole page.
+struct Acquisition<'f, 'b, 'd> {
+    fetcher: Option<&'f mut (dyn FileFetcher + 'd)>,
+    blobs: &'b mut BTreeMap<String, Vec<u8>>,
+}
+
+/// Fetch every attachment of one raw comment, in response order. The URL is
+/// passed to `fetcher` and dropped; a failure reason has it replaced by
+/// `<file-url>` before it is recorded (§6.5).
+fn fetch_attachments(
+    raw: &Value,
+    fetcher: &mut dyn FileFetcher,
+    blobs: &mut BTreeMap<String, Vec<u8>>,
+) -> Vec<CommentAttachment> {
+    let pending = raw
+        .get("has_pending_attachments")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let Some(items) = raw.get("attachments").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let category = item
+                .get("category")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let url = item.pointer("/file/url").and_then(Value::as_str);
+            let mut attachment = CommentAttachment {
+                index,
+                category,
+                blob_hash: None,
+                size_bytes: None,
+                missing: None,
+            };
+            match url {
+                None if pending => {
+                    attachment.missing = Some("upload still pending".to_owned());
+                }
+                None => {
+                    attachment.missing =
+                        Some("file URL absent from the fresh API response".to_owned());
+                }
+                Some(url) => match fetcher.fetch(url) {
+                    Ok(bytes) => {
+                        let hash = blake3::hash(&bytes).to_hex().as_str().to_owned();
+                        attachment.size_bytes = Some(bytes.len() as u64);
+                        blobs.entry(hash.clone()).or_insert(bytes);
+                        attachment.blob_hash = Some(hash);
+                    }
+                    Err(error) => {
+                        attachment.missing =
+                            Some(format!("fetch failed: {error:#}").replace(url, "<file-url>"));
+                    }
+                },
+            }
+            attachment
+        })
+        .collect()
 }
 
 /// A parsed comment before reply chaining: the root of its discussion
@@ -364,6 +524,12 @@ fn parse_comment(
             created_time,
             body,
             resolved,
+            reported_attachment_count: raw
+                .get("attachments")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            has_pending_attachments: raw.get("has_pending_attachments").and_then(Value::as_bool),
+            attachments: Vec::new(),
         },
         order: 0,
     })
@@ -446,6 +612,169 @@ mod tests {
             Inventory::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn test_comment_reports_attachment_state_without_retaining_urls() {
+        let manifest = empty_manifest();
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        raw["attachments"] = json!([{
+            "category": "image",
+            "file": {"url": "https://example.invalid/temporary?opaque=not-persisted"}
+        }]);
+        raw["has_pending_attachments"] = json!(true);
+        let claim = parse_comment(&raw, "note-1", "page-1", "page-1", &manifest)
+            .unwrap()
+            .claim;
+        let serialized = serde_json::to_string(&claim).unwrap();
+        assert_eq!(claim.reported_attachment_count, Some(1));
+        assert_eq!(claim.has_pending_attachments, Some(true));
+        assert!(!serialized.contains("not-persisted"));
+        assert_eq!(
+            serde_json::from_str::<CommentClaim>(&serialized).unwrap(),
+            claim
+        );
+    }
+
+    struct FakeFetcher {
+        calls: Vec<String>,
+    }
+
+    impl FileFetcher for FakeFetcher {
+        fn fetch(&mut self, url: &str) -> Result<Vec<u8>> {
+            self.calls.push(url.to_owned());
+            if url.contains("broken") {
+                bail!("HTTP 403 from {url}");
+            }
+            Ok(if url.contains("same") {
+                b"same bytes".to_vec()
+            } else {
+                url.as_bytes().to_vec()
+            })
+        }
+    }
+
+    fn collect_with(
+        raw: &Value,
+        fetcher: Option<&mut dyn FileFetcher>,
+    ) -> (CommentClaim, BTreeMap<String, Vec<u8>>) {
+        let manifest = empty_manifest();
+        let mut parsed = Vec::new();
+        let mut blobs = BTreeMap::new();
+        collect_comments(
+            &mut parsed,
+            &[json!({"results": [raw.clone()]})],
+            "note-1",
+            "page-1",
+            "page-1",
+            &manifest,
+            &mut Acquisition {
+                fetcher,
+                blobs: &mut blobs,
+            },
+        )
+        .unwrap();
+        (parsed.remove(0).claim, blobs)
+    }
+
+    #[test]
+    fn attachments_are_fetched_as_blobs_without_keeping_urls() {
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        raw["attachments"] = json!([
+            {"category": "image", "file": {"url": "https://files.invalid/same-1?sig=secret-a"}},
+            {"category": "image", "file": {"url": "https://files.invalid/same-2?sig=secret-b"}},
+            {"file": {"url": "https://files.invalid/other?sig=secret-c"}},
+        ]);
+        let mut fetcher = FakeFetcher { calls: Vec::new() };
+        let (claim, blobs) = collect_with(&raw, Some(&mut fetcher as &mut dyn FileFetcher));
+        assert_eq!(fetcher.calls.len(), 3);
+        assert_eq!(claim.reported_attachment_count, Some(3));
+        let same = blake3::hash(b"same bytes").to_hex().as_str().to_owned();
+        assert_eq!(claim.attachments.len(), 3);
+        assert_eq!(
+            claim.attachments[0].blob_hash.as_deref(),
+            Some(same.as_str())
+        );
+        assert_eq!(claim.attachments[0].size_bytes, Some(10));
+        assert_eq!(claim.attachments[0].category.as_deref(), Some("image"));
+        assert_eq!(
+            claim.attachments[1].blob_hash.as_deref(),
+            Some(same.as_str())
+        );
+        assert_eq!(claim.attachments[2].category, None);
+        assert_eq!(claim.attachments[2].index, 2);
+        assert!(claim.attachments.iter().all(|a| a.missing.is_none()));
+        assert_eq!(blobs.len(), 2, "identical bytes share one blob");
+        let serialized = serde_json::to_string(&claim).unwrap();
+        assert!(!serialized.contains("secret"));
+        assert!(!serialized.contains("files.invalid"));
+        assert_eq!(
+            serde_json::from_str::<CommentClaim>(&serialized).unwrap(),
+            claim
+        );
+    }
+
+    #[test]
+    fn unavailable_attachments_are_recorded_as_missing_with_url_removed() {
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        raw["attachments"] = json!([
+            {"category": "file", "file": {"url": "https://files.invalid/broken?sig=secret"}},
+            {"category": "image"},
+        ]);
+        let mut fetcher = FakeFetcher { calls: Vec::new() };
+        let (claim, blobs) = collect_with(&raw, Some(&mut fetcher as &mut dyn FileFetcher));
+        assert!(blobs.is_empty());
+        let failed = claim.attachments[0].missing.as_deref().unwrap();
+        assert!(failed.starts_with("fetch failed: HTTP 403 from <file-url>"));
+        assert!(!failed.contains("secret"));
+        assert_eq!(claim.attachments[0].blob_hash, None);
+        assert_eq!(
+            claim.attachments[1].missing.as_deref(),
+            Some("file URL absent from the fresh API response")
+        );
+
+        raw["has_pending_attachments"] = json!(true);
+        let (pending, _) = collect_with(&raw, Some(&mut fetcher as &mut dyn FileFetcher));
+        assert_eq!(
+            pending.attachments[1].missing.as_deref(),
+            Some("upload still pending")
+        );
+    }
+
+    #[test]
+    fn without_a_fetcher_attachments_are_only_counted() {
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        raw["attachments"] = json!([{"file": {"url": "https://files.invalid/x"}}]);
+        let (claim, blobs) = collect_with(&raw, None);
+        assert_eq!(claim.reported_attachment_count, Some(1));
+        assert!(claim.attachments.is_empty());
+        assert!(blobs.is_empty());
+        let json = serde_json::to_value(&claim).unwrap();
+        assert!(json.get("attachments").is_none());
+    }
+
+    #[test]
+    fn test_comment_distinguishes_no_attachments_from_unreported_state() {
+        let manifest = empty_manifest();
+        let mut raw = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        let older = parse_comment(&raw, "note-1", "page-1", "page-1", &manifest)
+            .unwrap()
+            .claim;
+        let older_json = serde_json::to_value(&older).unwrap();
+        assert!(older_json.get("reported_attachment_count").is_none());
+        assert!(older_json.get("has_pending_attachments").is_none());
+        assert_eq!(
+            serde_json::from_value::<CommentClaim>(older_json).unwrap(),
+            older
+        );
+
+        raw["attachments"] = json!([]);
+        raw["has_pending_attachments"] = json!(false);
+        let explicit = parse_comment(&raw, "note-1", "page-1", "page-1", &manifest)
+            .unwrap()
+            .claim;
+        assert_eq!(explicit.reported_attachment_count, Some(0));
+        assert_eq!(explicit.has_pending_attachments, Some(false));
     }
 
     #[test]

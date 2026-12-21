@@ -60,7 +60,7 @@ else
   TRACKED_DIR="$(dirname "$_self")"
 fi
 fail=0
-for f in init.sh init-ensure.sh; do
+for f in init.sh init-ensure.sh nix-keeper-check.py; do
   if [ ! -f "$TRACKED_DIR/$f" ]; then
     echo "MISSING tracked: $TRACKED_DIR/$f"
     fail=1
@@ -94,6 +94,7 @@ _marker init.sh '9>&-' 'a: flock fd closed in spawned child'
 _marker init-ensure.sh 'BROKER_PROXY_ENV' 'b: broker proxy env leg'
 _marker init-ensure.sh 'secrets-broker' 'c: secrets-broker leg'
 _marker init-ensure.sh 'gh-shim.sh' 'd: gh -> fleet-gh shim leg'
+_marker init-ensure.sh 'python3 -I "$NIX_KEEPER"' 'e: Nix keeper leg'
 
 # Regression oracle for #19390 criterion 3. Exercise the exact helper
 # extracted from init-ensure.sh with a fake heal executable: a healthy

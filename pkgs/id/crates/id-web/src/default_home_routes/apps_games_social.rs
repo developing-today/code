@@ -1569,10 +1569,10 @@ async fn phpbb_board_general_html(State(state): State<AppState>) -> Response {
 <head>\n\
   <meta charset=\"utf-8\">\n\
   <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID phpBB — General Board</title>\n\
+  <title>Forums — General Board</title>\n\
 </head>\n\
 <body>\n\
-  <header><h1>ID phpBB — General Board</h1></header>\n\
+  <header><h1>Forums — General Board</h1></header>\n\
   <nav aria-label=\"Board Navigation\">\n\
     <a href=\"/\">Default View</a>\n\
 {boards_nav}  </nav>\n\

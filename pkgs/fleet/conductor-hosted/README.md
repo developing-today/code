@@ -60,7 +60,11 @@ never two at once.
 
 `client/conductor.ts` (bun): `driver`, `cycles [--limit n]`,
 `claim <driver> [--cadence-minutes n]`, `release <driver>`,
-`record-cycle <cycle.json>`. Hosted-first; the token comes from
+`record-cycle <cycle.json>`, and `identity`. The local `identity` command
+requires the current `OPENCODE_SESSION_ID` and prints a session-scoped
+worker/lane pair plus the same explicit `session_id` for conductor queue
+claims; it never falls back to a possibly inherited `FLEET_SESSION_ID`.
+Hosted-first; the token comes from
 `FLEET_CONDUCTOR_TOKEN` or `~/.config/fleet/conductor-door-token`
 (0600; the plaintext lives in Bitwarden Secrets by the name
 `fleet.conductor-hosted-token`, only its SHA-256 is configured on
