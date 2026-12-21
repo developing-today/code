@@ -31,8 +31,16 @@ final class DocumentSelection {
         return "image/*";
     }
 
+    static boolean isImageOnly(String[] accept) {
+        return "image/*".equals(mimeType(accept));
+    }
+
+    static int maxCount(boolean multiple) {
+        return multiple ? LIMIT : 1;
+    }
+
     static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
-        if (item == null || readable == null || count < 1 || count > (multiple ? LIMIT : 1)) {
+        if (item == null || readable == null || count < 1 || count > maxCount(multiple)) {
             return Collections.emptyList();
         }
         LinkedHashSet<T> accepted = new LinkedHashSet<>();
@@ -41,6 +49,6 @@ final class DocumentSelection {
             if (value == null || !readable.test(value)) return Collections.emptyList();
             accepted.add(value);
         }
-        return new ArrayList<>(accepted);
+        return Collections.unmodifiableList(new ArrayList<>(accepted));
     }
 }

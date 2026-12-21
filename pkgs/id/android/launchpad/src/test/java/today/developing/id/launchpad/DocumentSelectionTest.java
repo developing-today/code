@@ -49,4 +49,16 @@ public class DocumentSelectionTest {
         assertTrue(DocumentSelection.collect(true, 1, i -> "uri", null).isEmpty());
         assertEquals("*/*", DocumentSelection.mimeType(new String[]{"image/png", null}));
     }
+
+    @Test public void imagePredicateMaxCountAndUnmodifiableResultHold() {
+        assertTrue(DocumentSelection.isImageOnly(new String[]{"image/png", ".webp"}));
+        assertFalse(DocumentSelection.isImageOnly(new String[]{"image/png", "application/zip"}));
+        assertFalse(DocumentSelection.isImageOnly(null));
+        assertEquals(1, DocumentSelection.maxCount(false));
+        assertEquals(DocumentSelection.LIMIT, DocumentSelection.maxCount(true));
+
+        List<String> selected = DocumentSelection.collect(true, 2, i -> "doc-" + i, ignored -> true);
+        assertEquals(Arrays.asList("doc-0", "doc-1"), selected);
+        assertThrows(UnsupportedOperationException.class, () -> selected.add("doc-2"));
+    }
 }
