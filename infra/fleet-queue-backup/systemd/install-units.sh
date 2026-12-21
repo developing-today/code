@@ -10,7 +10,14 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-FQ_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must use the real tree, never the symlink's decoy tree.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'install-units.sh: cannot resolve script path\n' >&2
+  exit 1
+fi
+FQ_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 # Both values must use the same path format even from a subdirectory.
 if ! GIT_DIR="$(git -C "$FQ_DIR" rev-parse --path-format=absolute --git-dir 2>/dev/null)" ||
   ! GIT_COMMON_DIR="$(git -C "$FQ_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then

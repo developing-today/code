@@ -2,6 +2,7 @@
 // spreads its 1,024 plots across 16 SQLite owners in the Launchpad namespace.
 // A map reads only its own region. Region zero keeps the original names.
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
 const PLOTS = 1024, SIZE = 1024, SHARDS = 16, ZONES = 16;
 const EMPTY = "0".repeat(SIZE);
@@ -262,17 +263,20 @@ async function writeGarden(request, url, send, zone) {
       request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return error("Use a same-origin JSON request.", 403);
   }
-  const size = Number(request.headers.get("content-length"));
-  if (!(size > 0 && size <= 1024)) return error("Use a smaller batch.", 413);
   let batch;
-  try { batch = await request.json(); } catch { return error("Invalid JSON."); }
+  try {
+    batch = await readBoundedJson(request, 1024);
+  } catch (err) {
+    if (err instanceof BoundedBodyError && err.status === 413) return error("Use a smaller batch.", 413);
+    return error("Invalid JSON.");
+  }
   if (!validBatch(batch)) return error("Send 1 to 24 planting, watering or nectar actions in order.");
   // Guests do not need a trip to the catalog object. For account holders,
   // use their current Launchpad identity even when they switch devices.
-  const cookie = request.headers.get("cookie");
+  const sessionCookie = request.headers.get("cookie")?.match(/(?:^|;\s*)(__Host-launchpad=[a-f0-9]{64})(?:;|$)/)?.[1];
   let player = null;
-  if (cookie?.includes("__Host-launchpad=")) {
-    const actor = await send("catalog", "?actor=1", { headers: { cookie } });
+  if (sessionCookie) {
+    const actor = await send("catalog", "?actor=1", { headers: { cookie: sessionCookie } });
     player = (await actor.json()).player;
   }
   const source = player || "guest/" + (request.headers.get("cf-connecting-ip") || "local");

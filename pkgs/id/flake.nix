@@ -187,6 +187,13 @@
         bunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./web/bun.nix;
         };
+        # The pinned hook copies the cache out of the Nix store but keeps
+        # read-only directory modes. Bun needs to rename extracted entries
+        # inside scope directories (for example @shikijs) during installation.
+        # Change only copied directories, not the store or package files.
+        postBunSetInstallCacheDirPhase = ''
+          find "$BUN_INSTALL_CACHE_DIR" -type d -exec chmod u+w {} +
+        '';
         e2eBunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./e2e/bun.nix;
         };
@@ -766,6 +773,9 @@
               # would be permanently red; what CI must prove is that the
               # module built from current source passes the conformance
               # tests that load it (src/sandbox.rs include_bytes!).
+              # Sandbox unit tests share a process-wide compiled-module
+              # cache; run serially so neighboring tests cannot evict an
+              # entry between the paired profile compiles.
               rust-counter-wasm = mkCheckWith {
                 name = "rust-counter-wasm";
                 installWebDeps = false;
@@ -775,7 +785,7 @@
                   bash examples/rust-counter/build.sh
                 '';
                 checkCommand = ''
-                  cargo test --no-default-features --features sandbox,world --lib sandbox
+                  cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                 '';
               };
               # The shards cover the integration target as well as
@@ -1354,7 +1364,7 @@
                   rocCompiler
                 ];
                 buildArgs = {
-                  inherit bunDeps;
+                  inherit bunDeps postBunSetInstallCacheDirPhase;
                   bunRoot = "web";
                   bunInstallFlags = [ "--linker=hoisted" ];
                   dontUseBunBuild = true;
@@ -1403,7 +1413,7 @@
                 ];
 
                 # bun2nix: offline web dependency installation
-                inherit bunDeps;
+                inherit bunDeps postBunSetInstallCacheDirPhase;
                 bunRoot = "web";
                 bunInstallFlags = [ "--linker=hoisted" ];
                 dontUseBunBuild = true;

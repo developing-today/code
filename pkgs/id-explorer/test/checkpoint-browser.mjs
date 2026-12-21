@@ -10,7 +10,7 @@ if (process.argv.length !== 2) throw new Error("usage: node test/checkpoint-brow
 const base = "https://id.test/try/player/";
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
+    assert.ok(req.url.startsWith(base) || ["target","portraits"].some(name=>req.url===new URL("../community/"+name+".mjs",base).href),req.url);
     const path = new URL(req.url).pathname;
     const file = "built"+(path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};

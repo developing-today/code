@@ -19,19 +19,22 @@ import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
 const focused = process.argv[2] === "--midway";
-if (process.argv.length !== (focused ? 3 : 2)) throw new Error("usage: player-browser.mjs [--midway]");
+const narrow = process.argv[2] === "--narrow";
+if (process.argv.length !== (focused || narrow ? 3 : 2)) {
+  throw new Error("usage: player-browser.mjs [--midway | --narrow]");
+}
 const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
 const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)||classics.has(x.id)));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)||classics.has(x.id)||x.id==="copper-current"));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
   expected.map(x=>x.id+"-web.wasm").sort());
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
+    assert.ok(req.url.startsWith(base) || ["target","portraits"].some(name=>req.url===new URL("../community/"+name+".mjs",base).href),req.url);
     const path = new URL(req.url).pathname;
     const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
@@ -84,6 +87,38 @@ async function exercise() {
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" viewport overflow");
     assert.deepEqual(errors,[],id+" browser errors: "+errors.join(", "));
   }
+  if (narrow) {
+    try {
+      await page.setViewportSize({width:390,height:844});
+      const failures = [];
+      for (const id of ["bricks","chess"]) {
+        await open(id);
+        const controls = await page.locator("button,input:not([type=hidden]),textarea,select,summary").evaluateAll(nodes =>
+          nodes.filter(node => node.checkVisibility({checkVisibilityCSS:true}) && !node.matches(":disabled"))
+            .map(node => {
+              const bounds = node.getBoundingClientRect();
+              return {name:node.id || node.textContent.trim().slice(0,30) || node.localName,width:bounds.width,height:bounds.height};
+            }),
+        );
+        assert.ok(controls.length > 4, id + " needs actual visible touch controls");
+        if (id === "chess") {
+          assert.equal(await page.locator(".tabletop.chess button.sq").count(),64);
+          assert.ok(await page.locator("#surface").evaluate(surface => {
+            const pane = surface.getBoundingClientRect();
+            const board = surface.querySelector(".tabletop.chess").getBoundingClientRect();
+            return board.left >= pane.left && board.right <= pane.right;
+          }), "chess board fits inside the play surface");
+        }
+        const small = controls.filter(({width,height}) => width < 44 || height < 44);
+        if (small.length) failures.push({id,small});
+        else console.log("PLAYER_NARROW_TOUCH_OK",id,390,controls.length);
+      }
+      assert.deepEqual(failures,[],"visible touch controls smaller than 44×44 CSS px");
+    } finally {
+      await page.close();
+    }
+    return;
+  }
   for (const {id} of expected) {
     await open(id);
     if(id==="cloud-cobbler") {
@@ -131,7 +166,8 @@ async function exercise() {
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.tap(".shelf-invites");
-  assert.equal(await page.locator(".shelf-card:visible").count(),54);
+  assert.equal(await page.locator(".shelf-card:visible").count(),55);
+  assert.equal(await page.locator('.shelf-card:visible[data-game="slipstream-sleds"]').count(),1);
   await page.tap(".shelf-invites");
   await page.tap(".shelf-four");
   assert.equal(await page.locator(".shelf-card:visible").count(),12);
@@ -147,6 +183,7 @@ async function exercise() {
   await page.tap("#resume");
   assert.equal((await records()).round,0);
   requests.length=0;
+  await page.tap("#browse");
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
@@ -277,8 +314,36 @@ async function exercise() {
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    if (id==="window-tax") {
+      const level=page.locator('#keys button[data-key="v"]');
+      assert.equal(await level.count(),1);
+      assert.ok(await level.isVisible() && await level.isEnabled());
+      assert.equal(await level.getAttribute("aria-keyshortcuts"),"v");
+      assert.equal((await records()).difficulty,3); // The loop tapped V once from Normal.
+      await page.tap('#keys [data-key="d"]'); // Moving alone locks Level, even before a mark.
+      assert.ok(await level.isDisabled());
+      await page.keyboard.press("v");
+      assert.equal((await records()).difficulty,3);
+      await page.tap("#restart");
+      await page.waitForSelector('#keys [data-key="v"]:enabled');
+      assert.equal((await records()).difficulty,2);
+    }
     console.log("Midway touch OK",id);
   }
+  await open("copper-current");
+  await page.tap('#surface .sem-button[data-action="switch"]');
+  for (let step = 0; step < 4; step++) {
+    await page.tap('#surface .sem-button[data-action="step"]');
+  }
+  const copperResult = await records();
+  assert.equal(copperResult.position,4);
+  assert.equal(copperResult.route,"bonus");
+  assert.equal(copperResult.bonus,true);
+  assert.equal(copperResult.app_result.app_id,"copper-current");
+  assert.equal(copperResult.app_result.outcome,"bonus");
+  assert.ok(await page.locator('#surface .sem-button').evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),"Copper Current touch targets are at least 44px tall");
+  assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Copper Current has no horizontal scrolling");
+  console.log("Copper Current 360px touch OK");
   // Exercise each new table with the real touch controls. First keep all
   // four seats human to distinguish the first handoff from CPU activity.
   for (const [id,moves] of [["domino-docks","dswax"],["ice-crown","dax"],
@@ -595,11 +660,24 @@ async function exercise() {
       for(const index of indexes) await page.tap('.tabletop [data-square="'+index+'"]');
     };
     await open("connect-four");
+    const result=()=>page.textContent(".board-heading [role=status]");
     const box=await page.locator(".tabletop").boundingBox();
     assert.ok(box.width>=240 && box.height>=190,JSON.stringify(box));
     await tap(0,1,0,1,0,1,0);
     assert.equal((await records()).winner,"X");
     assert.equal(await page.locator(".sq.won").count(),4);
+    assert.equal(await result(),"Coral wins in 7 plays");
+    await open("connect-four");
+    await tap(0,1,0,1,0,1,2,1);
+    assert.equal((await records()).winner,"O");
+    assert.equal(await result(),"Gold wins in 8 plays");
+    await open("connect-four");
+    // Fill pairs of columns to alternate XXOO and OOXX across rows.
+    await tap(0,2,2,2,2,2,2,0,0,0,0,0,
+              1,3,3,3,3,3,3,1,1,1,1,1,
+              4,6,6,6,6,6,6,4,4,4,4,4,
+              5,5,5,5,5,5);
+    assert.equal(await result(),"Draw after 42 plays");
     await open("connect-four");
     await page.selectOption(".board-mode","tactical");
     await tap(3);
@@ -633,10 +711,11 @@ async function exercise() {
     });
     assert.ok((await records()).winner);
     await open("go");
-    await tap(40);
-    assert.equal((await records()).board[40],"X");
+    await tap(72); // a1
+    assert.equal((await records()).board[72],"X");
     for(let i=0;i<2;i++) await page.tap('#keys [data-key="pass"]');
     assert.equal((await records()).winner,"X");
+    assert.equal(await result(),"Black wins 81-7 after 3 moves");
     await open("mancala");
     await tap(2);
     const state=await records();
@@ -665,6 +744,13 @@ async function exercise() {
   }
   {
     await open("obsidian");
+    // Regression (#25677): the capability banner names the unavailable
+    // shared workspaces in plain language, never the raw capability name,
+    // and makes clear local notes remain available.
+    const vaultStatus=await page.textContent("#status");
+    assert.match(vaultStatus,/can't reach the shared notes workspace, the shared graph workspace/);
+    assert.match(vaultStatus,/still works with what's saved in this browser/);
+    assert.ok(!vaultStatus.includes("graph.read"),vaultStatus);
     const editor=page.locator('form[data-form-id="save_note"]');
     const name=editor.locator('[name="name"]');
     const body=editor.locator('[name="content"]');

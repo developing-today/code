@@ -2,7 +2,7 @@
 
 Exact base-10 calculator, the first app in the Starter Conformance Library calculator family (#21551). It is a pure (L1) Roc app that runs on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet` and `roc-ssh`.
 
-Arithmetic uses Roc `Dec` (128-bit fixed point, 18 decimal places), so `0.1 + 0.2` is exactly `0.3`.
+Arithmetic uses Roc `Dec` (128-bit fixed point, 18 decimal places), so `0.1 + 0.2` is exactly `0.3`. Results keep 18 fractional digits and drop trailing zeros; decimal conformance vectors in `core/App.roc` pin the scale, the rounding of digits past the 18th, and the overflow edge (#22988).
 
 ## Commands
 

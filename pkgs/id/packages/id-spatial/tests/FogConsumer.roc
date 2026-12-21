@@ -1,0 +1,294 @@
+import spatial.Fog
+import spatial.FieldOfView
+import spatial.GridLine
+
+FogConsumer := {}.{}
+
+bounds : GridLine.Bounds
+bounds = { columns: 3, rows: 2 }
+
+cell : U64, U64 -> GridLine.Cell
+cell = |x, y| { x, y }
+
+tiles : Fog.State -> List(U8)
+tiles = |state| List.map(state.tiles, |tile| match tile {
+    Fog.Tile.Unseen => 0
+    Fog.Tile.Explored => 1
+    Fog.Tile.Visible => 2
+})
+
+expect match Fog.empty(bounds) {
+    Ok(state) => tiles(state) == [0, 0, 0, 0, 0, 0]
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match Fog.observe(state, [cell(2, 1), cell(0, 0), cell(2, 1)]) {
+        Ok(first) => match Fog.observe(first, [cell(1, 1), cell(0, 0)]) {
+            Ok(second) => tiles(second) == [2, 0, 0, 0, 2, 1]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match Fog.observe(state, [cell(2, 1)]) {
+        Ok(first) => match Fog.observe(first, []) {
+            Ok(second) => match Fog.at(second, cell(2, 1)) {
+                Ok(Fog.Tile.Explored) => tiles(second) == [0, 0, 0, 0, 0, 1]
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match (Fog.observe(state, [cell(0, 0), cell(3, 0)]),
+        Fog.observe(state, List.repeat(cell(0, 0), 8193)), Fog.at(state, cell(0, 2))) {
+        (Err(Fog.Failure.Outside), Err(Fog.Failure.TooManyObservations), Err(Fog.Failure.Outside)) =>
+            tiles(state) == [0, 0, 0, 0, 0, 0]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Fog.empty({ columns: 0, rows: 1 }), Fog.empty({ columns: 65, rows: 64 }),
+    Fog.empty({ columns: 4096, rows: 1 }), Fog.observe({ bounds, tiles: [] }, [])) {
+    (Err(Fog.Failure.InvalidBounds), Err(Fog.Failure.InvalidBounds), Ok(edge), Err(Fog.Failure.InvalidState)) =>
+        List.len(edge.tiles) == 4096
+    _ => Bool.False
+}
+
+expect match (Fog.empty(bounds), FieldOfView.scan(bounds, cell(0, 0), 1, 5, |_| Bool.False),
+    FieldOfView.scan(bounds, cell(2, 1), 1, 5, |_| Bool.False)) {
+    (Ok(state), Ok(left), Ok(right)) => match Fog.observe(state, List.concat(left.visible, right.visible)) {
+        Ok(combined) => tiles(combined) == [2, 2, 2, 2, 2, 2]
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match Fog.observe(state, [cell(0, 0), cell(1, 0)]) {
+        Ok(before) => match Fog.observe(before, [cell(1, 0), cell(2, 1)]) {
+            Ok(after) => match (Fog.changes(before, after, 2), Fog.changes(before, after, 1)) {
+                (Ok([{ cell: { x: 0, y: 0 }, tile: Fog.Tile.Explored },
+                    { cell: { x: 2, y: 1 }, tile: Fog.Tile.Visible }]),
+                    Err(Fog.DeltaFailure.ChangeLimit)) => tiles(before) == [2, 2, 0, 0, 0, 0]
+                        and tiles(after) == [1, 2, 0, 0, 0, 2]
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(state) => match (Fog.changes(state, state, 0), Fog.changes(state, { bounds, tiles: [] }, 4),
+        Fog.changes(state, { bounds: { columns: 2, rows: 3 }, tiles: state.tiles }, 4)) {
+        (Ok([]), Err(Fog.DeltaFailure.InvalidState), Err(Fog.DeltaFailure.DifferentBounds)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(initial) => match Fog.observe(initial, [cell(0, 0), cell(1, 0)]) {
+        Ok(before) => match Fog.observe(before, [cell(1, 0), cell(2, 1)]) {
+            Ok(after) => match Fog.changes(before, after, 2) {
+                Ok(delta) => match (Fog.apply_changes(before, delta, 2), Fog.apply_changes(before, delta, 1)) {
+                    (Ok(rebuilt), Err(Fog.ApplyFailure.ChangeLimit)) => tiles(rebuilt) == tiles(after)
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    first : Fog.Change
+    first = { cell: cell(1, 0), tile: Fog.Tile.Visible }
+    later : Fog.Change
+    later = { cell: cell(2, 1), tile: Fog.Tile.Explored }
+    match Fog.empty(bounds) {
+        Ok(base) => match (Fog.apply_changes(base, [], 0), Fog.apply_changes(base, [first, first], 2),
+            Fog.apply_changes(base, [later, first], 2),
+            Fog.apply_changes(base, [first, { ..later, cell: cell(3, 0) }], 2),
+            Fog.apply_changes(base, [{ ..first, tile: Fog.Tile.Unseen }], 1)) {
+            (Ok(same), Err(Fog.ApplyFailure.Unordered), Err(Fog.ApplyFailure.Unordered),
+             Err(Fog.ApplyFailure.Outside), Err(Fog.ApplyFailure.Unchanged)) => tiles(same) == tiles(base)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    square : GridLine.Bounds
+    square = { columns: 2, rows: 2 }
+    palette = [Fog.Tile.Unseen, Fog.Tile.Explored, Fog.Tile.Visible]
+    weights = [1.U64, 3, 9, 27]
+    maps = List.map_with_index(List.repeat(Bool.True, 81), |_, code| {
+        state : Fog.State
+        state = { bounds: square, tiles: List.map(weights, |weight|
+            List.get(palette, (code / weight) % 3) ?? Fog.Tile.Unseen) }
+        state
+    })
+    List.len(maps) == 81 and List.all(maps, |before| List.all(maps, |after| {
+        # Compute the true difference count from the full independent views.
+        src = tiles(before)
+        dst = tiles(after)
+        expected = List.fold_with_index(dst, 0.U64, |total, value, index|
+            if value == (List.get(src, index) ?? 255) { total } else { total + 1 })
+        match Fog.changes(before, after, expected) {
+            Err(_) => Bool.False
+            Ok(delta) => {
+                applied = match Fog.apply_changes(before, delta, expected) {
+                    Ok(rebuilt) => tiles(rebuilt) == dst
+                    Err(_) => Bool.False
+                }
+                exact = List.len(delta) == expected
+                limit = if expected == 0 { Bool.True }
+                    else { match (Fog.changes(before, after, expected - 1),
+                        Fog.apply_changes(before, delta, expected - 1)) {
+                        (Err(Fog.DeltaFailure.ChangeLimit), Err(Fog.ApplyFailure.ChangeLimit)) => Bool.True
+                        _ => Bool.False
+                    } }
+                applied and exact and limit
+            }
+        }
+    }))
+}
+
+expect {
+    square : GridLine.Bounds
+    square = { columns: 3, rows: 3 }
+    west : FieldOfView.Observer
+    west = { cell: cell(0, 1), radius: 1 }
+    east : FieldOfView.Observer
+    east = { cell: cell(2, 1), radius: 1 }
+    pillar = |p| p.x == 1 and p.y == 1
+    match (Fog.empty(square), FieldOfView.scan_many(square, [west, east], 14, pillar),
+        FieldOfView.scan_many(square, [east], 7, pillar)) {
+        (Ok(blank), Ok(both), Ok(remaining)) => match Fog.observe(blank, both.visible) {
+            Err(_) => Bool.False
+            Ok(previous) => match Fog.observe(previous, remaining.visible) {
+                Err(_) => Bool.False
+                Ok(current) => match (Fog.changes(previous, current, 3), Fog.changes(previous, current, 2)) {
+                    (Ok(delta), Err(Fog.DeltaFailure.ChangeLimit)) => {
+                        exact_order = List.map(delta, |entry| (entry.cell.x, entry.cell.y)) == [(0,0), (0,1), (0,2)]
+                        match Fog.apply_changes(previous, delta, 3) {
+                            Err(_) => Bool.False
+                            Ok(restored) => exact_order
+                                and both.trace_cells == 14 and remaining.trace_cells == 7
+                                and tiles(previous) == [2,0,2, 2,2,2, 2,0,2]
+                                and tiles(current) == [1,0,2, 1,2,2, 1,0,2]
+                                and tiles(restored) == tiles(current)
+                        }
+                    }
+                    _ => Bool.False
+                }
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+expect match Fog.empty(bounds) {
+    Err(_) => Bool.False
+    Ok(blank) => match Fog.observe(blank, [cell(0,0), cell(1,0)]) {
+        Err(_) => Bool.False
+        Ok(first) => match Fog.observe(first, [cell(1,0), cell(2,1)]) {
+            Err(_) => Bool.False
+            Ok(before) => match Fog.history(before) {
+                Err(_) => Bool.False
+                Ok(saved) => match Fog.restore_history(saved) {
+                    Err(_) => Bool.False
+                    Ok(loaded) => match Fog.observe(loaded, [cell(1,0)]) {
+                        Err(_) => Bool.False
+                        Ok(now) => tiles(before) == [1,2,0,0,0,2] and tiles(loaded) == [1,1,0,0,0,1]
+                            and tiles(now) == [1,2,0,0,0,1]
+                    }
+                }
+            }
+        }
+    }
+}
+
+expect {
+    short : Fog.History
+    short = { bounds, explored: [Bool.True] }
+    huge : Fog.History
+    huge = { bounds: { columns: 4097, rows: 1 }, explored: [] }
+    match (Fog.restore_history(short), Fog.restore_history(huge), Fog.history({ bounds, tiles: [] })) {
+        (Err(Fog.Failure.InvalidState), Err(Fog.Failure.InvalidBounds), Err(Fog.Failure.InvalidState)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match Fog.empty(bounds) {
+    Ok(initial) => match (Fog.observe(initial, [cell(0,0)]), Fog.observe(initial, [cell(2,1)])) {
+        (Ok(local), Ok(other)) => match Fog.history(other) {
+            Ok(saved) => match Fog.merge_history(local, saved) {
+                Ok(joined) => match Fog.merge_history(joined, saved) {
+                    Ok(again) => tiles(joined) == [2,0,0,0,0,1] and tiles(again) == tiles(joined)
+                        and tiles(local) == [2,0,0,0,0,0]
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Fog.empty(bounds) {
+    Ok(local) => {
+        different : Fog.History
+        different = { bounds: { columns: 2, rows: 3 }, explored: List.repeat(Bool.True, 6) }
+        short : Fog.History
+        short = { bounds, explored: [Bool.True] }
+        invalid : Fog.History
+        invalid = { bounds: { columns: 0, rows: 3 }, explored: [] }
+        match (Fog.merge_history(local, different), Fog.merge_history(local, short),
+            Fog.merge_history(local, invalid)) {
+            (Err(Fog.HistoryFailure.DifferentBounds), Err(Fog.HistoryFailure.InvalidState),
+             Err(Fog.HistoryFailure.InvalidBounds)) => tiles(local) == [0,0,0,0,0,0]
+            _ => Bool.False
+        }
+    }
+    _ => Bool.False
+}
+
+expect {
+    vertical = { columns: 1, rows: 4096 }
+    top = cell(0, 0)
+    last = cell(0, 4095)
+    observations = List.append(List.repeat(last, 8191), top)
+    match (Fog.empty(vertical), Fog.empty({ columns: 1, rows: 4097 })) {
+        (Ok(blank), Err(Fog.Failure.InvalidBounds)) => match Fog.observe(blank, observations) {
+            Ok(seen) => match (Fog.at(seen, last), Fog.at(seen, top), Fog.at(seen, cell(0, 4094)), Fog.history(seen)) {
+                (Ok(Fog.Tile.Visible), Ok(Fog.Tile.Visible), Ok(Fog.Tile.Unseen), Ok(history)) =>
+                    List.len(history.explored) == 4096 and
+                    (List.get(history.explored, 4095) ?? Bool.False) and (List.get(history.explored, 0) ?? Bool.False) and
+                    !(List.get(history.explored, 4094) ?? Bool.True)
+                _ => Bool.False
+            }
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
+    }
+}

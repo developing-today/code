@@ -6,7 +6,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 touch "$work/fixture.roc"
-export PIN="$(cat "$root/nix/roc-version")"
+PIN="$(cat "$root/nix/roc-version")"
+export PIN
 export PATH="$work/bin:$PATH"
 export FIXTURE_OUTPUT="$work/output"
 
@@ -38,6 +39,18 @@ refuse() {
 
 printf '%s\n' 'All (28) tests passed in 50.0 ms.' > "$FIXTURE_OUTPUT"
 check 28 | grep -Fx 'ROC_EXPECT_COUNT_OK=28'
+# A synthetically green compiler must not prove a missing or non-file target.
+for target in "$work/missing.roc" "$work/bin"; do
+  if bash "$root/scripts/roc-expect-count.sh" "$target" 28 > "$work/captured" 2>&1; then
+    echo "unexpected success for a non-file target" >&2
+    exit 1
+  fi
+  grep -Fxq 'roc-expect-count: target must be an existing local file' "$work/captured"
+  if grep -Fq 'ROC_EXPECT_COUNT_OK=' "$work/captured"; then
+    echo "unexpected success marker for a non-file target" >&2
+    exit 1
+  fi
+done
 refuse 27 "wrong count"
 refuse 0 "zero expected"
 FAKE_EXIT=1 refuse 28 "compiler exit failure"

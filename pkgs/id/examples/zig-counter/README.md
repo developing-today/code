@@ -35,6 +35,11 @@ surface (see `../roc-world/ABI.md`): `memory`, `plaza_alloc`,
 `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view`,
 `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot`,
 `plaza_restore`, `plaza_out_len`, `plaza_abi_version`, and the
-`plaza_error_ptr`/`plaza_error_len` diagnostic pair. Adding
-`zig-counter` to the conformance suite's module list is the
-remaining F12.7 step on #12596.
+`plaza_error_ptr`/`plaza_error_len` diagnostic pair. `zig-counter` is
+registered in `CONFORMANCE_MODULES` in `pkgs/id/crates/id-worlds/src/sandbox.rs`
+and verified alongside `roc-counter` and `rust-counter` in
+`id-worlds`' `program_sdk_counter_parity` integration test.
+
+Note: `restore` trims ASCII whitespace (matching `rust-counter` source;
+`roc-counter` uses untrimmed `I64.from_str`). Rebuilding `counter.wasm`
+requires pinned Zig 0.16.0.

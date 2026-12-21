@@ -56,6 +56,7 @@ def make_result(record, outcome="pass", observed="1.2.0", probe=None):
         "probe": probe if probe is not None else dict(record["probe"]),
         "outcome": outcome,
         "observed": observed,
+        "rectification": "absorbed",
     }
 
 
@@ -80,6 +81,29 @@ class DecideTests(unittest.TestCase):
         decision = report["decisions"][0]
         self.assertEqual(decision["decision"], "close")
         self.assertIn("nixos-system-amd-42", decision["reason"])
+
+    def test_reapplied_override_stays_open_after_passing_probe(self):
+        """Oracle: a passing probe does not prove the flake absorbed a reapply."""
+        record = make_record()
+        result = make_result(record)
+        result["rectification"] = "reapplied"
+        report = post.decide([record], make_manifest([result]))
+        decision = report["decisions"][0]
+        self.assertEqual(decision["decision"], "keep-open")
+        self.assertEqual(decision["new_cycles_open"], 1)
+        self.assertIn("reapplied", decision["reason"])
+        self.assertEqual(report["closed"], 0)
+
+    def test_missing_rectification_provenance_stays_open(self):
+        """Oracle: legacy manifests cannot claim absorption by omission."""
+        record = make_record()
+        result = make_result(record)
+        del result["rectification"]
+        report = post.decide([record], make_manifest([result]))
+        decision = report["decisions"][0]
+        self.assertEqual(decision["decision"], "keep-open")
+        self.assertIn("no rectification provenance", decision["reason"])
+        self.assertEqual(report["closed"], 0)
 
     def test_failed_probe_keeps_entry_open_and_advances_cycle(self):
         record = make_record()
@@ -174,6 +198,14 @@ class DecideTests(unittest.TestCase):
                         [record],
                         make_manifest([make_result(record, observed=observed)]),
                     )
+
+    def test_unknown_rectification_provenance_fails_closed(self):
+        """Oracle: provenance only accepts the two stated rectification paths."""
+        record = make_record()
+        result = make_result(record)
+        result["rectification"] = "probably-absorbed"
+        with self.assertRaisesRegex(post.ProbeError, "rectification"):
+            post.decide([record], make_manifest([result]))
 
     def test_pass_without_observed_fails_closed(self):
         record = make_record()
@@ -320,6 +352,29 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(updated.get("status", "open"), expected_status)
                     if outcome == "fail":
                         self.assertEqual(updated["cycles_open"], 1)
+
+    def test_cli_apply_keeps_reapplied_record_open(self):
+        """Oracle: apply persists reapply cycle without closing the live override."""
+        with tempfile.TemporaryDirectory() as tmp:
+            record = make_record()
+            ledger_dir = self._write_ledger(tmp, [record])
+            result = make_result(record)
+            result["rectification"] = "reapplied"
+            manifest_path = self._write_manifest(tmp, make_manifest([result]))
+            rc = post.main(
+                [
+                    "verify",
+                    "--ledger-dir",
+                    str(ledger_dir),
+                    "--manifest",
+                    str(manifest_path),
+                    "--apply",
+                ]
+            )
+            self.assertEqual(rc, 2)
+            updated = ledger.load_ledger(ledger_dir)[0]
+            self.assertEqual(updated.get("status", "open"), "open")
+            self.assertEqual(updated["cycles_open"], 1)
 
     def test_cli_exit_codes_and_apply_writes_back(self):
         record = make_record()

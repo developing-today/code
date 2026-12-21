@@ -2,7 +2,7 @@
 //!
 //! [`Session`] folds the server frames the statement presents
 //! (`snapshot`, `event`, `view`, `records`, `form_result_status`,
-//! `error`) into shell state. Every frame is checked against the
+//! `blob_stored`, `error`) into shell state. Every frame is checked against the
 //! embedded contract on the way in. An `error` frame refuses the
 //! session; it is never content.
 //!
@@ -60,6 +60,8 @@ pub enum Update {
     Records,
     /// The host answered a `form_result`.
     FormResultStatus,
+    /// The host stored a joined-session blob and returned its address.
+    BlobStored,
 }
 
 /// The TUI shell's folded session state.
@@ -73,6 +75,7 @@ pub struct Session {
     view: Option<Value>,
     records: Option<Value>,
     last_form_status: Option<Value>,
+    last_blob_stored: Option<Value>,
     participants: BTreeMap<u64, String>,
 }
 
@@ -124,6 +127,12 @@ impl Session {
     #[must_use]
     pub const fn last_form_status(&self) -> Option<&Value> {
         self.last_form_status.as_ref()
+    }
+
+    /// The most recent joined-session blob receipt, if any.
+    #[must_use]
+    pub const fn last_blob_stored(&self) -> Option<&Value> {
+        self.last_blob_stored.as_ref()
     }
 
     /// Display names from the last snapshot, keyed by participant
@@ -239,6 +248,21 @@ impl Session {
                 self.last_form_status = Some(frame.clone());
                 Ok(Update::FormResultStatus)
             }
+            "blob_stored" => {
+                let hash = frame["hash"]
+                    .as_str()
+                    .ok_or(SessionError::Malformed("blob_stored has no hash"))?;
+                let size = frame["size"]
+                    .as_u64()
+                    .ok_or(SessionError::Malformed("blob_stored has no size"))?;
+                if !valid_blob_hash(hash) || size > crate::frames::MAX_BLOB_PUT_BYTES as u64 {
+                    return Err(SessionError::Malformed(
+                        "blob_stored receipt is out of bounds",
+                    ));
+                }
+                self.last_blob_stored = Some(frame.clone());
+                Ok(Update::BlobStored)
+            }
             "error" => Err(SessionError::Refused(
                 frame["message"]
                     .as_str()
@@ -248,4 +272,11 @@ impl Session {
             other => Err(SessionError::NotPresented(other.to_owned())),
         }
     }
+}
+
+fn valid_blob_hash(hash: &str) -> bool {
+    hash.len() == crate::frames::MAX_BLOB_HASH_BYTES
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }

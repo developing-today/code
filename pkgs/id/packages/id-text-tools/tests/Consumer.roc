@@ -1,0 +1,129 @@
+import text.EditSpan
+import text.AsciiWords
+
+Consumer := {}.{}
+
+expect AsciiWords.split("HTTPServer2Mode", 15) == Ok(["http", "server2", "mode"])
+    and AsciiWords.slug("userID HTTP", 11) == Ok("user-id-http")
+
+expect AsciiWords.slug("Hello, World_App!", 17) == Ok("hello-world-app")
+    and AsciiWords.slug("  --  ", 6) == Ok("")
+    and AsciiWords.split("", 0) == Ok([])
+
+expect match (AsciiWords.slug("café✓URL", 11), AsciiWords.slug("café✓URL", 10)) {
+    (Ok("caf-url"), Err(OverByteBudget)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    exact = Str.from_utf8_lossy(List.repeat(65, 4096))
+    too_long = Str.concat(exact, "A")
+    match (AsciiWords.slug(exact, 4096), AsciiWords.slug(too_long, 5000), AsciiWords.slug("one", 0)) {
+        (Ok(result), Err(OverByteBudget), Err(OverByteBudget)) =>
+            Str.count_utf8_bytes(result) == 4096 and result == Str.from_utf8_lossy(List.repeat(97, 4096))
+        _ => Bool.False
+    }
+}
+
+edit_is : Str, Str, (U64, U64, U64) -> Bool
+edit_is = |a, b, expected| match EditSpan.between(a, b) {
+    Ok(span) => (span.start, span.old_end, span.new_end) == expected
+    Err(_) => Bool.False
+}
+
+expect edit_is("alpha", "alpXha", (3, 3, 4)) and
+    edit_is("alpXha", "alpha", (3, 4, 3)) and
+    edit_is("identical", "identical", (9, 9, 9)) and
+    edit_is("", "🌱", (0, 0, 4))
+
+expect edit_is("xéz", "xêz", (1, 3, 3)) and
+    edit_is("é!", "Ω!", (0, 2, 2)) and
+    edit_is("a🙂🌱", "ab🌱", (1, 5, 2)) and
+    edit_is("aa", "aaa", (2, 2, 3))
+
+expect {
+    exact = Str.join_with(List.repeat("x", 4096), "")
+    wide = Str.join_with(List.repeat("x", 4097), "")
+    match (EditSpan.between(exact, ""), EditSpan.between(exact, wide), EditSpan.between(wide, exact)) {
+        (Ok(span), Err(EditSpan.Failure.TooManyBytes), Err(EditSpan.Failure.TooManyBytes)) =>
+            span.start == 0 and span.old_end == 4096 and span.new_end == 0
+        _ => Bool.False
+    }
+}
+
+expect {
+    ascii = Str.join_with(List.repeat("x", 4093), "")
+    tail = Str.join_with([ascii, "é"], "")
+    left = Str.join_with(["A", tail], "")
+    right = Str.join_with(["B", tail], "")
+    edit_is(left, right, (0, 1, 1))
+    and edit_is(right, tail, (0, 1, 0))
+}
+
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Snake) == Ok("http_server2_mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Dot) == Ok("http.server2.mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Camel) == Ok("httpServer2Mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Pascal) == Ok("HttpServer2Mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Title) == Ok("Http Server2 Mode")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Constant) == Ok("HTTP_SERVER2_MODE")
+expect AsciiWords.convert("HTTPServer2Mode", 15, AsciiWords.Style.Kebab) == AsciiWords.slug("HTTPServer2Mode", 15)
+expect AsciiWords.convert("  --  ", 6, AsciiWords.Style.Camel) == Ok("")
+    and AsciiWords.convert("  --  ", 6, AsciiWords.Style.Constant) == Ok("")
+expect AsciiWords.convert("12Volt DC", 9, AsciiWords.Style.Pascal) == Ok("12VoltDc")
+expect match (AsciiWords.convert("café✓URL", 11, AsciiWords.Style.Title),
+    AsciiWords.convert("café✓URL", 10, AsciiWords.Style.Title)) {
+    (Ok("Caf Url"), Err(OverByteBudget)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    text = "Aé猫🙂Z"
+    ends = [0.U64, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 11]
+    List.all(List.map_with_index(ends, |expected, budget| match EditSpan.prefix_boundary(text, budget) {
+        Ok(actual) => actual == expected
+        _ => Bool.False
+    }), |covered| covered)
+}
+
+expect match (EditSpan.prefix_boundary("", 0),
+    EditSpan.prefix_boundary("猫", 18446744073709551615),
+    EditSpan.prefix_boundary("猫", 0)) {
+    (Ok(0), Ok(3), Ok(0)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    maxed = Str.repeat("é", 2048)
+    oversized = Str.repeat("é", 2049)
+    match (EditSpan.prefix_boundary(maxed, 4095), EditSpan.prefix_boundary(maxed, 4096),
+        EditSpan.prefix_boundary(oversized, 0)) {
+        (Ok(4094), Ok(4096), Err(EditSpan.Failure.TooManyBytes)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    text = "Aé猫🙂Z"
+    starts = [11.U64, 10, 10, 10, 10, 6, 6, 6, 3, 3, 1, 0]
+    List.all(List.map_with_index(starts, |expected, budget| match EditSpan.suffix_boundary(text, budget) {
+        Ok(actual) => actual == expected
+        _ => Bool.False
+    }), |covered| covered)
+}
+
+expect match (EditSpan.suffix_boundary("", 0),
+    EditSpan.suffix_boundary("猫", 18446744073709551615),
+    EditSpan.suffix_boundary("猫", 0)) {
+    (Ok(0), Ok(0), Ok(3)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    maxed = Str.repeat("é", 2048)
+    oversized = Str.repeat("é", 2049)
+    match (EditSpan.suffix_boundary(maxed, 4095), EditSpan.suffix_boundary(maxed, 4096),
+        EditSpan.suffix_boundary(oversized, 0)) {
+        (Ok(2), Ok(0), Err(EditSpan.Failure.TooManyBytes)) => Bool.True
+        _ => Bool.False
+    }
+}

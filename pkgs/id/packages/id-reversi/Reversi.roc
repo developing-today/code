@@ -100,8 +100,99 @@ Reversi := {}.{
         _ => Err(Failure.Finished)
     }
 
+    ## A bounded one-ply opponent-mobility policy. Prefer an immediate win
+    ## or draw to uncertain play, and avoid an immediate terminal loss.
+    ## In ongoing positions minimize opponent replies; corner weighting
+    ## breaks ties, followed by the stable first row-major candidate.
+    ## This is not a minimax search or a change to existing policies.
+    suggest_mobility : State -> Try(Move, Failure)
+    suggest_mobility = |state| match state.status {
+        Status.ToMove(current) => {
+            best = List.fold(legal(state, current), Err(Failure.NoCapture), |previous, position| {
+                candidate = { player: current, position }
+                match play(state, candidate) {
+                    Err(_) => previous
+                    Ok(accepted) => {
+                        tier = match accepted.state.status {
+                            Status.Won(winner) => if color(winner) == color(current) { 3 } else { 0 }
+                            Status.Draw => 2
+                            Status.ToMove(_) => 1
+                        }
+                        replies = List.len(legal(accepted.state, opposite(current))).to_i64_wrap()
+                        tie = weight_move(state.board, color(current), position, Policy.CornerAware)
+                        weight = tier * 100000 + (64 - replies) * 512 + tie
+                        match previous {
+                            Err(_) => Ok({ candidate, weight })
+                            Ok(chosen) => if weight > chosen.weight { Ok({ candidate, weight }) } else { previous }
+                        }
+                    }
+                }
+            })
+            match best {
+                Err(reason) => Err(reason)
+                Ok(chosen) => Ok(chosen.candidate)
+            }
+        }
+        _ => Err(Failure.Finished)
+    }
+
+    ## Solve a checked game state with at most four empty cells exactly.
+    ## Returns the terminal disc margin from the active player's perspective.
+    ## Equal optimal values keep the first legal move in row-major order.
+    suggest_endgame : State -> Try({ move : Move, margin : I64 }, [Finished, TooManyEmpty, NoCapture])
+    suggest_endgame = |state| match state.status {
+        Status.ToMove(current) => {
+            totals = score(state)
+            if totals.black + totals.white < 60 {
+                Err(TooManyEmpty)
+            } else {
+                List.fold(legal(state, current), Err(NoCapture), |best, position| {
+                    move = { player: current, position }
+                    match play(state, move) {
+                        Err(_) => best
+                        Ok(accepted) => {
+                            margin = endgame_margin(accepted.state, current)
+                            match best {
+                                Err(_) => Ok({ move, margin })
+                                Ok(previous) => if margin > previous.margin { Ok({ move, margin }) } else { best }
+                            }
+                        }
+                    }
+                })
+            }
+        }
+        _ => Err(Finished)
+    }
+
     replay : List(Move) -> Try(State, Rejection)
     replay = |moves| replay_at(start, moves, 0)
+}
+
+## Use the resulting state's active player: a forced pass can leave the
+## same color to move again. Each placement still removes an empty square.
+endgame_margin : Reversi.State, Reversi.Player -> I64
+endgame_margin = |state, root| {
+    totals = Reversi.score(state)
+    black_margin = totals.black.to_i64_wrap() - totals.white.to_i64_wrap()
+    static_margin = if color(root) == 1 { black_margin } else { 0 - black_margin }
+    match state.status {
+        Reversi.Status.ToMove(active) => {
+            options = Reversi.legal(state, active)
+            if List.is_empty(options) { static_margin }
+            else {
+                maximizing = color(active) == color(root)
+                initial = if maximizing { 0 - 65 } else { 65 }
+                List.fold(options, initial, |best, position| match Reversi.play(state, { player: active, position }) {
+                    Err(_) => best
+                    Ok(accepted) => {
+                        margin = endgame_margin(accepted.state, root)
+                        if (maximizing and margin > best) or (!maximizing and margin < best) { margin } else { best }
+                    }
+                })
+            }
+        }
+        _ => static_margin
+    }
 }
 
 color : Reversi.Player -> U64
@@ -463,4 +554,27 @@ expect {
             away_from_corner.position.x == 2 and away_from_corner.position.y == 3
         _ => Bool.False
     }
+}
+
+expect match Reversi.suggest_mobility(Reversi.start) {
+    Ok(chosen) => chosen.position.x == 3 and chosen.position.y == 2 and color(chosen.player) == 1
+    Err(_) => Bool.False
+}
+
+expect {
+    first = Reversi.play(Reversi.start, { player: Reversi.Player.Black, position: { x: 3, y: 2 } }) ?? crash "legal first move"
+    state = first.state
+    picked = Reversi.suggest_mobility(state) ?? crash "White has legal replies"
+    next = Reversi.play(state, picked) ?? crash "suggestion is legal"
+    replies = List.len(Reversi.legal(next.state, Reversi.Player.Black))
+    color(picked.player) == 2 and next.state.ply == 2
+        and List.all(Reversi.legal(state, Reversi.Player.White), |position| match Reversi.play(state, { player: Reversi.Player.White, position }) {
+            Err(_) => Bool.False
+            Ok(alternative) => replies <= List.len(Reversi.legal(alternative.state, Reversi.Player.Black))
+        })
+}
+
+expect match Reversi.suggest_mobility({ ..Reversi.start, status: Reversi.Status.Draw }) {
+    Err(Reversi.Failure.Finished) => Bool.True
+    _ => Bool.False
 }
