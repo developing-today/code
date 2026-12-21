@@ -15,6 +15,13 @@ import {
   inventoryLegacyHostedAccount,
   updateHostedAccountRecord,
 } from "../src/account-directory.ts";
+import {
+  CAPABILITIES_SCHEMA,
+  CF_ERROR_R2_FEDRAMP_ACCESS_DENIED,
+  CF_ERROR_WFP_NOT_ENABLED,
+  buildCapabilitiesReport,
+  classifyCloudflareError,
+} from "../src/capabilities.ts";
 
 const BINDING = "0123456789abcdef0123456789abcdef";
 const BINDING_OTHER = "fedcba9876543210fedcba9876543210";
@@ -501,3 +508,169 @@ test("userStub, publicPlaneStub, and tenantOpsStub fail closed when restricted g
     );
   }
 });
+
+test("classifyCloudflareError separates 10121/10003 unentitlement from transient errors without echoing raw bodies (oracle: #28660)", () => {
+  const wfp = classifyCloudflareError({
+    status: 403,
+    errors: [{ code: CF_ERROR_WFP_NOT_ENABLED, message: "dispatch_namespaces not enabled for account secret-acct" }],
+  });
+  assert.deepEqual(wfp, {
+    kind: "wfp_unentitled",
+    retryable: false,
+    entitled: false,
+    httpStatus: 403,
+    cfCode: 10121,
+    reason: "wfp_not_enabled",
+  });
+
+  const wfpMsg = classifyCloudflareError(new Error("HTTP 403 code 10121: secret-token"));
+  assert.equal(wfpMsg.kind, "wfp_unentitled");
+  assert.equal(wfpMsg.cfCode, 10121);
+  assert.equal(wfpMsg.retryable, false);
+  assert.ok(!JSON.stringify(wfpMsg).includes("secret-token"));
+
+  const fedramp = classifyCloudflareError({
+    success: false,
+    status: 403,
+    errors: [{ code: CF_ERROR_R2_FEDRAMP_ACCESS_DENIED, message: "Access Denied" }],
+  });
+  assert.deepEqual(fedramp, {
+    kind: "fedramp_unentitled",
+    retryable: false,
+    entitled: false,
+    httpStatus: 403,
+    cfCode: 10003,
+    reason: "r2_fedramp_access_denied",
+  });
+
+  // A 503 carrying code 10003 stays retryable transient_http, never permanent unentitlement.
+  const outage503 = classifyCloudflareError({ status: 503, code: 10003, message: "temporary failure" });
+  assert.equal(outage503.kind, "transient_http");
+  assert.equal(outage503.retryable, true);
+  assert.equal(outage503.entitled, true);
+  assert.equal(outage503.reason, "upstream_5xx");
+  assert.equal(outage503.cfCode, 10003);
+
+  const limited = classifyCloudflareError({ status: 429 });
+  assert.equal(limited.kind, "transient_http");
+  assert.equal(limited.retryable, true);
+  assert.equal(limited.reason, "rate_limited");
+
+  const net = classifyCloudflareError(new TypeError("fetch failed"));
+  assert.equal(net.kind, "transient_network");
+  assert.equal(net.retryable, true);
+  assert.equal(net.reason, "network_error");
+
+  const wrapped = classifyCloudflareError(new Error("request failed", { cause: new TypeError("socket hang up") }));
+  assert.equal(wrapped.kind, "transient_network");
+  assert.equal(wrapped.retryable, true);
+
+  const forbidden = classifyCloudflareError({ status: 403, code: 99999, message: "raw provider detail" });
+  assert.equal(forbidden.kind, "auth_or_permission");
+  assert.equal(forbidden.retryable, false);
+  assert.equal(forbidden.reason, "forbidden");
+  assert.ok(!JSON.stringify(forbidden).includes("raw provider detail"));
+
+  const fc = classifyCloudflareError(new FailClosed(503, "blobs_unavailable", "missing bucket"));
+  assert.equal(fc.kind, "configuration");
+  assert.equal(fc.retryable, false);
+  assert.equal(fc.reason, "blobs_unavailable");
+
+  const unknown = classifyCloudflareError({ weird: "leak-me" });
+  assert.equal(unknown.kind, "unknown");
+  assert.equal(unknown.retryable, false);
+  assert.ok(!JSON.stringify(unknown).includes("leak-me"));
+});
+
+test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transient, and misconfigured states (oracle: #28660)", () => {
+  const worldBucket = () => ({ ...fakeBucket(), async list() { return { objects: [], truncated: false }; } });
+  const doNs = { jurisdiction() { return this; }, idFromName(n: string) { return n; }, get() { return { fetch: async () => new Response("ok") }; } };
+  const d1 = { prepare() { return { bind() { return this; }, async first() { return null; }, async all() { return []; } }; } };
+  const callers = JSON.stringify([{ token: "tok", bindingId: BINDING, jurisdiction: "us" }]);
+
+  // Ready when every binding, jurisdiction, auth gate, and optional secret/URL is validly configured.
+  const ready = buildCapabilitiesReport(
+    {
+      BLOBS_US: fakeBucket(),
+      BLOBS_EU: fakeBucket(),
+      BLOBS_FEDRAMP: fakeBucket(),
+      WORLD_BLOBS_US: worldBucket(),
+      WORLD_BLOBS_EU: worldBucket(),
+      WORLD_BLOBS_FEDRAMP: worldBucket(),
+      TENANT_OPS: doNs,
+      PUBLIC_PLANE: doNs,
+      TENANCY_DB: d1,
+      HOSTED_DIRECTORY: d1,
+      TENANT_WORKERS: { get() { return { fetch: async () => new Response("ok") }; } },
+      WORLD_SESSION_SERVICE: { fetch: async () => new Response("ok") },
+      QUEUES: { send: async () => {} },
+      FRONT_DOOR_CALLERS: callers,
+      MIGRATION_OPERATOR_TOKEN: "op-token",
+      TENANCY_REGISTRY_WRITE_TOKEN: "write-token",
+      REBIND_SERVICE_PUBLIC_KEY: "a".repeat(64),
+      WORLD_CALLER_CONTEXT_SECRET: "x".repeat(32),
+      WORLD_CALLER_CONTEXT_ISSUER: "hosted",
+      WORLD_CALLER_CONTEXT_AUDIENCE: "world",
+      ASSET_CDN_BASE_URL: "https://cdn.example.invalid",
+      R2_SIGNED_URL_SECRET: "r2-secret",
+      PUBLICATION_CAPABILITY_KEY: "pub-cap",
+      PUBLICATION_CDN_KEY: "pub-cdn",
+    },
+    { hasPrimaryUserNamespace: true },
+  );
+  assert.equal(ready.schema, CAPABILITIES_SCHEMA);
+  assert.equal(ready.overall, "ready");
+  assert.equal(ready.fail_closed, false);
+  assert.deepEqual(ready.available_jurisdictions, ["us", "eu", "fedramp"]);
+  assert.deepEqual(ready.unavailable_jurisdictions, []);
+
+  // Degraded + observed errors: core is live, WFP returns 10121, FedRAMP returns 10003, EU hits transient 503.
+  const degraded = buildCapabilitiesReport(
+    {
+      BLOBS_US: fakeBucket(),
+      WORLD_BLOBS_US: worldBucket(),
+      BLOBS_EU: fakeBucket(),
+      WORLD_BLOBS_EU: worldBucket(),
+      TENANCY_DB: d1,
+      FRONT_DOOR_CALLERS: callers,
+      ASSET_CDN_BASE_URL: "http://insecure.example.invalid",
+      R2_SIGNED_URL_SECRET: "has whitespace",
+      REBIND_SERVICE_PUBLIC_KEY: "not-hex",
+      WORLD_CALLER_CONTEXT_SECRET: "short",
+    },
+    {
+      hasPrimaryUserNamespace: true,
+      observedErrors: {
+        tenant_workers: { status: 403, errors: [{ code: 10121 }] },
+        blobs_fedramp: { status: 403, errors: [{ code: 10003 }] },
+        blobs_eu: { status: 503 },
+      },
+    },
+  );
+  assert.equal(degraded.overall, "degraded");
+  assert.equal(degraded.fail_closed, false);
+  assert.deepEqual(degraded.available_jurisdictions, ["us"]);
+  assert.equal(degraded.bindings.tenant_workers.status, "unentitled");
+  assert.equal(degraded.bindings.tenant_workers.cf_error_code, 10121);
+  assert.equal(degraded.bindings.tenant_workers.retryable, false);
+  assert.equal(degraded.jurisdictions.fedramp.user_blobs.status, "unentitled");
+  assert.equal(degraded.jurisdictions.fedramp.user_blobs.cf_error_code, 10003);
+  assert.equal(degraded.jurisdictions.eu.user_blobs.status, "transient_error");
+  assert.equal(degraded.jurisdictions.eu.user_blobs.retryable, true);
+  assert.equal(degraded.secrets_and_urls.asset_cdn_base_url.status, "misconfigured");
+  assert.equal(degraded.secrets_and_urls.r2_signed_url_secret.status, "misconfigured");
+  assert.equal(degraded.auth.rebind_service_key.status, "misconfigured");
+  assert.equal(degraded.auth.world_caller_context.status, "misconfigured");
+
+  // Malformed FRONT_DOOR_CALLERS fails closed as misconfigured without leaking input.
+  const badAuth = buildCapabilitiesReport(
+    { FRONT_DOOR_CALLERS: "{broken-secret-payload" },
+    { hasPrimaryUserNamespace: false },
+  );
+  assert.equal(badAuth.overall, "fail_closed");
+  assert.equal(badAuth.fail_closed, true);
+  assert.equal(badAuth.auth.front_door_callers.status, "misconfigured");
+  assert.equal(badAuth.auth.front_door_callers.reason, "front_door_auth_misconfigured");
+  assert.ok(!JSON.stringify(badAuth).includes("broken-secret-payload"));
+});
+

@@ -1248,3 +1248,143 @@ test("HTTPS world session fallback keeps lifecycle reads open but gates mutation
   assert.deepEqual(deleting.forwarded, []);
   assert.equal(deleting.calls.stub, 0);
 });
+
+function fakeWorldBucket() {
+  return {
+    ...fakeBucket(),
+    async list() {
+      return { objects: [], truncated: false };
+    },
+  };
+}
+
+test("GET /v1/capabilities reports unconfigured vs configured state without auth or secret leakage (oracle: #28660)", async () => {
+  const secretToken = "super-secret-migration-token-value";
+  const signedUrlSecret = "super-secret-r2-signed-url-key";
+  const callerSecret = "super-secret-front-door-bearer-token";
+  const pubCapKey = "super-secret-publication-capability-key";
+  const cdnUrl = "https://cdn-private-internal.example.invalid/assets";
+  const env = {
+    USERS: {
+      jurisdiction() {
+        return this;
+      },
+      idFromName(name: string) {
+        return { name };
+      },
+      get() {
+        return { fetch: async () => new Response("ok") };
+      },
+    },
+    TENANT_OPS: {
+      jurisdiction() {
+        return this;
+      },
+      idFromName(name: string) {
+        return { name };
+      },
+      get() {
+        return { fetch: async () => new Response("ok") };
+      },
+    },
+    PUBLIC_PLANE: {
+      jurisdiction() {
+        return this;
+      },
+      idFromName(name: string) {
+        return { name };
+      },
+      get() {
+        return { fetch: async () => new Response("ok") };
+      },
+    },
+    TENANCY_DB: registryDb(),
+    BLOBS_US: fakeBucket(),
+    WORLD_BLOBS_US: fakeWorldBucket(),
+    BLOBS_EU: fakeBucket(),
+    WORLD_BLOBS_EU: fakeWorldBucket(),
+    MIGRATION_OPERATOR_TOKEN: secretToken,
+    R2_SIGNED_URL_SECRET: signedUrlSecret,
+    PUBLICATION_CAPABILITY_KEY: pubCapKey,
+    ASSET_CDN_BASE_URL: cdnUrl,
+    // Omit FRONT_DOOR_CALLERS, TENANT_WORKERS, *_FEDRAMP, and QUEUES to mirror live unprovisioned tiers.
+  };
+
+  const res = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), env as never);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/json");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  const raw = await res.text();
+  for (const leaked of [secretToken, signedUrlSecret, callerSecret, pubCapKey, cdnUrl, "234b866b99ce2b142d7963d8d139cbfa"]) {
+    assert.ok(!raw.includes(leaked), `response must not leak ${leaked}`);
+  }
+  const body = JSON.parse(raw) as Record<string, any>;
+  assert.equal(body.schema, "id-hosted-worker/capabilities/v1");
+  assert.equal(body.overall, "fail_closed");
+  assert.equal(body.fail_closed, true);
+  assert.deepEqual(body.available_jurisdictions, ["us", "eu"]);
+  assert.deepEqual(body.unavailable_jurisdictions, ["fedramp"]);
+  assert.equal(body.jurisdictions.fedramp.user_blobs.status, "unconfigured");
+  assert.equal(body.jurisdictions.fedramp.user_blobs.known_entitlement_code, 10003);
+  assert.equal(body.jurisdictions.fedramp.world_blobs.known_entitlement_code, 10003);
+  assert.equal(body.bindings.tenant_workers.status, "unconfigured");
+  assert.equal(body.bindings.tenant_workers.known_entitlement_code, 10121);
+  assert.equal(body.bindings.tenancy_db.status, "available");
+  assert.equal(body.bindings.queues.status, "unconfigured");
+  assert.equal(body.auth.front_door_callers.status, "unconfigured");
+  assert.equal(body.auth.front_door_callers.reason, "front_door_auth_unconfigured");
+  assert.equal(body.auth.migration_operator.status, "available");
+  assert.equal(body.secrets_and_urls.asset_cdn_base_url.status, "available");
+  assert.equal(body.secrets_and_urls.r2_signed_url_secret.status, "available");
+  assert.equal(body.secrets_and_urls.publication_capability_key.status, "available");
+
+  // HEAD returns identical status/headers with empty body; POST is rejected 405.
+  const head = await worker.fetch(new Request("https://hosted.example/v1/capabilities", { method: "HEAD" }), env as never);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("cache-control"), "no-store");
+  assert.equal(await head.text(), "");
+  const post = await worker.fetch(new Request("https://hosted.example/v1/capabilities", { method: "POST" }), env as never);
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get("allow"), "GET, HEAD");
+  assert.equal(post.headers.get("cache-control"), "no-store");
+});
+
+test("GET /v1/capabilities does not expose caller directory entries or alter 503 fail-closed routes (oracle: #28660)", async () => {
+  const { env } = makeEnv();
+  const res = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), env as never);
+  assert.equal(res.status, 200);
+  const raw = await res.text();
+  assert.ok(!raw.includes(CALLER_TOKEN), "must not leak caller bearer token");
+  assert.ok(!raw.includes(A), "must not leak caller bindingId");
+  assert.ok(!raw.includes("size"), "must not leak caller directory count");
+
+  const emptyEnv = {
+    USERS: env.USERS,
+    TENANT_OPS: env.USERS,
+    TENANCY_DB: registryDb(),
+    BLOBS_US: fakeBucket(),
+    WORLD_BLOBS_US: fakeWorldBucket(),
+  };
+  const smoke = await worker.fetch(new Request("https://hosted.example/v1/objects/smoke"), emptyEnv as never);
+  assert.equal(smoke.status, 503);
+  assert.deepEqual(await smoke.json(), {
+    error: "front_door_auth_unconfigured",
+    message: "no front-door caller directory is configured; failing closed",
+  });
+
+  const mig = await worker.fetch(new Request("https://hosted.example/v1/internal/migrations/status"), emptyEnv as never);
+  assert.equal(mig.status, 503);
+  assert.deepEqual(await mig.json(), {
+    error: "migration_operator_disabled",
+    message: "migration operator route is disabled",
+  });
+
+  // Per-tenant WFP scripts must not serve front-door diagnostics.
+  const tenantScript = await worker.fetch(
+    new Request("https://hosted.example/v1/capabilities"),
+    { ...emptyEnv, TENANT_DB_ID: "00000000-0000-4000-8000-000000000001" } as never,
+  );
+  assert.equal(tenantScript.status, 503);
+  assert.equal(((await tenantScript.json()) as { error: string }).error, "tenant_worker_mismatch");
+});
+
