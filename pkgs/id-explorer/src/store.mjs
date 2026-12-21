@@ -155,7 +155,7 @@ const HAS_SEED_IDS = new Set([
   "euchre-table", "falling-sand-lab", "farkle", "faultline", "fifteen-puzzle",
   "fillomino", "fish-tank-sim", "fleet-five", "freecell", "futoshiki",
   "galley-rush", "gilded-draw", "gin-rummy", "glimmer-otter", "gravity-slalom", "guildhall-frontier", "hanabi",
-  "harbor-auction", "hearts", "holdem", "honey-run", "horde-vanguard", "ice-crown", "kakuro",
+  "harbor-auction", "hearts", "hnefatafl", "holdem", "honey-run", "horde-vanguard", "ice-crown", "kakuro",
   "knight-tour", "lantern-lanes", "lantern-logic", "liars-dice", "light-trails",
   "loomdeep", "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train",
   "minesweeper", "mini-crossword", "moon-wheel", "night-ferryman",
@@ -196,7 +196,43 @@ const IMPURE_IDS = new Set([
 ]);
 const UNSET_PURITY_IDS = new Set(["atlas-notes", "meeting-planner"]);
 
-export const WORLD_ONLY_APPS = [];
+export const WORLD_ONLY_APPS = [
+  {
+    id: "hnefatafl",
+    namespace: "id",
+    name: "hnefatafl",
+    title: "Hnefatafl",
+    description: "A deterministic Hnefatafl rules core for id-worlds.",
+    version: "0.1.0",
+    kind: "app",
+    programKind: "roc-world",
+    worldOnly: true,
+    platforms: ["World"],
+    supportedPlatforms: ["roc-world"],
+    surface: "screen",
+    lineMode: true,
+    purity: "pure",
+    permissions: [],
+    required: [],
+    optional: [],
+    degraded: "Open through a native or remote ID world host; no standalone browser Wasm bundle is shipped.",
+    topology: "local",
+    shards: 1,
+    capacity: 2,
+    launch: "",
+    asset: null,
+    filename: null,
+    hasWebInterface: false,
+    hasCliInterface: false,
+    cliCommands: [],
+    hasAppResult: false,
+    resultKind: null,
+    hasSeed: true,
+    hasSettings: false,
+    hasPauseNextTick: false,
+    hasSnapshotRestore: true,
+  },
+];
 
 export const POOL_FIXTURES = [
   {
