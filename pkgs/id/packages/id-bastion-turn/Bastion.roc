@@ -1,5 +1,5 @@
 Bastion := {}.{
-    Mission := [Canal, Relay].{}
+    Mission := [Canal, Relay, Tidegate].{}
     Direction := [North, East, South, West].{}
     Order := [Step(Direction), Wait, Seal].{}
     Phase := [Active, Evacuated, OutOfTime].{}
@@ -11,6 +11,7 @@ Bastion := {}.{
     layout = |mission| match mission {
         Mission.Canal => { entrance: 0, exit: 0, firstValve: 4, secondValve: 6, walls: [5, 9, 13], limit: 14 }
         Mission.Relay => { entrance: 12, exit: 15, firstValve: 8, secondValve: 10, walls: [5, 9, 11], limit: 13 }
+        Mission.Tidegate => { entrance: 3, exit: 12, firstValve: 7, secondValve: 10, walls: [2, 5, 8, 11], limit: 12 }
     }
 
     start : Mission -> State
@@ -30,6 +31,9 @@ Bastion := {}.{
         (Mission.Canal, 1) => [1]
         (Mission.Relay, 0) => [14]
         (Mission.Relay, 1) => [13]
+        (Mission.Tidegate, 0) => [6, 13]
+        (Mission.Tidegate, 1) => [9, 14]
+        (Mission.Tidegate, 2) => [13]
         _ => []
     }
 
