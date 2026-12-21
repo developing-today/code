@@ -2809,6 +2809,50 @@
     "screenshot": "/try/store/screenshots/contacts.png"
   },
   {
+    "id": "copper-current",
+    "title": "Copper Current",
+    "version": "0.1.0",
+    "description": "A deterministic polarity-switching magnetic-rail puzzle with manual stepping.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "canvas-screen",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/copper-current.svg",
+    "screenshot": "/try/store/screenshots/copper-current.png"
+  },
+  {
     "id": "coral-casino",
     "title": "Coral Casino",
     "version": "0.1.0",

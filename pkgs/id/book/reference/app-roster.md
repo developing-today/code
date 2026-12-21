@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `74066457f97da5c26f6bdb4366bb8e6b7b6abc6b849da4fceeac3519894a3633` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `fb9a60c398fa5f052c60f5c2ca4b95f34c1a981853c812bc74ace3c5db07edda` (sorted paths and manifest contents).
 
-Tracked app manifests: **298**.
+Tracked app manifests: **299**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -66,6 +66,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `concrete-gravel-calc` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `connect-four` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `contacts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `copper-current` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `coral-casino` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `core-arena` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `core-graph` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

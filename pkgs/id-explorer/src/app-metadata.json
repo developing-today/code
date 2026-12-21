@@ -1989,6 +1989,39 @@
     ],
     "title": "Contacts"
   },
+  "copper-current": {
+    "cabinetIcon": "/try/store/cabinet-icons/copper-current.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "copper-current",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "screenshot": "/try/store/screenshots/copper-current.png",
+    "tags": [
+      "canvas-screen",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "wasm",
+      "world"
+    ],
+    "title": "Copper Current"
+  },
   "coral-casino": {
     "cabinetIcon": "/try/store/cabinet-icons/coral-casino.svg",
     "category": "game",
