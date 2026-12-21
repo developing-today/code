@@ -80,3 +80,25 @@ expect match (
         whole_drop.whole_microvolts == 18446744073709551615 and whole_drop.remainder == 0
     _ => Bool.False
 }
+
+## Every ideal drop shares the total resistance denominator.
+## Sum the fractions exactly, including the largest supported input.
+voltage_conserved : U64, U64, U64, U64 -> Bool
+voltage_conserved = |source, a, b, c| {
+    total = a + b + c
+    wide_total = U64.to_u128(total)
+    match Series.voltage_drops(source, [a, b, c]) {
+        Err(Series.Failure.ZeroResistance) => total == 0
+        Err(_) => Bool.False
+        Ok(drops) => List.len(drops) == 3 and total > 0
+            and List.all(drops, |row| row.denominator == total and row.remainder < total)
+            and List.fold(drops, 0.U128, |sum, row|
+                sum + U64.to_u128(row.whole_microvolts) * wide_total + U64.to_u128(row.remainder))
+                == U64.to_u128(source) * wide_total
+    }
+}
+
+expect List.all([0.U64, 1, 9876543, 18446744073709551615], |source|
+    List.all([0.U64, 1, 2, 17, 10000], |a|
+        List.all([0.U64, 1, 2, 17, 10000], |b|
+            List.all([0.U64, 1, 2, 17, 10000], |c| voltage_conserved(source, a, b, c)))))
