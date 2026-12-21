@@ -105,6 +105,14 @@ pub struct PlatformRequirement {
     pub version_pin: Option<u32>,
 }
 
+impl PlatformRequirement {
+    /// Whether this requirement pins an exact catalog version.
+    #[must_use]
+    pub const fn is_pinned(&self) -> bool {
+        self.version_pin.is_some()
+    }
+}
+
 /// A `subtype` conformance declaration (`#5969` §4), carried structurally;
 /// conformance checking against the pinned interface is registry work,
 /// not this parser's.
@@ -319,6 +327,39 @@ impl LibraryManifest {
     #[must_use]
     pub fn requirement_names(&self) -> BTreeSet<&str> {
         self.requirements.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    /// Whether this manifest declares a platform requirement on `name`.
+    #[must_use]
+    pub fn requires(&self, name: &str) -> bool {
+        self.requirements.iter().any(|req| req.name == name)
+    }
+
+    /// The pinned catalog version for `name`, if declared and pinned.
+    #[must_use]
+    pub fn pinned_version(&self, name: &str) -> Option<u32> {
+        self.requirements
+            .iter()
+            .find(|req| req.name == name)
+            .and_then(|req| req.version_pin)
+    }
+
+    /// Whether this manifest declares at least one state migration.
+    #[must_use]
+    pub fn has_migrations(&self) -> bool {
+        !self.migrations.is_empty()
+    }
+
+    /// Whether this manifest declares a state migration from `version`.
+    #[must_use]
+    pub fn migrates_from(&self, version: &str) -> bool {
+        self.migrations.iter().any(|decl| decl.from == version)
+    }
+
+    /// Whether this manifest is a `url-library` pointing at an external URL.
+    #[must_use]
+    pub const fn is_url_library(&self) -> bool {
+        matches!(self.kind, LibraryKind::UrlLibrary)
     }
 }
 
@@ -933,5 +974,31 @@ library "remote" version="1.0.0" {
             m.source_url.as_deref(),
             Some("https://example.invalid/remote.kdl")
         );
+    }
+
+    #[test]
+    fn manifest_query_helpers_reflect_requirements_migrations_and_kind() {
+        let text = GREETER.replace(
+            "license \"MIT\"",
+            "license \"MIT\"\n    migrate from=\"1.0.0\"",
+        );
+        let manifest = LibraryManifest::parse(&text).unwrap();
+        assert!(!manifest.is_url_library());
+        assert!(manifest.has_migrations());
+        assert!(manifest.migrates_from("1.0.0"));
+        assert!(!manifest.migrates_from("0.9.0"));
+        assert!(!manifest.requires("records.read"));
+        assert_eq!(manifest.pinned_version("records.read"), None);
+
+        let pinned = PlatformRequirement {
+            name: "records.read".to_string(),
+            version_pin: Some(1),
+        };
+        assert!(pinned.is_pinned());
+        let unpinned = PlatformRequirement {
+            name: "records.read".to_string(),
+            version_pin: None,
+        };
+        assert!(!unpinned.is_pinned());
     }
 }
