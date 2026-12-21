@@ -40,27 +40,41 @@ WeekWindow := {}.{
     covered_minutes : List(Window) -> Try(U64, ManyFailure)
     covered_minutes = |windows| match combined(windows, { day: 0, minute: 0 }) {
         Err(reason) => Err(reason)
-        Ok(_) => {
-            final = List.fold(List.repeat(Bool.True, 129), { cursor: 0.U64, total: 0.U64 }, |state, _| {
-                if state.cursor >= 10_080 { state }
-                else {
-                    left = 10_080 - state.cursor
-                    match at_minute(windows, state.cursor) {
-                        Position.Always => { cursor: 10_080, total: state.total + left }
-                        Position.Open(length) => {
-                            step = if length < left { length } else { left }
-                            { cursor: state.cursor + step, total: state.total + step }
-                        }
-                        Position.Closed(length) => {
-                            step = if length < left { length } else { left }
-                            { ..state, cursor: state.cursor + step }
-                        }
-                    }
-                }
-            })
-            Ok(final.total)
-        }
+        Ok(_) => Ok(covered_between(windows, 0, 10_080))
     }
+
+    ## Covered civil minutes for each day, in Monday-through-Sunday order.
+    ## Midnight boundaries split coverage without adding or losing minutes.
+    covered_by_day : List(Window) -> Try(List(U64), ManyFailure)
+    covered_by_day = |windows| match combined(windows, { day: 0, minute: 0 }) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.map_with_index(List.repeat(Bool.True, 7), |_, day| {
+            start = day * 1440
+            covered_between(windows, start, start + 1440)
+        }))
+    }
+}
+
+covered_between : List(WeekWindow.Window), U64, U64 -> U64
+covered_between = |windows, start, stop| {
+    final = List.fold(List.repeat(Bool.True, 129), { cursor: start, total: 0.U64 }, |state, _| {
+        if state.cursor >= stop { state }
+        else {
+            left = stop - state.cursor
+            match at_minute(windows, state.cursor) {
+                WeekWindow.Position.Always => { cursor: stop, total: state.total + left }
+                WeekWindow.Position.Open(length) => {
+                    step = if length < left { length } else { left }
+                    { cursor: state.cursor + step, total: state.total + step }
+                }
+                WeekWindow.Position.Closed(length) => {
+                    step = if length < left { length } else { left }
+                    { ..state, cursor: state.cursor + step }
+                }
+            }
+        }
+    })
+    final.total
 }
 
 at_minute : List(WeekWindow.Window), U64 -> WeekWindow.Position

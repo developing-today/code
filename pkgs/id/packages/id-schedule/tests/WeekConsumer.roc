@@ -129,3 +129,28 @@ expect match (WeekWindow.covered_minutes([]), WeekWindow.covered_minutes([when(0
         Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart))) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    per_day_windows : List(WeekWindow.Window)
+    per_day_windows = [
+        { starts: { day: 6, minute: 1430 }, length: 25 },
+        { starts: { day: 0, minute: 8 }, length: 12 },
+        { starts: { day: 0, minute: 1438 }, length: 6 },
+        { starts: { day: 1, minute: 3 }, length: 3 },
+    ]
+    match (WeekWindow.covered_by_day(per_day_windows), WeekWindow.covered_minutes(per_day_windows)) {
+        (Ok(days), Ok(weekly)) => days == [22, 6, 0, 0, 0, 0, 10]
+            and weekly == 38 and List.fold(days, 0.U64, |total, minutes| total + minutes) == weekly
+        _ => Bool.False
+    }
+}
+
+expect match (
+    WeekWindow.covered_by_day([{ starts: { day: 3, minute: 401 }, length: 10080 }]),
+    WeekWindow.covered_by_day([]),
+    WeekWindow.covered_by_day([{ starts: { day: 7, minute: 0 }, length: 1 }]),
+) {
+    (Ok(full_week), Err(WeekWindow.ManyFailure.InvalidCount),
+         Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart))) => full_week == List.repeat(1440.U64, 7)
+    _ => Bool.False
+}

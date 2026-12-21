@@ -35,3 +35,9 @@ minutes covered per week. It counts overlapping, adjacent or duplicate
 windows once and honors the Sunday-to-Monday wrap. Like `combined`,
 it rejects an empty or invalid window list and does not use a real clock
 or account for daylight-saving elapsed time.
+
+`WeekWindow.covered_by_day(windows)` reports seven civil-minute totals
+from Monday to Sunday. It uses the same deduplicated union as the
+weekly total, splitting spans at midnight. Each day is in 0–1,440 and
+the sum matches `covered_minutes`. The result does not use a real
+clock or account for elapsed time during daylight-saving changes.
