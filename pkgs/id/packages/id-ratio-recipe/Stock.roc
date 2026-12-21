@@ -4,6 +4,24 @@ Stock := {}.{
     Plan := { batches : U64, remaining : List(U64) }.{}
     Failure := [TooManyParts, NoRequirement].{}
 
+    ShortageFailure := [TooManyParts, NoRequirement, Overflow].{}
+
+    ## Additional quantities needed for exactly the requested batch count.
+    ## Zero means the corresponding ingredient is optional or already covered.
+    shortages : List(Ingredient), U64 -> Try(List(U64), ShortageFailure)
+    shortages = |ingredients, batches| {
+        if List.len(ingredients) > 64 { Err(ShortageFailure.TooManyParts) }
+        else if !List.any(ingredients, |part| part.per_batch > 0) { Err(ShortageFailure.NoRequirement) }
+        else if List.any(ingredients, |part| part.per_batch > 0 and batches > 18446744073709551615.U64 / part.per_batch) {
+            Err(ShortageFailure.Overflow)
+        } else {
+            Ok(List.map(ingredients, |part| {
+                required = part.per_batch * batches
+                if required > part.available { required - part.available } else { 0 }
+            }))
+        }
+    }
+
     ## Zero-requirement ingredients are optional and retain their stock.
     ## Inputs and remaining stock use the same ingredient order.
     fit : List(Ingredient) -> Try(Plan, Failure)
