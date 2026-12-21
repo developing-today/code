@@ -807,6 +807,7 @@ pub struct DeclarationRegistry {
     highest_live: HashMap<(ProviderIdentity, String, u64), u64>,
     heartbeat_at: HashMap<String, u64>,
     sessions: HashMap<String, String>,
+    closed_sessions: BTreeSet<String>,
     federation_scopes: BTreeSet<String>,
 }
 
@@ -1096,7 +1097,10 @@ impl DeclarationRegistry {
             .records
             .get(digest)
             .ok_or(DeclarationRefusal::UnknownManifest)?;
-        if record.declaration.ttl_class != TtlClass::Session || session.trim().is_empty() {
+        if record.declaration.ttl_class != TtlClass::Session
+            || session.trim().is_empty()
+            || self.closed_sessions.contains(session)
+        {
             return Err(DeclarationRefusal::ProhibitedContent);
         }
         self.mark_live(digest)?;
@@ -1109,6 +1113,9 @@ impl DeclarationRegistry {
     /// A second close is a no-op. Declarations not explicitly bound by
     /// `mark_live_for_session` and records for other sessions are unchanged.
     pub fn end_session(&mut self, session: &str) -> usize {
+        if !session.trim().is_empty() {
+            self.closed_sessions.insert(session.to_owned());
+        }
         let mut expired = 0;
         self.sessions.retain(|digest, owner| {
             if owner != session {
@@ -1912,6 +1919,8 @@ mod tests {
         );
     }
 
+    use proptest::{prop_assert, prop_assert_eq};
+
     proptest::proptest! {
         /// Oracle: once a host session is closed, its identity cannot make a
         /// later provider declaration live; a fresh session ID can.
@@ -1941,7 +1950,8 @@ mod tests {
                 "a closed host session ID must never be reused"
             );
             prop_assert_eq!(registry.fetch_by_digest(&second_digest).unwrap().state, LifecycleState::Admitted);
-            prop_assert!(registry.mark_live_for_session(&second_digest, &format!("{session}-next")).is_ok());
+            let next_session = format!("{session}-next");
+            prop_assert!(registry.mark_live_for_session(&second_digest, &next_session).is_ok());
         }
     }
 
