@@ -33,3 +33,9 @@ a target of 3 batches returns shortages of 2 clay and 1 fiber. Optional
 and already-covered ingredients return zero. The same recipe validation
 applies, and an unrepresentable total requirement returns `Overflow`
 rather than a partial answer.
+
+`Stock.consume(ingredients, batches)` returns stock left after exactly
+that many batches. It preserves stock order and optional entries.
+If any ingredient cannot cover the request, the whole plan returns
+`InsufficientStock`; nothing is partially consumed. A valid recipe at
+zero batches returns all original amounts unchanged.

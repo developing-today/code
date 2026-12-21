@@ -129,3 +129,21 @@ expect match (Stock.shortages([{ per_batch: 1, available: 0 }], 1844674407370955
         Err(Stock.ShortageFailure.NoRequirement)) => full == [18446744073709551615]
     _ => Bool.False
 }
+
+expect {
+    ingredients = [{ per_batch: 3, available: 7 }, { per_batch: 2, available: 5 }, { per_batch: 0, available: 9 }]
+    match (Stock.consume(ingredients, 1), Stock.consume(ingredients, 2), Stock.consume(ingredients, 3),
+        Stock.consume(ingredients, 0)) {
+        (Ok([4, 3, 9]), Ok([1, 1, 9]), Err(Stock.ConsumeFailure.InsufficientStock), Ok([7, 5, 9])) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Stock.consume([{ per_batch: 18446744073709551615, available: 18446744073709551615 }], 2),
+    Stock.consume([{ per_batch: 18446744073709551615, available: 18446744073709551615 }], 1),
+    Stock.consume([{ per_batch: 0, available: 1 }], 0),
+) {
+    (Err(Stock.ConsumeFailure.InsufficientStock), Ok([0]), Err(Stock.ConsumeFailure.NoRequirement)) => Bool.True
+    _ => Bool.False
+}
