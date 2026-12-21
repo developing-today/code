@@ -18,8 +18,13 @@ license = "MIT OR Apache-2.0"
 # The #12657 step-2b audio renderer adds no features: it derives its
 # schedule and tones in-crate and owns presentation state only (this
 # feature set carries no audio output backend).
+# The #15022 clipboard paste slice adds `system_clipboard`: Bevy's
+# `bevy_clipboard` plugin over arboard (X11 and, with the Linux
+# `wayland` feature below, Wayland data-control), already in the
+# lockfile through bevy_text. It is read only on the paste chord.
 
 [dependencies]
+accesskit = "0.24"
 anyhow = "1"
 bevy = { version = "0.19", default-features = false, features = [
   "std",
@@ -31,9 +36,14 @@ bevy = { version = "0.19", default-features = false, features = [
   "bevy_window",
   "bevy_winit",
   "default_font",
+  "system_clipboard",
 ] }
 id = { path = "../..", default-features = false, features = ["world"] }
+# #10235: the optional graph viewer reads the authorized query API and
+# its bounded view model directly.
+id-core = { path = "../id-core", default-features = false }
 iroh = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
@@ -78,10 +88,13 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # (mirrors pkgs/id/Cargo.toml so the clippy-native-shell gate, #5582,

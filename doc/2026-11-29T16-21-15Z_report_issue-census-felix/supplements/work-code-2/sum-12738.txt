@@ -1,0 +1,31 @@
+=== ISSUE 12738 ===
+TITLE: build: nix build .#deploy wedges in mcpx check phase (go test idle, no test binary); registry build realizes every target package
+STATE: open  ID: 6549894755
+LABELS: status:in-review, kind/bug, priority/normal, epic/fleet-orchestration, primary-parent/fleet-orchestration, stray-work
+ASSIGNEES: 
+BODY:
+## Problem
+
+`nix build .#deploy` (the deploy CLI package, pkgs/deploy) currently cannot complete on the laptop: the build realizes **every** target package in the registry — `deploy-targets.json` is a writeText whose string context references all 14 target packages — and the **mcpx package's check phase wedges** in the nix sandbox.
+
+## Evidence (2026-11-22, laptop, main 6226e4d9359 / b667d6b0ab0)
+
+- During a supervised #5769 cutover run, `nix build .#deploy` was killed after ~35 minutes. The blocking derivation was mcpx: its builder ran `go test -p 1 -timeout 30m` across the full mcpx package set under tini.
+- The `go test` process sat at ~0.2% CPU, state S (sleeping), for 23+ minutes with **no child processes at all** — no compile/link children, no test binaries. The `-timeout 30m` only bounds test execution, and no test binary was running, so the phase had no bound.
+- No orphaned/reparented test binary from that build existed. Separately, the machine carries days-old leaked mcpx test processes (e.g. `mcpx supervise` instances under /tmp/Test* sockets, 5+ days old), suggesting the suite's process hygiene in sandboxed runs is part of the picture.
+- Workaround used for the cutover (recorded on #5769): render the registry JSON by pure evaluation of pkgs/deploy and run deploy.py directly, building only the needed target's artifact. That worked, but the packaged path should work too.
+
+## Asks
+
+1. mcpx: find why `go test` idles with no children in the nix sandbox (build-cache lock contention? a test helper waiting on something the sandbox lacks?) and fix or bound it.
+2. pkgs/deploy: consider decoupling the deploy package build from realizing every target package (the registry JSON needs the packages' outPaths, which are known at eval time; the current writeText context forces full builds, including unrelated check phases, before the CLI can be produced).
+
+Found during the #5769 secrets-broker cutover; the cutover itself completed via the workaround and is not blocked on this.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T15:56:19Z dezren39: Verify pass (oc-code-06, queue task 23532, 2026-11-24): confirmed on origin/main 8007bfb8d15 that pkgs/deploy/default.nix now uses targetDrvsJson, so the CLI no longer realizes every target package. The mcpx check phase 
+2026-11-26T23:19:54Z developing-today-fleet[bot]: 🤖 **Agent note** · triage (queue task 24614, lane oc-code-07) - **Verified:** 2026-11-26 via `gh`. #12738 is OPEN, `status:in-review`. - **Landed:** PR #12757 (MERGED) builds only the deployed target's package instead of
+2026-11-27T01:08:07Z developing-today-fleet[bot]: 🤖 **Agent note** (lane oc-code-02, 2026-11-27, triage task 25550): **partly landed; remaining work routed; no duplicate packet.**  Fresh verification: - #12738 OPEN, `status:in-review`. PR #12757 MERGED 2026-11-23; `pkgs
+2026-11-27T01:44:20Z developing-today-fleet[bot]: Triage refresh (oc-code-01, queue task 25841, 2026-11-27): still partly resolved. PR #12757 is merged and fixes the deploy registry realizing every target package. The remaining mcpx wedge is not yet reproduced and is ow
+--- BLOCKED_BY ---

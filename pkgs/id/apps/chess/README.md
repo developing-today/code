@@ -89,6 +89,28 @@ cd pkgs/id && python3 scripts/board-games-two-player.py --id-bin target/debug/id
 
 A later slice of #14862 adds the three-machine demonstration.
 
+### Reuse a compiled board-game artifact
+
+The `id roc game` workflow publishes both games in one
+`board-games-<commit>` artifact. To verify an existing artifact again
+without rebuilding either game (or the arcade game), manually dispatch
+that workflow with **both** `source_run_id` and `source_artifact_id` from
+its original successful build. Leave both blank for a fresh build.
+For example, using IDs from a successful producer run:
+
+```sh
+gh workflow run id-roc-game.yml --repo developing-today/code --ref main \
+  -f source_run_id=RUN_ID -f source_artifact_id=ARTIFACT_ID
+```
+
+The reuse run skips both compiler jobs, downloads that exact artifact
+from the selected run, and records its source and wasm hashes in the
+consumer summary. An expired/deleted artifact or a mismatched run/ID
+fails the download; there is no fallback rebuild. This is only an
+artifact-reuse check, not a live game or a server restart. The artifact
+still contains wasm bundles, not an `id` executable; runtime provisioning
+and the Actions/Blacksmith/laptop game remain outstanding under #15112.
+
 ## Build
 
 ```sh
@@ -98,8 +120,39 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 
 ## Run
 
+The usual local launcher is `id serve`. The simple raw-Wasm command below is
+for local play; invitation sharing requires a signed app release to be active
+in the named world. The share command fails closed if the host cannot verify
+that release.
+
 ```sh
-id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/chess.wasm
-id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
-id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to select and move
+id serve --world --world-name chess --world-admin-token "$WORLD_ADMIN" --world-module program/chess.wasm
+```
+
+From the host's normal CLI, mint an invitation for that exact named world.
+The command prints pasteable text and writes an equivalent QR SVG to the
+user-selected path. A second client joins with only the invitation and can
+write a private receipt after receiving the first snapshot:
+
+```sh
+id world invite "$HOST_NODE" --world chess --admin-token "$WORLD_ADMIN" \
+  --name Ada --share --qr-svg ./chess-invitation.svg
+id world join --invitation '<paste the invitation text>' --receipt ./join-receipt.json
+# then: arrows/WASD, Enter to select and move
+```
+
+The create-only receipt records the world, publisher, signed release and join
+command. It omits the bearer invitation and uses mode `0600` on Unix.
+
+## Standalone browser WASM (`roc-web-wasm`)
+
+All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
+shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
+`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+
+```sh
+cd web
+ROC=/path/to/roc ZIG=zig ./build.sh
+# Or build and stage all four browser games together:
+bash ../../examples/roc-web-wasm/build-apps.sh
 ```

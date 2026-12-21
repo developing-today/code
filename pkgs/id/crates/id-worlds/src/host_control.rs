@@ -4,7 +4,9 @@
 //! `id host run` binds `host.sock` inside the data root and answers one
 //! JSON request per connection, one line each way, so `id host start`,
 //! `stop`, `archive`, `restore`, `list` and `inspect` act on the running
-//! host. There is no network listener: the socket is a filesystem object
+//! host. `id serve --world-host` binds the same socket and answers the
+//! same requests for the worlds it serves ([`crate::node_control`]).
+//! There is no network listener: the socket is a filesystem object
 //! readable and writable by its owner alone, so only the operator who
 //! runs the host can drive it. Requests are answered one at a time, in
 //! the order they arrive, so two operator acts never interleave.
@@ -19,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::host::{LifecycleState, Supervisor, WakeMode, inspect_world, settings_body};
+use crate::host::{
+    LifecycleState, Supervisor, WakeMode, inspect_world, settings_body, snapshot_settings_body,
+};
+use crate::host_snapshots::SnapshotPolicy;
 use crate::world_export::ExportManifest;
 
 /// Name of the control socket inside a data root.
@@ -79,6 +84,14 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+    /// Adopt a world directory copied into the data root as an asleep
+    /// world (#10697).
+    Adopt {
+        /// The world: the directory's name under the data root.
+        world: String,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
     /// Pin a world always-live, or unpin it (#10694).
     SetPinned {
         /// The world.
@@ -93,6 +106,48 @@ pub enum ControlRequest {
         /// The wake mode.
         wake: WakeMode,
     },
+    /// Set the host-wide snapshot policy (no world) or one world's own;
+    /// no policy clears it (#13739).
+    SetSnapshots {
+        /// The world, or none for the host-wide default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        world: Option<String>,
+        /// The policy, or none to clear it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        policy: Option<SnapshotPolicy>,
+    },
+    /// Show the snapshot policy and sets, changing nothing (#13739).
+    Snapshots {
+        /// The world, or none for the host-wide default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        world: Option<String>,
+    },
+    /// Set a world's disk limit in bytes, or lift it with no `bytes`
+    /// (#13748).
+    SetDiskLimit {
+        /// The world.
+        world: String,
+        /// The limit; absent lifts it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+    },
+    /// Bind a world to a jurisdiction, once and for good (#3898).
+    BindJurisdiction {
+        /// The world.
+        world: String,
+        /// The jurisdiction label.
+        jurisdiction: String,
+    },
+    /// Bind a region of a coordinator world to a shard world in the same
+    /// jurisdiction, once and for good (#3898).
+    BindRegion {
+        /// The coordinator world.
+        world: String,
+        /// The region name.
+        region: String,
+        /// The shard world.
+        shard: String,
+    },
     /// Export a live world to a new file, signed by the host key (#10695).
     Export {
         /// The world.
@@ -106,6 +161,24 @@ pub enum ControlRequest {
         path: PathBuf,
         /// Lowercase hex of the key the export must be signed by.
         source: String,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Hand a world to another host (#20627): stop it, fence it
+    /// archived, export it signed to a new file and record the handoff.
+    MigrateOut {
+        /// The world.
+        world: String,
+        /// Absolute path of the export file to write.
+        path: PathBuf,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Take back a migration (#20627): clear the marker and restore the
+    /// world asleep on this host.
+    AbortMigration {
+        /// The world.
+        world: String,
         /// Who asked, recorded in the host file.
         actor: String,
     },
@@ -126,7 +199,7 @@ pub struct ControlResponse {
 }
 
 impl ControlResponse {
-    fn done(body: serde_json::Value) -> Self {
+    pub(crate) const fn done(body: serde_json::Value) -> Self {
         Self {
             ok: true,
             error: None,
@@ -134,7 +207,7 @@ impl ControlResponse {
         }
     }
 
-    fn refused(error: String) -> Self {
+    pub(crate) const fn refused(error: String) -> Self {
         Self {
             ok: false,
             error: Some(error),
@@ -154,13 +227,23 @@ pub fn parse_source(source: &str) -> Result<[u8; 32]> {
         .with_context(|| format!("source {source:?} is not 64 hex digits"))
 }
 
-fn export_body(manifest: &ExportManifest, path: &Path) -> Result<serde_json::Value> {
+pub(crate) fn export_body(manifest: &ExportManifest, path: &Path) -> Result<serde_json::Value> {
     let mut body = serde_json::to_value(manifest)?;
     body["path"] = serde_json::json!(path);
     Ok(body)
 }
 
-fn state_body(world: &str, state: LifecycleState) -> serde_json::Value {
+pub(crate) fn migration_body(
+    world: &str,
+    migration: &crate::host::MigrationOut,
+) -> Result<serde_json::Value> {
+    let mut body = serde_json::to_value(migration)?;
+    body["world"] = serde_json::json!(world);
+    body["state"] = serde_json::json!(LifecycleState::Archived);
+    Ok(body)
+}
+
+pub(crate) fn state_body(world: &str, state: LifecycleState) -> serde_json::Value {
     serde_json::json!({ "world": world, "state": state })
 }
 
@@ -194,11 +277,38 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
         ControlRequest::Restore { world, actor } => supervisor
             .restore(&world, &actor)
             .map(|()| state_body(&world, LifecycleState::Asleep)),
+        ControlRequest::Adopt { world, actor } => supervisor
+            .adopt(&world, &actor)
+            .map(|()| state_body(&world, LifecycleState::Asleep)),
         ControlRequest::SetPinned { world, pinned } => supervisor
             .set_pinned(&world, pinned)
             .and_then(|()| settings_body(supervisor.file(), &world)),
         ControlRequest::SetWake { world, wake } => supervisor
             .set_wake(&world, wake)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
+        ControlRequest::SetSnapshots { world, policy } => supervisor
+            .set_snapshot_policy(world.as_deref(), policy)
+            .and_then(|()| {
+                snapshot_settings_body(supervisor.root(), supervisor.file(), world.as_deref())
+            }),
+        ControlRequest::Snapshots { world } => {
+            snapshot_settings_body(supervisor.root(), supervisor.file(), world.as_deref())
+        }
+        ControlRequest::SetDiskLimit { world, bytes } => supervisor
+            .set_disk_limit(&world, bytes)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
+        ControlRequest::BindJurisdiction {
+            world,
+            jurisdiction,
+        } => supervisor
+            .bind_jurisdiction(&world, &jurisdiction)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
+        ControlRequest::BindRegion {
+            world,
+            region,
+            shard,
+        } => supervisor
+            .bind_region(&world, &region, &shard)
             .and_then(|()| settings_body(supervisor.file(), &world)),
         ControlRequest::Export { world, path } => supervisor
             .export(&world, &path)
@@ -215,6 +325,13 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
                 .and_then(|manifest| export_body(&manifest, &path)),
             Err(error) => Err(error),
         },
+        ControlRequest::MigrateOut { world, path, actor } => supervisor
+            .migrate_out(&world, &path, &actor)
+            .await
+            .and_then(|migration| migration_body(&world, &migration)),
+        ControlRequest::AbortMigration { world, actor } => supervisor
+            .abort_migration(&world, &actor)
+            .map(|()| state_body(&world, LifecycleState::Asleep)),
     };
     match result {
         Ok(body) => ControlResponse::done(body),
@@ -269,9 +386,19 @@ pub async fn serve(
     shutdown: impl Future<Output = ()>,
 ) -> Result<()> {
     tokio::pin!(shutdown);
+    let mut snapshots = tokio::time::interval(Duration::from_secs(
+        crate::host_snapshots::SNAPSHOT_TICK_SECS,
+    ));
+    snapshots.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             () = &mut shutdown => return Ok(()),
+            _ = snapshots.tick() => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                log_snapshot_run(&supervisor.run_due_snapshots(now).await);
+            }
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     if let Err(error) = answer(supervisor, stream).await {
@@ -284,18 +411,59 @@ pub async fn serve(
     }
 }
 
+/// Log what a scheduled snapshot pass did, one line per set and failure.
+pub(crate) fn log_snapshot_run(run: &crate::host_snapshots::SnapshotRun) {
+    for set in &run.taken {
+        tracing::info!(
+            world = %set.world,
+            entries = set.entries,
+            bytes = set.bytes,
+            "snapshot taken: {}",
+            set.path.display()
+        );
+    }
+    for set in &run.removed {
+        tracing::info!(world = %set.world, "snapshot removed: {}", set.path.display());
+    }
+    for (world, error) in &run.failed {
+        tracing::warn!(world = %world, "snapshot failed: {error}");
+    }
+}
+
 async fn answer(supervisor: &mut Supervisor, stream: UnixStream) -> Result<()> {
-    let (read, mut write) = stream.into_split();
+    let (request, write) = read_request(stream).await?;
+    let response = match request {
+        Ok(request) => handle(supervisor, request).await,
+        Err(refusal) => refusal,
+    };
+    write_response(write, &response).await
+}
+
+/// Read one request line from a connected client: the request, or the
+/// refusal a line that does not parse gets, plus the half to answer on.
+pub(crate) async fn read_request(
+    stream: UnixStream,
+) -> Result<(
+    std::result::Result<ControlRequest, ControlResponse>,
+    tokio::net::unix::OwnedWriteHalf,
+)> {
+    let (read, write) = stream.into_split();
     let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES));
     let mut line = String::new();
     tokio::time::timeout(REQUEST_TIMEOUT, reader.read_line(&mut line))
         .await
         .context("client sent no request in time")??;
-    let response = match serde_json::from_str::<ControlRequest>(line.trim()) {
-        Ok(request) => handle(supervisor, request).await,
-        Err(error) => ControlResponse::refused(format!("bad request: {error}")),
-    };
-    let mut bytes = serde_json::to_vec(&response)?;
+    let request = serde_json::from_str::<ControlRequest>(line.trim())
+        .map_err(|error| ControlResponse::refused(format!("bad request: {error}")));
+    Ok((request, write))
+}
+
+/// Send one response line and close the connection.
+pub(crate) async fn write_response(
+    mut write: tokio::net::unix::OwnedWriteHalf,
+    response: &ControlResponse,
+) -> Result<()> {
+    let mut bytes = serde_json::to_vec(response)?;
     bytes.push(b'\n');
     write.write_all(&bytes).await?;
     write.shutdown().await?;
@@ -311,7 +479,7 @@ async fn answer(supervisor: &mut Supervisor, stream: UnixStream) -> Result<()> {
 pub async fn request(root: &Path, request: &ControlRequest) -> Result<ControlResponse> {
     try_request(root, request).await?.with_context(|| {
         format!(
-            "no host is running on {} (start one with `id host run {}`)",
+            "no host is running on {} (start one with `id host run {}`, or serve it with `id serve --world-host`)",
             root.display(),
             root.display()
         )
@@ -379,6 +547,7 @@ mod tests {
             "stop" => ControlRequest::Stop { world, actor },
             "archive" => ControlRequest::Archive { world, actor },
             "restore" => ControlRequest::Restore { world, actor },
+            "adopt" => ControlRequest::Adopt { world, actor },
             other => panic!("no op {other}"),
         }
     }
@@ -487,6 +656,51 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(woke.body.unwrap()["wake"], "operator");
+            let limited = request(
+                &path,
+                &ControlRequest::SetDiskLimit {
+                    world: "gamma".to_owned(),
+                    bytes: Some(4096),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(limited.body.unwrap()["disk_limit_bytes"], 4096);
+            let lifted = request(
+                &path,
+                &ControlRequest::SetDiskLimit {
+                    world: "gamma".to_owned(),
+                    bytes: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(lifted.body.unwrap()["disk_limit_bytes"].is_null());
+
+            // Partition bindings (#3898) save through the host and are
+            // permanent: another label or shard is refused.
+            let bind = |world: &str, label: &str| ControlRequest::BindJurisdiction {
+                world: world.to_owned(),
+                jurisdiction: label.to_owned(),
+            };
+            for world in ["gamma", "alpha"] {
+                let bound = request(&path, &bind(world, "eu")).await.unwrap();
+                assert!(bound.ok, "{bound:?}");
+                assert_eq!(bound.body.unwrap()["jurisdiction"], "eu");
+            }
+            assert!(!request(&path, &bind("gamma", "us")).await.unwrap().ok);
+            let region = |shard: &str| ControlRequest::BindRegion {
+                world: "gamma".to_owned(),
+                region: "north".to_owned(),
+                shard: shard.to_owned(),
+            };
+            let bound = request(&path, &region("alpha")).await.unwrap();
+            assert!(bound.ok, "{bound:?}");
+            assert_eq!(bound.body.unwrap()["regions"]["north"], "alpha");
+            assert!(!request(&path, &region("beta")).await.unwrap().ok);
+            let saved = HostFile::load(&path).unwrap();
+            assert_eq!(saved.owner_jurisdiction("gamma", "north").unwrap(), "eu");
+
             let unknown = ControlRequest::SetPinned {
                 world: "nobody".to_owned(),
                 pinned: true,
@@ -545,6 +759,32 @@ mod tests {
         drop(bind(root.path()).unwrap());
     }
 
+    #[tokio::test]
+    async fn adopt_records_a_copied_in_directory_as_asleep() {
+        let root = data_root_with(&["resident"]);
+        let mut supervisor = Supervisor::open(root.path()).await.unwrap();
+        // A world directory copied into the root after the host opened
+        // it is not recorded until the operator adopts it (#10697).
+        let dir = root.path().join("arrived");
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+
+        let adopted = handle(&mut supervisor, act("adopt", "arrived")).await;
+        assert!(adopted.ok, "{adopted:?}");
+        assert_eq!(adopted.body.unwrap()["state"], "asleep");
+        assert_eq!(
+            supervisor.file().worlds["arrived"].state,
+            LifecycleState::Asleep
+        );
+        assert_eq!(supervisor.file().worlds["arrived"].history[0].actor, "ops");
+
+        // Adopting it again is refused and records nothing new.
+        let again = handle(&mut supervisor, act("adopt", "arrived")).await;
+        assert!(!again.ok);
+        assert_eq!(supervisor.file().worlds["arrived"].history.len(), 1);
+        supervisor.shutdown().await.unwrap();
+    }
+
     fn source_hex_of(seed: u8) -> String {
         let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
         crate::world_session::encode_hex(key.verifying_key().as_bytes())
@@ -566,6 +806,9 @@ mod tests {
         assert_eq!(list, ControlRequest::List);
         assert!(parse_source(&source_hex_of(1)).is_ok());
         assert!(parse_source("abc").is_err());
+        let adopt: ControlRequest =
+            serde_json::from_str(r#"{"op":"adopt","world":"w","actor":"ops"}"#).unwrap();
+        assert_eq!(adopt, act("adopt", "w"));
         let wake: ControlRequest =
             serde_json::from_str(r#"{"op":"set_wake","world":"w","wake":"operator"}"#).unwrap();
         assert_eq!(
@@ -574,6 +817,38 @@ mod tests {
                 world: "w".to_owned(),
                 wake: WakeMode::Operator
             }
+        );
+        let unlimited = ControlRequest::SetDiskLimit {
+            world: "w".to_owned(),
+            bytes: None,
+        };
+        let line = serde_json::to_string(&unlimited).unwrap();
+        assert_eq!(line, r#"{"op":"set_disk_limit","world":"w"}"#);
+        let region = ControlRequest::BindRegion {
+            world: "w".to_owned(),
+            region: "north".to_owned(),
+            shard: "s".to_owned(),
+        };
+        let region_line = serde_json::to_string(&region).unwrap();
+        assert_eq!(
+            region_line,
+            r#"{"op":"bind_region","world":"w","region":"north","shard":"s"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&region_line).unwrap(),
+            region
+        );
+        let jurisdiction = ControlRequest::BindJurisdiction {
+            world: "w".to_owned(),
+            jurisdiction: "eu".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_string(&jurisdiction).unwrap(),
+            r#"{"op":"bind_jurisdiction","world":"w","jurisdiction":"eu"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&line).unwrap(),
+            unlimited
         );
     }
 }

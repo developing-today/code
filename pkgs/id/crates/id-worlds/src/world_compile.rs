@@ -35,6 +35,17 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// Roc's default (1024 pages) would trap when the module instantiates.
 const WASM_MEMORY_BYTES: usize = 129 * 65536;
 
+fn require_execution() -> Result<()> {
+    #[cfg(feature = "sandbox-exec")]
+    {
+        Ok(())
+    }
+    #[cfg(not(feature = "sandbox-exec"))]
+    {
+        bail!("world execution is unavailable in this build; enable `sandbox-exec`")
+    }
+}
+
 /// The files to compile, in order; the first must be `main.roc`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompileSpec {
@@ -81,6 +92,7 @@ impl Compiler {
     ///
     /// Fails when the platform directory does not look like one.
     pub fn new(platform_dir: PathBuf, roc_bin: String) -> Result<Self> {
+        require_execution()?;
         ensure!(
             is_platform_dir(&platform_dir),
             "{} is not a world platform directory (need platform.roc and targets/wasm32/host.wasm)",
@@ -278,9 +290,11 @@ fn stable_arguments(target: &str) -> Vec<String> {
 /// descriptor ([`FunctionInterface`]). The §1.3 activation verdict is the
 /// pure [`check_activation`]: a candidate whose interface differs from the
 /// binding's expectation is refused and the published version keeps
-/// running. Version assignment, publish/swap bookkeeping, the persistent
-/// compile cache, and per-function instances are placement concerns and
-/// arrive with the later slices.
+/// running. The persistent compile cache (§2.2 step 6) is
+/// [`compile_function_cached`], keyed by the provenance triple, target and
+/// interface hash. Version assignment and publish/swap bookkeeping are
+/// placement concerns and live in [`crate::world_functions`]; per-function
+/// instances arrive with the later slices.
 
 /// The world-declared function platform a user function compiles against
 /// (design #5964 §2.2 step 2): a platform tree in the same shape the world
@@ -521,7 +535,7 @@ pub struct FunctionArtifact {
 /// that wants a new interface publishes a new expectation first (a
 /// versioned mapping change, #5967); only then can a candidate carrying the
 /// new hash activate.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionBinding {
     /// Binding name in the per-user function mapping (#5967).
     pub function: String,
@@ -545,7 +559,7 @@ impl FunctionBinding {
 /// discarded and the previously published version keeps running, with
 /// nothing about the live world changed. Each variant carries what the
 /// publisher needs to see exactly what diverged.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ActivationRefusal {
     /// The candidate was compiled for another binding name.
     #[error(
@@ -635,9 +649,11 @@ pub fn check_activation(
 /// [`check_activation`], run where the binding is known). The shape
 /// identifiers and the import check run before the compiler ever spawns, so
 /// an ungranted capability is an install-time rejection with the running
-/// version untouched. S1 carries no shared cache (that is the S2 slice):
-/// the pipeline runs directly, so a function compile can neither warm nor
-/// poison world builds.
+/// version untouched. This path always runs the compiler and touches no
+/// cache; [`compile_function_cached`] is the same pipeline behind the
+/// persistent compile cache (§2.2 step 6), and it compiles through this
+/// function on a miss. Function cache keys are domain-separated from world
+/// keys, so a function compile can neither warm nor poison world builds.
 ///
 /// `granted` must be the effective list for this function (granted and
 /// within the server and world ceilings, with `*` expanded), not the raw
@@ -655,6 +671,7 @@ pub async fn compile_function(
     roc_bin: &str,
     timeout: Duration,
 ) -> Result<FunctionArtifact> {
+    require_execution()?;
     validate_function_name(&spec.function)?;
     validate_function_shape(&spec.function, &spec.shape)?;
     let inner = CompileSpec {
@@ -686,6 +703,194 @@ pub async fn compile_function(
     })
 }
 
+/// The persistent-cache key of a per-function compile (design #5964 §2.2
+/// step 6): the provenance inputs a fresh compile records — the function
+/// platform's tree hash, the source closure hash, the (empty) DLL closure
+/// hash and the compiler digest — the `wasm32` target every function
+/// compiles for (§2.1), and the interface hash of the descriptor `spec`
+/// declares. The interface hash makes it a function key, domain-separated
+/// from every world key (see [`crate::world_cache::cache_key`]).
+///
+/// # Errors
+///
+/// The compiler cannot be resolved or read, or the platform tree or the
+/// sources cannot be digested.
+fn function_cache_key_input(
+    spec: &FunctionSpec,
+    platform: &FunctionPlatform,
+    roc_bin: &str,
+) -> Result<crate::world_cache::CacheKeyInput> {
+    let roc_bin = std::fs::canonicalize(resolve_program(roc_bin))
+        .context("resolve Roc compiler executable")?;
+    Ok(crate::world_cache::CacheKeyInput {
+        platform_tree_hash: digest_platform_tree(&platform.dir)?,
+        source_closure_hash: digest_sources(&spec.files)?,
+        dll_closure_hash: crate::world_cache::dll_closure_hash(&[]),
+        compiler_blake3: digest_file(&roc_bin)?,
+        target: "wasm32".to_owned(),
+        interface_hash: Some(spec.interface().interface_hash()),
+    })
+}
+
+/// Compile one function through the persistent, content-addressed compile
+/// cache (design #5964 §2.2 step 6): the cache entry is keyed by the
+/// provenance triple, the target and the interface descriptor: the
+/// function platform's tree hash, the source closure hash, the (empty) DLL
+/// closure hash, the compiler digest, `wasm32`, and the interface hash of
+/// the descriptor `spec` declares. A verified hit returns the artifact
+/// without spawning the compiler, with the same provenance a fresh compile
+/// records and the interface and interface hash recomputed from `spec`. A
+/// miss compiles through [`compile_function`] and stores the module at
+/// `scope` under `author`. A stored entry whose digest check fails is never
+/// served: [`crate::world_cache::WorldCache::lookup`] re-verifies the bytes
+/// against the entry's content hash, evicts a mismatch and reports a miss,
+/// so the function is recompiled. The seed is not part of the key, so a
+/// hit serves every seed.
+///
+/// Intake runs before the cache is consulted, exactly as before a compile:
+/// the binding name, the shape identifiers, the request bounds and the
+/// import check against the granted set. A cached module therefore never
+/// bypasses intake, and a hit's bytes pass the same output policy as a
+/// fresh module before they are returned. Metering is logged only, on the
+/// `world_compile_cache` tracing target (compiler cost 0 on a hit).
+///
+/// # Errors
+///
+/// The same failures as [`compile_function`], plus a compiler that cannot
+/// be resolved or read to key the lookup, or a cached artifact the output
+/// policy refuses. A cache that cannot store its entry never fails a
+/// compile that succeeded. Every error names the function.
+pub async fn compile_function_cached(
+    spec: &FunctionSpec,
+    platform: &FunctionPlatform,
+    roc_bin: &str,
+    timeout: Duration,
+    cache: &crate::world_cache::WorldCache,
+    author: &str,
+    scope: crate::world_cache::CacheScope,
+) -> Result<FunctionArtifact> {
+    require_execution()?;
+    validate_function_name(&spec.function)?;
+    validate_function_shape(&spec.function, &spec.shape)?;
+    let named = || format!("compile function {:?}", spec.function);
+    let inner = CompileSpec {
+        files: spec.files.clone(),
+        seed: spec.seed,
+        native: false,
+    };
+    validate_spec(&inner).with_context(named)?;
+    // The grant is part of the interface hash, hence of the key: a module
+    // cached under another grant (wider or narrower) sits under another key
+    // and is never looked up here. The import check still runs first, so
+    // these sources are admitted under this grant before any cached bytes
+    // can be returned.
+    check_imports(&inner, &platform.modules, &spec.granted).with_context(named)?;
+    let input = function_cache_key_input(spec, platform, roc_bin).with_context(named)?;
+    if let crate::world_cache::Lookup::Hit { artifact, entry } = cache.lookup(&input, author)? {
+        tracing::info!(
+            target: "world_compile_cache",
+            outcome = "hit",
+            key = %entry.key,
+            function = %spec.function,
+            author,
+            compiler_cost_ms = 0_u64,
+            "function compile cache hit; compiler not invoked"
+        );
+        validate_artifact(&artifact, false).with_context(named)?;
+        let target = input.target;
+        let provenance =
+            crate::world::ModuleProvenance::SourceBuild(crate::world::SourceBuildProvenance {
+                schema_version: 1,
+                compiler_blake3: input.compiler_blake3,
+                compiler_version: entry.compiler_version,
+                platform_blake3: input.platform_tree_hash,
+                source_blake3: input.source_closure_hash,
+                arguments: stable_arguments(&target),
+                target,
+            });
+        let interface = spec.interface();
+        let interface_hash = interface.interface_hash();
+        return Ok(FunctionArtifact {
+            function: spec.function.clone(),
+            module_hash: crate::world_cache::artifact_hash(&artifact),
+            module: artifact,
+            diagnostics: format!("served from the shared compile cache (key {})", entry.key),
+            provenance,
+            interface,
+            interface_hash,
+        });
+    }
+    let started = std::time::Instant::now();
+    let artifact = compile_function(spec, platform, roc_bin, timeout).await?;
+    let compiler_cost_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    store_function_artifact(cache, &input, author, scope, &artifact, compiler_cost_ms);
+    Ok(artifact)
+}
+
+/// Store a freshly compiled function module after a cache miss, under the
+/// key it was looked up by. Mirrors the whole-world path: the entry is
+/// stored only when the provenance of record agrees with the key
+/// components (otherwise it could never be looked up), and a failed store
+/// is logged, never a compile failure.
+fn store_function_artifact(
+    cache: &crate::world_cache::WorldCache,
+    input: &crate::world_cache::CacheKeyInput,
+    author: &str,
+    scope: crate::world_cache::CacheScope,
+    artifact: &FunctionArtifact,
+    compiler_cost_ms: u64,
+) {
+    let crate::world::ModuleProvenance::SourceBuild(build) = &artifact.provenance else {
+        return;
+    };
+    let function = artifact.function.as_str();
+    if build.platform_blake3 != input.platform_tree_hash
+        || build.compiler_blake3 != input.compiler_blake3
+        || build.source_blake3 != input.source_closure_hash
+        || build.target != input.target
+        || input.interface_hash.as_deref() != Some(artifact.interface_hash.as_str())
+    {
+        tracing::warn!(
+            target: "world_compile_cache",
+            outcome = "miss",
+            function,
+            author,
+            compiler_cost_ms,
+            "function compile cache store skipped: key components diverged from provenance"
+        );
+        return;
+    }
+    match cache.store(
+        input,
+        author,
+        scope,
+        &artifact.module,
+        &build.compiler_version,
+    ) {
+        Ok(outcome) => {
+            tracing::info!(
+                target: "world_compile_cache",
+                outcome = "miss",
+                store = ?outcome,
+                function,
+                author,
+                compiler_cost_ms,
+                "function compile cache miss; artifact stored"
+            );
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "world_compile_cache",
+                outcome = "miss",
+                function,
+                author,
+                compiler_cost_ms,
+                "function compile cache store failed: {error:#}"
+            );
+        }
+    }
+}
+
 /// Compile `spec` and return the validated Wasm module plus compiler
 /// diagnostics. `granted` is the effective list: the platform modules the
 /// source may import, bounded by the server and world ceilings.
@@ -700,6 +905,7 @@ pub async fn compile(
     granted: &[String],
     timeout: Duration,
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
+    require_execution()?;
     compile_uncached(spec, compiler, granted, timeout).await
 }
 
@@ -724,6 +930,7 @@ pub async fn compile_with_cache(
     author: &str,
     scope: crate::world_cache::CacheScope,
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
+    require_execution()?;
     use crate::world_cache::{CacheKeyInput, Lookup};
     let Some(cache) = compiler.cache() else {
         return compile_uncached(spec, compiler, granted, timeout).await;
@@ -739,6 +946,7 @@ pub async fn compile_with_cache(
         dll_closure_hash: crate::world_cache::dll_closure_hash(&[]),
         compiler_blake3: digest_file(&roc_bin)?,
         target: target.to_owned(),
+        interface_hash: None,
     };
     if let Lookup::Hit { artifact, entry } = cache.lookup(&input, author)? {
         tracing::info!(
@@ -834,6 +1042,7 @@ pub async fn verify_determinism(
     granted: &[String],
     timeout: Duration,
 ) -> Result<bool> {
+    require_execution()?;
     let Some(cache) = compiler.cache() else {
         return Ok(false);
     };
@@ -866,7 +1075,7 @@ fn validate_artifact(wasm: &[u8], native: bool) -> Result<()> {
         );
         return Ok(());
     }
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     crate::sandbox::Sandbox::compile(
         wasm,
         crate::sandbox::SandboxLimits {
@@ -895,6 +1104,11 @@ async fn compile_uncached(
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
     use crate::world_session::MAX_WORLD_MODULE_BYTES;
 
+    // Opt-in timing for the ignored real-Roc benchmark; no production probes.
+    #[cfg(test)]
+    let timings = std::env::var_os("ID_WORLD_COMPILE_TIMINGS").is_some();
+    #[cfg(test)]
+    let stage_started = std::time::Instant::now();
     validate_spec(spec)?;
     check_imports(spec, &compiler.modules, granted)?;
     let target = target_of(spec, compiler)?;
@@ -924,7 +1138,11 @@ async fn compile_uncached(
     let output = PathBuf::from(&output_path);
     // The compiler is a whole LLVM process; run it on a blocking thread and
     // poll for the deadline so a hung run cannot block the runtime.
+    #[cfg(test)]
+    let staged = std::time::Instant::now();
     let run = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        let probe_started = std::time::Instant::now();
         // The compiler's self-reported version (#1069), probed here on
         // the blocking thread under its own deadline: a hung compiler
         // or wrapper can neither stall a Tokio worker nor outlive the
@@ -932,6 +1150,8 @@ async fn compile_uncached(
         // rather than failing a compile whose artifact identity is
         // already pinned by `compiler_blake3`.
         let compiler_version = probe_compiler_version(&roc_bin, VERSION_PROBE_TIMEOUT);
+        #[cfg(test)]
+        let build_started = std::time::Instant::now();
         let mut command = std::process::Command::new(&roc_bin);
         let mut args = vec![
             "build".to_owned(),
@@ -988,6 +1208,16 @@ async fn compile_uncached(
             std::thread::sleep(Duration::from_millis(25));
         };
         let captured_err = stderr_reader.join().unwrap_or_default();
+        #[cfg(test)]
+        if timings {
+            eprintln!(
+                "world compile process: stage_us={} blocking_wait_us={} probe_us={} build_us={}",
+                staged.duration_since(stage_started).as_micros(),
+                probe_started.duration_since(staged).as_micros(),
+                build_started.duration_since(probe_started).as_micros(),
+                build_started.elapsed().as_micros(),
+            );
+        }
         Ok((status, captured_err, stable_arguments, compiler_version))
     });
     let (status, captured_err, arguments, compiler_version) = run
@@ -1000,6 +1230,8 @@ async fn compile_uncached(
             tail(&captured_err, MAX_CAPTURE_BYTES)
         );
     }
+    #[cfg(test)]
+    let output_started = std::time::Instant::now();
     let provenance =
         crate::world::ModuleProvenance::SourceBuild(crate::world::SourceBuildProvenance {
             schema_version: 1,
@@ -1028,7 +1260,7 @@ async fn compile_uncached(
         return Ok((wasm, tail(&captured_err, MAX_CAPTURE_BYTES), provenance));
     }
     // Same policy as an upload: import-free and allowlisted.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     crate::sandbox::Sandbox::compile(
         &wasm,
         crate::sandbox::SandboxLimits {
@@ -1037,6 +1269,13 @@ async fn compile_uncached(
         },
     )
     .context("the compiled module is not a valid world module")?;
+    #[cfg(test)]
+    if timings {
+        eprintln!(
+            "world compile wasm output: read_validate_us={}",
+            output_started.elapsed().as_micros(),
+        );
+    }
     Ok((wasm, tail(&captured_err, MAX_CAPTURE_BYTES), provenance))
 }
 
@@ -1449,34 +1688,31 @@ fn apply_rlimits() -> std::io::Result<()> {
 /// The exact nightly matters: a different one produces a different module
 /// layout (found the hard way). `id world doctor` and the compile path agree
 /// on the toolchain by both going through this function.
-/// The homes under which `locate_roc` probes for the pinned nightly:
-/// exactly the non-empty `HOME`, or nothing. Pure, so the contract
-/// probe matrix (unset and empty both yield no candidate; set yields
-/// exactly that home) is unit-testable without touching the process
-/// environment.
+/// The pinned-home compiler candidate for the exactly non-empty `HOME`, or
+/// nothing. Pure, so the probe matrix is unit-testable without touching the
+/// process environment.
 fn roc_home_candidates(home: Option<String>) -> Vec<String> {
     match home {
-        Some(home) if !home.is_empty() => vec![home],
+        Some(home) if !home.is_empty() => {
+            let tag = include_str!("../../../nix/roc-version").trim();
+            let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
+            vec![format!(
+                "{home}/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
+        }
         _ => Vec::new(),
     }
 }
 
 pub fn locate_roc() -> Result<String> {
+    require_execution()?;
     if let Ok(path) = std::env::var("ID_ROC_BIN") {
         return Ok(path);
     }
-    let tag = "nightly-2026-10-04-130536d";
-    let version = tag.trim_start_matches("nightly-");
     // Home-resolution contract (issues #5762 / #5763): the pinned-roc
-    // probe runs only under a non-empty HOME. The old candidate list
-    // probed a root-anchored path (empty HOME via unwrap_or_default)
-    // and a hardcoded "/home/user" - both are substitute directories
-    // the contract bans. With HOME unset/empty the probe is skipped
-    // and the PATH lookup below decides, so no invented home is used.
-    for home in roc_home_candidates(std::env::var("HOME").ok()) {
-        let path = format!(
-            "{home}/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{version}/roc"
-        );
+    // probe runs only under a non-empty HOME. With HOME unset/empty the
+    // probe is skipped and the PATH lookup below decides.
+    for path in roc_home_candidates(std::env::var("HOME").ok()) {
         if Path::new(&path).is_file() {
             return Ok(path);
         }
@@ -1488,10 +1724,24 @@ pub fn locate_roc() -> Result<String> {
     }
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiler_discovery_uses_shared_roc_version() {
+        // Oracle: pkgs/id/nix/roc-version is the shared compiler tag;
+        // Nix uses its suffix (without `nightly-`) for the binary directory.
+        let tag = include_str!("../../../nix/roc-version").trim();
+        let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
+        assert_eq!(
+            roc_home_candidates(Some("/home/someone".to_owned())),
+            vec![format!(
+                "/home/someone/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
+        );
+    }
 
     #[test]
     fn roc_home_candidates_follow_the_home_contract() {
@@ -1499,11 +1749,15 @@ mod tests {
         // unset and empty HOME both yield no probe candidate (never a
         // root-anchored "" or a hardcoded user), and a set HOME yields
         // exactly itself, so the pinned-roc path is unchanged.
-        assert!(roc_home_candidates(None).is_empty());
-        assert!(roc_home_candidates(Some(String::new())).is_empty());
+        assert_eq!(roc_home_candidates(None), [] as [String; 0]);
+        assert_eq!(roc_home_candidates(Some(String::new())), [] as [String; 0]);
+        let tag = include_str!("../../../nix/roc-version").trim();
+        let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
-            vec!["/home/someone".to_owned()]
+            vec![format!(
+                "/home/someone/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
         );
     }
 
@@ -1796,7 +2050,10 @@ mod tests {
             b"error: nope\n"
         );
         let mut empty = std::io::Cursor::new(Vec::new());
-        assert!(read_capture_tail(&mut empty, MAX_CAPTURE_BYTES).is_empty());
+        assert_eq!(
+            read_capture_tail(&mut empty, MAX_CAPTURE_BYTES),
+            [] as [u8; 0]
+        );
     }
 
     /// A reader whose first read fails with `Interrupted`, then yields
@@ -2330,6 +2587,16 @@ restore = |text| match U64.from_str(text) {
         assert_eq!(build.target, "wasm32");
         assert_eq!(build.arguments[0], "build");
         assert_eq!(build.compiler_blake3.len(), 64);
+        // #22327: the compiler's self-reported version is recorded
+        // alongside its digest in the source-build provenance, so each
+        // installed module names the compiler that built it.
+        assert_eq!(
+            build.compiler_version,
+            probe_compiler_version(
+                std::path::Path::new(&compiler.roc_bin),
+                VERSION_PROBE_TIMEOUT
+            )
+        );
         assert_eq!(build.platform_blake3.len(), 64);
         assert_eq!(build.source_blake3.len(), 64);
         // The compiled module behaves like the checked-in one.
@@ -2994,6 +3261,299 @@ restore = |text| match U64.from_str(text) {
         );
     }
 
+    /// A function source that imports the staged platform's `Cap` module.
+    const CAP_FUNCTION: &str = "app [program] { pf: platform \"platform.roc\" }\nimport pf.Cap\n";
+
+    /// A stand-in compiler for the cache tests: a real file, so the key's
+    /// compiler digest can be taken, but not executable, so any attempt to
+    /// run it fails at spawn ("spawn the Roc compiler") — a hit must never
+    /// get that far, and a miss always does.
+    fn stub_compiler() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("roc");
+        std::fs::write(&path, b"stub compiler: never run by a cache hit\n").unwrap();
+        let path = path.to_str().unwrap().to_owned();
+        (dir, path)
+    }
+
+    /// A module the sandbox's output policy admits, standing in for a
+    /// previously compiled function.
+    fn cached_module() -> Vec<u8> {
+        wat::parse_str(
+            r#"(module
+                 (memory (export "memory") 1 1)
+                 (func (export "plaza_alloc") (param i32) (result i32) (i32.const 0))
+                 (func (export "plaza_free") (param i32 i32))
+                 (func (export "plaza_init") (param i64) (result i32) (i32.const 0))
+                 (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+                   (i32.const 0))
+                 (func (export "plaza_view") (param i32) (result i32) (i32.const 0))
+                 (func (export "plaza_out_len") (result i32) (i32.const 0)))"#,
+        )
+        .unwrap()
+    }
+
+    fn function_cache() -> (tempfile::TempDir, crate::world_cache::WorldCache) {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = crate::world_cache::WorldCache::open(
+            dir.path().join("cache"),
+            crate::world_cache::DEFAULT_LRU_BYTES,
+        )
+        .unwrap();
+        (dir, cache)
+    }
+
+    #[tokio::test]
+    async fn function_cache_hit_returns_the_artifact_without_the_compiler() {
+        // Oracle: design #5964 §2.2 step 6 — a function entry keyed by
+        // (provenance triple, target, interface descriptor) is served on a
+        // hit without the compiler ever running (the stub here cannot run),
+        // with the provenance of record, the module hash of its bytes, and
+        // the interface and interface hash recomputed from the spec, so it
+        // activates on the binding that expects that interface.
+        let (_root, platform) = staged_function_platform();
+        let (_bin, roc) = stub_compiler();
+        let (_dir, cache) = function_cache();
+        let spec = function_spec("echo", vec![("main.roc", CAP_FUNCTION)], vec!["Cap"]);
+        let input = function_cache_key_input(&spec, &platform, &roc).unwrap();
+        assert_eq!(input.target, "wasm32");
+        assert_eq!(
+            input.interface_hash.as_deref(),
+            Some(spec.interface().interface_hash().as_str())
+        );
+        let module = cached_module();
+        cache
+            .store(
+                &input,
+                "alice",
+                crate::world_cache::CacheScope::Author,
+                &module,
+                "roc test-1",
+            )
+            .unwrap();
+
+        let artifact = compile_function_cached(
+            &spec,
+            &platform,
+            &roc,
+            COMPILE_TIMEOUT,
+            &cache,
+            "alice",
+            crate::world_cache::CacheScope::Author,
+        )
+        .await
+        .unwrap();
+        assert_eq!(artifact.function, "echo");
+        assert_eq!(artifact.module, module);
+        assert_eq!(
+            artifact.module_hash,
+            crate::world_cache::artifact_hash(&module)
+        );
+        assert!(
+            artifact
+                .diagnostics
+                .contains("served from the shared compile cache"),
+            "{}",
+            artifact.diagnostics
+        );
+        let crate::world::ModuleProvenance::SourceBuild(build) = &artifact.provenance else {
+            panic!("a cached function records source-build provenance");
+        };
+        assert_eq!(build.target, "wasm32");
+        assert_eq!(build.compiler_version, "roc test-1");
+        assert_eq!(build.compiler_blake3, input.compiler_blake3);
+        assert_eq!(build.platform_blake3, input.platform_tree_hash);
+        assert_eq!(build.source_blake3, input.source_closure_hash);
+        assert_eq!(build.arguments, stable_arguments("wasm32"));
+        assert_eq!(artifact.interface, spec.interface());
+        assert_eq!(artifact.interface_hash, spec.interface().interface_hash());
+        assert_eq!(
+            check_activation(&FunctionBinding::expecting(&spec.interface()), &artifact),
+            Ok(())
+        );
+        assert_eq!(cache.stats().hits, 1);
+        assert_eq!(cache.stats().misses, 0);
+
+        // The seed is not a key component: another seed is the same hit.
+        let mut reseeded = spec;
+        reseeded.seed = 99;
+        let again = compile_function_cached(
+            &reseeded,
+            &platform,
+            &roc,
+            COMPILE_TIMEOUT,
+            &cache,
+            "alice",
+            crate::world_cache::CacheScope::Author,
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.module, module);
+        assert_eq!(cache.stats().hits, 2);
+    }
+
+    #[tokio::test]
+    async fn function_cache_never_serves_an_entry_whose_digest_check_fails() {
+        // Oracle: design #5964 §2.2 step 6 — "a cache entry whose digest
+        // check fails is recompiled, never trusted": tampered bytes under
+        // the stored content hash are evicted on lookup and the call falls
+        // through to the compiler (here a stub that cannot run, so the
+        // recompile fails at spawn) instead of returning the bad bytes.
+        let (_root, platform) = staged_function_platform();
+        let (_bin, roc) = stub_compiler();
+        let (dir, cache) = function_cache();
+        let spec = function_spec("echo", vec![("main.roc", CAP_FUNCTION)], vec!["Cap"]);
+        let input = function_cache_key_input(&spec, &platform, &roc).unwrap();
+        let module = cached_module();
+        cache
+            .store(
+                &input,
+                "alice",
+                crate::world_cache::CacheScope::Author,
+                &module,
+                "roc test-1",
+            )
+            .unwrap();
+        let stored = dir
+            .path()
+            .join("cache/artifacts")
+            .join(crate::world_cache::artifact_hash(&module));
+        let mut tampered = module;
+        tampered.push(0);
+        std::fs::write(&stored, &tampered).unwrap();
+
+        let error = compile_function_cached(
+            &spec,
+            &platform,
+            &roc,
+            COMPILE_TIMEOUT,
+            &cache,
+            "alice",
+            crate::world_cache::CacheScope::Author,
+        )
+        .await
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("\"echo\""), "{text}");
+        assert!(text.contains("spawn the Roc compiler"), "{text}");
+        let stats = cache.stats();
+        assert_eq!(stats.hits, 0);
+        assert_eq!(stats.corrupt_evictions, 1);
+        assert_eq!(cache.entry_count(), 0, "the bad entry is evicted");
+    }
+
+    #[tokio::test]
+    async fn function_cache_misses_when_the_grant_or_shape_changes() {
+        // Oracle: design #5964 §2.2 step 6 — the interface descriptor is a
+        // key component: the same sources under a changed grant or a
+        // changed shape miss the entry stored for the original interface
+        // and go to the compiler (the stub fails at spawn), and the original
+        // entry stays put. Nor does a function entry answer the world key
+        // of the same provenance.
+        let (_root, platform) = staged_function_platform();
+        let (_bin, roc) = stub_compiler();
+        let (_dir, cache) = function_cache();
+        let spec = function_spec("echo", vec![("main.roc", CAP_FUNCTION)], vec!["Cap"]);
+        let input = function_cache_key_input(&spec, &platform, &roc).unwrap();
+        cache
+            .store(
+                &input,
+                "alice",
+                crate::world_cache::CacheScope::Author,
+                &cached_module(),
+                "roc test-1",
+            )
+            .unwrap();
+
+        let mut widened = spec.clone();
+        widened.granted.push("Clock".to_owned());
+        let mut reshaped = spec.clone();
+        reshaped.shape.output = "Json".to_owned();
+        let mut renamed = spec;
+        renamed.function = "echo2".to_owned();
+        for changed in [&widened, &reshaped, &renamed] {
+            let changed_input = function_cache_key_input(changed, &platform, &roc).unwrap();
+            assert_ne!(
+                crate::world_cache::cache_key(&changed_input),
+                crate::world_cache::cache_key(&input)
+            );
+            let error = compile_function_cached(
+                changed,
+                &platform,
+                &roc,
+                COMPILE_TIMEOUT,
+                &cache,
+                "alice",
+                crate::world_cache::CacheScope::Author,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("spawn the Roc compiler"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(cache.stats().hits, 0);
+        assert_eq!(cache.stats().misses, 3);
+        assert_eq!(cache.entry_count(), 1, "the original entry is kept");
+
+        let world = crate::world_cache::CacheKeyInput {
+            interface_hash: None,
+            ..input
+        };
+        assert_eq!(
+            cache.lookup(&world, "alice").unwrap(),
+            crate::world_cache::Lookup::Miss
+        );
+    }
+
+    #[tokio::test]
+    async fn function_cache_hit_never_bypasses_intake() {
+        // Oracle: design #5964 §2.2 step 6 with §1.1 — intake (binding
+        // name, shape, import check against the grant) runs before any
+        // lookup: even with an entry stored under the very key the request
+        // would hash to, an ungranted import or a bad shape is refused by
+        // name and the cache is never consulted.
+        let (_root, platform) = staged_function_platform();
+        let (_bin, roc) = stub_compiler();
+        let (_dir, cache) = function_cache();
+        let ungranted = function_spec("echo", vec![("main.roc", CAP_FUNCTION)], vec![]);
+        let mut bad_shape = function_spec("echo", vec![("main.roc", CAP_FUNCTION)], vec!["Cap"]);
+        bad_shape.shape.input = String::new();
+        for (spec, refusal) in [
+            (&ungranted, "main.roc imports Cap"),
+            (&bad_shape, "input shape"),
+        ] {
+            let input = function_cache_key_input(spec, &platform, &roc).unwrap();
+            cache
+                .store(
+                    &input,
+                    "alice",
+                    crate::world_cache::CacheScope::Author,
+                    &cached_module(),
+                    "roc test-1",
+                )
+                .unwrap();
+            let error = compile_function_cached(
+                spec,
+                &platform,
+                &roc,
+                COMPILE_TIMEOUT,
+                &cache,
+                "alice",
+                crate::world_cache::CacheScope::Author,
+            )
+            .await
+            .unwrap_err();
+            let text = format!("{error:#}");
+            assert!(text.contains("\"echo\""), "{text}");
+            assert!(text.contains(refusal), "{text}");
+        }
+        let stats = cache.stats();
+        assert_eq!(stats.hits, 0, "a refused request never reaches a hit");
+        assert_eq!(stats.misses, 0, "nor any lookup at all");
+    }
+
     #[tokio::test]
     async fn function_fixture_compiles_to_a_per_function_module() {
         // Oracle: design #5964 §2.2 steps 1–4 — a fixture user source
@@ -3056,7 +3616,7 @@ restore = |text| text
             .await
             .unwrap();
         assert_eq!(artifact.function, "echo");
-        assert!(!artifact.module.is_empty());
+        assert_ne!(artifact.module, [] as [u8; 0]);
         assert_eq!(
             artifact.module_hash,
             crate::world_cache::artifact_hash(&artifact.module)
@@ -3071,5 +3631,21 @@ restore = |text| text
             check_activation(&FunctionBinding::expecting(&spec.interface()), &artifact),
             Ok(())
         );
+    }
+}
+
+#[cfg(all(test, feature = "world-state", not(feature = "sandbox-exec")))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod state_only_tests {
+    use super::*;
+
+    #[test]
+    fn compiler_entry_points_report_execution_unavailable() {
+        let error =
+            Compiler::new(PathBuf::from("missing-world-platform"), "roc".to_owned()).unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
+
+        let error = locate_roc().unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
     }
 }

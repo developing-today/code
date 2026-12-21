@@ -95,12 +95,10 @@
 //! is carried by CI.)
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use ed25519_dalek::{SigningKey, VerifyingKey};
+use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Deserializer, Serialize, de};
-use sha2::{Digest, Sha256};
 
 use crate::artifact::SignedArtifact;
 
@@ -114,10 +112,17 @@ mod discovery;
 pub use discovery::*;
 mod feed;
 pub use feed::*;
+mod navigation;
+pub use navigation::*;
 mod projection;
 pub use projection::*;
+mod receipts;
+pub use receipts::*;
 mod render;
 pub use render::*;
+mod object;
+mod validate;
+pub use validate::*;
 
 /// Signed-artifact kind used for all typed board objects in v1.
 pub const BOARD_OBJECT_KIND: &str = "board_object.v1";
@@ -156,6 +161,12 @@ impl ArtifactHash {
     /// Return the canonical hexadecimal representation.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl std::fmt::Display for ArtifactHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -217,212 +228,6 @@ pub enum BoardObject {
     BoardListing(BoardListing),
 }
 
-impl BoardObject {
-    fn kind_name(&self) -> &'static str {
-        match self {
-            Self::Board(_) => "board",
-            Self::Rules(_) => "rules",
-            Self::Forum(_) => "forum",
-            Self::Thread(_) => "thread",
-            Self::Post(_) => "post",
-            Self::Attachment(_) => "attachment",
-            Self::Membership(_) => "membership",
-            Self::RoleAttestation(_) => "role_attestation",
-            Self::ModerationAction(_) => "moderation_action",
-            Self::BoardFork(_) => "board_fork",
-            Self::Supersede(_) => "supersede",
-            Self::Tombstone(_) => "tombstone",
-            Self::Theme(_) => "theme",
-            Self::GamePost(_) => "game_post",
-            Self::GameChallengeAcceptance(_) => "game_challenge_acceptance",
-            Self::GameTurn(_) => "game_turn",
-            Self::GameSavePoint(_) => "game_save_point",
-            Self::GameHandoff(_) => "game_handoff",
-            Self::GameHandoffAcceptance(_) => "game_handoff_acceptance",
-            Self::GameFork(_) => "game_fork",
-            Self::BoardListing(_) => "board_listing",
-        }
-    }
-
-    fn board_ref(&self) -> Option<&ArtifactHash> {
-        match self {
-            Self::Board(_) | Self::BoardFork(_) | Self::Theme(_) => None,
-            Self::Rules(value) => Some(&value.board),
-            Self::Forum(value) => Some(&value.board),
-            Self::Thread(value) => Some(&value.board),
-            Self::Post(value) => Some(&value.board),
-            Self::Attachment(value) => Some(&value.board),
-            Self::Membership(value) => Some(&value.board),
-            Self::RoleAttestation(value) => Some(&value.board),
-            Self::ModerationAction(value) => Some(&value.board),
-            Self::Supersede(value) => Some(&value.board),
-            Self::Tombstone(value) => Some(&value.board),
-            Self::BoardListing(value) => Some(&value.board),
-            Self::GamePost(value) => Some(&value.board),
-            Self::GameChallengeAcceptance(value) => Some(&value.board),
-            Self::GameTurn(value) => Some(&value.board),
-            Self::GameSavePoint(value) => Some(&value.board),
-            Self::GameHandoff(value) => Some(&value.board),
-            Self::GameHandoffAcceptance(value) => Some(&value.board),
-            Self::GameFork(value) => Some(&value.board),
-        }
-    }
-
-    fn validate_shape(&self) -> Result<()> {
-        match self {
-            Self::Board(value) => validate_board_id(&value.board_id)?,
-            Self::Rules(value) => {
-                ensure!(value.revision > 0, "rules revision numbers start at 1");
-                validate_text("rules text", &value.text, false)?;
-            }
-            Self::Forum(value) => validate_text("forum name", &value.name, false)?,
-            Self::Thread(value) => validate_text("thread title", &value.title, false)?,
-            Self::Post(value) => {
-                validate_text("post body", &value.body, true)?;
-                ensure!(
-                    value.attachments.len() <= MAX_BOARD_REFERENCES,
-                    "a post names at most {MAX_BOARD_REFERENCES} attachments"
-                );
-                let unique: BTreeSet<_> = value.attachments.iter().collect();
-                ensure!(
-                    unique.len() == value.attachments.len(),
-                    "duplicate attachment reference"
-                );
-                if let Some(note_ref) = &value.note_ref {
-                    validate_text("note home server", &note_ref.home_server, false)?;
-                    ensure!(
-                        is_public_key(&note_ref.sharer),
-                        "note sharer is not canonical Ed25519 hex"
-                    );
-                }
-                if let Some(passage) = value
-                    .note_anchor
-                    .as_ref()
-                    .and_then(|anchor| anchor.passage.as_ref())
-                {
-                    validate_text("note passage section", &passage.section_id, false)?;
-                }
-            }
-            Self::Attachment(value) => {
-                validate_text("attachment media type", &value.media_type, false)?;
-                ensure!(
-                    value.media_type.len() <= 128,
-                    "media type is at most 128 bytes"
-                );
-            }
-            Self::Membership(value) => {
-                ensure!(
-                    is_public_key(&value.member),
-                    "membership key is not canonical Ed25519 hex"
-                );
-                if let Some(name) = &value.display_name {
-                    validate_text("display name", name, false)?;
-                }
-            }
-            Self::RoleAttestation(value) => {
-                ensure!(
-                    is_public_key(&value.member),
-                    "role subject is not canonical Ed25519 hex"
-                );
-            }
-            Self::ModerationAction(value) => {
-                if let Some(reason) = &value.reason {
-                    validate_text("moderation reason", reason, true)?;
-                }
-            }
-            Self::BoardFork(value) => {
-                ensure!(
-                    value.source_frontier.len() <= MAX_BOARD_REFERENCES,
-                    "a fork cites at most {MAX_BOARD_REFERENCES} source objects"
-                );
-                let unique: BTreeSet<_> = value.source_frontier.iter().collect();
-                ensure!(
-                    unique.len() == value.source_frontier.len(),
-                    "duplicate source frontier reference"
-                );
-            }
-            Self::Theme(value) => {
-                validate_text("theme name", &value.name, false)?;
-                ensure!(
-                    value.tokens.len() <= MAX_THEME_TOKENS,
-                    "a theme names at most {MAX_THEME_TOKENS} tokens"
-                );
-                for (name, token) in &value.tokens {
-                    validate_token_name(name)?;
-                    ensure!(
-                        !token.is_empty()
-                            && token.len() <= MAX_THEME_TOKEN_VALUE_BYTES
-                            && !token.contains('\0'),
-                        "theme token value must be 1 to {MAX_THEME_TOKEN_VALUE_BYTES} bytes without NUL"
-                    );
-                }
-                ensure!(
-                    value.assets.len() <= MAX_BOARD_REFERENCES,
-                    "a theme names at most {MAX_BOARD_REFERENCES} assets"
-                );
-                let unique: BTreeSet<_> = value.assets.iter().collect();
-                ensure!(
-                    unique.len() == value.assets.len(),
-                    "duplicate theme asset reference"
-                );
-            }
-            Self::GamePost(value) => {
-                validate_text("game package version", &value.package.version, false)?;
-                ensure!(
-                    value.package.version.len() <= 128,
-                    "game package version is at most 128 bytes"
-                );
-                validate_game_participants("game post", &value.participants)?;
-                validate_game_data("game configuration", &value.configuration)?;
-                validate_game_data("game genesis state", &value.genesis)?;
-            }
-            Self::GameChallengeAcceptance(_) => {}
-            Self::GameSavePoint(value) => {
-                validate_text("game package version", &value.package.version, false)?;
-                ensure!(
-                    value.package.version.len() <= 128,
-                    "game package version is at most 128 bytes"
-                );
-            }
-            Self::GameHandoff(value) => {
-                ensure!(
-                    is_public_key(&value.recipient),
-                    "game handoff recipient is not a canonical Ed25519 key"
-                );
-                validate_game_data("game handoff terms", &value.terms)?;
-            }
-            Self::GameHandoffAcceptance(_) => {}
-            Self::GameFork(value) => {
-                validate_game_participants("game fork", &value.participants)?;
-            }
-            Self::GameTurn(value) => {
-                validate_game_role(&value.role)?;
-                validate_game_data("game turn action", &value.action)?;
-            }
-            Self::BoardListing(value) => {
-                ensure!(
-                    is_public_key(&value.host),
-                    "listing host is not canonical Ed25519 hex"
-                );
-                ensure!(value.version > 0, "listing version numbers start at 1");
-                if let Some(contact) = &value.contact {
-                    validate_text("listing contact", contact, false)?;
-                }
-            }
-            Self::Supersede(value) => ensure!(
-                value.previous != value.replacement,
-                "an object cannot supersede itself"
-            ),
-            Self::Tombstone(value) => {
-                if let Some(reason) = &value.reason {
-                    validate_text("tombstone reason", reason, true)?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 /// A typed board object carried and signed by the existing artifact protocol.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedBoardObject {
@@ -434,11 +239,18 @@ pub struct SignedBoardObject {
 
 impl SignedBoardObject {
     /// Sign a board object using the existing per-author artifact chain.
+    ///
+    /// The artifact is freshly minted from `object`, so it is returned
+    /// directly without re-verifying its just-created signature: that
+    /// verification is pure overhead (one ed25519 verify per signed
+    /// object, #15142). The body is `to_value(object)` by construction,
+    /// so the canonical-shape check `from_artifact` performs holds
+    /// trivially, and `validate_shape` already ran above.
     pub fn sign(key: &SigningKey, seq: u64, prev: &str, object: BoardObject) -> Result<Self> {
         object.validate_shape()?;
         let body = serde_json::to_value(&object)?;
         let artifact = SignedArtifact::sign(key, seq, prev, BOARD_OBJECT_KIND, body)?;
-        Self::from_artifact(artifact)
+        Ok(Self { artifact, object })
     }
 
     /// Verify and strictly decode an existing signed artifact as a board object.
@@ -572,15 +384,14 @@ impl BoardGraph {
     }
 
     /// Every object for `board` that an active supersede record has
-    /// superseded. A supersede record can itself be superseded, so the
-    /// active records are a frontier, resolved to a fixed point: a
-    /// record stays active while no active record names it as its
-    /// previous version. (Supersede cycles cannot exist — insertion
-    /// rejects an edge that would close one — so this terminates
-    /// with the true frontier.) Only active records contribute their
-    /// edges to the superseded set. Shared by [`Self::compose_view`]
-    /// and [`Self::resolve_rules`] so every projection follows the
-    /// same active-records rule (#4114).
+    /// superseded. A supersede record can itself be superseded, so resolve
+    /// the frontier from newest records toward their predecessors. Records
+    /// become ready after every record that names them has been considered;
+    /// only active records propagate their edge. This lets a predecessor
+    /// reactivate when its suppressor is itself superseded. Supersede cycles
+    /// cannot exist because insertion rejects an edge that would close one.
+    /// Shared by [`Self::compose_view`] and [`Self::resolve_rules`] so every
+    /// projection follows the same active-records rule (#4114).
     fn superseded_objects(&self, board: &ArtifactHash) -> BTreeSet<ArtifactHash> {
         let supersede_records: Vec<(ArtifactHash, ArtifactHash)> = self
             .objects
@@ -592,22 +403,40 @@ impl BoardGraph {
                 _ => None,
             })
             .collect();
-        let mut active_records: BTreeSet<ArtifactHash> = supersede_records
+        let mut remaining_suppressors: BTreeMap<ArtifactHash, usize> = supersede_records
             .iter()
-            .map(|(hash, _)| hash.clone())
+            .map(|(hash, _)| (hash.clone(), 0))
             .collect();
-        loop {
-            let named: BTreeSet<ArtifactHash> = supersede_records
-                .iter()
-                .filter(|(hash, _)| active_records.contains(hash))
-                .map(|(_, previous)| previous.clone())
-                .collect();
-            let next: BTreeSet<ArtifactHash> = active_records.difference(&named).cloned().collect();
-            if next == active_records {
-                break;
+        for (_, previous) in &supersede_records {
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining += 1;
             }
-            active_records = next;
         }
+        let mut ready_records: BTreeSet<ArtifactHash> = remaining_suppressors
+            .iter()
+            .filter_map(|(hash, remaining)| (*remaining == 0).then_some(hash.clone()))
+            .collect();
+        let previous_by_record: BTreeMap<ArtifactHash, ArtifactHash> =
+            supersede_records.iter().cloned().collect();
+        let mut active_records = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
+
+        while let Some(hash) = ready_records.pop_first() {
+            let Some(previous) = previous_by_record.get(&hash) else {
+                continue;
+            };
+            if !superseded.contains(&hash) {
+                active_records.insert(hash);
+                superseded.insert(previous.clone());
+            }
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining -= 1;
+                if *remaining == 0 {
+                    ready_records.insert(previous.clone());
+                }
+            }
+        }
+
         supersede_records
             .iter()
             .filter(|(hash, _)| active_records.contains(hash))
@@ -1769,7 +1598,7 @@ impl BoardGraph {
     /// interface. Replay therefore refuses a genesis that does not
     /// restore to the package's initial state rather than execute a
     /// signed turn under a possibly wrong participant.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub fn replay_game_lineage(
         &self,
         game_post: &ArtifactHash,
@@ -2237,6 +2066,81 @@ impl BoardGraph {
             .collect()
     }
 
+    /// Return the structural containment links for an already authorized board.
+    ///
+    /// The caller selects the board and supplies its host and personal layers;
+    /// this helper applies the current composed view, not an admission policy.
+    /// Each pair is `(container, member)`: board to root post, or root post to
+    /// reply. A reply with any missing or suppressed ancestor has no link.
+    /// Results are in member-hash order, with no hidden IDs or moderation data.
+    pub fn visible_containment(
+        &self,
+        board: &ArtifactHash,
+        layers: &ViewLayers,
+    ) -> Result<Vec<(ArtifactHash, ArtifactHash)>> {
+        let view = self.compose_view(board, layers)?;
+        let visible: BTreeSet<&ArtifactHash> = view.objects.iter().collect();
+        if !visible.contains(board) {
+            return Ok(Vec::new());
+        }
+
+        // Retain both admitted roots and rejected chains for this view only.
+        // Hidden and missing parents make their descendants unresolved without
+        // requiring another walk for every visible member of that branch.
+        let mut roots: BTreeMap<&ArtifactHash, Option<&ArtifactHash>> = BTreeMap::new();
+        Ok(view
+            .objects
+            .iter()
+            .filter_map(|member| {
+                let BoardObject::Post(post) = &self.get(member)?.object else {
+                    return None;
+                };
+                if &post.board != board {
+                    return None;
+                }
+                if post.parent_post.is_none() {
+                    roots.insert(member, Some(member));
+                    return Some((board.clone(), member.clone()));
+                }
+
+                let mut pending = Vec::new();
+                let mut cursor = member;
+                let mut current = post;
+                let mut root = None;
+                // Parents are already present when a signed reply is inserted.
+                // Keep a defensive cap even though accepted ancestry is acyclic.
+                for _ in 0..visible.len() {
+                    if let Some(&cached) = roots.get(cursor) {
+                        root = cached;
+                        break;
+                    }
+                    pending.push(cursor);
+                    let Some(parent_id) = current.parent_post.as_ref() else {
+                        root = Some(cursor);
+                        break;
+                    };
+                    if !visible.contains(parent_id) {
+                        break;
+                    }
+                    let Some(SignedBoardObject {
+                        object: BoardObject::Post(parent),
+                        ..
+                    }) = self.get(parent_id)
+                    else {
+                        break;
+                    };
+                    if &parent.board != board || parent.thread != post.thread {
+                        break;
+                    }
+                    cursor = parent_id;
+                    current = parent;
+                }
+                roots.extend(pending.into_iter().map(|id| (id, root)));
+                root.map(|root| (root.clone(), member.clone()))
+            })
+            .collect())
+    }
+
     /// Compose the three-layer view of one board: the board layer
     /// (signed moderation log + author tombstones + the board's theme),
     /// the host layer (hashes the serving host will not serve), and the
@@ -2502,126 +2406,6 @@ impl BoardGraph {
             moderation_log,
         })
     }
-}
-
-fn validate_board_id(value: &str) -> Result<()> {
-    ensure!(
-        (1..=128).contains(&value.len())
-            && value.bytes().all(|byte| byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || b"-_.".contains(&byte)),
-        "board ID must be 1-128 lower-case ASCII letters, digits, '-', '_' or '.'"
-    );
-    Ok(())
-}
-
-fn validate_text(name: &str, value: &str, allow_empty: bool) -> Result<()> {
-    ensure!(
-        (allow_empty || !value.is_empty()) && value.len() <= MAX_BOARD_TEXT_BYTES,
-        "{name} must be {} to {MAX_BOARD_TEXT_BYTES} bytes",
-        if allow_empty { "0" } else { "1" }
-    );
-    ensure!(!value.contains('\0'), "{name} must not contain NUL");
-    Ok(())
-}
-
-struct SerializedSizeLimit {
-    limit: usize,
-    written: usize,
-}
-
-impl Write for SerializedSizeLimit {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let remaining = self.limit.saturating_sub(self.written);
-        let written = buffer.len().min(remaining);
-        self.written += written;
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Lower-case hex SHA-256 of `bytes`, the canonical package-hash form.
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn validate_game_participants(name: &str, participants: &[GameParticipant]) -> Result<()> {
-    ensure!(
-        !participants.is_empty() && participants.len() <= MAX_GAME_PARTICIPANTS,
-        "a {name} assigns 1 to {MAX_GAME_PARTICIPANTS} participants"
-    );
-    let mut participant_roles = BTreeSet::new();
-    for participant in participants {
-        ensure!(
-            is_public_key(&participant.author),
-            "game participant is not a canonical Ed25519 key"
-        );
-        validate_game_role(&participant.role)?;
-        ensure!(
-            participant_roles.insert((participant.author.as_str(), participant.role.as_str())),
-            "duplicate game participant (author, role) assignment"
-        );
-    }
-    Ok(())
-}
-
-fn validate_game_data(name: &str, value: &serde_json::Value) -> Result<()> {
-    let mut writer = SerializedSizeLimit {
-        limit: MAX_GAME_DATA_BYTES,
-        written: 0,
-    };
-    match serde_json::to_writer(&mut writer, value) {
-        Ok(()) => Ok(()),
-        Err(_) if writer.written == MAX_GAME_DATA_BYTES => {
-            bail!("{name} is at most {MAX_GAME_DATA_BYTES} serialized bytes")
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn validate_token_name(value: &str) -> Result<()> {
-    validate_ascii_identifier("theme token name", value, 64)
-}
-
-fn validate_game_role(value: &str) -> Result<()> {
-    validate_ascii_identifier("game role identifier", value, 64)
-}
-
-fn validate_ascii_identifier(name: &str, value: &str, max_bytes: usize) -> Result<()> {
-    ensure!(
-        (1..=max_bytes).contains(&value.len())
-            && value.bytes().all(|byte| byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || b"-_.".contains(&byte)),
-        "{name} must be 1-{max_bytes} lower-case ASCII letters, digits, '-', '_' or '.'"
-    );
-    Ok(())
-}
-
-fn is_public_key(value: &str) -> bool {
-    if value.len() != 64
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return false;
-    }
-    let mut bytes = [0_u8; 32];
-    for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let high = (pair[0] as char).to_digit(16);
-        let low = (pair[1] as char).to_digit(16);
-        let (Some(high), Some(low)) = (high, low) else {
-            return false;
-        };
-        bytes[index] = ((high << 4) | low) as u8;
-    }
-    VerifyingKey::from_bytes(&bytes).is_ok()
 }
 
 #[cfg(test)]
@@ -2933,6 +2717,182 @@ mod tests {
     }
 
     #[test]
+    fn board_navigation_containment_does_not_reattach_a_superseded_post_reply() {
+        let creator = key(71);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&creator)).unwrap();
+        let thread = graph
+            .insert(thread(&creator, board.clone(), "supersession"))
+            .unwrap();
+        let original = graph
+            .insert(post(&creator, board.clone(), thread.clone(), "original"))
+            .unwrap();
+        let reply = graph
+            .insert(reply_with_note(
+                &creator,
+                board.clone(),
+                thread.clone(),
+                original.clone(),
+                None,
+                None,
+                "reply to the original",
+            ))
+            .unwrap();
+        let layers = ViewLayers::default();
+        let mut expected = vec![
+            (board.clone(), original.clone()),
+            (original.clone(), reply.clone()),
+        ];
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            expected
+        );
+
+        let replacement = graph
+            .insert(post(&creator, board.clone(), thread, "replacement"))
+            .unwrap();
+        let supersede = SignedBoardObject::sign(
+            &creator,
+            4,
+            "",
+            BoardObject::Supersede(Supersede {
+                board: board.clone(),
+                previous: original.clone(),
+                replacement: replacement.clone(),
+            }),
+        )
+        .unwrap();
+        graph.insert(supersede).unwrap();
+
+        let view = graph.compose_view(&board, &layers).unwrap();
+        assert!(!view.objects.contains(&original));
+        assert!(view.objects.contains(&reply));
+        assert!(view.objects.contains(&replacement));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            vec![(board, replacement)]
+        );
+    }
+
+    #[test]
+    fn board_navigation_containment_reuses_long_ancestry_without_revealing_hidden_nodes() {
+        let key = key(70);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&key)).unwrap();
+        let thread = graph
+            .insert(thread(&key, board.clone(), "long reply chain"))
+            .unwrap();
+        let root = graph
+            .insert(post(&key, board.clone(), thread.clone(), "root"))
+            .unwrap();
+        let mut parent = root.clone();
+        let mut replies = Vec::new();
+        for sequence in 0..32 {
+            parent = graph
+                .insert(reply_with_note(
+                    &key,
+                    board.clone(),
+                    thread.clone(),
+                    parent,
+                    None,
+                    None,
+                    &format!("reply {sequence}"),
+                ))
+                .unwrap();
+            replies.push(parent.clone());
+        }
+
+        let mut expected = vec![(board.clone(), root.clone())];
+        for member in &replies {
+            expected.push((root.clone(), member.clone()));
+        }
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph
+                .visible_containment(&board, &ViewLayers::default())
+                .unwrap(),
+            expected
+        );
+
+        let mut layers = ViewLayers::default();
+        layers.host_hidden.insert(replies[15].clone());
+        let last_visible_reply = replies.last().unwrap();
+        let view = graph.compose_view(&board, &layers).unwrap();
+        assert!(view.objects.contains(last_visible_reply));
+        expected.retain(|(_, member)| !replies[15..].contains(member));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn board_navigation_containment_requires_every_ancestor_visible() {
+        let key = key(69);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&key)).unwrap();
+        let thread = graph
+            .insert(thread(&key, board.clone(), "navigation"))
+            .unwrap();
+        let root = graph
+            .insert(post(&key, board.clone(), thread.clone(), "root"))
+            .unwrap();
+        let parent = graph
+            .insert(reply_with_note(
+                &key,
+                board.clone(),
+                thread.clone(),
+                root.clone(),
+                None,
+                None,
+                "parent",
+            ))
+            .unwrap();
+        let child = graph
+            .insert(reply_with_note(
+                &key,
+                board.clone(),
+                thread,
+                parent.clone(),
+                None,
+                None,
+                "child",
+            ))
+            .unwrap();
+
+        let mut expected = vec![
+            (board.clone(), root.clone()),
+            (root.clone(), parent.clone()),
+            (root.clone(), child.clone()),
+        ];
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph
+                .visible_containment(&board, &ViewLayers::default())
+                .unwrap(),
+            expected
+        );
+
+        let mut layers = ViewLayers::default();
+        layers.host_hidden.insert(parent);
+        let visible = graph.compose_view(&board, &layers).unwrap();
+        assert!(visible.objects.contains(&child));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            vec![(board.clone(), root)]
+        );
+
+        layers.host_hidden.insert(board.clone());
+        assert!(
+            graph
+                .visible_containment(&board, &layers)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn signed_typed_objects_round_trip_and_reject_forgery() {
         let signer = key(1);
         let signed = board(&signer);
@@ -3090,9 +3050,21 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        // #15142: 64 cases, not the 256 default — each case signs and
+        // inserts ~8 board objects (measured 22.6s at 256 cases in
+        // isolation, run 46325434537); same trade-off as the other
+        // crypto-heavy proptests in this workspace. The additional-rule
+        // vec is capped at 2 additional rules, not 5: every rule pays
+        // one sign plus a verify per graph on insert, and the two
+        // fixed revision-1 rules below carry the legal-duplicate
+        // regression, so 2..4 rules per case keep the revision
+        // tie-break variety at roughly half of the sign + verify
+        // bundle (measured 7.767s at 0..5 additional in isolation,
+        // run 46458153268).
         #[test]
         fn rules_resolution_is_independent_of_insertion_order(
-            additional in prop::collection::vec((1_u64..=3, "[a-z0-9]{0,8}"), 0..6)
+            additional in prop::collection::vec((1_u64..=3, "[a-z0-9]{0,8}"), 0..3)
         ) {
             let owner = key(41);
             // One signed board object for both graphs: signing it twice
@@ -3600,7 +3572,7 @@ mod tests {
         };
         assert_eq!(view.theme, Some(expected));
         assert!(view.objects.contains(&root_hash));
-        assert!(view.hidden.is_empty());
+        assert_eq!(view.hidden, [] as [HiddenObject; 0]);
 
         // Board bodies written before theme_ref existed still decode.
         let legacy: Board =
@@ -3662,7 +3634,7 @@ mod tests {
             .compose_view(&root_hash, &ViewLayers::default())
             .unwrap();
         assert!(view.objects.contains(&post_hash));
-        assert!(view.hidden.is_empty());
+        assert_eq!(view.hidden, [] as [HiddenObject; 0]);
         assert_eq!(view.moderation_log.len(), 2);
 
         // A second hide outnumbers the restore and hides it again.
@@ -3710,7 +3682,7 @@ mod tests {
             .insert(hex_encode(&alice.verifying_key().to_bytes()));
         layers.host_hidden.insert(bob_post.clone());
         let view = graph.compose_view(&root_hash, &layers).unwrap();
-        assert!(view.moderation_log.is_empty());
+        assert_eq!(view.moderation_log, [] as [ArtifactHash; 0]);
         assert_eq!(view.hidden.len(), 2);
         let by_object: BTreeMap<_, _> = view
             .hidden
@@ -3727,7 +3699,7 @@ mod tests {
             .unwrap();
         assert!(view.objects.contains(&alice_post));
         assert!(view.objects.contains(&bob_post));
-        assert!(view.hidden.is_empty());
+        assert_eq!(view.hidden, [] as [HiddenObject; 0]);
     }
 
     #[test]
@@ -3792,7 +3764,7 @@ mod tests {
             .unwrap();
         // The revoked moderator's hide no longer has an effect...
         assert!(view.objects.contains(&post_hash));
-        assert!(view.hidden.is_empty());
+        assert_eq!(view.hidden, [] as [HiddenObject; 0]);
         // ...but it stays in the public moderation log.
         assert_eq!(view.moderation_log, vec![hide_hash]);
     }
@@ -3949,7 +3921,7 @@ mod tests {
             .compose_view(&root_hash, &ViewLayers::default())
             .unwrap();
         assert!(view.objects.contains(&post_hash));
-        assert!(view.hidden.is_empty());
+        assert_eq!(view.hidden, [] as [HiddenObject; 0]);
         assert_eq!(view.moderation_log.len(), 1);
     }
 
@@ -4017,7 +3989,7 @@ mod tests {
             .compose_view(&root_hash, &ViewLayers::default())
             .unwrap();
         assert!(view.objects.contains(&post_hash));
-        assert!(view.hidden.is_empty());
+        assert_eq!(view.hidden, [] as [HiddenObject; 0]);
 
         // Nullify the revocation with a generic Supersede whose
         // replacement is an unrelated attestation: the original grant
@@ -4172,6 +4144,56 @@ mod tests {
         assert!(view.objects.contains(&posts[3]));
     }
 
+    #[test]
+    fn supersede_frontier_reactivates_when_suppressor_is_superseded() {
+        let owner = key(90);
+        let author = key(91);
+        let mut graph = BoardGraph::default();
+        let root_hash = graph.insert(board(&owner)).unwrap();
+        let thread_hash = graph
+            .insert(thread(&owner, root_hash.clone(), "General"))
+            .unwrap();
+        let mut posts = Vec::new();
+        for body in ["a", "b", "c", "d"] {
+            posts.push(
+                graph
+                    .insert(post(&author, root_hash.clone(), thread_hash.clone(), body))
+                    .unwrap(),
+            );
+        }
+        let supersede = |seq: u64, previous: ArtifactHash, replacement: ArtifactHash| {
+            SignedBoardObject::sign(
+                &author,
+                seq,
+                "",
+                BoardObject::Supersede(Supersede {
+                    board: root_hash.clone(),
+                    previous,
+                    replacement,
+                }),
+            )
+            .unwrap()
+        };
+        let s1 = graph
+            .insert(supersede(2, posts[0].clone(), posts[1].clone()))
+            .unwrap();
+        let s2 = graph
+            .insert(supersede(3, posts[2].clone(), posts[3].clone()))
+            .unwrap();
+        let s3 = graph.insert(supersede(4, s1, s2.clone())).unwrap();
+        graph.insert(supersede(5, s3, s2)).unwrap();
+
+        let view = graph
+            .compose_view(&root_hash, &ViewLayers::default())
+            .unwrap();
+        // S4 disables S3, so S1 reactivates and still supersedes A; S2
+        // remains active and supersedes C.
+        assert!(!view.objects.contains(&posts[0]));
+        assert!(view.objects.contains(&posts[1]));
+        assert!(!view.objects.contains(&posts[2]));
+        assert!(view.objects.contains(&posts[3]));
+    }
+
     fn listing(
         key: &SigningKey,
         seq: u64,
@@ -4300,7 +4322,7 @@ mod tests {
 
         // A second pass is a no-op: the hosts have converged.
         let again = replica.replicate_board_from(&source, &root).unwrap();
-        assert!(again.transferred.is_empty());
+        assert_eq!(again.transferred, [] as [ArtifactHash; 0]);
         assert_eq!(again.status.state, ReplicaState::Complete);
     }
 
@@ -7276,10 +7298,9 @@ mod tests {
         let mut expected_backlinks = vec![post_hash.clone(), plain_hash.clone()];
         expected_backlinks.sort();
         assert_eq!(graph.note_backlinks(&note_object), expected_backlinks);
-        assert!(
-            graph
-                .note_backlinks(&ArtifactHash::new("d".repeat(64)).unwrap())
-                .is_empty()
+        assert_eq!(
+            graph.note_backlinks(&ArtifactHash::new("d".repeat(64)).unwrap()),
+            [] as [ArtifactHash; 0]
         );
         assert_ne!(plain_hash, post_hash);
 
@@ -7391,11 +7412,10 @@ mod tests {
             graph.note_edges_from(&plain_reply_hash),
             vec![NoteEdge::Discusses(note_object.clone())]
         );
-        assert!(graph.note_edges_from(&elsewhere_hash).is_empty());
-        assert!(
-            graph
-                .note_edges_from(&ArtifactHash::new("d".repeat(64)).unwrap())
-                .is_empty()
+        assert_eq!(graph.note_edges_from(&elsewhere_hash), [] as [NoteEdge; 0]);
+        assert_eq!(
+            graph.note_edges_from(&ArtifactHash::new("d".repeat(64)).unwrap()),
+            [] as [NoteEdge; 0]
         );
     }
 
@@ -7494,10 +7514,13 @@ mod tests {
         )
         .unwrap();
         let tombstone_hash = graph.insert(tombstone).unwrap();
-        assert!(graph.note_backlinks(&note_object).is_empty());
-        assert!(graph.note_embeds().is_empty());
-        assert!(graph.note_discussions().is_empty());
-        assert!(graph.note_edges_from(&share_hash).is_empty());
+        assert_eq!(graph.note_backlinks(&note_object), [] as [ArtifactHash; 0]);
+        assert_eq!(graph.note_embeds(), [] as [(ArtifactHash, &NoteRef); 0]);
+        assert_eq!(
+            graph.note_discussions(),
+            [] as [(ArtifactHash, ArtifactHash); 0]
+        );
+        assert_eq!(graph.note_edges_from(&share_hash), [] as [NoteEdge; 0]);
 
         // Superseding the tombstone restores the share: the tombstone
         // loses effect, so the embeds edge — and the backlink — come

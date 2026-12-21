@@ -8,15 +8,281 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer as _, SigningKey};
+use id_core::canonical_cbor::{Value, decode_canonical, encode_canonical};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::talk_page::{
-    ChainError, ChangeKind, ChangelogEntry, EntryDraft, EntryRef, OpLogRange, PostDraft, Redaction,
-    RedactionReason, RedactionTarget, Rendered, SignedEntry, TalkPageError, TalkPost, render_post,
-    render_summary, verify_chain, verify_chain_bytes, verify_chain_to_head,
+    BODY_COMMITMENT_DOMAIN, BodyMaterial, ChainError, ChangeKind, ChangelogEntry, EntryDraft,
+    EntryRef, OpLogRange, PostDraft, Redaction, RedactionReason, RedactionTarget, Rendered,
+    SignedEntry, TalkPageError, TalkPost, render_post, render_summary, verify_chain,
+    verify_chain_bytes, verify_chain_to_head,
 };
+use proptest::prelude::*;
 
 const OBJECT: &[u8] = b"object-1";
+
+fn text(value: &str) -> Value {
+    Value::Text(value.to_owned())
+}
+
+fn wire_id(id: ContentId) -> Value {
+    Value::Array(vec![
+        text(id.profile().token()),
+        Value::Bytes(id.digest().to_vec()),
+    ])
+}
+
+fn fields(bytes: &[u8]) -> Vec<(Value, Value)> {
+    let Value::Map(fields) = decode_canonical(bytes).unwrap() else {
+        panic!("record must be a map");
+    };
+    fields
+}
+
+fn replace_field(bytes: &[u8], name: &str, replacement: Value) -> Vec<u8> {
+    let mut fields = fields(bytes);
+    let (_, value) = fields
+        .iter_mut()
+        .find(|(key, _)| *key == text(name))
+        .unwrap();
+    *value = replacement;
+    encode_canonical(&Value::Map(fields)).unwrap()
+}
+
+/// Oracle: independently hash the specified domain || salt || UTF-8 bytes,
+/// without using BodyMaterial::commitment or ContentId::of_bytes.
+fn commitment_oracle(body: &str, salt: &[u8; 32]) -> ContentId {
+    let mut hasher = blake3::Hasher::new();
+    assert_eq!(BODY_COMMITMENT_DOMAIN, b"id.talk-body-commitment/v1\0");
+    hasher.update(b"id.talk-body-commitment/v1\0");
+    hasher.update(salt);
+    hasher.update(body.as_bytes());
+    ContentId::new(HashProfile::RawBlake3_256, *hasher.finalize().as_bytes())
+}
+
+/// Hand-sign the original v1 wire schema, never a rewritten v2 record.
+/// Returns (signed/chained record, full storage bytes, bare body hash).
+fn legacy_fixture(is_post: bool, body: &str) -> (Vec<u8>, Vec<u8>, ContentId) {
+    let signer = key(17);
+    let bare_hash = ContentId::new(
+        HashProfile::RawBlake3_256,
+        *blake3::hash(body.as_bytes()).as_bytes(),
+    );
+    let mut unsigned = vec![
+        (text("authored_at"), Value::UInt(100)),
+        (text("object_id"), Value::Bytes(OBJECT.to_vec())),
+        (text("v"), Value::UInt(1)),
+    ];
+    let domain = if is_post {
+        unsigned.extend([
+            (
+                text("author"),
+                Value::Bytes(signer.verifying_key().to_bytes().to_vec()),
+            ),
+            (text("body_hash"), wire_id(bare_hash)),
+            (text("parent_post_id"), Value::Null),
+            (text("supersedes"), Value::Null),
+        ]);
+        b"id.talk-post/v1\0".as_slice()
+    } else {
+        unsigned.extend([
+            (
+                text("actor"),
+                Value::Bytes(signer.verifying_key().to_bytes().to_vec()),
+            ),
+            (text("kind"), text("edit")),
+            (text("prev_hash"), Value::Null),
+            (text("refs"), Value::Array(vec![])),
+            (text("seq"), Value::UInt(0)),
+            (text("summary_hash"), wire_id(bare_hash)),
+        ]);
+        b"id.changelog-entry/v1\0".as_slice()
+    };
+    let mut signing_bytes = domain.to_vec();
+    signing_bytes.extend(encode_canonical(&Value::Map(unsigned.clone())).unwrap());
+    unsigned.push((
+        text("signature"),
+        Value::Bytes(signer.sign(&signing_bytes).to_bytes().to_vec()),
+    ));
+    if !is_post {
+        unsigned.push((text("received_at"), Value::UInt(200)));
+    }
+    let record = encode_canonical(&Value::Map(unsigned.clone())).unwrap();
+    unsigned.push((text(if is_post { "body" } else { "summary" }), text(body)));
+    (
+        record,
+        encode_canonical(&Value::Map(unsigned)).unwrap(),
+        bare_hash,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn salted_commitments_match_the_independent_oracle(
+        body in ".{1,128}",
+        salt in any::<[u8; 32]>(),
+        changed_index in 0..32usize,
+    ) {
+        // Oracle: BLAKE3(domain || salt || body), not the legacy bare hash.
+        let material = BodyMaterial::from_parts(body.clone(), salt).unwrap();
+        let commitment = material.commitment().unwrap();
+        prop_assert_eq!(commitment, commitment_oracle(&body, &salt));
+        prop_assert_ne!(*commitment.digest(), *blake3::hash(body.as_bytes()).as_bytes());
+        let mut other_salt = salt;
+        other_salt[changed_index] ^= 1;
+        let other = BodyMaterial::from_parts(body.clone(), other_salt).unwrap();
+        prop_assert_eq!(other.commitment().unwrap(), commitment_oracle(&body, &other_salt));
+        prop_assert_ne!(commitment, other.commitment().unwrap());
+    }
+
+    #[test]
+    fn body_sidecars_round_trip_and_tampering_cannot_rehydrate(
+        body in ".{1,128}",
+        changed_index in 0..32usize,
+    ) {
+        // Oracle: exact material round-trip and the signed commitment bind
+        // both sidecar fields; failed attachment leaves record and body intact.
+        let original = post(&body, &key(1));
+        let material = original.body_material().unwrap().unwrap();
+        let bytes = material.canonical_bytes().unwrap();
+        let decoded = BodyMaterial::from_canonical_bytes(&bytes).unwrap();
+        prop_assert_eq!(&decoded, &material);
+        prop_assert_eq!(decoded.body(), body.as_str());
+        prop_assert_eq!(decoded.commitment().unwrap(), commitment_oracle(&body, material.salt()));
+        let record = original.record_bytes().unwrap();
+        let mut stored = TalkPost::from_canonical_bytes(&record).unwrap();
+        let mut wrong_salt = *material.salt();
+        wrong_salt[changed_index] ^= 1;
+        let tampered_salt = replace_field(&bytes, "salt", Value::Bytes(wrong_salt.to_vec()));
+        let tampered_body = replace_field(&bytes, "body", text(&format!("{body}!")));
+        for tampered in [tampered_salt, tampered_body] {
+            let wrong = BodyMaterial::from_canonical_bytes(&tampered).unwrap();
+            prop_assert!(stored.attach_body_material(wrong).is_err());
+            prop_assert_eq!(stored.body(), None);
+            prop_assert_eq!(stored.record_bytes().unwrap(), record.clone());
+        }
+        let short_salt = replace_field(&bytes, "salt", Value::Bytes(vec![0; 31]));
+        prop_assert!(BodyMaterial::from_canonical_bytes(&short_salt).is_err());
+        stored.attach_body_material(decoded).unwrap();
+        stored.verify().unwrap();
+        prop_assert_eq!(stored, original);
+    }
+}
+
+#[test]
+fn v2_record_only_decoding_excludes_material_and_preserves_identity() {
+    // Oracle: the signed/chained CBOR map contains neither plaintext nor salt;
+    // deleting sidecars cannot alter the exact identity-defining bytes.
+    let original = post("record-only post", &key(1));
+    let record = original.record_bytes().unwrap();
+    let post_fields = fields(&record);
+    assert!(
+        post_fields
+            .iter()
+            .all(|(name, _)| *name != text("body") && *name != text("body_salt"))
+    );
+    assert!(post_fields.contains(&(text("v"), Value::UInt(2))));
+    let mut stored = TalkPost::from_canonical_bytes(&record).unwrap();
+    assert_eq!(stored.body(), None);
+    assert_eq!(stored.body_material().unwrap(), None);
+    assert_eq!(stored.record_bytes().unwrap(), record);
+    assert_eq!(stored.post_id(), original.post_id());
+    stored
+        .attach_body_material(original.body_material().unwrap().unwrap())
+        .unwrap();
+    assert_eq!(stored, original);
+    assert_eq!(stored.post_id(), original.post_id());
+
+    let entry = SignedEntry::sign(
+        EntryDraft::genesis(OBJECT.to_vec(), ChangeKind::Edit, 100)
+            .with_summary("record-only summary"),
+        &key(2),
+    )
+    .unwrap()
+    .receive(200);
+    let record = entry.record_bytes().unwrap();
+    let entry_fields = fields(&record);
+    assert!(
+        entry_fields
+            .iter()
+            .all(|(name, _)| *name != text("summary") && *name != text("summary_salt"))
+    );
+    assert!(entry_fields.contains(&(text("v"), Value::UInt(2))));
+    let stored = ChangelogEntry::from_canonical_bytes(&record).unwrap();
+    assert_eq!(stored.signed().summary(), None);
+    assert_eq!(stored.signed().summary_material().unwrap(), None);
+    assert_eq!(stored.record_bytes().unwrap(), record);
+    assert_eq!(stored.entry_hash(), entry.entry_hash());
+    assert_eq!(
+        stored.signed().summary_hash(),
+        entry.signed().summary_hash()
+    );
+    verify_chain(OBJECT, None, &[stored]).unwrap();
+}
+
+#[test]
+fn hand_signed_v1_posts_preserve_record_signature_id_and_bare_hash_validation() {
+    // Oracle: independently signed original v1 fields and BLAKE3(body), not
+    // v2 output coerced to v1. Exact record equality also preserves signature.
+    let (record, bytes, bare_hash) = legacy_fixture(true, "legacy post");
+    let decoded = TalkPost::from_canonical_bytes(&bytes).unwrap();
+    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+    assert_eq!(decoded.record_bytes().unwrap(), record);
+    assert_eq!(decoded.body_hash(), bare_hash);
+    assert_eq!(
+        decoded.post_id().unwrap(),
+        ContentId::new(
+            HashProfile::RawBlake3_256,
+            *blake3::hash(&record).as_bytes(),
+        )
+    );
+    decoded.verify().unwrap();
+    let tampered = replace_field(&bytes, "body", text("different body"));
+    assert_eq!(
+        TalkPost::from_canonical_bytes(&tampered),
+        Err(TalkPageError::Invalid(
+            "post body does not match its signed hash",
+        ))
+    );
+}
+
+#[test]
+fn hand_signed_v1_changelog_preserves_record_signature_id_and_bare_hash_validation() {
+    // Oracle: the historical v1 signature domain/schema and bare BLAKE3
+    // summary hash; received_at belongs in the chain hash, not the signature.
+    let (record, bytes, bare_hash) = legacy_fixture(false, "legacy summary");
+    let decoded = ChangelogEntry::from_canonical_bytes(&bytes).unwrap();
+    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+    assert_eq!(decoded.record_bytes().unwrap(), record);
+    assert_eq!(decoded.signed().summary_hash(), Some(bare_hash));
+    let mut record_only = ChangelogEntry::from_canonical_bytes(&record).unwrap();
+    assert_eq!(record_only.signed().summary(), None);
+    record_only
+        .attach_legacy_summary("legacy summary".to_owned())
+        .unwrap();
+    assert_eq!(record_only.canonical_bytes().unwrap(), bytes);
+    assert_eq!(
+        record_only.entry_hash().unwrap(),
+        decoded.entry_hash().unwrap()
+    );
+    assert_eq!(
+        decoded.entry_hash().unwrap(),
+        ContentId::new(
+            HashProfile::RawBlake3_256,
+            *blake3::hash(&record).as_bytes(),
+        )
+    );
+    verify_chain(OBJECT, None, &[decoded]).unwrap();
+    let tampered = replace_field(&bytes, "summary", text("different summary"));
+    assert_eq!(
+        ChangelogEntry::from_canonical_bytes(&tampered),
+        Err(TalkPageError::Invalid(
+            "summary does not match its signed hash",
+        ))
+    );
+}
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -73,13 +339,48 @@ fn post_id_is_the_hash_of_the_canonical_record() {
     id.verify(&first.record_bytes().unwrap()).unwrap();
     assert_eq!(first.author(), &author.verifying_key().to_bytes());
     assert_eq!(first.body(), Some("hello"));
-    first.body_hash().verify(b"hello").unwrap();
+    assert_eq!(
+        first
+            .body_material()
+            .unwrap()
+            .unwrap()
+            .commitment()
+            .unwrap(),
+        first.body_commitment()
+    );
 
     let decoded = TalkPost::from_canonical_bytes(&first.canonical_bytes().unwrap()).unwrap();
     assert_eq!(decoded, first);
     assert_eq!(decoded.post_id().unwrap(), id);
 
     assert_ne!(post("hello!", &author).post_id().unwrap(), id);
+}
+
+#[test]
+fn posts_with_same_body_receive_distinct_commitments() {
+    let author = key(1);
+    let first = post("same body", &author);
+    let second = post("same body", &author);
+
+    // Oracle: the #14278 commitment includes a fresh per-body salt, so equal
+    // plaintexts must not produce equal retained commitments.
+    assert_ne!(first.body_hash(), second.body_hash());
+}
+
+#[test]
+fn changelog_summaries_with_same_text_receive_distinct_commitments() {
+    let actor = key(1);
+    let sign = || {
+        SignedEntry::sign(
+            EntryDraft::genesis(OBJECT.to_vec(), ChangeKind::Edit, 20).with_summary("same summary"),
+            &actor,
+        )
+        .unwrap()
+    };
+
+    // Oracle: the #14278 commitment includes a fresh per-body salt, so equal
+    // plaintext summaries must not produce equal retained commitments.
+    assert_ne!(sign().summary_hash(), sign().summary_hash());
 }
 
 #[test]
@@ -330,11 +631,15 @@ fn each_entry_has_exactly_one_signing_actor() {
     assert_eq!(entry.actor(), &actor.verifying_key().to_bytes());
     assert_eq!(entry.on_behalf_of(), Some(&user));
     assert_eq!(entry.summary(), Some("fixed a typo"));
-    entry
-        .summary_hash()
-        .unwrap()
-        .verify(b"fixed a typo")
-        .unwrap();
+    assert_eq!(
+        entry
+            .summary_material()
+            .unwrap()
+            .unwrap()
+            .commitment()
+            .unwrap(),
+        entry.summary_hash().unwrap()
+    );
 
     // A proxy names at most one user it acts for.
     let two_users = EntryDraft::genesis(OBJECT.to_vec(), ChangeKind::Edit, 1).with_refs(vec![
@@ -485,6 +790,13 @@ fn a_redacted_post_renders_as_a_tombstone_with_both_actors() {
     // Dropping the body leaves the signed record and post id as they were.
     let stored = original.redacted(&redaction).unwrap();
     assert_eq!(stored.body(), None);
+    // Oracle: erasure removes both plaintext and its salt sidecar while the
+    // exact signed record (including signature) and post identity stay fixed.
+    assert!(original.body_material().unwrap().is_some());
+    assert_eq!(stored.body_material().unwrap(), None);
+    let erased_fields = fields(&stored.canonical_bytes().unwrap());
+    assert!(erased_fields.contains(&(text("body"), Value::Null)));
+    assert!(erased_fields.contains(&(text("body_salt"), Value::Null)));
     stored.verify().unwrap();
     assert_eq!(stored.post_id().unwrap(), post_id);
     assert_eq!(stored.record_bytes(), original.record_bytes());
@@ -539,6 +851,14 @@ fn a_redacted_summary_keeps_the_chain_and_its_attribution() {
     let mut stored = entries.clone();
     stored[1] = entries[1].summary_redacted(&redaction).unwrap();
     assert_eq!(stored[1].signed().summary(), None);
+    // Oracle: erasing both summary and salt leaves the signed/chained bytes
+    // and thus all downstream links unchanged, not merely the visible text.
+    assert!(entries[1].signed().summary_material().unwrap().is_some());
+    assert_eq!(stored[1].signed().summary_material().unwrap(), None);
+    let erased_fields = fields(&stored[1].canonical_bytes().unwrap());
+    assert!(erased_fields.contains(&(text("summary"), Value::Null)));
+    assert!(erased_fields.contains(&(text("summary_salt"), Value::Null)));
+    assert_eq!(stored[1].record_bytes(), entries[1].record_bytes());
     assert_eq!(stored[1].entry_hash(), entries[1].entry_hash());
     // The chain verifies both before and after the summary is dropped,
     // also when read back from storage.

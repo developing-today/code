@@ -10,9 +10,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256Hex } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
-import { KV_CATALOG, kvPipelineBody, privateScopePrefix, type KvPrimary, type KvValue } from "../src/kv-door.ts";
+import {
+  KV_CATALOG,
+  kvPipelineBody,
+  migrateKvPrimary,
+  privateScopePrefix,
+  type KvPrimary,
+  type KvValue,
+} from "../src/kv-door.ts";
 import { dispatch } from "../src/router.ts";
+import { openD1KvTenancyStore } from "../src/d1-kv-tenancy.ts";
+import type { KvTenancyAuthority } from "../src/membership.ts";
 import { SqlitePrimary } from "./kv-primary.ts";
+import { withDb } from "./d1-double.ts";
 import {
   AUDIENCE,
   BINDING_A,
@@ -325,10 +335,256 @@ test("the private scope prefix matches the client crate's", () => {
 
 test("health reports whether the kv primary is configured, never its URL", async () => {
   const unset = await dispatch(new Request("https://fleet-hosted.test/health"), h.deps);
-  assert.deepEqual(((await unset.json()) as { kv: unknown }).kv, { primary_configured: false });
+  assert.deepEqual(((await unset.json()) as { kv: unknown }).kv, { primary_configured: false, groups_configured: 0 });
   const config = configFromEnv({ KV_LIBSQL_URL: "libsql://kv.example.test", KV_LIBSQL_AUTH_TOKEN: "x" });
   const set = await dispatch(new Request("https://fleet-hosted.test/health"), { ...h.deps, config });
   const body = await set.text();
   assert.match(body, /"primary_configured":true/);
   assert.doesNotMatch(body, /kv\.example\.test/);
+});
+
+// --- the group door -----------------------------------------------------
+//
+// Oracle: #13316 acceptance 4 and design D014 — a group database exists
+// iff a kv_grants row authorizes it. The group door must forward a
+// pipeline to the group database only when a grant on the shared
+// primary names that database for the batch's namespaces, and the
+// bytes must land in the group database, never the shared primary.
+
+function groupPost(token: string, database: string, body: unknown): Request {
+  return bearerReq(`/v1/kv/groups/${database}/v2/pipeline`, token, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function groupCall(
+  deps: Awaited<ReturnType<typeof depsWith>> & { kvGroupPrimaries?: ReadonlyMap<string, KvPrimary> },
+  token: string,
+  database: string,
+  statements: { sql: string; args: KvValue[] }[],
+) {
+  const res = await dispatch(groupPost(token, database, kvPipelineBody(statements)), deps);
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+function grantUpsert(database: string, namespace: string) {
+  return [
+    {
+      sql: sqlOf("grants.upsert"),
+      args: [text("repo-code"), text(database), text(REGISTRY), text(namespace), text("read,write,delete")],
+    },
+  ];
+}
+
+function groupAuthority(active = true): KvTenancyAuthority {
+  return {
+    async lookupGroupMembership(bindingId, groupId) {
+      if (bindingId !== BINDING_A || groupId !== "repo-code" || !active) return null;
+      return {
+        bindingId,
+        groupId,
+        active: true,
+        revision: 1,
+        recordedAt: "2026-12-05T00:00:00.000Z",
+      };
+    },
+    async lookupNamespaceOwner() {
+      return null;
+    },
+    async appendMembership(event) {
+      return event;
+    },
+    async appendNamespaceOwnership(event) {
+      return event;
+    },
+  };
+}
+
+/** A shared primary and a group database, with namespace "fleet"
+ * defined on the primary and — the provisioning step — replicated
+ * into the group database. No grant row unless `grant` is set. */
+async function seededGroup(grant: boolean) {
+  const primary = new SqlitePrimary();
+  const groupDb = new SqlitePrimary();
+  const deps = {
+    ...(await depsWith(primary)),
+    kvGroupPrimaries: new Map<string, KvPrimary>([["code-build", groupDb]]),
+    kvTenancyAuthority: groupAuthority(),
+  };
+  const defined = await call(deps, adminA, defineNamespace("fleet", "fleet-shared"));
+  assert.equal(defined.status, 200, JSON.stringify(defined.body));
+  if (grant) {
+    // Seed a fixture grant directly. The public KV pipeline refuses
+    // grants.upsert until authoritative membership admission is wired.
+    primary.db.prepare(sqlOf("grants.upsert")).run("repo-code", "code-build", REGISTRY, "fleet", "read,write,delete");
+  }
+  // Provisioning brings the group database's schema up itself, then
+  // replicates the definition; the door migrates again per request,
+  // which is a no-op by then.
+  await migrateKvPrimary(groupDb);
+  const replicated = await groupDb.pipeline(kvPipelineBody(defineNamespace("fleet", "fleet-shared")));
+  assert.equal(replicated.status, 200, JSON.stringify(replicated.body));
+  return { primary, groupDb, deps };
+}
+
+test("a granted group pipeline lands in the group database, not the shared primary", async () => {
+  const { primary, deps } = await seededGroup(true);
+  const write = await groupCall(
+    deps,
+    userA,
+    "code-build",
+    cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A),
+  );
+  assert.equal(write.status, 200, JSON.stringify(write.body));
+  assert.deepEqual(stepRows(write.body, 5)[0][2], { type: "text", value: "committed" });
+  const read = await groupCall(deps, userA, "code-build", headRead("fleet-shared", "fleet", "build"));
+  assert.deepEqual(stepRows(read.body, 1)[0][2], blob("green"));
+  // The shared primary holds no head for the key: placement is real.
+  const onPrimary = await call(deps, userA, headRead("fleet-shared", "fleet", "build"));
+  assert.equal(stepRows(onPrimary.body, 1).length, 0);
+  assert.ok(primary.bodies.length > 0, "the grant check ran against the primary");
+});
+
+test("a group pipeline without a grant refuses and forwards nothing", async () => {
+  const { groupDb, deps } = await seededGroup(false);
+  const before = groupDb.bodies.length;
+  const res = await groupCall(deps, userA, "code-build", cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A));
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error, "namespace_not_granted");
+  assert.equal(groupDb.bodies.length, before, "nothing reached the group database");
+});
+
+test("a group pipeline checks current membership on every request", async () => {
+  const { groupDb, deps } = await seededGroup(true);
+  deps.kvTenancyAuthority = groupAuthority(false);
+  const before = groupDb.bodies.length;
+  const res = await groupCall(deps, userA, "code-build", headRead("fleet-shared", "fleet", "build"));
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error, "kv_group_membership_required");
+  assert.equal(groupDb.bodies.length, before, "revoked membership prevents forwarding");
+});
+
+test("grant upsert fails closed before any primary write until membership authority is configured", async () => {
+  const primary = new SqlitePrimary();
+  const deps = await depsWith(primary);
+  const before = primary.bodies.length;
+  const ordinary = await call(deps, userA, grantUpsert("code-build", "fleet"));
+  assert.equal(ordinary.status, 403);
+  assert.equal(ordinary.body.error, "kv_admin_required");
+  const admin = await call(deps, adminA, grantUpsert("code-build", "fleet"));
+  assert.equal(admin.status, 503);
+  assert.equal(admin.body.error, "kv_membership_unavailable");
+  assert.equal(primary.bodies.length, before, "the rejected request never reached the primary");
+});
+
+test(
+  "grant upsert requires active membership, namespace ownership, and independent kv-admin before writing",
+  withDb(async (db) => {
+    const primary = new SqlitePrimary();
+    const deps = await depsWith(primary);
+    const authority = openD1KvTenancyStore(db);
+    deps.kvTenancyAuthority = authority;
+    const before = primary.bodies.length;
+    const absent = await call(deps, adminA, grantUpsert("code-build", "fleet"));
+    assert.equal(absent.status, 403);
+    assert.equal(absent.body.error, "membership_absent");
+    assert.equal(primary.bodies.length, before, "a refused admission never reaches the primary");
+
+    const at = "2026-12-05T00:00:00.000Z";
+    await authority.appendMembership(
+      {
+        mutationId: "grant-member-add",
+        actorBindingId: BINDING_A,
+        subjectBindingId: BINDING_A,
+        groupId: "repo-code",
+        operation: "add",
+        revision: 1,
+        recordedAt: at,
+      },
+      0,
+    );
+    await authority.appendNamespaceOwnership(
+      {
+        mutationId: "grant-owner-assign",
+        actorBindingId: BINDING_A,
+        registry: REGISTRY,
+        namespace: "fleet",
+        ownerBindingId: BINDING_A,
+        operation: "assign",
+        revision: 1,
+        recordedAt: at,
+      },
+      0,
+    );
+    const admitted = await call(deps, adminA, grantUpsert("code-build", "fleet"));
+    assert.equal(admitted.status, 200, JSON.stringify(admitted.body));
+    assert.equal(
+      primary.db.prepare("SELECT group_id FROM kv_grants WHERE database_name = ?").get("code-build")?.group_id,
+      "repo-code",
+    );
+
+    const ordinary = await call(deps, userA, grantUpsert("other-db", "fleet"));
+    assert.equal(ordinary.status, 403);
+    assert.equal(ordinary.body.error, "kv_admin_required");
+    assert.equal(primary.db.prepare("SELECT COUNT(*) AS count FROM kv_grants").get()?.count, 1);
+  }),
+);
+
+test("a group database the deployment does not provision refuses group_db_unprovisioned", async () => {
+  const { deps } = await seededGroup(true);
+  const res = await groupCall(deps, userA, "other-db", cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A));
+  assert.equal(res.status, 503);
+  assert.equal(res.body.error, "group_db_unprovisioned");
+  const noGroups = await groupCall(
+    await depsWith(new SqlitePrimary()),
+    userA,
+    "code-build",
+    headRead("s", "fleet", "k"),
+  );
+  assert.equal(noGroups.status, 503);
+  assert.equal(noGroups.body.error, "group_db_unprovisioned");
+});
+
+test("admin statements refuse on the group door, even for an admin", async () => {
+  const { groupDb, deps } = await seededGroup(true);
+  const before = groupDb.bodies.length;
+  const res = await groupCall(deps, adminA, "code-build", defineNamespace("fleet", "fleet-shared"));
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error, "kv_group_admin_refused");
+  assert.equal(groupDb.bodies.length, before, "nothing reached the group database");
+});
+
+test("the group door scope check runs against the group database's own definitions", async () => {
+  const primary = new SqlitePrimary();
+  const groupDb = new SqlitePrimary();
+  const deps = {
+    ...(await depsWith(primary)),
+    kvGroupPrimaries: new Map<string, KvPrimary>([["code-build", groupDb]]),
+    kvTenancyAuthority: groupAuthority(),
+  };
+  const defined = await call(deps, adminA, defineNamespace("fleet", "fleet-shared"));
+  assert.equal(defined.status, 200, JSON.stringify(defined.body));
+  primary.db.prepare(sqlOf("grants.upsert")).run("repo-code", "code-build", REGISTRY, "fleet", "read,write,delete");
+  // No provisioning replication: the group database has the schema
+  // (the door migrates it) but no namespace definition of its own.
+  const res = await groupCall(deps, userA, "code-build", cas("fleet-shared", "fleet", "build", 0, "green", BINDING_A));
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error, "kv_scope_refused");
+});
+
+test("group database configuration parses by name and health counts it without naming it", async () => {
+  const config = configFromEnv({
+    KV_GROUP_LIBSQL_URLS: JSON.stringify({ "code-build": "libsql://group.example.test", "bad name": "libsql://x" }),
+    KV_GROUP_LIBSQL_AUTH_TOKENS: JSON.stringify({ "code-build": "tok" }),
+  });
+  assert.deepEqual(config.kvGroupLibsql, {
+    "code-build": { url: "libsql://group.example.test", authToken: "tok" },
+  });
+  assert.deepEqual(configFromEnv({ KV_GROUP_LIBSQL_URLS: "{not json" }).kvGroupLibsql, {});
+  const res = await dispatch(new Request("https://fleet-hosted.test/health"), { ...h.deps, config });
+  const body = await res.text();
+  assert.match(body, /"groups_configured":1/);
+  assert.doesNotMatch(body, /group\.example\.test/);
 });

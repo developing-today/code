@@ -35,7 +35,14 @@ use anyhow::{Context, Result, bail};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
-use crate::world::{Authority, WorldHandle, WorldLimits};
+use crate::host_snapshots::{
+    SNAPSHOT_DIR_NAME, SnapshotPolicy, SnapshotRun, SnapshotSet, is_due, list_sets, prune_plan,
+    remove_sets, replaces_previous, set_file_name, usage, world_snapshot_dir,
+};
+use crate::world::{
+    Authority, CoordinatorJournalEntry, EntityOwner, HandoffOperations, OwnerAssignment,
+    WorldHandle, WorldLimits,
+};
 use crate::world_doctor::{JournalFacts, journal_facts};
 use crate::world_export::{
     ExportManifest, export_world_to_file, import_world_from_file, read_export_manifest,
@@ -43,7 +50,17 @@ use crate::world_export::{
 use crate::world_limits::RuntimeLimits;
 use crate::world_session::WorldService;
 use crate::world_storage::{JOURNAL_FILE, WalkLimits, inventory};
-use crate::world_store::{OpenReport, open_world};
+use crate::world_store::{OpenReport, open_world, open_world_in_partition};
+
+mod live;
+mod migrate;
+
+pub use live::{
+    HOST_KEY_NAME, HostCeilings, WorldEgress, WorldInspection, WorldRunLimits, import_into_root,
+    inspect_world, open_in_root, settings_body, snapshot_live_world, snapshot_settings_body,
+};
+use live::{open_in_root_with_jurisdiction, restore_export_dir};
+pub use migrate::MigrationOut;
 
 /// Version of the [`HostFile`] schema written by this module.
 pub const HOST_FILE_VERSION: u32 = 1;
@@ -154,6 +171,73 @@ pub struct WorldRecord {
     /// opening the data root, after a restart or a crash (#10696).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_recovery: Option<RecoveryRecord>,
+    /// This world's own snapshot cadence and retention (#13739), in place
+    /// of the host-wide default. An off policy here turns scheduled
+    /// snapshots off for this world alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshots: Option<SnapshotPolicy>,
+    /// Most bytes the world's directory may hold for it to wake
+    /// (#13748). `None`: no limit. See [`check_disk_limit`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_limit_bytes: Option<u64>,
+    /// Explicit supervisor catalog binding, not a routing or residency guarantee.
+    /// Legacy and rebuilt records remain unassigned; never infer a label.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_jurisdiction"
+    )]
+    jurisdiction: Option<String>,
+    /// Region name → shard world name, for a coordinator world (#3898).
+    /// Bound only by [`HostFile::bind_region`], never reassigned; an owner's
+    /// jurisdiction is resolved from the shard world's stored record, not
+    /// from a caller-supplied label.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    regions: BTreeMap<String, String>,
+    /// This host handed the world to another host (#20627): it is fenced
+    /// archived at the recorded journal head and refuses a plain restore
+    /// until an operator aborts the migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrated_out: Option<MigrationOut>,
+}
+
+impl WorldRecord {
+    /// The explicitly recorded jurisdiction, or `None` for unassigned worlds.
+    pub fn jurisdiction(&self) -> Option<&str> {
+        self.jurisdiction.as_deref()
+    }
+
+    /// The shard world this coordinator world binds `region` to, if any.
+    pub fn region_shard(&self, region: &str) -> Option<&str> {
+        self.regions.get(region).map(String::as_str)
+    }
+}
+
+// Matches hosted_world_partition's label syntax without depending on the CLI
+// facade. Validation is syntax only: the caller must establish authority.
+fn validate_jurisdiction(label: &str) -> Result<()> {
+    if label.is_empty()
+        || label.len() > 63
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        bail!("invalid world jurisdiction label");
+    }
+    Ok(())
+}
+
+fn deserialize_jurisdiction<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let label = Option::<String>::deserialize(deserializer)?;
+    if let Some(label) = &label {
+        validate_jurisdiction(label).map_err(serde::de::Error::custom)?;
+    }
+    Ok(label)
 }
 
 /// The result of replaying a world the host file recorded live, when a
@@ -218,16 +302,347 @@ pub struct HostFile {
     /// World name (directory name) → record.
     #[serde(default)]
     pub worlds: BTreeMap<String, WorldRecord>,
+    /// Host-wide snapshot cadence and retention for live worlds (#13739).
+    /// Absent means scheduled snapshots are off unless a world sets its
+    /// own policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshots: Option<SnapshotPolicy>,
+    /// Where snapshot sets live, when not `<data root>/.snapshots`: an
+    /// absolute path, typically another disk or a mounted off-host store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_dir: Option<PathBuf>,
 }
 
 impl HostFile {
-    /// Empty host file for `root`.
+    /// Create the region-seam operations surface for a world from this
+    /// host catalog's stored jurisdiction. The caller supplies no
+    /// jurisdiction value, so request metadata cannot choose the
+    /// coordinator's partition. The returned surface keeps handoffs
+    /// disabled until an operator enables them.
+    pub fn handoff_operations(
+        &self,
+        name: &str,
+        region_map_epoch: u64,
+    ) -> Result<HandoffOperations> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::new_for_world(world, region_map_epoch)
+            .with_context(|| format!("cannot create handoff operations for world {name:?}"))
+    }
+
+    /// Recover a world-bound operations surface from its coordinator
+    /// journal and initial owner map, using this catalog's stored
+    /// jurisdiction as the authority. The caller must supply the journal
+    /// and owner map belonging to `name` plus a catalog-derived jurisdiction
+    /// for every owner region. This checks labels but does not authenticate
+    /// the catalog or owner-map source.
+    ///
+    /// Crate-private since #3898: callers outside this crate recover through
+    /// [`Self::recover_handoff_operations_from_catalog`], which derives every
+    /// owner label from the catalog instead of trusting the caller's.
+    pub(crate) fn recover_handoff_operations(
+        &self,
+        name: &str,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
+    ) -> Result<HandoffOperations> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::recover_for_world(world, journal, region_map_epoch, owners)
+            .with_context(|| format!("cannot recover handoff operations for world {name:?}"))
+    }
+
+    /// Recover a world-bound operations surface whose owner jurisdictions
+    /// come from this catalog (#3898): each owner's region resolves through
+    /// the world's region map ([`Self::bind_region`]) to a shard world, and
+    /// that shard's stored jurisdiction is the owner's label. No caller label
+    /// is read, so a caller cannot vouch for an owner the catalog does not
+    /// place in the world's partition.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown world, an unassigned world jurisdiction, and any
+    /// owner whose region is unbound, whose shard world is missing or
+    /// unassigned, or whose shard sits in another jurisdiction.
+    pub fn recover_handoff_operations_from_catalog(
+        &self,
+        name: &str,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+    ) -> Result<HandoffOperations> {
+        let owners = owners
+            .into_iter()
+            .map(|(entity_ref, owner)| {
+                let jurisdiction = self
+                    .owner_jurisdiction(name, &owner.region)
+                    .with_context(|| format!("owner of entity {entity_ref:?}"))?
+                    .to_owned();
+                Ok(OwnerAssignment {
+                    entity_ref,
+                    owner,
+                    jurisdiction: Some(jurisdiction),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.recover_handoff_operations(name, journal, region_map_epoch, owners)
+    }
+
+    /// Register `entity_ref` as owned by `region` on `operations`, a surface
+    /// for world `name`, with the owner jurisdiction read from this catalog's
+    /// region map (#3898) instead of a caller label.
+    ///
+    /// # Errors
+    ///
+    /// Refuses everything [`Self::owner_jurisdiction`] refuses, a surface
+    /// whose jurisdiction is not world `name`'s, and anything the coordinator
+    /// refuses; a refusal leaves the coordinator unchanged. Label equality is
+    /// the only check that `operations` belongs to `name`.
+    pub fn register_owner_from_catalog(
+        &self,
+        operations: &mut HandoffOperations,
+        name: &str,
+        entity_ref: &str,
+        region: &str,
+        owner_epoch: u64,
+    ) -> Result<()> {
+        let jurisdiction = self.surface_region_jurisdiction(operations, name, region)?;
+        operations
+            .coordinator_mut()
+            .register_owner_in_jurisdiction(entity_ref, region, owner_epoch, Some(jurisdiction))
+            .with_context(|| format!("cannot register entity {entity_ref:?} in region {region:?}"))
+    }
+
+    /// Begin a handoff of `entity_ref` to `target_region` on `operations`, a
+    /// surface for world `name`, with the destination jurisdiction read from
+    /// this catalog's region map (#3898) instead of a caller label. The
+    /// surface's feature gate still applies.
+    ///
+    /// # Errors
+    ///
+    /// Refuses everything [`Self::owner_jurisdiction`] refuses, a surface
+    /// whose jurisdiction is not world `name`'s, a disabled surface and
+    /// anything the coordinator refuses; a refusal leaves it unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_handoff_from_catalog(
+        &self,
+        operations: &mut HandoffOperations,
+        name: &str,
+        handoff_id: &str,
+        entity_ref: &str,
+        target_region: &str,
+        program_module_hash: &str,
+        payload_schema: &str,
+        requested_at: u64,
+    ) -> Result<()> {
+        let destination = self.surface_region_jurisdiction(operations, name, target_region)?;
+        operations
+            .begin_handoff_in_jurisdiction(
+                handoff_id,
+                entity_ref,
+                target_region,
+                Some(destination),
+                program_module_hash,
+                payload_schema,
+                requested_at,
+            )
+            .with_context(|| {
+                format!("cannot begin handoff {handoff_id:?} to region {target_region:?}")
+            })
+    }
+
+    fn surface_region_jurisdiction(
+        &self,
+        operations: &HandoffOperations,
+        name: &str,
+        region: &str,
+    ) -> Result<&str> {
+        let jurisdiction = self.owner_jurisdiction(name, region)?;
+        if operations.coordinator().world_jurisdiction() != Some(jurisdiction) {
+            bail!("handoff operations are not bound to world {name:?}'s jurisdiction");
+        }
+        Ok(jurisdiction)
+    }
+
+    /// The jurisdiction of the shard world that `region` of world `name` is
+    /// bound to, read from this catalog. The shard must still be in the
+    /// catalog and still share the world's jurisdiction.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown world, an unassigned world, an unbound region, a
+    /// missing or unassigned shard, and a shard in another jurisdiction.
+    pub fn owner_jurisdiction(&self, name: &str, region: &str) -> Result<&str> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        let world_jurisdiction = world
+            .jurisdiction()
+            .with_context(|| format!("world {name:?} jurisdiction is not assigned"))?;
+        let shard = world.region_shard(region).with_context(|| {
+            format!("region {region:?} is not bound to a shard of world {name:?}")
+        })?;
+        let shard_jurisdiction = self.shard_jurisdiction(shard)?;
+        if shard_jurisdiction != world_jurisdiction {
+            bail!(
+                "region {region:?} shard world {shard:?} is in another jurisdiction than world {name:?}"
+            );
+        }
+        Ok(shard_jurisdiction)
+    }
+
+    fn shard_jurisdiction(&self, shard: &str) -> Result<&str> {
+        self.worlds
+            .get(shard)
+            .with_context(|| format!("no shard world {shard:?} in this host catalog"))?
+            .jurisdiction()
+            .with_context(|| format!("shard world {shard:?} jurisdiction is not assigned"))
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard`
+    /// (#3898). The shard must be a different world in this catalog with the
+    /// same stored jurisdiction as `name` (shards inherit their coordinator's
+    /// partition). Repeating the same binding is idempotent; rebinding a
+    /// region to another shard is refused. Call [`Self::save`] to persist.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown or unassigned worlds and shards, a shard in another
+    /// jurisdiction, a world bound to itself and a changed binding, without
+    /// mutating the catalog. The caller must establish the binding's authority.
+    pub fn bind_region(&mut self, name: &str, region: &str, shard: &str) -> Result<()> {
+        if region.is_empty() || region.len() > 128 {
+            bail!("region name must be 1..=128 bytes");
+        }
+        if shard == name {
+            bail!("world {name:?} cannot be its own shard");
+        }
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        let world_jurisdiction = world
+            .jurisdiction()
+            .with_context(|| format!("world {name:?} jurisdiction is not assigned"))?;
+        if let Some(bound) = world.region_shard(region) {
+            if bound == shard {
+                return Ok(());
+            }
+            bail!("region {region:?} of world {name:?} is already bound to another shard");
+        }
+        if self.shard_jurisdiction(shard)? != world_jurisdiction {
+            bail!("shard world {shard:?} is in another jurisdiction than world {name:?}");
+        }
+        self.record_mut(name)?
+            .regions
+            .insert(region.to_owned(), shard.to_owned());
+        Ok(())
+    }
+
+    /// Explicitly bind an existing catalog record to a trusted jurisdiction.
+    /// Repeating the same binding is idempotent; reassignment is refused.
+    /// Call [`Self::save`] to persist. This does not bind a journal or change
+    /// routing, and is not a concurrent on-disk compare-and-swap.
+    ///
+    /// # Errors
+    ///
+    /// Refuses malformed labels, unknown worlds and changed bindings without
+    /// mutating the catalog. The caller must establish the label's authority.
+    pub fn bind_jurisdiction(&mut self, name: &str, jurisdiction: &str) -> Result<()> {
+        validate_jurisdiction(jurisdiction)?;
+        let record = self.record_mut(name)?;
+        match record.jurisdiction.as_deref() {
+            Some(stored) if stored != jurisdiction => {
+                bail!("world {name:?} jurisdiction cannot be reassigned");
+            }
+            Some(_) => {}
+            None => record.jurisdiction = Some(jurisdiction.to_owned()),
+        }
+        Ok(())
+    }
+
+    /// Empty host file for `root`, naming it by its canonical path so a
+    /// reader in any working directory finds the same root. A server
+    /// that opens its data root by a relative path (`id serve` runs in
+    /// its state directory and uses `.id-worlds`) must not record that
+    /// relative path, or the operator CLI, reading the root by its
+    /// absolute path, refuses the file as another root's.
     pub fn empty(root: &Path) -> Self {
         Self {
             version: HOST_FILE_VERSION,
-            data_root: root.to_path_buf(),
+            data_root: canonical_or_plain(root),
             worlds: BTreeMap::new(),
+            snapshots: None,
+            snapshot_dir: None,
         }
+    }
+
+    /// The directory that holds snapshot sets for the data root `root`.
+    #[must_use]
+    pub fn snapshot_root(&self, root: &Path) -> PathBuf {
+        self.snapshot_dir
+            .clone()
+            .unwrap_or_else(|| root.join(SNAPSHOT_DIR_NAME))
+    }
+
+    /// The snapshot policy `name` follows: its own, else the host-wide
+    /// default, else off.
+    #[must_use]
+    pub fn snapshot_policy(&self, name: &str) -> SnapshotPolicy {
+        self.worlds
+            .get(name)
+            .and_then(|record| record.snapshots)
+            .or(self.snapshots)
+            .unwrap_or(SnapshotPolicy::OFF)
+    }
+
+    /// Set the host-wide snapshot policy (`world` is `None`) or one
+    /// world's own; `None` as the policy clears it, so a world follows the
+    /// host default again.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a policy a host cannot follow and a world this file does
+    /// not record.
+    pub fn set_snapshot_policy(
+        &mut self,
+        world: Option<&str>,
+        policy: Option<SnapshotPolicy>,
+    ) -> Result<()> {
+        if let Some(policy) = &policy {
+            policy.validate()?;
+        }
+        match world {
+            Some(name) => self.record_mut(name)?.snapshots = policy,
+            None => self.snapshots = policy,
+        }
+        Ok(())
+    }
+
+    /// Store snapshot sets in `dir` instead of `<data root>/.snapshots`;
+    /// `None` goes back to the default. Sets already taken stay where they
+    /// are.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a relative path.
+    pub fn set_snapshot_dir(&mut self, dir: Option<PathBuf>) -> Result<()> {
+        if let Some(dir) = &dir {
+            if !dir.is_absolute() {
+                bail!(
+                    "the snapshot directory must be an absolute path, not {}",
+                    dir.display()
+                );
+            }
+        }
+        self.snapshot_dir = dir;
+        Ok(())
     }
 
     /// Path of the host file inside `root`.
@@ -292,8 +707,10 @@ impl HostFile {
     ///
     /// # Errors
     ///
-    /// Fails on any filesystem error; the previous host file is left
-    /// untouched (rename is atomic on the same filesystem).
+    /// Fails on any filesystem error. A failure before the rename leaves
+    /// the previous host file untouched (rename is atomic on the same
+    /// filesystem); a failure to fsync the data root after the rename
+    /// leaves the new file in place, but its durability unconfirmed.
     pub fn save(&self, root: &Path) -> Result<()> {
         let path = Self::path_for(root);
         let tmp = path.with_extension("json.tmp");
@@ -368,6 +785,8 @@ impl HostFile {
             .with_context(|| format!("unknown world {name:?}"))?;
         let prior = record.state;
         check_transition(name, prior, to)?;
+        check_automation(name, record, to, actor)?;
+        migrate::check_fence(name, record, to)?;
         record.state = to;
         record.history.push(StateChange {
             at_secs,
@@ -394,6 +813,17 @@ impl HostFile {
     /// Fails for a world this file does not record.
     pub fn set_wake(&mut self, name: &str, wake: WakeMode) -> Result<()> {
         self.record_mut(name)?.wake = wake;
+        Ok(())
+    }
+
+    /// Set the most bytes `name`'s directory may hold for it to wake, or
+    /// lift the limit with `None` (#13748).
+    ///
+    /// # Errors
+    ///
+    /// Fails for a world this file does not record.
+    pub fn set_disk_limit(&mut self, name: &str, limit: Option<u64>) -> Result<()> {
+        self.record_mut(name)?.disk_limit_bytes = limit;
         Ok(())
     }
 
@@ -453,6 +883,9 @@ fn validate_name(name: &str) -> Result<()> {
     if name == HOST_FILE_NAME {
         bail!("world name {name:?} is reserved for the host file");
     }
+    if name == SNAPSHOT_DIR_NAME {
+        bail!("world name {name:?} is reserved for snapshot sets");
+    }
     Ok(())
 }
 
@@ -502,6 +935,10 @@ pub struct WorldCensus {
     pub modules_bytes: u64,
     /// Every other regular file under the world directory.
     pub other_bytes: u64,
+    /// Snapshot sets kept for this world (#13739).
+    pub snapshot_sets: u64,
+    /// Their total size: custody cost on top of the world directory.
+    pub snapshot_bytes: u64,
     /// The world directory was missing when inventoried.
     pub missing: bool,
 }
@@ -517,6 +954,8 @@ pub struct StateCensus {
     pub modules_bytes: u64,
     /// Sum of all other bytes.
     pub other_bytes: u64,
+    /// Sum of snapshot set bytes, counted against this state's capacity.
+    pub snapshot_bytes: u64,
 }
 
 /// Per-state counts + bytes for the operator surface (packet P4 input).
@@ -543,6 +982,7 @@ impl Census {
         slot.journal_bytes = slot.journal_bytes.saturating_add(row.journal_bytes);
         slot.modules_bytes = slot.modules_bytes.saturating_add(row.modules_bytes);
         slot.other_bytes = slot.other_bytes.saturating_add(row.other_bytes);
+        slot.snapshot_bytes = slot.snapshot_bytes.saturating_add(row.snapshot_bytes);
         self.worlds.push(row);
     }
 }
@@ -553,11 +993,15 @@ impl Census {
 #[must_use]
 pub fn census_of(root: &Path, file: &HostFile) -> Census {
     let mut census = Census::default();
+    let snapshot_root = file.snapshot_root(root);
     for (name, record) in &file.worlds {
         let dir = root.join(name);
+        let snapshots = usage(&snapshot_root, name);
         let mut row = WorldCensus {
             name: name.clone(),
             state: record.state,
+            snapshot_sets: snapshots.sets,
+            snapshot_bytes: snapshots.bytes,
             ..WorldCensus::default()
         };
         match inventory(&dir, WalkLimits::default()) {
@@ -576,6 +1020,112 @@ pub fn census_of(root: &Path, file: &HostFile) -> Census {
     census
 }
 
+/// One asleep world an operator could archive to ease storage pressure
+/// (#13748). A proposal changes nothing: archiving stays an operator act.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ArchiveProposal {
+    /// World name.
+    pub name: String,
+    /// What the world holds against asleep capacity, snapshots included.
+    pub bytes: u64,
+    /// When its state last changed (Unix seconds), if it ever did.
+    pub changed_at_secs: Option<u64>,
+}
+
+/// Storage-pressure archive proposals (#13748).
+///
+/// The asleep worlds whose archiving would bring asleep storage within
+/// `asleep_budget_bytes`, least recently changed first. Under F1
+/// automation never archives, so these are only proposals for an
+/// operator to act on with `id host archive`; pinned worlds and worlds
+/// whose directory is missing are never proposed. Empty when asleep
+/// storage is within the budget.
+pub fn archive_proposals(
+    census: &Census,
+    file: &HostFile,
+    asleep_budget_bytes: u64,
+) -> Vec<ArchiveProposal> {
+    let held = |row: &WorldCensus| {
+        row.journal_bytes
+            .saturating_add(row.modules_bytes)
+            .saturating_add(row.other_bytes)
+            .saturating_add(row.snapshot_bytes)
+    };
+    let mut asleep: u64 = census
+        .worlds
+        .iter()
+        .filter(|row| row.state == LifecycleState::Asleep)
+        .map(held)
+        .fold(0, u64::saturating_add);
+    let mut candidates: Vec<ArchiveProposal> = census
+        .worlds
+        .iter()
+        .filter(|row| row.state == LifecycleState::Asleep && !row.missing)
+        .filter_map(|row| {
+            let record = file.worlds.get(&row.name)?;
+            (!record.pinned).then(|| ArchiveProposal {
+                name: row.name.clone(),
+                bytes: held(row),
+                changed_at_secs: record.history.last().map(|change| change.at_secs),
+            })
+        })
+        .collect();
+    candidates.sort_by(|a, b| {
+        a.changed_at_secs
+            .cmp(&b.changed_at_secs)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let mut proposals = Vec::new();
+    for candidate in candidates {
+        if asleep <= asleep_budget_bytes {
+            break;
+        }
+        asleep = asleep.saturating_sub(candidate.bytes);
+        proposals.push(candidate);
+    }
+    proposals
+}
+
+/// The bytes `root/name` holds on disk, counted as the census counts
+/// them (journal, modules and every other file), or `None` when the
+/// directory cannot be read.
+pub fn world_disk_bytes(root: &Path, name: &str) -> Option<u64> {
+    let inv = inventory(&root.join(name), WalkLimits::default()).ok()?;
+    Some(
+        inv.journal
+            .bytes
+            .saturating_add(inv.modules.bytes)
+            .saturating_add(inv.other.bytes),
+    )
+}
+
+/// Refuse to wake `name` while its directory holds more than its disk
+/// limit (#13748).
+///
+/// The host file's limit, against the bytes the census counts, is the
+/// one authority on a world's disk: no second counter can disagree with
+/// it. Over the limit a world may not wake, by a client or an operator
+/// start; a live world is never paused for it, since automation only
+/// sleeps an idle world, and it is refused at its next wake instead.
+///
+/// # Errors
+///
+/// Fails when the world has a limit and holds more than it, or holds an
+/// unreadable directory under one.
+pub fn check_disk_limit(root: &Path, name: &str, record: &WorldRecord) -> Result<()> {
+    let Some(limit) = record.disk_limit_bytes else {
+        return Ok(());
+    };
+    match world_disk_bytes(root, name) {
+        Some(bytes) if bytes <= limit => Ok(()),
+        Some(bytes) => bail!(
+            "world {name:?} holds {bytes} bytes on disk, over its limit of {limit}: \
+             raise or lift the limit (id host disk-limit) before it wakes"
+        ),
+        None => bail!("world {name:?} has a disk limit but its directory cannot be read"),
+    }
+}
+
 /// Actor recorded when a client's connection wakes an asleep world.
 pub const WAKE_ON_CONNECT: &str = "wake-on-connect";
 
@@ -586,8 +1136,109 @@ pub const IDLE_CLOSE: &str = "idle";
 /// a served data root.
 pub const ADMIN_CREATE: &str = "admin-create";
 
+/// One transition the host makes on its own, with no operator act
+/// (#13748, hosted worlds v2 Q4).
+///
+/// F1 of the v1 design: zero clients never
+/// archives or deletes a world, so automation may only move a world
+/// between asleep and live, and only on these terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutomatedTransition {
+    /// The actor the host file records for it.
+    pub actor: &'static str,
+    /// The state it leaves.
+    pub from: LifecycleState,
+    /// The state it enters.
+    pub to: LifecycleState,
+    /// What the world's record must say for it to be allowed.
+    pub condition: &'static str,
+}
+
+/// The automation allow-list (#13748): every transition the host makes
+/// without an operator.
+///
+/// Anything else recorded under one of these actors
+/// is refused, and no operator act may be recorded under them, so a
+/// world's history always tells automation and operators apart. Archive,
+/// restore and delete stay operator acts; [`ADMIN_CREATE`] records a new
+/// world as it is created and is never a transition of a known one.
+pub const AUTOMATED_TRANSITIONS: [AutomatedTransition; 2] = [
+    AutomatedTransition {
+        actor: WAKE_ON_CONNECT,
+        from: LifecycleState::Asleep,
+        to: LifecycleState::Live,
+        condition: "wake mode is connect",
+    },
+    AutomatedTransition {
+        actor: IDLE_CLOSE,
+        from: LifecycleState::Live,
+        to: LifecycleState::Asleep,
+        condition: "the world is not pinned",
+    },
+];
+
+/// Whether `actor` is one the host records for itself rather than for
+/// an operator.
+#[must_use]
+pub fn is_automated_actor(actor: &str) -> bool {
+    actor == ADMIN_CREATE || AUTOMATED_TRANSITIONS.iter().any(|t| t.actor == actor)
+}
+
+/// Refuse an operator act recorded under a name the host keeps for its
+/// own automated transitions (#13748).
+///
+/// # Errors
+///
+/// Fails when `actor` is one of [`AUTOMATED_TRANSITIONS`]' actors or
+/// [`ADMIN_CREATE`].
+pub fn check_operator_actor(actor: &str) -> Result<()> {
+    if is_automated_actor(actor) {
+        bail!("{actor:?} is recorded only by the host itself, not for an operator act");
+    }
+    Ok(())
+}
+
+/// Check one transition against the automation allow-list: an operator
+/// act passes, an automated one must be on [`AUTOMATED_TRANSITIONS`] with
+/// its condition met by `record`.
+fn check_automation(
+    name: &str,
+    record: &WorldRecord,
+    to: LifecycleState,
+    actor: &str,
+) -> Result<()> {
+    if !is_automated_actor(actor) {
+        return Ok(());
+    }
+    let from = record.state;
+    let Some(allowed) = AUTOMATED_TRANSITIONS
+        .iter()
+        .find(|t| t.actor == actor && t.from == from && t.to == to)
+    else {
+        bail!(
+            "automation ({actor}) may not move world {name:?} from {from} to {to}: \
+             an operator must"
+        );
+    };
+    let met = match allowed.actor {
+        WAKE_ON_CONNECT => record.wake == WakeMode::Connect,
+        IDLE_CLOSE => !record.pinned,
+        _ => false,
+    };
+    if !met {
+        bail!(
+            "automation ({actor}) may not move world {name:?} from {from} to {to}: \
+             only when {}",
+            allowed.condition
+        );
+    }
+    Ok(())
+}
+
 /// The host file of a data root, shared by a serving process that opens
-/// worlds on demand (#10693 serve-attach). A client naming an asleep
+/// worlds on demand (#10693 serve-attach).
+///
+/// A client naming an asleep
 /// world wakes it ([`HostLifecycle::admit_wake`]); the hub closing an
 /// idle world records it asleep again ([`HostLifecycle::record_closed`]).
 /// Archived and unknown worlds are refused: waking never restores an
@@ -694,6 +1345,101 @@ impl HostLifecycle {
         Ok(())
     }
 
+    /// Adopt the journal-bearing directory `name` under the data root
+    /// as an asleep world recorded by `actor`, and save: the copy-in
+    /// step of the deployment pack (#10697), for a world directory
+    /// copied into the root while the world was asleep.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::adopt`]; nothing is recorded when it fails.
+    pub fn adopt(&self, name: &str, actor: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.adopt(&self.root, name, actor)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Set the host-wide snapshot policy, or one world's own, and save
+    /// (#13739).
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::set_snapshot_policy`], and when the save fails
+    /// (nothing changes then).
+    pub fn set_snapshot_policy(
+        &self,
+        world: Option<&str>,
+        policy: Option<SnapshotPolicy>,
+    ) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.set_snapshot_policy(world, policy)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `name` to `jurisdiction` and save (#3898), so the partition
+    /// label outlives this process. Repeating the same binding is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
+    pub fn bind_jurisdiction(&self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next == *file {
+            return Ok(());
+        }
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard` and
+    /// save (#3898). Shard creation calls this once the shard world exists
+    /// and carries its coordinator's jurisdiction; owner registration,
+    /// handoffs and recovery then resolve the region through the saved map.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
+    pub fn bind_region(&self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_region(name, region, shard)?;
+        if next == *file {
+            return Ok(());
+        }
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Set or lift `name`'s disk limit, and save (#13748).
+    ///
+    /// # Errors
+    ///
+    /// As [`HostLifecycle::set_pinned`].
+    pub fn set_disk_limit(&self, name: &str, limit: Option<u64>) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.set_disk_limit(name, limit)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
     /// The data root this host file describes.
     pub fn root(&self) -> &Path {
         &self.root
@@ -702,6 +1448,21 @@ impl HostLifecycle {
     /// The recorded state of `name`, if the host file knows it.
     pub fn state(&self, name: &str) -> Option<LifecycleState> {
         self.lock().worlds.get(name).map(|record| record.state)
+    }
+
+    /// Whether an existing catalog record exactly matches `partition`.
+    ///
+    /// `None` means there is no catalog record; this read-only check does not
+    /// admit or wake it, and creation may still admit a genuinely absent name.
+    pub(crate) fn catalog_partition_matches(
+        &self,
+        name: &str,
+        partition: Option<&str>,
+    ) -> Option<bool> {
+        self.lock()
+            .worlds
+            .get(name)
+            .map(|record| record.jurisdiction() == partition)
     }
 
     /// A copy of the host file as it stands.
@@ -719,8 +1480,47 @@ impl HostLifecycle {
     /// world the host file does not know, and a failed save (nothing is
     /// recorded then).
     pub fn admit_wake(&self, name: &str) -> Result<Admission> {
+        self.admit_open(name, false, None)
+    }
+
+    /// Admit a hosted open against the partition explicitly configured for
+    /// its underlying storage. Existing catalog bindings must match exactly;
+    /// a new world records the supplied binding before storage is opened.
+    pub fn admit_open(
+        &self,
+        name: &str,
+        create: bool,
+        partition: Option<&str>,
+    ) -> Result<Admission> {
+        if let Some(partition) = partition {
+            validate_jurisdiction(partition)?;
+        }
         let mut file = self.lock();
-        self.admit_known(&mut file, name)
+        if let Some(record) = file.worlds.get(name) {
+            if record.jurisdiction() != partition {
+                bail!("world {name:?} is unavailable");
+            }
+            return self.admit_known(&mut file, name);
+        }
+        if !create {
+            bail!("no world {name:?} in this data root");
+        }
+        validate_name(name)?;
+        let mut next = file.clone();
+        let mut record = WorldRecord {
+            state: LifecycleState::Live,
+            history: vec![StateChange {
+                at_secs: now_secs(),
+                actor: ADMIN_CREATE.to_owned(),
+                prior: LifecycleState::Asleep,
+            }],
+            ..WorldRecord::default()
+        };
+        record.jurisdiction = partition.map(str::to_owned);
+        next.worlds.insert(name.to_owned(), record);
+        self.save(&next)?;
+        *file = next;
+        Ok(Admission::Created)
     }
 
     /// Admit an admin-authorised request that may create `name`: a world
@@ -733,27 +1533,7 @@ impl HostLifecycle {
     /// As [`HostLifecycle::admit_wake`] for a known world; for a new one,
     /// refuses a name that cannot be a world directory, and a failed save.
     pub fn admit_create(&self, name: &str) -> Result<Admission> {
-        let mut file = self.lock();
-        if file.worlds.contains_key(name) {
-            return self.admit_known(&mut file, name);
-        }
-        validate_name(name)?;
-        let mut next = file.clone();
-        next.worlds.insert(
-            name.to_owned(),
-            WorldRecord {
-                state: LifecycleState::Live,
-                history: vec![StateChange {
-                    at_secs: now_secs(),
-                    actor: ADMIN_CREATE.to_owned(),
-                    prior: LifecycleState::Asleep,
-                }],
-                ..WorldRecord::default()
-            },
-        );
-        self.save(&next)?;
-        *file = next;
-        Ok(Admission::Created)
+        self.admit_open(name, true, None)
     }
 
     fn admit_known(&self, file: &mut HostFile, name: &str) -> Result<Admission> {
@@ -772,6 +1552,9 @@ impl HostLifecycle {
                 bail!("world {name:?} wakes only when an operator starts it")
             }
             Some(LifecycleState::Asleep) => {
+                if let Some(record) = file.worlds.get(name) {
+                    check_disk_limit(&self.root, name, record)?;
+                }
                 self.record(file, name, LifecycleState::Live, WAKE_ON_CONNECT)?;
                 Ok(Admission::Woken)
             }
@@ -800,32 +1583,123 @@ impl HostLifecycle {
             if !only_created {
                 return Ok(());
             }
-            file.worlds.remove(name);
-            return self.save(&file);
+            let mut next = file.clone();
+            next.worlds.remove(name);
+            self.save(&next)?;
+            *file = next;
+            return Ok(());
         }
-        let Some(record) = file.worlds.get_mut(name) else {
+        self.undo_live(&mut file, name, WAKE_ON_CONNECT)
+    }
+
+    /// Take back the last change to `name` when it was `actor` bringing it
+    /// from asleep to live, as if it never happened.
+    fn undo_live(&self, file: &mut HostFile, name: &str, actor: &str) -> Result<()> {
+        let Some(record) = file.worlds.get(name) else {
             return Ok(());
         };
-        let woke_last = record.history.last().is_some_and(|change| {
-            change.actor == WAKE_ON_CONNECT && change.prior == LifecycleState::Asleep
-        });
+        let woke_last = record
+            .history
+            .last()
+            .is_some_and(|change| change.actor == actor && change.prior == LifecycleState::Asleep);
         if record.state != LifecycleState::Live || !woke_last {
             return Ok(());
         }
+        let mut next = file.clone();
+        let Some(record) = next.worlds.get_mut(name) else {
+            return Ok(());
+        };
         record.state = LifecycleState::Asleep;
         record.history.pop();
-        self.save(&file)
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// An operator act on a serving node (#10697): move `name` from `from`
+    /// to `to`, recorded by `actor`, and save.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a world the host file does not know, a world not
+    /// recorded in `from`, a transition the lifecycle forbids, and a
+    /// failed save (nothing is recorded then).
+    pub fn operator_transition(
+        &self,
+        name: &str,
+        from: LifecycleState,
+        to: LifecycleState,
+        actor: &str,
+    ) -> Result<()> {
+        check_operator_actor(actor)?;
+        let mut file = self.lock();
+        match file.worlds.get(name).map(|record| record.state) {
+            None => bail!("no world {name:?} in this data root"),
+            Some(state) if state != from => {
+                // The lifecycle's own refusal names the way forward
+                // ("restore to asleep before starting") where it has one.
+                check_transition(name, state, to)?;
+                bail!("world {name:?} is {state}, not {from}")
+            }
+            Some(_) => {
+                if to == LifecycleState::Live
+                    && let Some(record) = file.worlds.get(name)
+                {
+                    check_disk_limit(&self.root, name, record)?;
+                }
+                self.record(&mut file, name, to, actor)
+            }
+        }
+    }
+
+    /// Take back an operator start of `name` by `actor` whose open then
+    /// failed: the world is recorded asleep again, as before the start.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the save fails.
+    pub fn undo_start(&self, name: &str, actor: &str) -> Result<()> {
+        let mut file = self.lock();
+        self.undo_live(&mut file, name, actor)
+    }
+
+    /// Restore the export file `path`, signed by `pinned_source`, as a new
+    /// asleep world named by the export, recorded by `actor`.
+    ///
+    /// # Errors
+    ///
+    /// As [`import_into_root`]; nothing is recorded when it fails.
+    pub async fn import(
+        &self,
+        path: &Path,
+        pinned_source: [u8; 32],
+        actor: &str,
+    ) -> Result<ExportManifest> {
+        let seen = self.snapshot();
+        let manifest = restore_export_dir(&self.root, &seen, path, pinned_source).await?;
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.adopt(&self.root, &manifest.world, actor)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(manifest)
     }
 
     /// The hub closed `name` (idle, or to make room): record it asleep by
-    /// [`IDLE_CLOSE`]. A world not recorded live is left as it is.
+    /// [`IDLE_CLOSE`]. A world not recorded live is left as it is, and so
+    /// is a pinned one: a pin keeps a world live across closes and
+    /// restarts, and automation never sleeps it (#13748).
     ///
     /// # Errors
     ///
     /// Fails when the save fails; nothing is recorded then.
     pub fn record_closed(&self, name: &str) -> Result<()> {
         let mut file = self.lock();
-        if file.worlds.get(name).map(|record| record.state) != Some(LifecycleState::Live) {
+        if !file
+            .worlds
+            .get(name)
+            .is_some_and(|record| record.state == LifecycleState::Live && !record.pinned)
+        {
             return Ok(());
         }
         self.record(&mut file, name, LifecycleState::Asleep, IDLE_CLOSE)
@@ -879,196 +1753,6 @@ impl HostLifecycle {
             stamp_of(&HostFile::path_for(&self.root));
         Ok(())
     }
-}
-
-/// One world's facts for `id host inspect` (#10696), read from the host
-/// file and the world directory without opening the world for serving.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct WorldInspection {
-    /// World name (directory name).
-    pub name: String,
-    /// The data root the host file describes.
-    pub data_root: PathBuf,
-    /// The world's directory under the data root.
-    pub dir: PathBuf,
-    /// Recorded lifecycle state.
-    pub state: LifecycleState,
-    /// Recorded transitions, oldest first.
-    pub history: Vec<StateChange>,
-    /// Pinned always-live by an operator.
-    pub pinned: bool,
-    /// How the world wakes from asleep.
-    pub wake: WakeMode,
-    /// The journal's entry count, version and torn tail, when it parses.
-    pub journal: Option<JournalFacts>,
-    /// Why the journal could not be read, when it could not.
-    pub journal_error: Option<String>,
-    /// Module files under `modules/`.
-    pub module_count: u64,
-    /// The world's storage row, as `id host list` shows it.
-    pub storage: WorldCensus,
-    /// What the last restart replay found, when there was one.
-    pub last_recovery: Option<RecoveryRecord>,
-    /// The ceilings `id host run` replays and serves the world under.
-    pub ceilings: HostCeilings,
-}
-
-/// The ceilings a [`Supervisor`] replays and serves every world under:
-/// the per-world bounds and the world's whole memory budget (#10696).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct HostCeilings {
-    /// Most active capabilities in the world.
-    pub participants: u64,
-    /// Longest chat message, in bytes.
-    pub chat_bytes: u64,
-    /// Largest game input, in bytes.
-    pub input_bytes: u64,
-    /// Largest presentation text a program returns, in bytes.
-    pub presentation_bytes: u64,
-    /// Largest snapshot frame, in bytes.
-    pub snapshot_bytes: u64,
-    /// Recent events kept for reconnect catch-up.
-    pub retained_events: u64,
-    /// Events between program checkpoints; `0` turns checkpoints off.
-    pub checkpoint_every: u64,
-    /// The world's whole memory budget, in bytes.
-    pub total_memory_bytes: u64,
-}
-
-impl HostCeilings {
-    /// The ceilings that `world` and `runtime` set.
-    pub fn of(world: &WorldLimits, runtime: &RuntimeLimits) -> Self {
-        let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-        Self {
-            participants: wide(world.participants),
-            chat_bytes: wide(world.chat_bytes),
-            input_bytes: wide(world.input_bytes),
-            presentation_bytes: wide(world.presentation_bytes),
-            snapshot_bytes: wide(world.snapshot_bytes),
-            retained_events: wide(world.retained_events),
-            checkpoint_every: world.checkpoint_every,
-            total_memory_bytes: runtime.total_memory_bytes,
-        }
-    }
-
-    /// The ceilings a [`Supervisor`] uses.
-    pub fn host() -> Self {
-        let (world, runtime) = host_limits();
-        Self::of(&world, &runtime)
-    }
-}
-
-/// The limits a [`Supervisor`] replays and serves every world under.
-fn host_limits() -> (WorldLimits, RuntimeLimits) {
-    (WorldLimits::default(), RuntimeLimits::default())
-}
-
-/// Inspect `name` in the data root `root` that `file` describes, reading
-/// only the host file record and the world directory: nothing is opened
-/// for serving, replayed or written.
-///
-/// # Errors
-///
-/// Fails when the host file has no world called `name`. A journal that
-/// does not parse is reported in [`WorldInspection::journal_error`], not
-/// as an error, so a damaged world can still be inspected.
-pub fn inspect_world(root: &Path, file: &HostFile, name: &str) -> Result<WorldInspection> {
-    let record = file
-        .worlds
-        .get(name)
-        .with_context(|| format!("no world {name:?} in data root {}", root.display()))?;
-    let dir = root.join(name);
-    let (journal, journal_error) = match journal_facts(&dir.join(JOURNAL_FILE)) {
-        Ok(facts) => (Some(facts), None),
-        Err(error) => (None, Some(format!("{error:#}"))),
-    };
-    let module_count = inventory(&dir, WalkLimits::default())
-        .map(|inv| inv.modules.files)
-        .unwrap_or(0);
-    let storage = census_of(root, file)
-        .worlds
-        .into_iter()
-        .find(|row| row.name == name)
-        .unwrap_or_default();
-    Ok(WorldInspection {
-        name: name.to_owned(),
-        data_root: file.data_root.clone(),
-        dir,
-        state: record.state,
-        history: record.history.clone(),
-        pinned: record.pinned,
-        wake: record.wake,
-        journal,
-        journal_error,
-        module_count,
-        storage,
-        last_recovery: record.last_recovery.clone(),
-        ceilings: HostCeilings::host(),
-    })
-}
-
-/// The answer body for a pin or wake-mode change: the world's settings as
-/// the host file now records them.
-///
-/// # Errors
-///
-/// Fails for a world the file does not record.
-pub fn settings_body(file: &HostFile, world: &str) -> Result<serde_json::Value> {
-    let record = file
-        .worlds
-        .get(world)
-        .with_context(|| format!("no world {world:?} in this data root"))?;
-    Ok(serde_json::json!({
-        "world": world,
-        "state": record.state,
-        "pinned": record.pinned,
-        "wake": record.wake,
-    }))
-}
-
-/// Name of the host's signing key inside a data root: the Ed25519 key
-/// that signs world exports, readable by its owner alone.
-pub const HOST_KEY_NAME: &str = "host.key";
-
-/// Restore the export at `path` into `root/<world>`, the world the
-/// export names, without recording it.
-async fn restore_export_dir(
-    root: &Path,
-    file: &HostFile,
-    path: &Path,
-    pinned_source: [u8; 32],
-) -> Result<ExportManifest> {
-    let manifest = read_export_manifest(path).await?;
-    validate_name(&manifest.world)?;
-    if file.worlds.contains_key(&manifest.world) {
-        bail!(
-            "world {:?} is already in this data root: archive or move it before restoring",
-            manifest.world
-        );
-    }
-    import_world_from_file(path, &root.join(&manifest.world), pinned_source).await
-}
-
-/// Restore the export file `path`, signed by `pinned_source`, into the data
-/// root `root` with no host running: the world directory is written and
-/// the host file records the world asleep, adopted by `actor`.
-///
-/// # Errors
-///
-/// Fails for a world name that cannot be a directory, a world the host
-/// file already records, an existing world directory, and as
-/// [`import_world_from_file`]; the host file is unchanged then.
-pub async fn import_into_root(
-    root: &Path,
-    path: &Path,
-    pinned_source: [u8; 32],
-    actor: &str,
-) -> Result<ExportManifest> {
-    let mut file = HostFile::read_or_rebuild(root)?;
-    let manifest = restore_export_dir(root, &file, path, pinned_source).await?;
-    file.adopt(root, &manifest.world, actor)?;
-    file.save(root)?;
-    Ok(manifest)
 }
 
 /// A live world held by the [`Supervisor`]: its service plus the replay
@@ -1253,6 +1937,63 @@ impl Supervisor {
         export_world_to_file(&held.service, key, path).await
     }
 
+    /// Set the host-wide snapshot policy, or one world's own, and save
+    /// (#13739). The running host follows it from its next check.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::set_snapshot_policy`], and when the save fails
+    /// (nothing changes then).
+    pub fn set_snapshot_policy(
+        &mut self,
+        world: Option<&str>,
+        policy: Option<SnapshotPolicy>,
+    ) -> Result<()> {
+        let mut next = self.file.clone();
+        next.set_snapshot_policy(world, policy)?;
+        next.save(&self.root)?;
+        self.file = next;
+        Ok(())
+    }
+
+    /// Take a set for every live world whose policy says it is due at
+    /// `now_secs`, then prune each world's sets to its policy (#13739).
+    ///
+    /// A world whose journal has not grown since its newest set gets the
+    /// fresh set in place of that one. A host with no signing key takes
+    /// nothing. One world failing is recorded in the run and never stops
+    /// the others; a failed export leaves no partial set behind.
+    pub async fn run_due_snapshots(&self, now_secs: u64) -> SnapshotRun {
+        let mut run = SnapshotRun::default();
+        let Some(key) = self.signing_key.as_ref() else {
+            return run;
+        };
+        let snapshot_root = self.file.snapshot_root(&self.root);
+        let mut names: Vec<&String> = self.live.keys().collect();
+        names.sort();
+        for name in names {
+            let policy = self.file.snapshot_policy(name);
+            if !policy.is_on() {
+                continue;
+            }
+            let service = &self.live[name].service;
+            if let Err(error) = snapshot_live_world(
+                service,
+                key,
+                name,
+                &policy,
+                &snapshot_root,
+                now_secs,
+                &mut run,
+            )
+            .await
+            {
+                run.failed.push((name.clone(), format!("{error:#}")));
+            }
+        }
+        run
+    }
+
     /// Restore the export file `path`, signed by `pinned_source`, as a new
     /// asleep world named by the export, recorded by `actor`.
     ///
@@ -1277,6 +2018,12 @@ impl Supervisor {
     /// Fails for archived worlds (restore first), live worlds, unknown
     /// names, and replay failures (the world stays asleep).
     pub async fn start(&mut self, name: &str, actor: &str) -> Result<OpenReport> {
+        check_operator_actor(actor)?;
+        if let Some(record) = self.file.worlds.get(name)
+            && record.state == LifecycleState::Asleep
+        {
+            check_disk_limit(&self.root, name, record)?;
+        }
         let at_secs = now_secs();
         self.file
             .transition(name, LifecycleState::Live, actor, at_secs)?;
@@ -1303,6 +2050,7 @@ impl Supervisor {
     ///
     /// Fails for worlds that are not live or not held.
     pub async fn stop(&mut self, name: &str, actor: &str) -> Result<()> {
+        check_operator_actor(actor)?;
         let held = self
             .live
             .remove(name)
@@ -1321,6 +2069,7 @@ impl Supervisor {
     /// Archive an asleep world. Live worlds must be stopped first;
     /// archived worlds refuse to start until restored.
     pub fn archive(&mut self, name: &str, actor: &str) -> Result<()> {
+        check_operator_actor(actor)?;
         self.file
             .transition(name, LifecycleState::Archived, actor, now_secs())?;
         self.file.save(&self.root)?;
@@ -1329,6 +2078,7 @@ impl Supervisor {
 
     /// Restore an archived world to asleep (operator act, recorded).
     pub fn restore(&mut self, name: &str, actor: &str) -> Result<()> {
+        check_operator_actor(actor)?;
         self.file
             .transition(name, LifecycleState::Asleep, actor, now_secs())?;
         self.file.save(&self.root)?;
@@ -1344,6 +2094,51 @@ impl Supervisor {
     pub fn set_pinned(&mut self, name: &str, pinned: bool) -> Result<()> {
         let mut next = self.file.clone();
         next.set_pinned(name, pinned)?;
+        next.save(&self.root)?;
+        self.file = next;
+        Ok(())
+    }
+
+    /// Bind `name` to `jurisdiction` and save (#3898). Repeating the
+    /// same binding writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails.
+    pub fn bind_jurisdiction(&mut self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next != self.file {
+            next.save(&self.root)?;
+            self.file = next;
+        }
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard`
+    /// and save (#3898). Repeating the same binding writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails.
+    pub fn bind_region(&mut self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.bind_region(name, region, shard)?;
+        if next != self.file {
+            next.save(&self.root)?;
+            self.file = next;
+        }
+        Ok(())
+    }
+
+    /// Set or lift `name`'s disk limit, and save (#13748).
+    ///
+    /// # Errors
+    ///
+    /// As [`Supervisor::set_pinned`].
+    pub fn set_disk_limit(&mut self, name: &str, limit: Option<u64>) -> Result<()> {
+        let mut next = self.file.clone();
+        next.set_disk_limit(name, limit)?;
         next.save(&self.root)?;
         self.file = next;
         Ok(())
@@ -1484,19 +2279,12 @@ impl Supervisor {
     /// already have validated (and, on success, recorded) the transition.
     /// Replay `name` from its journal without recording or holding it.
     async fn open_unrecorded(&self, name: &str) -> Result<(WorldService, OpenReport)> {
-        validate_name(name)?;
-        let dir = self.root.join(name);
-        anyhow::ensure!(dir.is_dir(), "no world named {name:?} in this data root");
-        let (world_limits, runtime_limits) = host_limits();
-        open_world(
-            &dir,
-            name,
-            world_limits,
-            runtime_limits,
-            |handle: WorldHandle| WorldService::new(handle, None),
-        )
-        .await
-        .with_context(|| format!("replaying world {name:?}"))
+        let record = self
+            .file
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this data root"))?;
+        open_in_root_with_jurisdiction(&self.root, name, record.jurisdiction()).await
     }
 
     async fn replay_live(&mut self, name: &str) -> Result<OpenReport> {
@@ -1517,9 +2305,15 @@ impl Supervisor {
 #[path = "host_parity_tests.rs"]
 mod parity_tests;
 
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[path = "host_recovery_tests.rs"]
+mod host_recovery_tests;
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::live::snapshot_live_world_with_dir_sync;
     use super::*;
     use crate::world::{Authority, Isolation};
     use tempfile::TempDir;
@@ -1592,6 +2386,20 @@ mod tests {
     }
 
     #[test]
+    fn host_file_names_its_root_canonically() {
+        // nixos-world-host found this: the server opened `.id-worlds`
+        // relative to its state directory, recorded that relative
+        // path, and the operator CLI then refused the file when it
+        // loaded the same root by its absolute path.
+        let root = data_root_with(&["a"]);
+        let roundabout = root.path().join("a").join("..");
+        let file = HostFile::rebuild(&roundabout).unwrap();
+        assert_eq!(file.data_root, std::fs::canonicalize(root.path()).unwrap());
+        file.save(&roundabout).unwrap();
+        HostFile::load(root.path()).unwrap();
+    }
+
+    #[test]
     fn host_file_refuses_foreign_data_root() {
         let root = data_root_with(&["a"]);
         let mut file = HostFile::rebuild(root.path()).unwrap();
@@ -1640,7 +2448,7 @@ mod tests {
     async fn supervisor_replays_live_worlds_on_open() {
         let root = data_root_with(&["alpha", "beta"]);
         let mut sup = Supervisor::open(root.path()).await.unwrap();
-        assert!(sup.live_names().is_empty());
+        assert_eq!(sup.live_names(), [] as [String; 0]);
 
         // Append a durable entry to alpha, then stop: the journal now
         // proves replay on the next open.
@@ -1653,7 +2461,7 @@ mod tests {
         let before = sup.live_report("alpha").unwrap().journal_entries;
         assert_eq!(before, 1);
         sup.stop_all(actor()).await.unwrap();
-        assert!(sup.live_names().is_empty());
+        assert_eq!(sup.live_names(), [] as [String; 0]);
         drop(sup);
 
         // Clean restart: nothing is live, so nothing replays, and the
@@ -1661,7 +2469,7 @@ mod tests {
         let journal_before =
             std::fs::read(root.path().join("alpha").join("journal.jsonl")).unwrap();
         let sup2 = Supervisor::open(root.path()).await.unwrap();
-        assert!(sup2.live_names().is_empty());
+        assert_eq!(sup2.live_names(), [] as [String; 0]);
         assert_eq!(sup2.file().worlds["alpha"].last_recovery, None);
         drop(sup2);
         assert_eq!(
@@ -1870,7 +2678,7 @@ mod tests {
         let file_before = sup.file().clone();
         let journal_before =
             std::fs::read(root.path().join("live-one").join("journal.jsonl")).unwrap();
-        assert!(!journal_before.is_empty());
+        assert_ne!(journal_before, [] as [u8; 0]);
 
         sup.shutdown().await.unwrap();
 
@@ -1970,6 +2778,34 @@ mod tests {
     }
 
     #[test]
+    fn host_lifecycle_adopt_records_a_copied_in_directory_as_asleep() {
+        let root = data_root_with(&["resident"]);
+        let host = HostLifecycle::open(root.path()).unwrap();
+        // A world directory copied into the root after the host opened
+        // it is not a world until the operator adopts it (#10697).
+        let dir = root.path().join("arrived");
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+        assert_eq!(host.state("arrived"), None);
+
+        host.adopt("arrived", actor()).unwrap();
+        assert_eq!(host.state("arrived"), Some(LifecycleState::Asleep));
+        let saved = HostFile::load(root.path()).unwrap();
+        let record = &saved.worlds["arrived"];
+        assert_eq!(record.state, LifecycleState::Asleep);
+        assert_eq!(record.history.len(), 1);
+        assert_eq!(record.history[0].actor, actor());
+
+        // Already recorded, missing, and journal-less directories are
+        // refused and record nothing.
+        assert!(host.adopt("arrived", actor()).is_err());
+        assert!(host.adopt("missing", actor()).is_err());
+        std::fs::create_dir_all(root.path().join("notaworld")).unwrap();
+        assert!(host.adopt("notaworld", actor()).is_err());
+        assert_eq!(HostFile::load(root.path()).unwrap().worlds.len(), 2);
+    }
+
+    #[test]
     fn host_lifecycle_undo_and_close_return_worlds_to_asleep() {
         let root = data_root_with(&["w"]);
         let host = HostLifecycle::open(root.path()).unwrap();
@@ -1978,7 +2814,7 @@ mod tests {
         host.undo_wake("w", admission).unwrap();
         let saved = HostFile::load(root.path()).unwrap();
         assert_eq!(saved.worlds["w"].state, LifecycleState::Asleep);
-        assert!(saved.worlds["w"].history.is_empty());
+        assert_eq!(saved.worlds["w"].history, [] as [StateChange; 0]);
 
         host.admit_wake("w").unwrap();
         host.undo_wake("w", Admission::AlreadyLive).unwrap();
@@ -2020,7 +2856,7 @@ mod tests {
         let saved = HostFile::load(root.path()).unwrap();
         assert!(saved.worlds["kept"].pinned);
         assert_eq!(saved.worlds["kept"].wake, WakeMode::Operator);
-        assert!(saved.worlds["kept"].history.is_empty());
+        assert_eq!(saved.worlds["kept"].history, [] as [StateChange; 0]);
         let seen = inspect_world(root.path(), &saved, "kept").unwrap();
         assert!(seen.pinned);
         assert_eq!(seen.wake, WakeMode::Operator);
@@ -2062,10 +2898,213 @@ mod tests {
         // writes the last good file back.
         std::fs::write(HostFile::path_for(root.path()), b"not json").unwrap();
         assert!(host.pinned("w"));
-        host.record_closed("w").unwrap();
+        host.set_wake("w", WakeMode::Operator).unwrap();
         let saved = HostFile::load(root.path()).unwrap();
         assert!(saved.worlds["w"].pinned);
-        assert_eq!(saved.worlds["w"].state, LifecycleState::Asleep);
+        assert_eq!(saved.worlds["w"].wake, WakeMode::Operator);
+        assert_eq!(saved.worlds["w"].state, LifecycleState::Live);
+    }
+
+    #[test]
+    fn automation_moves_worlds_only_as_its_allow_list_says() {
+        // Oracle (#13748, F1): every (actor, from, to, pin, wake mode)
+        // an automated actor could record is refused unless it is on
+        // AUTOMATED_TRANSITIONS with its condition met. Nothing automated
+        // ever archives or restores.
+        let automated = [WAKE_ON_CONNECT, IDLE_CLOSE, ADMIN_CREATE];
+        let mut allowed = Vec::new();
+        for actor in automated {
+            for from in LifecycleState::ALL {
+                for to in LifecycleState::ALL {
+                    for pinned in [false, true] {
+                        for wake in [WakeMode::Connect, WakeMode::Operator] {
+                            let mut file = HostFile::empty(Path::new("/nowhere"));
+                            file.worlds.insert(
+                                "w".to_owned(),
+                                WorldRecord {
+                                    state: from,
+                                    pinned,
+                                    wake,
+                                    ..WorldRecord::default()
+                                },
+                            );
+                            if file.transition("w", to, actor, 1).is_ok() {
+                                allowed.push((actor, from, to, pinned, wake));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            allowed,
+            [
+                (
+                    WAKE_ON_CONNECT,
+                    LifecycleState::Asleep,
+                    LifecycleState::Live,
+                    false,
+                    WakeMode::Connect
+                ),
+                (
+                    WAKE_ON_CONNECT,
+                    LifecycleState::Asleep,
+                    LifecycleState::Live,
+                    true,
+                    WakeMode::Connect
+                ),
+                (
+                    IDLE_CLOSE,
+                    LifecycleState::Live,
+                    LifecycleState::Asleep,
+                    false,
+                    WakeMode::Connect
+                ),
+                (
+                    IDLE_CLOSE,
+                    LifecycleState::Live,
+                    LifecycleState::Asleep,
+                    false,
+                    WakeMode::Operator
+                ),
+            ]
+        );
+        assert!(
+            AUTOMATED_TRANSITIONS
+                .iter()
+                .all(|t| t.to != LifecycleState::Archived && t.from != LifecycleState::Archived)
+        );
+        let refused = {
+            let mut file = HostFile::empty(Path::new("/nowhere"));
+            file.worlds.insert("w".to_owned(), WorldRecord::default());
+            file.transition("w", LifecycleState::Archived, IDLE_CLOSE, 1)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused.contains("an operator must"), "{refused}");
+    }
+
+    #[test]
+    fn operator_acts_may_not_borrow_an_automated_actor() {
+        let root = data_root_with(&["w"]);
+        let host = HostLifecycle::open(root.path()).unwrap();
+        for actor in [WAKE_ON_CONNECT, IDLE_CLOSE, ADMIN_CREATE] {
+            assert!(is_automated_actor(actor));
+            let refused = host
+                .operator_transition("w", LifecycleState::Asleep, LifecycleState::Archived, actor)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("host itself"), "{refused}");
+        }
+        assert!(!is_automated_actor(actor()));
+        assert_eq!(host.state("w"), Some(LifecycleState::Asleep));
+        assert_eq!(
+            HostFile::load(root.path()).unwrap().worlds["w"].history,
+            Vec::<StateChange>::new()
+        );
+        host.operator_transition(
+            "w",
+            LifecycleState::Asleep,
+            LifecycleState::Archived,
+            actor(),
+        )
+        .unwrap();
+        assert_eq!(host.state("w"), Some(LifecycleState::Archived));
+    }
+
+    #[test]
+    fn a_world_over_its_disk_limit_does_not_wake() {
+        // Oracle (#13748): over its disk limit a world wakes neither for a
+        // client nor for an operator start; a live world that grows past
+        // it is never paused, only refused at its next wake; raising or
+        // lifting the limit lets it wake again.
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 100]).unwrap();
+        let host = HostLifecycle::open(root.path()).unwrap();
+        let bytes = world_disk_bytes(root.path(), "w").unwrap();
+        assert!(bytes >= 100, "{bytes}");
+        assert_eq!(world_disk_bytes(root.path(), "nobody"), None);
+
+        host.set_disk_limit("w", Some(bytes - 1)).unwrap();
+        let refused = host.admit_wake("w").unwrap_err().to_string();
+        assert!(refused.contains("over its limit"), "{refused}");
+        let refused = host
+            .operator_transition("w", LifecycleState::Asleep, LifecycleState::Live, actor())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("over its limit"), "{refused}");
+        assert_eq!(host.state("w"), Some(LifecycleState::Asleep));
+        let seen = inspect_world(root.path(), &host.snapshot(), "w").unwrap();
+        assert!(seen.over_disk_limit);
+        assert_eq!(seen.disk_limit_bytes, Some(bytes - 1));
+        assert_eq!(
+            settings_body(&host.snapshot(), "w").unwrap()["disk_limit_bytes"],
+            bytes - 1
+        );
+
+        host.set_disk_limit("w", Some(bytes)).unwrap();
+        assert!(
+            !inspect_world(root.path(), &host.snapshot(), "w")
+                .unwrap()
+                .over_disk_limit
+        );
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::Woken);
+        std::fs::write(root.path().join("w").join("more.bin"), [7u8; 10]).unwrap();
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::AlreadyLive);
+        assert_eq!(host.state("w"), Some(LifecycleState::Live));
+        host.record_closed("w").unwrap();
+        assert!(host.admit_wake("w").is_err());
+
+        host.set_disk_limit("w", None).unwrap();
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::Woken);
+        let text = std::fs::read_to_string(HostFile::path_for(root.path())).unwrap();
+        assert!(!text.contains("disk_limit"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_operator_start_is_refused_over_the_disk_limit() {
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 10]).unwrap();
+        let mut sup = Supervisor::open(root.path()).await.unwrap();
+        sup.set_disk_limit("w", Some(9)).unwrap();
+        let refused = format!("{:#}", sup.start("w", actor()).await.unwrap_err());
+        assert!(refused.contains("over its limit"), "{refused}");
+        assert_eq!(sup.file().worlds["w"].state, LifecycleState::Asleep);
+        assert_eq!(
+            HostFile::load(root.path()).unwrap().worlds["w"].disk_limit_bytes,
+            Some(9)
+        );
+        sup.set_disk_limit("w", None).unwrap();
+        sup.start("w", actor()).await.unwrap();
+        assert_eq!(sup.file().worlds["w"].state, LifecycleState::Live);
+        sup.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn idle_close_never_sleeps_a_pinned_world() {
+        // Oracle (#13748): auto-sleep honours operator pins. A pinned
+        // world the hub closes stays recorded live, so a restart reopens
+        // it; unpinned, the same close records it asleep.
+        let root = data_root_with(&["w"]);
+        let host = HostLifecycle::open(root.path()).unwrap();
+        host.set_pinned("w", true).unwrap();
+        assert_eq!(host.admit_wake("w").unwrap(), Admission::Woken);
+        host.record_closed("w").unwrap();
+        assert_eq!(host.state("w"), Some(LifecycleState::Live));
+        let saved = HostFile::load(root.path()).unwrap();
+        assert_eq!(saved.worlds["w"].state, LifecycleState::Live);
+        assert_eq!(saved.worlds["w"].history.len(), 1);
+
+        host.set_pinned("w", false).unwrap();
+        host.record_closed("w").unwrap();
+        assert_eq!(host.state("w"), Some(LifecycleState::Asleep));
+        let saved = HostFile::load(root.path()).unwrap();
+        let actors: Vec<&str> = saved.worlds["w"]
+            .history
+            .iter()
+            .map(|c| c.actor.as_str())
+            .collect();
+        assert_eq!(actors, [WAKE_ON_CONNECT, IDLE_CLOSE]);
     }
 
     #[test]
@@ -2142,6 +3181,120 @@ mod tests {
 
         assert!(inspect_world(root.path(), &file, "nobody").is_err());
         assert!(!HostFile::path_for(root.path()).exists());
+    }
+
+    #[test]
+    fn storage_pressure_proposes_archives_and_archives_nothing() {
+        // #13748, F1: storage pressure only proposes archives, least
+        // recently changed first, never a pinned world, and changes nothing.
+        let root = data_root_with(&["old", "new", "pinned", "live"]);
+        for (name, size) in [("old", 40), ("new", 30), ("pinned", 50), ("live", 70)] {
+            std::fs::write(root.path().join(name).join("blob.bin"), vec![0u8; size]).unwrap();
+        }
+        let mut file = HostFile::rebuild(root.path()).unwrap();
+        for (name, at) in [("old", 5), ("new", 9)] {
+            file.worlds
+                .get_mut(name)
+                .unwrap()
+                .history
+                .push(StateChange {
+                    at_secs: at,
+                    actor: actor().to_owned(),
+                    prior: LifecycleState::Live,
+                });
+        }
+        file.set_pinned("pinned", true).unwrap();
+        file.worlds.get_mut("pinned").unwrap().state = LifecycleState::Asleep;
+        file.worlds.get_mut("live").unwrap().state = LifecycleState::Live;
+        let census = census_of(root.path(), &file);
+        let names = |proposals: Vec<ArchiveProposal>| {
+            proposals.into_iter().map(|p| p.name).collect::<Vec<_>>()
+        };
+
+        // Asleep holds 120 bytes; the pinned 50 can never be proposed.
+        assert_eq!(
+            names(archive_proposals(&census, &file, 120)),
+            Vec::<String>::new()
+        );
+        assert_eq!(names(archive_proposals(&census, &file, 100)), ["old"]);
+        let both = archive_proposals(&census, &file, 50);
+        assert_eq!(both[0].bytes, 40);
+        assert_eq!(both[0].changed_at_secs, Some(5));
+        assert_eq!(names(both), ["old", "new"]);
+        // A budget only the pinned world's archive could meet proposes
+        // every other asleep world, and still not the pinned one.
+        assert_eq!(names(archive_proposals(&census, &file, 0)), ["old", "new"]);
+        assert!(!HostFile::path_for(root.path()).exists());
+    }
+
+    #[test]
+    fn inspect_reads_cpu_and_memory_limits_from_the_worlds_own_request() {
+        // #13748: CPU and memory have one authority, the world's journaled
+        // execution profile resolved under the host's ceilings, so inspect
+        // reads it rather than keep a counter of its own.
+        use crate::world::JournalEntry;
+        use crate::world_limits::WorldExecutionProfile;
+        let root = data_root_with(&["plain", "asked", "invalid"]);
+        let line = |entry: &JournalEntry| serde_json::to_string(entry).unwrap();
+        let journal = |name: &str, profiles: &[WorldExecutionProfile]| {
+            let mut text = line(&JournalEntry::Created {
+                world_id: name.to_owned(),
+                version: crate::world::JOURNAL_VERSION,
+            });
+            text.push('\n');
+            for profile in profiles {
+                text.push_str(&line(&JournalEntry::ExecutionProfile { profile: *profile }));
+                text.push('\n');
+            }
+            std::fs::write(root.path().join(name).join(JOURNAL_FILE), text).unwrap();
+        };
+        let hard = RuntimeLimits::default();
+        let earlier = WorldExecutionProfile {
+            total_memory_bytes: Some(1 << 30),
+            ..WorldExecutionProfile::default()
+        };
+        let latest = WorldExecutionProfile {
+            total_memory_bytes: Some(1 << 20),
+            native_cpu_seconds: Some(1),
+            ..WorldExecutionProfile::default()
+        };
+        journal("plain", &[]);
+        journal("asked", &[earlier, latest]);
+        journal(
+            "invalid",
+            &[WorldExecutionProfile {
+                native_cpu_seconds: Some(0),
+                ..WorldExecutionProfile::default()
+            }],
+        );
+        let file = HostFile::rebuild(root.path()).unwrap();
+
+        let plain = inspect_world(root.path(), &file, "plain").unwrap();
+        assert_eq!(plain.journal.unwrap().execution_profile, None);
+        // A hosted world has no outbound fetch host, so no egress.
+        assert_eq!(plain.egress.http_fetch_hosts, Vec::<String>::new());
+        assert_eq!(plain.egress, WorldEgress::of(&WorldLimits::default()));
+        let limits = plain.run_limits.unwrap();
+        assert_eq!(limits.total_memory_bytes, hard.total_memory_bytes);
+        assert_eq!(limits.native_cpu_seconds, hard.native.cpu_seconds);
+
+        let asked = inspect_world(root.path(), &file, "asked").unwrap();
+        assert_eq!(asked.journal.unwrap().execution_profile, Some(latest));
+        let limits = asked.run_limits.unwrap();
+        assert_eq!(limits.total_memory_bytes, 1 << 20);
+        assert_eq!(limits.native_cpu_seconds, 1);
+        assert_eq!(limits.native_memory_bytes, hard.native.memory_bytes);
+        assert_eq!(
+            limits,
+            WorldRunLimits::resolve(Some(latest), hard).unwrap(),
+            "inspect resolves exactly as the opener does"
+        );
+
+        // A request the opener would refuse resolves to nothing, not to
+        // the host's ceilings.
+        let invalid = inspect_world(root.path(), &file, "invalid").unwrap();
+        assert!(invalid.journal.unwrap().execution_profile.is_some());
+        assert_eq!(invalid.run_limits, None);
     }
 
     /// Leave `name` as a killed host would: recorded live, nothing held.
@@ -2270,7 +3423,7 @@ mod tests {
         std::fs::write(HostFile::path_for(root.path()), &stale).unwrap();
 
         let mut sup = Supervisor::open(root.path()).await.unwrap();
-        assert!(sup.live_names().is_empty());
+        assert_eq!(sup.live_names(), [] as [String; 0]);
         assert_eq!(sup.file().worlds["alpha"].state, LifecycleState::Asleep);
         let got = sup.start("alpha", actor()).await.unwrap();
         assert!(got.journal_entries >= want.journal_entries);
@@ -2515,15 +3668,26 @@ mod tests {
                     program_error: None,
                     error: (entries % 2 == 1).then(|| "replay failed".to_owned()),
                 }),
+                snapshots: None,
+                disk_limit_bytes: (pinned && !operator).then_some(1 << 20),
+                jurisdiction: None,
+                regions: BTreeMap::new(),
+                migrated_out: None,
             });
         let file = (
             proptest::collection::hash_map(name, record, 0..5),
             proptest::collection::vec(0u8..8, 0..4),
         )
-            .prop_map(|(worlds, _)| HostFile {
+            .prop_map(|(worlds, policy)| HostFile {
                 version: HOST_FILE_VERSION,
                 data_root: PathBuf::from("/tmp/host-proptest-root"),
                 worlds: worlds.into_iter().collect(),
+                snapshots: policy.first().map(|keep| SnapshotPolicy {
+                    every_secs: 3_600,
+                    keep: u32::from(*keep) + 1,
+                    max_age_secs: (keep % 2 == 0).then_some(86_400),
+                }),
+                snapshot_dir: None,
             });
 
         proptest::test_runner::TestRunner::default()
@@ -2534,5 +3698,525 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    fn hourly(keep: u32) -> SnapshotPolicy {
+        SnapshotPolicy {
+            every_secs: 3_600,
+            keep,
+            max_age_secs: None,
+        }
+    }
+
+    async fn snapshot_host(names: &[&str]) -> (TempDir, Supervisor) {
+        let root = data_root_with(names);
+        let mut sup = Supervisor::open(root.path()).await.unwrap();
+        sup.set_signing_key(SigningKey::from_bytes(&[9; 32]));
+        (root, sup)
+    }
+
+    #[tokio::test]
+    async fn scheduled_snapshots_follow_cadence_and_retention() {
+        use crate::world::WorldScopes;
+
+        let (root, mut sup) = snapshot_host(&["alpha", "beta"]).await;
+        sup.start("alpha", actor()).await.unwrap();
+        // Off by default: nothing is taken.
+        assert!(sup.run_due_snapshots(1_000).await.is_empty());
+
+        sup.set_snapshot_policy(None, Some(hourly(2))).unwrap();
+        let first = sup.run_due_snapshots(1_000).await;
+        assert!(first.failed.is_empty(), "{:?}", first.failed);
+        // Only live worlds are snapshotted.
+        assert_eq!(first.taken.len(), 1);
+        assert_eq!(first.taken[0].world, "alpha");
+        let snapshot_root = sup.file().snapshot_root(root.path());
+        assert_eq!(snapshot_root, root.path().join(SNAPSHOT_DIR_NAME));
+        assert_eq!(list_sets(&snapshot_root, "alpha").unwrap().len(), 1);
+
+        // Not due again inside the cadence.
+        assert!(sup.run_due_snapshots(1_000 + 3_599).await.is_empty());
+
+        let world = sup.live["alpha"].service.world();
+        let (_, ann) = world.issue("ann", WorldScopes::GUEST).await.unwrap();
+        for (step, at) in [(1, 5_000), (2, 9_000), (3, 13_000)] {
+            world
+                .chat(ann.clone(), format!("change {step}"))
+                .await
+                .unwrap();
+            let run = sup.run_due_snapshots(at).await;
+            assert!(run.failed.is_empty(), "{:?}", run.failed);
+            assert_eq!(run.taken.len(), 1);
+        }
+        let sets = list_sets(&snapshot_root, "alpha").unwrap();
+        // Retention keeps the newest two whole sets.
+        assert_eq!(
+            sets.iter().map(|set| set.at_secs).collect::<Vec<_>>(),
+            vec![9_000, 13_000]
+        );
+        assert!(sets[0].entries < sets[1].entries);
+
+        // An unchanged journal: the fresh set replaces the newest one.
+        let run = sup.run_due_snapshots(17_000).await;
+        assert_eq!(run.taken.len(), 1);
+        assert_eq!(run.removed.len(), 1);
+        assert_eq!(run.removed[0].at_secs, 13_000);
+        let sets = list_sets(&snapshot_root, "alpha").unwrap();
+        assert_eq!(
+            sets.iter().map(|set| set.at_secs).collect::<Vec<_>>(),
+            vec![9_000, 17_000]
+        );
+
+        // Every set restores: the newest one into a scratch root.
+        let source = *SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes();
+        let scratch = TempDir::new().unwrap();
+        let manifest = import_world_from_file(&sets[1].path, &scratch.path().join("alpha"), source)
+            .await
+            .unwrap();
+        assert_eq!(manifest.entries, sets[1].entries);
+
+        // The census counts the sets against the live state.
+        let census = sup.census();
+        let alpha = census
+            .worlds
+            .iter()
+            .find(|row| row.name == "alpha")
+            .unwrap();
+        assert_eq!(alpha.snapshot_sets, 2);
+        let bytes: u64 = sets.iter().map(|set| set.bytes).sum();
+        assert_eq!(alpha.snapshot_bytes, bytes);
+        assert_eq!(census.live.snapshot_bytes, bytes);
+        assert_eq!(census.asleep.snapshot_bytes, 0);
+
+        // The journal itself is never touched by pruning.
+        let journal = std::fs::read(root.path().join("alpha").join(JOURNAL_FILE)).unwrap();
+        assert!(!journal.is_empty());
+        sup.stop_all(actor()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn scheduled_snapshots_keep_distinct_journals_with_equal_entry_counts() {
+        use crate::world::WorldScopes;
+
+        // Oracle (#16134): distinct restorable world states must remain
+        // distinct retained restore points, even when their journals
+        // have the same entry count — the shape checkpoint compaction
+        // produces. Two worlds built from the same script but different
+        // participants have equal entry counts and different journals.
+        let root = TempDir::new().unwrap();
+        let snapshot_root = root.path().join("snapshots");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let source = *key.verifying_key().as_bytes();
+        let policy = SnapshotPolicy {
+            every_secs: 60,
+            keep: 7,
+            max_age_secs: None,
+        };
+        let mut journals = Vec::new();
+        for (index, participant) in ["ann", "bob"].into_iter().enumerate() {
+            let dir = root.path().join(format!("world-{index}"));
+            let (service, _) = open_world(
+                &dir,
+                "alpha",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                |world| WorldService::new(world, None),
+            )
+            .await
+            .unwrap();
+            let (_, token) = service
+                .world()
+                .issue(participant, WorldScopes::GUEST)
+                .await
+                .unwrap();
+            service.world().chat(token.clone(), "hello").await.unwrap();
+            service.world().chat(token, "again").await.unwrap();
+            let mut run = SnapshotRun::default();
+            snapshot_live_world(
+                &service,
+                &key,
+                "alpha",
+                &policy,
+                &snapshot_root,
+                1_000 + index as u64 * 1_000,
+                &mut run,
+            )
+            .await
+            .unwrap();
+            assert_eq!(run.taken.len(), 1);
+            assert!(run.removed.is_empty(), "{run:?}");
+            service.world().shutdown().await.unwrap();
+            journals.push(std::fs::read(dir.join(JOURNAL_FILE)).unwrap());
+        }
+        assert_ne!(journals[0], journals[1]);
+        let sets = list_sets(&snapshot_root, "alpha").unwrap();
+        assert_eq!(sets.len(), 2, "{sets:?}");
+        assert_eq!(sets[0].entries, sets[1].entries);
+        // Each set restores its own journal, byte for byte.
+        for (set, journal) in sets.iter().zip(&journals) {
+            let scratch = TempDir::new().unwrap();
+            let dest = scratch.path().join("alpha");
+            import_world_from_file(&set.path, &dest, source)
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read(dest.join(JOURNAL_FILE)).unwrap(), *journal);
+        }
+    }
+
+    // #16320 oracle: the take is recorded only after the snapshot
+    // directory sync runs — the injected sync observes the renamed set
+    // already in place, and is called exactly once with the set path.
+    #[tokio::test]
+    async fn a_snapshot_syncs_the_snapshot_directory_after_the_rename() {
+        use crate::world::WorldScopes;
+
+        let root = TempDir::new().unwrap();
+        let snapshot_root = root.path().join("snapshots");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let policy = SnapshotPolicy {
+            every_secs: 60,
+            keep: 7,
+            max_age_secs: None,
+        };
+        let dir = root.path().join("world-0");
+        let (service, _) = open_world(
+            &dir,
+            "alpha",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, token) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(token, "hello").await.unwrap();
+        let synced = std::sync::Mutex::new(Vec::new());
+        let recording_sync = |path: &Path| -> Result<()> {
+            assert!(path.exists(), "directory sync ran before the rename landed");
+            synced.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        };
+        let mut run = SnapshotRun::default();
+        snapshot_live_world_with_dir_sync(
+            &service,
+            &key,
+            "alpha",
+            &policy,
+            &snapshot_root,
+            1_000,
+            &mut run,
+            &recording_sync,
+        )
+        .await
+        .unwrap();
+        service.world().shutdown().await.unwrap();
+        assert_eq!(run.taken.len(), 1);
+        assert_eq!(*synced.lock().unwrap(), vec![run.taken[0].path.clone()]);
+    }
+
+    // #16320 oracle: a snapshot-directory sync failure is propagated,
+    // not an acknowledged take — nothing is recorded in the run.
+    #[tokio::test]
+    async fn a_snapshot_propagates_a_snapshot_directory_sync_failure() {
+        use crate::world::WorldScopes;
+
+        let root = TempDir::new().unwrap();
+        let snapshot_root = root.path().join("snapshots");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let policy = SnapshotPolicy {
+            every_secs: 60,
+            keep: 7,
+            max_age_secs: None,
+        };
+        let dir = root.path().join("world-0");
+        let (service, _) = open_world(
+            &dir,
+            "alpha",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, token) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(token, "hello").await.unwrap();
+        let failing_sync = |_: &Path| -> Result<()> { bail!("injected directory sync failure") };
+        let mut run = SnapshotRun::default();
+        let error = snapshot_live_world_with_dir_sync(
+            &service,
+            &key,
+            "alpha",
+            &policy,
+            &snapshot_root,
+            1_000,
+            &mut run,
+            &failing_sync,
+        )
+        .await
+        .unwrap_err();
+        service.world().shutdown().await.unwrap();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "{error:#}"
+        );
+        assert!(run.taken.is_empty(), "{run:?}");
+        assert!(run.removed.is_empty(), "{run:?}");
+    }
+
+    #[tokio::test]
+    async fn a_world_policy_overrides_the_host_default() {
+        let (root, mut sup) = snapshot_host(&["alpha", "beta"]).await;
+        sup.start("alpha", actor()).await.unwrap();
+        sup.start("beta", actor()).await.unwrap();
+        sup.set_snapshot_policy(None, Some(hourly(3))).unwrap();
+        sup.set_snapshot_policy(Some("beta"), Some(SnapshotPolicy::OFF))
+            .unwrap();
+        let run = sup.run_due_snapshots(100).await;
+        assert_eq!(
+            run.taken
+                .iter()
+                .map(|set| set.world.as_str())
+                .collect::<Vec<_>>(),
+            vec!["alpha"]
+        );
+        // The override survives a reload of the host file.
+        let file = HostFile::load(root.path()).unwrap();
+        assert_eq!(file.snapshot_policy("beta"), SnapshotPolicy::OFF);
+        assert_eq!(file.snapshot_policy("alpha"), hourly(3));
+        // Clearing the override makes beta follow the default again.
+        sup.set_snapshot_policy(Some("beta"), None).unwrap();
+        let run = sup.run_due_snapshots(200).await;
+        assert_eq!(
+            run.taken
+                .iter()
+                .map(|set| set.world.as_str())
+                .collect::<Vec<_>>(),
+            vec!["beta"]
+        );
+        // Bad policies and unknown worlds are refused and change nothing.
+        assert!(sup.set_snapshot_policy(None, Some(hourly(0))).is_err());
+        assert!(
+            sup.set_snapshot_policy(Some("gamma"), Some(hourly(1)))
+                .is_err()
+        );
+        assert_eq!(
+            HostFile::load(root.path()).unwrap().snapshots,
+            Some(hourly(3))
+        );
+        sup.stop_all(actor()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn snapshots_go_to_the_named_directory_and_need_a_host_key() {
+        let root = data_root_with(&["alpha"]);
+        let mut sup = Supervisor::open(root.path()).await.unwrap();
+        sup.start("alpha", actor()).await.unwrap();
+        sup.set_snapshot_policy(None, Some(hourly(1))).unwrap();
+        // No signing key: nothing is taken, nothing fails.
+        assert!(sup.run_due_snapshots(100).await.is_empty());
+
+        sup.stop_all(actor()).await.unwrap();
+        sup.shutdown().await.unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let mut file = HostFile::load(root.path()).unwrap();
+        assert!(
+            file.set_snapshot_dir(Some(PathBuf::from("relative")))
+                .is_err()
+        );
+        file.set_snapshot_dir(Some(elsewhere.path().to_path_buf()))
+            .unwrap();
+        file.save(root.path()).unwrap();
+
+        let mut sup = Supervisor::open(root.path()).await.unwrap();
+        sup.set_signing_key(SigningKey::from_bytes(&[9; 32]));
+        sup.start("alpha", actor()).await.unwrap();
+        let run = sup.run_due_snapshots(100).await;
+        assert_eq!(run.taken.len(), 1);
+        assert!(run.taken[0].path.starts_with(elsewhere.path()));
+        assert!(!root.path().join(SNAPSHOT_DIR_NAME).exists());
+        sup.stop_all(actor()).await.unwrap();
+    }
+
+    #[test]
+    fn the_snapshot_directory_name_is_not_a_world_name() {
+        assert!(validate_name(SNAPSHOT_DIR_NAME).is_err());
+    }
+
+    #[test]
+    fn host_catalog_constructs_handoff_operations_from_its_world_partition() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds.insert(
+            "arena".to_owned(),
+            WorldRecord {
+                jurisdiction: Some("us".to_owned()),
+                ..WorldRecord::default()
+            },
+        );
+
+        let operations = file.handoff_operations("arena", 7).unwrap();
+        assert_eq!(operations.coordinator().world_jurisdiction(), Some("us"));
+        assert_eq!(operations.coordinator().region_map_epoch(), 7);
+        assert!(!operations.handoffs_enabled());
+    }
+
+    #[test]
+    fn destination_jurisdiction_host_catalog_roundtrip() {
+        // Oracle: source and destination authority come from stored records;
+        // explicit destination equality survives host-backed journal recovery.
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        for (name, label) in [("arena", "us"), ("target", "us"), ("foreign", "eu")] {
+            file.worlds.insert(
+                name.to_owned(),
+                WorldRecord {
+                    jurisdiction: Some(label.to_owned()),
+                    ..WorldRecord::default()
+                },
+            );
+        }
+        let owners = [OwnerAssignment {
+            entity_ref: "entity-1".to_owned(),
+            owner: EntityOwner {
+                region: "region-a".to_owned(),
+                owner_epoch: 4,
+            },
+            jurisdiction: Some("us".to_owned()),
+        }];
+        let mut ops = file
+            .recover_handoff_operations("arena", Vec::new(), 8, owners.clone())
+            .unwrap();
+        ops.set_enabled(true);
+        let before = ops.coordinator().clone();
+        assert!(
+            ops.begin_handoff_in_jurisdiction(
+                "h1",
+                "entity-1",
+                "us",
+                file.worlds["foreign"].jurisdiction(),
+                "module",
+                "schema",
+                100
+            )
+            .is_err()
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.begin_handoff_in_jurisdiction(
+            "h1",
+            "entity-1",
+            "region-b",
+            file.worlds["target"].jurisdiction(),
+            "module",
+            "schema",
+            100,
+        )
+        .unwrap();
+        let recovered = file
+            .recover_handoff_operations(
+                "arena",
+                ops.coordinator().journal().to_vec(),
+                8,
+                owners.clone(),
+            )
+            .unwrap();
+        assert_eq!(recovered.coordinator(), ops.coordinator());
+        assert!(!recovered.handoffs_enabled());
+
+        let mut foreign_owner = owners[0].clone();
+        foreign_owner.jurisdiction = Some("eu".to_owned());
+        let error = file
+            .recover_handoff_operations("arena", Vec::new(), 8, [foreign_owner])
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("partition jurisdiction does not match"));
+    }
+
+    #[test]
+    fn owner_jurisdiction_host_catalog_assignment() {
+        // Oracle: shard assignment uses stored catalog labels, never region
+        // names; mismatched authority leaves the complete coordinator untouched.
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        for (name, label) in [("arena", "us"), ("shard", "us"), ("foreign", "eu")] {
+            file.worlds.insert(
+                name.to_owned(),
+                WorldRecord {
+                    jurisdiction: Some(label.to_owned()),
+                    ..WorldRecord::default()
+                },
+            );
+        }
+        let mut ops = file.handoff_operations("arena", 7).unwrap();
+        let before = ops.coordinator().clone();
+        assert!(
+            ops.coordinator_mut()
+                .register_owner_in_jurisdiction(
+                    "e1",
+                    "us",
+                    3,
+                    file.worlds["foreign"].jurisdiction()
+                )
+                .is_err()
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.coordinator_mut()
+            .register_owner_in_jurisdiction("e1", "shard", 3, file.worlds["shard"].jurisdiction())
+            .unwrap();
+        assert_eq!(ops.coordinator().owner_of("e1").unwrap().region, "shard");
+        assert!(!ops.handoffs_enabled());
+    }
+
+    #[test]
+    fn host_catalog_refuses_handoff_operations_for_an_unassigned_world() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds
+            .insert("arena".to_owned(), WorldRecord::default());
+
+        let error = file.handoff_operations("arena", 7).unwrap_err();
+        assert!(format!("{error:#}").contains("world jurisdiction is not assigned"));
+    }
+
+    #[test]
+    fn host_catalog_recovers_handoff_operations_with_its_world_partition() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds.insert(
+            "arena".to_owned(),
+            WorldRecord {
+                jurisdiction: Some("eu".to_owned()),
+                ..WorldRecord::default()
+            },
+        );
+        let owners = [OwnerAssignment {
+            entity_ref: "entity-1".to_owned(),
+            owner: EntityOwner {
+                region: "region-1".to_owned(),
+                owner_epoch: 4,
+            },
+            jurisdiction: Some("eu".to_owned()),
+        }];
+
+        let operations = file
+            .recover_handoff_operations("arena", Vec::new(), 8, owners)
+            .unwrap();
+        assert_eq!(operations.coordinator().world_jurisdiction(), Some("eu"));
+        assert_eq!(operations.coordinator().region_map_epoch(), 8);
+        assert_eq!(
+            operations
+                .coordinator()
+                .owner_of("entity-1")
+                .unwrap()
+                .owner_epoch,
+            4
+        );
+        assert!(!operations.handoffs_enabled());
     }
 }

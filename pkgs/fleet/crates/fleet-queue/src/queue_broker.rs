@@ -13,7 +13,18 @@
 //!      QUEUE_BROKER_TOKEN_FILE (default ~/.config/queue-broker/token),
 //!      QUEUE_BROKER_SECRETS_URL (default http://100.99.113.103:4800,
 //!      or unix://<path> for the secrets broker's socket, #6218),
-//!      QUEUE_BROKER_SECRETS_TOKEN_FILE (default ~/.config/secrets-broker/token).
+//!      QUEUE_BROKER_SECRETS_TOKEN_FILE (default ~/.config/secrets-broker/token),
+//!      QUEUE_BROKER_DOOR_URL + QUEUE_BROKER_DOOR_TOKEN_FILE (optional,
+//!      hosted-door probes at POST /door-health,
+//!      POST /door-list, POST /door-show for per-task rows, the
+//!      POST /door-shadow dual-read comparison,
+//!      POST /door-timeline for per-task event history, and the
+//!      POST /door-enqueue and POST /door-claim write probes in the
+//!      CF-2b shadow comparison.
+//!      The broker live overlay (#14716) is served at
+//!      POST /overlay-report (record one offer liveness report)
+//!      and POST /overlay (the selection read path: one host's
+//!      fresh offers).
 //!
 //! Backend: the queue core on the dedicated Turso DB `fleet-queue`
 //! (crate::turso_queue), at QUEUE_BROKER_TURSO_URL with the token
@@ -21,27 +32,264 @@
 //! the only backend: QUEUE_BROKER_BACKEND may be unset or `turso`;
 //! any other value is a startup config error (exit 3).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fleet_secrets::{Resolver, SecretError, SecretSource, SecretValue};
 use serde_json::{Value, json};
-use std::net::TcpListener;
+use sha2::{Digest, Sha256};
 
 struct State {
     secrets_url: String,
     secrets_token: String,
     agent: ureq::Agent,
+    /// Optional hosted-door probes (#14987 CF-2b shadow
+    /// comparison). Queue traffic continues to use Turso until a later
+    /// cutover explicitly routes verbs through this client; /door-enqueue
+    /// is the first write probe and is diagnostic only.
+    hosted_door: Option<HostedQueueDoor>,
     /// Filled by the startup thread once the Turso token resolves and
     /// the schema is ensured (#12247); until then queue verbs answer
     /// exit 3 with `turso_pending`.
     turso: std::sync::OnceLock<crate::turso_queue::TursoBackend>,
     /// Why the backend is not ready yet: the latest startup failure.
     turso_pending: Mutex<String>,
+    /// Last trust-bundle observations by direct-TCP peer IP and presented
+    /// version. Keeping versions separate prevents a newer process on the
+    /// same host from hiding an older process during rollover. `None` records
+    /// an authenticated TLS request that made no valid version claim.
+    trust_bundle_clients: Mutex<BTreeMap<(IpAddr, Option<u32>), TrustBundleClientReport>>,
     /// #13765: the coordinator sweep must never overlap itself — a
     /// slow GitHub pass skips instead of piling a second grant loop
     /// onto the same counters.
     coord_sweep_running: Mutex<bool>,
+    /// The broker live overlay (#14715 store, #14716 wire):
+    /// per-host, per-offer liveness reported over `/overlay-report`
+    /// and served to selection over `/overlay`. Runtime state
+    /// only — never written into the registry file.
+    live_overlay: Mutex<crate::live_overlay::LiveOverlay>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TrustBundleClientReport {
+    last_seen_unix: u64,
+}
+
+/// Authenticated client for the hosted queue door. This slice
+/// exposes diagnostic probes (`/door-health`,
+/// `/door-list`, `/door-show`, the `/door-shadow` dual-read
+/// comparison, `/door-timeline` per-task event history, and the
+/// `/door-enqueue` and `/door-claim` write probes)
+/// for the CF-2b shadow
+/// comparison; it deliberately does not switch the broker's
+/// authoritative store or forward live queue writes — only explicit
+/// diagnostic probe calls reach the door.
+struct HostedQueueDoor {
+    base_url: String,
+    token: String,
+    agent: ureq::Agent,
+}
+
+impl HostedQueueDoor {
+    fn from_env(agent: ureq::Agent) -> Result<Option<Self>, String> {
+        let url = std::env::var("QUEUE_BROKER_DOOR_URL").ok();
+        let token_file = std::env::var("QUEUE_BROKER_DOOR_TOKEN_FILE").ok();
+        match (url, token_file) {
+            (None, None) => Ok(None),
+            (Some(url), Some(token_file)) => {
+                let url = url.trim().trim_end_matches('/');
+                if !url.starts_with("https://") || url.len() <= "https://".len() {
+                    return Err("QUEUE_BROKER_DOOR_URL must be an HTTPS origin".into());
+                }
+                let token = crate::token_file::load_token_file(&token_file)?;
+                Ok(Some(Self {
+                    base_url: url.to_string(),
+                    token,
+                    agent,
+                }))
+            }
+            (Some(_), None) => {
+                Err("QUEUE_BROKER_DOOR_URL requires QUEUE_BROKER_DOOR_TOKEN_FILE".into())
+            }
+            (None, Some(_)) => {
+                Err("QUEUE_BROKER_DOOR_TOKEN_FILE requires QUEUE_BROKER_DOOR_URL".into())
+            }
+        }
+    }
+
+    fn health(&self, request: &Value) -> Result<Value, String> {
+        self.forward("health", request)
+    }
+
+    /// Forward one verb to the hosted door (#14987 CF-2b):
+    /// POST /v1/queue/<verb> with a Bearer service token and the
+    /// original JSON request; the door's broker-envelope response is
+    /// returned intact so a shadow comparison can diff it against the
+    /// Turso plane. `health`, `list`, `show`, `shadow`, and
+    /// `timeline` are read-only; `enqueue` and `claim` are write probes
+    /// exposed only through their explicit `/door-*` routes — live
+    /// traffic still uses Turso.
+    fn forward(&self, verb: &str, request: &Value) -> Result<Value, String> {
+        let url = format!("{}/v1/queue/{verb}", self.base_url);
+        let mut response = self
+            .agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .send_json(request.clone())
+            .map_err(|e| format!("hosted queue door {verb} request failed: {e}"))?;
+        response
+            .body_mut()
+            .read_json::<Value>()
+            .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))
+    }
+}
+
+/// The ids of one `/list` row set that the other side does not
+/// carry, ascending, capped so a fully diverged plane cannot blow
+/// up the envelope.
+const SHADOW_DIFF_SAMPLE: usize = 25;
+
+/// The stable base-projection fields the shadow comparison checks
+/// for content drift on rows both planes carry (#14987 CF-2b):
+/// exactly the shared `/list` base projection (LIST_BASE_KEYS in
+/// the hosted worker, mirrored by the native rich projection since
+/// #14317), minus the `id` the rows are matched on. Volatile rich
+/// fields (lease_until, claimed_at, progress, …) move under live
+/// traffic by design and are never compared; a field one side does
+/// not carry is a projection gap, not row drift, so only fields
+/// present on both rows are compared.
+const SHADOW_CONTENT_KEYS: [&str; 8] = [
+    "queue",
+    "title",
+    "priority",
+    "status",
+    "dedupe_key",
+    "created_at",
+    "not_before",
+    "platform",
+];
+
+/// Compare the two `/list` envelopes a shadow read returns —
+/// local Turso plane first, hosted door second — by task id and,
+/// for ids both planes carry, by row content (#14987 CF-2b shadow
+/// window). Reports the counts each plane answered, the ids
+/// present on exactly one side, the shared rows whose stable
+/// base-projection content drifted (with per-field counts), and
+/// whether the planes diverge; `complete` is false when either
+/// window is truncated or a row carries no numeric id, so a
+/// partial read can never certify equality.
+fn shadow_diff(local: &Value, door: &Value) -> Result<Value, String> {
+    let local_rows =
+        crate::client::list_rows(local).map_err(|e| format!("local /list unreadable: {e}"))?;
+    let door_rows =
+        crate::client::list_rows(door).map_err(|e| format!("door /list unreadable: {e}"))?;
+    fn ids(rows: &[Value]) -> (BTreeSet<i64>, usize) {
+        let set: BTreeSet<i64> = rows
+            .iter()
+            .filter_map(|row| row.get("id")?.as_i64())
+            .collect();
+        let unkeyed = rows.len() - set.len();
+        (set, unkeyed)
+    }
+    let (local_ids, unkeyed_local) = ids(&local_rows);
+    let (door_ids, unkeyed_door) = ids(&door_rows);
+    let mut only_in_turso: Vec<i64> = local_ids.difference(&door_ids).copied().collect();
+    let mut only_in_door: Vec<i64> = door_ids.difference(&local_ids).copied().collect();
+    only_in_turso.truncate(SHADOW_DIFF_SAMPLE);
+    only_in_door.truncate(SHADOW_DIFF_SAMPLE);
+    // Content layer: for ids both planes carry, compare the stable
+    // base-projection fields both rows carry. The CF-2 evidence
+    // baseline was rows agreeing, not just ids present — an id-set
+    // match with a drifted status would otherwise certify parity
+    // the planes do not have.
+    fn by_id<'a>(rows: &'a [Value]) -> BTreeMap<i64, &'a Value> {
+        rows.iter()
+            .filter_map(|row| row.get("id")?.as_i64().map(|id| (id, row)))
+            .collect()
+    }
+    let local_by_id = by_id(&local_rows);
+    let door_by_id = by_id(&door_rows);
+    let mut drifted: Vec<i64> = Vec::new();
+    let mut drift_fields: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in local_ids.intersection(&door_ids) {
+        let (Some(local_row), Some(door_row)) = (local_by_id.get(id), door_by_id.get(id)) else {
+            continue;
+        };
+        let mut row_drifted = false;
+        for key in SHADOW_CONTENT_KEYS {
+            if let (Some(a), Some(b)) = (local_row.get(key), door_row.get(key)) {
+                if a != b {
+                    row_drifted = true;
+                    *drift_fields.entry(key).or_insert(0) += 1;
+                }
+            }
+        }
+        if row_drifted {
+            drifted.push(*id);
+        }
+    }
+    let drifted_rows = drifted.len();
+    drifted.truncate(SHADOW_DIFF_SAMPLE);
+    let truncated = |resp: &Value| {
+        resp.get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let complete = !truncated(local) && !truncated(door) && unkeyed_local == 0 && unkeyed_door == 0;
+    // Unkeyed rows cannot be matched across planes, so they count
+    // as divergence: the evidence is insufficient to cut over on.
+    // A shared row whose content drifted is divergence of the same
+    // kind: the planes do not agree on the row.
+    let divergent = !only_in_turso.is_empty()
+        || !only_in_door.is_empty()
+        || unkeyed_local > 0
+        || unkeyed_door > 0
+        || drifted_rows > 0;
+    Ok(json!({
+        "divergent": divergent,
+        "complete": complete,
+        "turso_rows": local_rows.len(),
+        "door_rows": door_rows.len(),
+        "turso_total": crate::client::list_total(local),
+        "door_total": crate::client::list_total(door),
+        "only_in_turso": only_in_turso,
+        "only_in_door": only_in_door,
+        "unkeyed_turso_rows": unkeyed_local,
+        "unkeyed_door_rows": unkeyed_door,
+        "drifted_rows": drifted_rows,
+        "drifted": drifted,
+        "drift_fields": drift_fields,
+    }))
+}
+
+/// Dual-read shadow comparison for the CF-2b shadow window
+/// (#14987): answer the same `/list` request from the local Turso
+/// plane (the path live traffic uses) and from the hosted door,
+/// and report the divergence the cutover decision needs. Read-only:
+/// neither plane is written, and live traffic keeps using Turso.
+fn door_shadow(st: &State, req: &Value) -> Value {
+    let Some(door) = st.hosted_door.as_ref() else {
+        return fail(3, "hosted queue door is not configured");
+    };
+    let Some(turso) = st.turso.get() else {
+        let why = st
+            .turso_pending
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        return fail(3, format!("queue backend not ready: {why}"));
+    };
+    let local = crate::turso_queue::dispatch(turso, "/list", req);
+    let remote = match door.forward("list", req) {
+        Ok(resp) => resp,
+        Err(e) => return fail(3, e),
+    };
+    match shadow_diff(&local, &remote) {
+        Ok(diff) => ok(diff),
+        Err(e) => fail(3, format!("shadow comparison: {e}")),
+    }
 }
 
 /// The queue broker's secrets-by-name source: a direct HTTP call to
@@ -50,10 +298,21 @@ struct State {
 /// established one — GET /secret/<name> with the X-Agent-Token
 /// header — and the error strings preserve the standalone broker's
 /// wording inside the platform crate's error shape.
-struct DirectSecrets {
-    url: String,
-    token: String,
-    agent: ureq::Agent,
+///
+/// BT-2 (#14400): the TCP leg carries the same TLS posture as the
+/// queue leg, under the secrets leg's own knobs
+/// (`SECRETS_BROKER_TLS_TRUST_STORE`,
+/// `SECRETS_BROKER_TLS_BREAK_GLASS=secrets-broker`). With a trust
+/// store configured the exchange runs over a validated TLS stream
+/// — fail closed, no plaintext fallback — and presents the active
+/// bundle version, so the secrets broker's health surface records
+/// the client in its trust-bundle inventory (design §6). With
+/// neither knob set the leg is the Phase 0 ureq exchange,
+/// byte-for-byte as before.
+pub(crate) struct DirectSecrets {
+    pub(crate) url: String,
+    pub(crate) token: String,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl SecretSource for DirectSecrets {
@@ -62,25 +321,163 @@ impl SecretSource for DirectSecrets {
     }
 
     fn resolve(&self, name: &str) -> Result<SecretValue, SecretError> {
+        if let Some(socket) = self.url.strip_prefix("unix://") {
+            return self.resolve_uds(name, socket);
+        }
+        // The posture resolves per connection, exactly like the
+        // queue leg: a trust rollover lands without a restart.
+        let posture = crate::broker_tls::BrokerTlsClient::from_env_for(
+            crate::broker_tls::BrokerTlsLeg::SecretsBroker,
+        )
+        .map_err(|detail| SecretError::Unavailable {
+            source: "secrets-broker",
+            name: name.to_string(),
+            detail,
+        })?;
+        self.resolve_tcp(name, &posture)
+    }
+}
+
+impl DirectSecrets {
+    /// The TCP leg under an already-resolved posture. `Plain`
+    /// keeps the established ureq exchange; any configured
+    /// posture runs the exchange over the wrapped stream.
+    pub(crate) fn resolve_tcp(
+        &self,
+        name: &str,
+        posture: &crate::broker_tls::BrokerTlsClient,
+    ) -> Result<SecretValue, SecretError> {
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "secrets-broker",
             name: name.to_string(),
             detail,
         };
-        if let Some(socket) = self.url.strip_prefix("unix://") {
-            return self.resolve_uds(name, socket);
+        if matches!(posture, crate::broker_tls::BrokerTlsClient::Plain) {
+            let url = format!("{}/secret/{}", self.url, name);
+            let mut resp = self
+                .agent
+                .get(&url)
+                .header("X-Agent-Token", &self.token)
+                .call()
+                .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
+            let status = resp.status().as_u16();
+            let text = resp.body_mut().read_to_string().unwrap_or_default();
+            return secret_from_response(name, status, &text);
         }
-        let url = format!("{}/secret/{}", self.url, name);
-        let mut resp = self
-            .agent
-            .get(&url)
-            .header("X-Agent-Token", &self.token)
-            .call()
-            .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
-        let status = resp.status().as_u16();
-        let text = resp.body_mut().read_to_string().unwrap_or_default();
-        secret_from_response(name, status, &text)
+        let rest = self.url.strip_prefix("http://").ok_or_else(|| {
+            unavailable(format!(
+                "secrets broker TLS posture requires an http:// broker URL, got {:?}",
+                self.url
+            ))
+        })?;
+        let hostport = rest.trim_end_matches('/');
+        if hostport.is_empty() || hostport.contains('/') {
+            return Err(unavailable(format!(
+                "bad secrets broker URL {:?}",
+                self.url
+            )));
+        }
+        let host = hostport
+            .rsplit_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(hostport);
+        let host = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        use std::net::ToSocketAddrs as _;
+        let addr = hostport
+            .to_socket_addrs()
+            .map_err(|e| unavailable(format!("cannot resolve secrets broker at {hostport}: {e}")))?
+            .next()
+            .ok_or_else(|| unavailable(format!("cannot resolve secrets broker at {hostport}")))?;
+        self.resolve_tcp_stream(name, posture, &addr, host, hostport)
     }
+
+    /// The stream half of the BT-2 TCP leg: connect to `addr`,
+    /// wrap under the posture verifying `verify_host`, and run
+    /// the exchange (its HTTP Host header is `host_header`).
+    /// Split from [`Self::resolve_tcp`] because a socket dial
+    /// and a TLS identity are genuinely different inputs — in
+    /// production both come from the broker URL (a tailnet IP
+    /// whose SAN the leaf carries); the synthetic-estate tests
+    /// dial loopback while verifying the tailnet identity, the
+    /// same split the broker_tls and laptop-agent suites use.
+    pub(crate) fn resolve_tcp_stream(
+        &self,
+        name: &str,
+        posture: &crate::broker_tls::BrokerTlsClient,
+        addr: &std::net::SocketAddr,
+        verify_host: &str,
+        host_header: &str,
+    ) -> Result<SecretValue, SecretError> {
+        let unavailable = |detail: String| SecretError::Unavailable {
+            source: "secrets-broker",
+            name: name.to_string(),
+            detail,
+        };
+        let stream = std::net::TcpStream::connect_timeout(addr, std::time::Duration::from_secs(30))
+            .map_err(|e| unavailable(format!("cannot connect to secrets broker at {addr}: {e}")))?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(90)))
+            .ok();
+        stream
+            .set_write_timeout(Some(std::time::Duration::from_secs(60)))
+            .ok();
+        let mut stream = posture
+            .wrap(stream, verify_host)
+            .map_err(|e| unavailable(e))?;
+        exchange_over_stream(
+            &mut stream,
+            name,
+            host_header,
+            &self.token,
+            posture.bundle_version(),
+        )
+    }
+}
+
+/// One GET /secret/<name> exchange over an already-connected
+/// stream — the UDS leg and the BT-2 TLS TCP leg share it, so
+/// the wire shape cannot drift between transports. `version`
+/// is the acknowledged trust-bundle version to present; only a
+/// validated TLS leg presents one, so the broker records no
+/// trust observation for UDS or plaintext exchanges (design §6).
+fn exchange_over_stream(
+    stream: &mut (impl std::io::Read + std::io::Write),
+    name: &str,
+    host: &str,
+    token: &str,
+    version: Option<u32>,
+) -> Result<SecretValue, SecretError> {
+    let unavailable = |detail: String| SecretError::Unavailable {
+        source: "secrets-broker",
+        name: name.to_string(),
+        detail,
+    };
+    let version = version
+        .map(|v| format!("X-Fleet-Trust-Bundle-Version: {v}\r\n"))
+        .unwrap_or_default();
+    let req = format!(
+        "GET /secret/{name} HTTP/1.1\r\nHost: {host}\r\nX-Agent-Token: {token}\r\n{version}Connection: close\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
+    let text_raw = String::from_utf8_lossy(&raw).into_owned();
+    let mut parts = text_raw.splitn(2, "\r\n\r\n");
+    let head = parts.next().unwrap_or("");
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    let text = parts.next().unwrap_or("").to_string();
+    secret_from_response(name, status, &text)
 }
 
 impl DirectSecrets {
@@ -90,12 +487,6 @@ impl DirectSecrets {
     /// identical. A connect failure falls back to the TCP endpoint
     /// within the same resolve (the #6218 stale-socket rule).
     fn resolve_uds(&self, name: &str, socket: &str) -> Result<SecretValue, SecretError> {
-        use std::io::{Read, Write};
-        let unavailable = |detail: String| SecretError::Unavailable {
-            source: "secrets-broker",
-            name: name.to_string(),
-            detail,
-        };
         let mut stream = match std::os::unix::net::UnixStream::connect(socket) {
             Ok(stream) => stream,
             Err(_) => {
@@ -108,27 +499,10 @@ impl DirectSecrets {
             }
         };
         stream.set_read_timeout(Some(Duration::from_secs(90))).ok();
-        let req = format!(
-            "GET /secret/{name} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\nConnection: close\r\n\r\n",
-            self.token
-        );
-        stream
-            .write_all(req.as_bytes())
-            .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .map_err(|e| unavailable(format!("secrets broker unreachable: {e}")))?;
-        let text_raw = String::from_utf8_lossy(&raw).into_owned();
-        let mut parts = text_raw.splitn(2, "\r\n\r\n");
-        let head = parts.next().unwrap_or("");
-        let status: u16 = head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|c| c.parse().ok())
-            .unwrap_or(0);
-        let text = parts.next().unwrap_or("").to_string();
-        secret_from_response(name, status, &text)
+        // The shared stream exchange with no version presented:
+        // UDS legs never take TLS and record no trust
+        // observation (design §6).
+        exchange_over_stream(&mut stream, name, "localhost", &self.token, None)
     }
 }
 
@@ -606,15 +980,33 @@ impl BrokerCoordGh {
         let v = self.get_json(&format!(
             "/repos/{repo}/actions/runs?status={status}&per_page=100"
         ))?;
+        let total = v
+            .get("total_count")
+            .and_then(|n| n.as_i64())
+            .ok_or_else(|| format!("{repo} ({status}): run list without total_count"))?;
         let runs = v
             .get("workflow_runs")
             .and_then(|r| r.as_array())
-            .cloned()
-            .unwrap_or_default();
-        Ok(runs
-            .iter()
-            .filter_map(|r| r.get("id").and_then(|i| i.as_i64()))
-            .collect())
+            .ok_or_else(|| format!("{repo} ({status}): run list without workflow_runs"))?;
+        // This request deliberately reads one page. If GitHub says more
+        // rows exist than it returned, treat the owner live set as partial;
+        // the coordinator must not infer completion from an omitted ID.
+        if total < 0 || total as usize != runs.len() {
+            return Err(format!(
+                "{repo} ({status}): incomplete run list ({}/{total})",
+                runs.len()
+            ));
+        }
+        let mut ids = Vec::with_capacity(runs.len());
+        for run in runs {
+            let id = run
+                .get("id")
+                .and_then(|i| i.as_i64())
+                .filter(|id| *id > 0)
+                .ok_or_else(|| format!("{repo} ({status}): run list contains an invalid id"))?;
+            ids.push(id);
+        }
+        Ok(ids)
     }
 }
 
@@ -632,6 +1024,29 @@ impl crate::turso_queue::CoordGh for BrokerCoordGh {
         ids.sort_unstable();
         ids.dedup();
         Ok(ids)
+    }
+
+    fn run_state(
+        &self,
+        repo: &str,
+        run_id: i64,
+    ) -> Result<crate::turso_queue::CoordRunState, String> {
+        use crate::turso_queue::CoordRunState;
+        let v = self.get_json(&format!("/repos/{repo}/actions/runs/{run_id}"))?;
+        if v.get("id").and_then(|id| id.as_i64()) != Some(run_id) {
+            return Ok(CoordRunState::Unknown);
+        }
+        match v.get("status").and_then(|s| s.as_str()) {
+            Some("queued" | "in_progress" | "waiting" | "pending" | "requested") => {
+                Ok(CoordRunState::Live)
+            }
+            Some("completed") => match v.get("conclusion").and_then(|s| s.as_str()) {
+                Some("success") => Ok(CoordRunState::Succeeded),
+                Some(_) => Ok(CoordRunState::OtherTerminal),
+                None => Ok(CoordRunState::Unknown),
+            },
+            _ => Ok(CoordRunState::Unknown),
+        }
     }
 
     fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String> {
@@ -691,10 +1106,11 @@ pub(crate) fn landing_from_json(
 }
 
 /// #8568 (PM-stack notifications Phase 1): after a block lands,
-/// if it was an escalated-to-user block carrying a needs_drew
-/// payload, raise the alert into the PM aggregator's throat from
+/// if it was an escalated-to-user block carrying a needs_user
+/// payload (legacy key `needs_drew` still read, #13507 A1),
+/// raise the alert into the PM aggregator's throat from
 /// inside the broker process — the same fixed wire contract the
-/// CLI half posts (crate::needs_drew). The intake token resolves
+/// CLI half posts (crate::needs_user). The intake token resolves
 /// by name through the in-process secrets source this broker
 /// already uses for every other credential (DirectSecrets: the
 /// colocated secrets broker). Fire-and-forget on a spawned
@@ -860,9 +1276,13 @@ fn maybe_raise_actions_exec_extension(st: &State, resp: &Value) {
 
 /// Broker-owned GitHub synchronization for a committed reprioritize.
 /// Queue state is never rolled back on an API failure; the durable
-/// retry row and task event are written instead. Only `priority/*`
-/// labels are edited, so expedite/next-up and unrelated labels are
-/// outside this operation's write set.
+/// retry row and task event are written instead. The sync owns the
+/// band-label set (BAND_LABELS): it adds the label naming the
+/// task's current band and removes any band label naming a
+/// different one, so the projection is faithful — a task stored at
+/// 15 projects `expedite`, never `priority/high` (#16857) — and the
+/// label naming the current band is never removed. Unrelated
+/// labels are outside this operation's write set.
 fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &Value) {
     let Some(row) = resp.get("row") else { return };
     let id = row.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -876,7 +1296,7 @@ fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &V
     let Some(priority) = row.get("priority").and_then(Value::as_i64) else {
         return;
     };
-    let Some(label) = crate::validate::label_for_priority(priority) else {
+    let Some(label) = crate::validate::band_label_for_priority(priority) else {
         return;
     };
     let category = crate::validate::category_for_priority(priority).unwrap_or("unknown");
@@ -911,7 +1331,7 @@ fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &V
             .collect();
         for old in names
             .iter()
-            .filter(|n| n.starts_with("priority/") && n.as_str() != label)
+            .filter(|n| crate::validate::BAND_LABELS.contains(&n.as_str()) && n.as_str() != label)
         {
             let url = format!("{base}/labels/{}", old.replace('/', "%2F"));
             st.agent
@@ -1098,6 +1518,153 @@ fn history_cursor_page(
     }))
 }
 
+const TRUST_BUNDLE_VERSION_HEADER: &str = "X-Fleet-Trust-Bundle-Version";
+
+/// Record an authenticated TLS TCP peer's presented version, or an unverified
+/// observation when it makes no single positive version claim. The version
+/// is client-reported, not a client identity or a server-side validation
+/// result. Plaintext, UDS, unauthenticated requests, and missing peer IPs
+/// cannot create either kind of observation.
+fn record_trust_bundle_client(
+    clients: &mut BTreeMap<(IpAddr, Option<u32>), TrustBundleClientReport>,
+    transport: crate::uds_http::RequestTransport,
+    headers: &[(String, String)],
+    authenticated: bool,
+    now_unix: u64,
+) -> bool {
+    if !authenticated || transport.kind != crate::uds_http::RequestTransportKind::TcpTls {
+        return false;
+    }
+    let Some(client_ip) = transport.peer_ip else {
+        return false;
+    };
+    let mut version_headers = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(TRUST_BUNDLE_VERSION_HEADER));
+    let version = match (version_headers.next(), version_headers.next()) {
+        (None, None) => None,
+        (Some((_, raw_version)), None) => raw_version
+            .parse::<u32>()
+            .ok()
+            .filter(|version| *version > 0),
+        _ => None,
+    };
+
+    clients
+        .entry((client_ip, version))
+        .and_modify(|report| {
+            report.last_seen_unix = report.last_seen_unix.max(now_unix);
+        })
+        .or_insert(TrustBundleClientReport {
+            last_seen_unix: now_unix,
+        });
+    true
+}
+
+fn trust_bundle_health_payload(
+    clients: &BTreeMap<(IpAddr, Option<u32>), TrustBundleClientReport>,
+    now_unix: u64,
+) -> Value {
+    let clients = clients
+        .iter()
+        .map(|((client_ip, version), report)| {
+            json!({
+                "client_ip": client_ip.to_string(),
+                "trust_bundle_version": version,
+                "version_status": if version.is_some() { "presented" } else { "unverified" },
+                "last_seen_unix": report.last_seen_unix,
+                "age_seconds": now_unix.saturating_sub(report.last_seen_unix),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"service": "queue-broker", "trust_bundle_clients": clients})
+}
+
+fn queue_broker_health(st: &State) -> Value {
+    let clients = st
+        .trust_bundle_clients
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    trust_bundle_health_payload(&clients, now_unix_seconds())
+}
+
+fn now_unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default()
+}
+
+/// The host id both overlay routes key on: the registry `id`,
+/// required and non-empty — the overlay is keyed by registry id
+/// (#14715), never by a human name, so a report or read under a
+/// name the registry does not know is a caller error, not a
+/// second key space.
+fn overlay_host(req: &Value) -> Result<String, String> {
+    req.get("host")
+        .and_then(Value::as_str)
+        .filter(|host| !host.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "overlay routes need a non-empty \"host\" (the registry id)".to_string())
+}
+
+/// POST /overlay-report (#14716): record one offer liveness
+/// report into the broker overlay. The report's `seen_at`
+/// defaults to the broker's clock; aged-out entries are pruned
+/// on the way in so the store cannot accumulate silence.
+fn overlay_report(st: &State, req: &Value) -> Value {
+    let host = match overlay_host(req) {
+        Ok(host) => host,
+        Err(e) => return fail(2, e),
+    };
+    let now = now_unix_seconds();
+    let report = match crate::live_overlay::OfferReport::from_wire(req, now) {
+        Ok(report) => report,
+        Err(e) => return fail(2, e),
+    };
+    let offer = report.offer.clone();
+    let mut overlay = st
+        .live_overlay
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    overlay.record(&host, report);
+    overlay.prune(now);
+    ok(json!({
+        "host": host,
+        "offer": offer,
+        "hosts": overlay.host_count(),
+    }))
+}
+
+/// POST /overlay (#14716): the selection read path over the
+/// wire — the host's fresh offers at the broker's clock, in
+/// offer-name order, load still optional (unknown is null,
+/// never 0, #13611). An unknown host, or one whose offers have
+/// all aged out, answers an empty `offers` list: absence is the
+/// signal, and it is not an error.
+fn overlay_view(st: &State, req: &Value) -> Value {
+    let host = match overlay_host(req) {
+        Ok(host) => host,
+        Err(e) => return fail(2, e),
+    };
+    let now = now_unix_seconds();
+    let overlay = st
+        .live_overlay
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let offers: Vec<Value> = overlay
+        .selection_view(&host, now)
+        .iter()
+        .map(crate::live_overlay::OfferLiveness::to_wire)
+        .collect();
+    ok(json!({
+        "host": host,
+        "now": now,
+        "ttl_seconds": crate::live_overlay::LIVE_OVERLAY_TTL_SECONDS,
+        "offers": offers,
+    }))
+}
+
 fn dispatch(st: &State, path: &str, req: &Value) -> Value {
     if let Err(e) = validate_durations(path, req) {
         return fail(2, e);
@@ -1111,7 +1678,34 @@ fn dispatch(st: &State, path: &str, req: &Value) -> Value {
             let (errors, warnings) = crate::validate::validate_packet(&packet);
             ok(json!({"errors": errors, "warnings": warnings}))
         }
-        "/healthz" => ok(json!({"service": "queue-broker"})),
+        "/healthz" => ok(queue_broker_health(st)),
+        "/overlay" => overlay_view(st, req),
+        "/overlay-report" => overlay_report(st, req),
+        "/door-health" => match &st.hosted_door {
+            Some(door) => door.health(req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-list" => match &st.hosted_door {
+            Some(door) => door.forward("list", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-show" => match &st.hosted_door {
+            Some(door) => door.forward("show", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-shadow" => door_shadow(st, req),
+        "/door-timeline" => match &st.hosted_door {
+            Some(door) => door.forward("timeline", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-enqueue" => match &st.hosted_door {
+            Some(door) => door.forward("enqueue", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
+        "/door-claim" => match &st.hosted_door {
+            Some(door) => door.forward("claim", req).unwrap_or_else(|e| fail(3, e)),
+            None => fail(3, "hosted queue door is not configured"),
+        },
         _ => {
             let Some(turso) = st.turso.get() else {
                 let why = st
@@ -1177,6 +1771,47 @@ fn token_matches(provided: Option<&str>, expected: &str) -> bool {
     provided.map(|v| v == expected).unwrap_or(false)
 }
 
+fn hex_identity(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_identity(bytes: &[u8]) -> String {
+    hex_identity(&Sha256::digest(bytes))
+}
+
+fn phase2_pairing_log_line(
+    request: &crate::uds_http::HttpRequest,
+    enabled: bool,
+    precheck: &str,
+) -> Option<String> {
+    let path = request.target.split('?').next().unwrap_or("");
+    if !enabled
+        || request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls
+        || (request.method == "GET" && path == "/healthz")
+    {
+        return None;
+    }
+    let cert_identity = request
+        .transport
+        .client_cert_fingerprint
+        .as_ref()
+        .map(|fingerprint| hex_identity(fingerprint))
+        .unwrap_or_else(|| "none".to_string());
+    let token_identity = request
+        .header("X-Agent-Token")
+        .map(|token| sha256_identity(token.as_bytes()))
+        .unwrap_or_else(|| "missing".to_string());
+    Some(format!(
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity} precheck={precheck}"
+    ))
+}
+
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest, enabled: bool, precheck: &str) {
+    if let Some(line) = phase2_pairing_log_line(request, enabled, precheck) {
+        let _ = crate::log::info("queue-broker", &line);
+    }
+}
+
 /// Pre-body gate for the broker transports (#6515, PR #6514 thread
 /// 4492609604). Oracle: an unauthorized or oversized request is
 /// refused from its headers alone, before a single body byte is
@@ -1222,46 +1857,61 @@ fn request_ctx_scope(
 /// tiny_http requests to this function and the UDS loop adapts
 /// Unix-socket requests; routes and auth are identical on both
 /// transports by construction. Returns (status, JSON body).
-fn handle_request(
-    st: &State,
-    token: &str,
-    method: &str,
-    target: &str,
-    provided_token: Option<&str>,
-    body: &[u8],
-) -> (u16, Value) {
-    let path = target.split('?').next().unwrap_or("");
-    if method == "GET" && path == "/healthz" {
-        (200, ok(json!({"service": "queue-broker"})))
-    } else if !actions_exec_agent_call(path, provided_token)
-        && !token_matches(provided_token, token)
-    {
-        (401, json!({"error": "unauthorized"}))
-    } else if method != "POST" {
-        (405, json!({"error": "POST only"}))
-    } else {
-        match std::str::from_utf8(body) {
-            Ok(buf) => {
-                let mut parsed: Value = serde_json::from_str(buf).unwrap_or(Value::Null);
-                // #13774: _oidc_jwt is broker-injected, never
-                // client-supplied — strip any spoofed copy from
-                // every body, then inject the header token on
-                // agent-path calls for the verbs to verify.
-                if let Some(obj) = parsed.as_object_mut() {
-                    obj.remove("_oidc_jwt");
-                    if actions_exec_agent_call(path, provided_token) {
-                        if let Some(tok) = provided_token {
-                            obj.insert("_oidc_jwt".to_string(), Value::String(tok.to_string()));
-                        }
+fn handle_request(st: &State, token: &str, request: &crate::uds_http::HttpRequest) -> (u16, Value) {
+    let path = request.target.split('?').next().unwrap_or("");
+    let provided_token = request.header("X-Agent-Token");
+    if request.method == "GET" && path == "/healthz" {
+        // This unauthenticated endpoint is a liveness probe. Keep rollout
+        // inventory behind the ordinary broker-token POST route below.
+        return (200, ok(json!({"service": "queue-broker"})));
+    }
+
+    let token_authenticated = token_matches(provided_token, token);
+    if !actions_exec_agent_call(path, provided_token) && !token_authenticated {
+        return (401, json!({"error": "unauthorized"}));
+    }
+    if request.method != "POST" {
+        return (405, json!({"error": "POST only"}));
+    }
+    // Only the ordinary broker token path is used for the trust-version
+    // report. OIDC action calls remain authenticated by their own verifier,
+    // but are not bundle-health clients. The transport metadata is set by
+    // the TCP/UDS adapters, never by request headers.
+    if token_authenticated {
+        let mut clients = st
+            .trust_bundle_clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        record_trust_bundle_client(
+            &mut clients,
+            request.transport,
+            &request.headers,
+            true,
+            now_unix_seconds(),
+        );
+    }
+
+    match std::str::from_utf8(&request.body) {
+        Ok(buf) => {
+            let mut parsed: Value = serde_json::from_str(buf).unwrap_or(Value::Null);
+            // #13774: _oidc_jwt is broker-injected, never
+            // client-supplied — strip any spoofed copy from
+            // every body, then inject the header token on
+            // agent-path calls for the verbs to verify.
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.remove("_oidc_jwt");
+                if actions_exec_agent_call(path, provided_token) {
+                    if let Some(tok) = provided_token {
+                        obj.insert("_oidc_jwt".to_string(), Value::String(tok.to_string()));
                     }
                 }
-                (200, dispatch(st, path, &parsed))
             }
-            Err(e) => (
-                400,
-                json!({"ok": false, "exit": 2, "error": format!("bad body: {e}")}),
-            ),
+            (200, dispatch(st, path, &parsed))
         }
+        Err(e) => (
+            400,
+            json!({"ok": false, "exit": 2, "error": format!("bad body: {e}")}),
+        ),
     }
 }
 
@@ -1310,6 +1960,13 @@ pub fn run() -> i32 {
         )
         .build()
         .into();
+    let hosted_door = match HostedQueueDoor::from_env(agent.clone()) {
+        Ok(door) => door,
+        Err(error) => {
+            crate::log::info("queue-broker", &error);
+            return 3;
+        }
+    };
     // Turso is the only queue backend: QUEUE_BROKER_BACKEND unset
     // (or empty) means turso; any other value is a config error.
     if let Ok(v) = std::env::var("QUEUE_BROKER_BACKEND") {
@@ -1343,12 +2000,18 @@ pub fn run() -> i32 {
         secrets_url,
         secrets_token,
         agent,
+        hosted_door,
         turso: std::sync::OnceLock::new(),
         turso_pending: Mutex::new("starting".to_string()),
+        trust_bundle_clients: Mutex::new(BTreeMap::new()),
         coord_sweep_running: Mutex::new(false),
+        live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
     });
 
-    let server = match TcpListener::bind(&bind) {
+    // #15533: the tailnet address may not exist yet at boot
+    // (Tailscale assigns it after us); retry EADDRNOTAVAIL within
+    // the bind-guard budget instead of burning the restart budget.
+    let server = match crate::bind_guard::tcp_bind_with_retry("queue-broker", &bind) {
         Ok(server) => server,
         Err(e) => {
             crate::log::info("queue-broker", &format!("cannot bind {bind}: {e:?}"));
@@ -1469,14 +2132,7 @@ pub fn run() -> i32 {
                     },
                     move |req| {
                         let _ctx = request_ctx_scope(req);
-                        let (status, value) = handle_request(
-                            &st,
-                            &tok,
-                            &req.method,
-                            &req.target,
-                            req.header("X-Agent-Token"),
-                            &req.body,
-                        );
+                        let (status, value) = handle_request(&st, &tok, req);
                         crate::uds_http::log_ctx_trip("queue-broker", req, status);
                         (
                             status,
@@ -1518,18 +2174,37 @@ pub fn run() -> i32 {
              still accepted on the same port and logged",
         );
     }
+    if broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional())
+    {
+        crate::log::info(
+            "queue-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
+    }
 
     let pre_token = token.clone();
+    let phase2_pairing_enabled = broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional());
     let precheck = move |head: &crate::uds_http::HttpRequest| {
-        pre_body_refusal(
+        let refusal = pre_body_refusal(
             &head.method,
             &head.target,
             head.header("X-Agent-Token"),
             &pre_token,
             head.header("Content-Length")
                 .and_then(|v| v.parse::<u64>().ok()),
-        )
-        .map(|(status, value)| {
+        );
+        let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+            None => "passed",
+            Some(401) => "unauthorized",
+            Some(413) => "oversized",
+            Some(_) => "refused",
+        };
+        log_phase2_pairing(head, phase2_pairing_enabled, outcome);
+        refusal.map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -1538,14 +2213,7 @@ pub fn run() -> i32 {
     };
     let handler = move |req: &crate::uds_http::HttpRequest| {
         let _ctx = request_ctx_scope(req);
-        let (status, value) = handle_request(
-            &state,
-            &token,
-            &req.method,
-            &req.target,
-            req.header("X-Agent-Token"),
-            &req.body,
-        );
+        let (status, value) = handle_request(&state, &token, req);
         crate::uds_http::log_ctx_trip("queue-broker", req, status);
         (
             status,
@@ -1562,6 +2230,1445 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn coordinator_sweep_run_detail_parser_requires_correlated_success() {
+        use crate::turso_queue::{CoordGh, CoordRunState};
+        // Oracle: cached GitHub response fixtures exercise the production
+        // adapter without credentials or a network. Only the requested ID
+        // with completed/success proves a successful terminal run.
+        for (body, expected) in [
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Succeeded,
+            ),
+            (
+                json!({"id": 8, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "in_progress"}),
+                CoordRunState::Live,
+            ),
+            (json!({"id": 7, "status": "queued"}), CoordRunState::Live),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "failure"}),
+                CoordRunState::OtherTerminal,
+            ),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": null}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "unexpected"}),
+                CoordRunState::Unknown,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs/7".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.run_state("test/runner", 7), Ok(expected), "{body}");
+        }
+    }
+
+    #[test]
+    fn coordinator_sweep_live_list_parser_rejects_partial_or_malformed_evidence() {
+        // Oracle: each count and every positive ID must match the complete
+        // page; missing/truncated/malformed data is not an empty live set.
+        for (body, expected) in [
+            (json!({"total_count": 0, "workflow_runs": []}), Some(vec![])),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 7}]}),
+                Some(vec![7]),
+            ),
+            (
+                json!({"total_count": 101, "workflow_runs": [{"id": 7}]}),
+                None,
+            ),
+            (json!({"workflow_runs": []}), None),
+            (json!({"total_count": 0}), None),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 0}]}),
+                None,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs?status=queued&per_page=100".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.ids_for("test/runner", "queued").ok(), expected, "{body}");
+        }
+    }
+
+    fn test_state() -> State {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        State {
+            secrets_url: String::new(),
+            secrets_token: String::new(),
+            agent,
+            hosted_door: None,
+            turso: std::sync::OnceLock::new(),
+            turso_pending: Mutex::new("test backend".to_string()),
+            trust_bundle_clients: Mutex::new(BTreeMap::new()),
+            coord_sweep_running: Mutex::new(false),
+            live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
+        }
+    }
+
+    fn claim_test_agent() -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into()
+    }
+
+    // tcp_http::serve and the reused Hrana double have no shutdown seam, so
+    // their loopback listeners/threads remain until test-process exit. The
+    // Hrana double's SQLite file is left in the system temp directory because
+    // it cannot be safely removed while its unjoinable server thread runs.
+    // Avoid adding production shutdown APIs solely for this fixture.
+    fn start_test_broker(
+        fixture: &crate::turso_queue::hrana_double::Double,
+    ) -> (String, Arc<State>) {
+        let state = Arc::new(test_state());
+        state
+            .turso
+            .set(crate::turso_queue::TursoBackend::new(
+                fixture.url.clone(),
+                "test".to_string(),
+                claim_test_agent(),
+            ))
+            .ok()
+            .expect("install disposable backend");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handler_state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve(
+                listener,
+                |head| {
+                    pre_body_refusal(
+                        &head.method,
+                        &head.target,
+                        head.header("X-Agent-Token"),
+                        "broker-test-token",
+                        head.header("Content-Length").and_then(|v| v.parse().ok()),
+                    )
+                    .map(|(status, value)| (status, serde_json::to_vec(&value).unwrap()))
+                },
+                move |req| {
+                    let (status, value) = handle_request(&handler_state, "broker-test-token", req);
+                    (status, serde_json::to_vec(&value).unwrap())
+                },
+            );
+        });
+        (format!("http://{addr}"), state)
+    }
+
+    fn concurrent_claim_requests(
+        endpoint: &str,
+        count: usize,
+        token: &'static str,
+    ) -> Vec<(String, u16, Value)> {
+        let start = Arc::new(std::sync::Barrier::new(count));
+        let threads: Vec<_> = (0..count)
+            .map(|i| {
+                let endpoint = endpoint.to_string();
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    let agent = claim_test_agent();
+                    let worker = format!("worker-{i}");
+                    start.wait();
+                    let response = agent
+                        .post(&format!("{endpoint}/claim"))
+                        .header("X-Agent-Token", token)
+                        .send_json(json!({
+                            "worker": worker.clone(),
+                            "queue": "repo",
+                            "lease_seconds": 3600,
+                        }))
+                        .expect("claim HTTP response");
+                    let status = response.status().as_u16();
+                    let body = response.into_body().read_json::<Value>().unwrap();
+                    (worker, status, body)
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().expect("claim request thread"))
+            .collect()
+    }
+
+    fn assert_durable_claim(
+        fixture: &crate::turso_queue::hrana_double::Double,
+        id: i64,
+        worker: &str,
+        response_lease_until: &str,
+    ) {
+        let conn = crate::turso_queue::hrana_double::direct(fixture);
+        let (status, holder, task_lease): (String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT status, worker_id, lease_until FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("durable task row");
+        assert_eq!(status, "claimed");
+        assert_eq!(holder.as_deref(), Some(worker));
+        assert_eq!(task_lease.as_deref(), Some(response_lease_until));
+
+        let (lease_task_id, lease_worker, lease_until): (i64, String, String) = conn
+            .query_row(
+                "SELECT task_id, worker_id, lease_until FROM leases WHERE task_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("durable lease row");
+        assert_eq!(lease_task_id, id);
+        assert_eq!(lease_worker, worker);
+        assert_eq!(lease_until, response_lease_until);
+
+        let (event_count, event_worker): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT COUNT(*), MIN(worker_id) FROM events \
+                 WHERE task_id = ?1 AND kind = 'claimed'",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("claimed-event row");
+        assert_eq!(event_count, 1, "one durable claimed event");
+        assert_eq!(event_worker.as_deref(), Some(worker));
+    }
+
+    #[test]
+    fn concurrent_http_claims_have_exactly_one_durable_winner_13602() {
+        // Oracle (#13602): count response task envelopes, not HTTP success
+        // statuses or affected-row counts. Concurrent requests must claim
+        // each eligible task at most once, and the committed lease and event
+        // must agree with grants returned over the actual broker socket. The
+        // Hrana test double serializes transport requests; this is a
+        // correctness oracle, not a throughput measurement.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-single",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let id = crate::turso_queue::hrana_double::seed_claimable(
+            &fixture,
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:136020001",
+        );
+        let (base, _state) = start_test_broker(&fixture);
+        let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        let mut grants = Vec::new();
+        let mut no_task_count = 0;
+        for (caller, status, body) in &responses {
+            assert_eq!(*status, 200, "claim response: {body}");
+            assert_eq!(body["ok"], true, "claim envelope: {body}");
+            assert!(body.get("row").is_some(), "claim row envelope: {body}");
+            if body["row"].is_null() {
+                no_task_count += 1;
+                continue;
+            }
+            assert_eq!(
+                body["row"]["worker_id"], caller,
+                "grant holder matches caller"
+            );
+            let lease_until = body["row"]["lease_until"]
+                .as_str()
+                .expect("grant includes lease expiry")
+                .to_string();
+            grants.push((
+                caller.clone(),
+                body["row"]["id"].as_i64().expect("grant id"),
+                lease_until,
+            ));
+        }
+        assert_eq!(grants.len(), 1, "one task produces exactly one grant");
+        assert_eq!(grants[0].1, id);
+        assert_eq!(no_task_count, 7, "seven explicit no-task envelopes");
+        assert_durable_claim(&fixture, id, &grants[0].0, &grants[0].2);
+    }
+
+    #[test]
+    fn concurrent_http_claims_grant_eight_distinct_durable_tasks_13602() {
+        // Oracle: with eight eligible tasks, each response grants one
+        // different task and every returned row has a committed lease/event.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-eight",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let ids: Vec<_> = (1..=8)
+            .map(|suffix| {
+                crate::turso_queue::hrana_double::seed_claimable(
+                    &fixture,
+                    &format!("repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602{suffix:04}"),
+                )
+            })
+            .collect();
+        let (base, _state) = start_test_broker(&fixture);
+        let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        let grants: Vec<_> = responses
+            .iter()
+            .map(|(caller, status, body)| {
+                assert_eq!(*status, 200, "claim response: {body}");
+                assert_eq!(body["ok"], true, "claim envelope: {body}");
+                assert_eq!(
+                    body["row"]["worker_id"], caller,
+                    "grant holder matches caller"
+                );
+                let id = body["row"]["id"].as_i64().expect("one granted row");
+                let lease_until = body["row"]["lease_until"]
+                    .as_str()
+                    .expect("grant includes lease expiry")
+                    .to_string();
+                (caller.clone(), id, lease_until)
+            })
+            .collect();
+        let distinct: std::collections::BTreeSet<_> = grants.iter().map(|grant| grant.1).collect();
+        assert_eq!(grants.len(), 8, "eight response-level grants");
+        assert_eq!(distinct.len(), 8, "no task is granted twice");
+        assert_eq!(distinct, ids.iter().copied().collect());
+        for (caller, id, lease_until) in grants {
+            assert_durable_claim(&fixture, id, &caller, &lease_until);
+        }
+    }
+
+    #[test]
+    fn unauthorized_http_claim_does_not_mutate_queue_13602() {
+        // Oracle: actual TCP admission rejects an unauthorized claim with
+        // HTTP 401 before any queue state or event is written.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-unauthorized",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let id = crate::turso_queue::hrana_double::seed_claimable(
+            &fixture,
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:136020099",
+        );
+        let (base, _state) = start_test_broker(&fixture);
+        let before = crate::turso_queue::hrana_double::direct(&fixture);
+        let before: (String, i64) = before
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM events WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let agent = claim_test_agent();
+        let response = agent
+            .post(&format!("{base}/claim"))
+            .header("X-Agent-Token", "wrong-token")
+            .send_json(json!({"worker": "unauthorized", "queue": "repo", "lease_seconds": 3600}))
+            .expect("unauthorized HTTP response");
+        assert_eq!(response.status().as_u16(), 401);
+        let after = crate::turso_queue::hrana_double::direct(&fixture);
+        let after: (String, i64) = after
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM events WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(after, before, "unauthorized request leaves DB unchanged");
+    }
+
+    #[test]
+    fn bt6_pairing_log_correlates_certificate_and_token_without_logging_tokens() {
+        // Oracle: TLS pairing telemetry contains stable SHA-256 identities
+        // for both the verified certificate and presented token, never the
+        // raw token; plaintext and UDS do not claim a certificate identity.
+        let token = "service-token-never-log";
+        let fingerprint = [0x5au8; 32];
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".into(),
+            target: "/test".into(),
+            headers: vec![("X-Agent-Token".into(), token.into())],
+            body: vec![],
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpTls,
+                peer_ip: Some("127.0.0.1".parse().unwrap()),
+                client_cert_fingerprint: Some(fingerprint),
+            },
+        };
+        let line = phase2_pairing_log_line(&request, true, "passed").unwrap();
+        assert!(line.contains(&hex_identity(&fingerprint)));
+        assert!(line.contains(&sha256_identity(token.as_bytes())));
+        assert!(line.contains("precheck=passed"));
+        assert!(!line.contains(token));
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=queue-broker-pairing-logger {line}");
+        assert_eq!(phase2_pairing_log_line(&request, false, "passed"), None);
+
+        let health = crate::uds_http::HttpRequest {
+            method: "GET".into(),
+            target: "/healthz".into(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+            transport: request.transport,
+        };
+        assert_eq!(phase2_pairing_log_line(&health, true, "passed"), None);
+
+        let plaintext = crate::uds_http::HttpRequest {
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpPlain,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+            ..request
+        };
+        assert_eq!(phase2_pairing_log_line(&plaintext, true, "passed"), None);
+    }
+
+    // Oracle (#14716 acceptance, criterion 1): the overlay is
+    // exposed through the broker wire surface — a report recorded
+    // over /overlay-report is what /overlay serves to selection,
+    // and a stale report ages out of the wire view too.
+    #[test]
+    fn overlay_routes_round_trip_a_report_into_the_selection_view() {
+        let st = test_state();
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        assert_eq!(resp["ok"], json!(true));
+        assert_eq!(
+            resp["offers"],
+            json!([]),
+            "unknown host: empty, not an error"
+        );
+
+        let resp = dispatch(
+            &st,
+            "/overlay-report",
+            &json!({"host": "amd-6", "offer": "ssh", "load": 0.25, "healthy": true}),
+        );
+        assert_eq!(resp["ok"], json!(true), "{resp}");
+
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        assert_eq!(resp["ok"], json!(true));
+        let offers = resp["offers"].as_array().expect("offers list");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0]["offer"], "ssh");
+        assert_eq!(offers[0]["load"], json!(0.25));
+        assert_eq!(offers[0]["healthy"], json!(true));
+
+        // A report stamped beyond the TTL never appears.
+        let resp = dispatch(
+            &st,
+            "/overlay-report",
+            &json!({
+                "host": "amd-6",
+                "offer": "commander-door",
+                "seen_at": now_unix_seconds()
+                    - crate::live_overlay::LIVE_OVERLAY_TTL_SECONDS
+                    - 1,
+            }),
+        );
+        assert_eq!(resp["ok"], json!(true), "{resp}");
+        let resp = dispatch(&st, "/overlay", &json!({"host": "amd-6"}));
+        let offers = resp["offers"].as_array().expect("offers list");
+        assert_eq!(offers.len(), 1, "stale report aged out: {offers:?}");
+        assert_eq!(offers[0]["offer"], "ssh");
+    }
+
+    // Oracle: the overlay is keyed by registry id; a missing host
+    // or a malformed report is a validation refusal (exit 2),
+    // never a silent write under a wrong key.
+    #[test]
+    fn overlay_routes_require_a_host_and_a_valid_report() {
+        let st = test_state();
+        for (path, req) in [
+            ("/overlay", json!({})),
+            ("/overlay", json!({"host": ""})),
+            ("/overlay-report", json!({"offer": "ssh"})),
+            ("/overlay-report", json!({"host": "amd-6"})),
+            (
+                "/overlay-report",
+                json!({"host": "amd-6", "offer": "ssh", "load": "high"}),
+            ),
+        ] {
+            let resp = dispatch(&st, path, &req);
+            assert_eq!(resp["ok"], json!(false), "{path} {req}: {resp}");
+            assert_eq!(resp["exit"], json!(2), "{path} {req}: {resp}");
+        }
+    }
+
+    #[test]
+    fn health_serializes_stale_client_version_and_age() {
+        // Oracle: an old client's presented version remains visible with
+        // last-seen and age data, so a rollover operator can identify it.
+        let client_ip = "100.64.0.12".parse::<IpAddr>().unwrap();
+        let reports = BTreeMap::from([
+            (
+                (client_ip, Some(7)),
+                TrustBundleClientReport {
+                    last_seen_unix: 100,
+                },
+            ),
+            (
+                (client_ip, Some(8)),
+                TrustBundleClientReport {
+                    last_seen_unix: 9_000,
+                },
+            ),
+        ]);
+
+        assert_eq!(
+            trust_bundle_health_payload(&reports, 10_000),
+            json!({
+                "service": "queue-broker",
+                "trust_bundle_clients": [
+                    {
+                        "client_ip": "100.64.0.12",
+                        "trust_bundle_version": 7,
+                        "version_status": "presented",
+                        "last_seen_unix": 100,
+                        "age_seconds": 9_900
+                    },
+                    {
+                        "client_ip": "100.64.0.12",
+                        "trust_bundle_version": 8,
+                        "version_status": "presented",
+                        "last_seen_unix": 9_000,
+                        "age_seconds": 1_000
+                    }
+                ]
+            })
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn trust_version_observation_requires_tls_auth_and_peer(
+            kind in 0u8..3,
+            authenticated in any::<bool>(),
+            has_peer in any::<bool>(),
+            has_header in any::<bool>(),
+            version in any::<u32>(),
+            malformed in any::<bool>(),
+            duplicate in any::<bool>(),
+        ) {
+            // Oracle: only an authenticated TLS request with a server-
+            // observed peer can create an observation. One positive,
+            // unambiguous header records a presented version; every other
+            // such request is visible as unverified.
+            let kind = match kind {
+                0 => crate::uds_http::RequestTransportKind::Uds,
+                1 => crate::uds_http::RequestTransportKind::TcpPlain,
+                _ => crate::uds_http::RequestTransportKind::TcpTls,
+            };
+            let client_ip = "100.64.0.12".parse::<IpAddr>().unwrap();
+            let transport = crate::uds_http::RequestTransport {
+                kind,
+                peer_ip: has_peer.then_some(client_ip),
+                client_cert_fingerprint: None,
+            };
+            let mut headers = has_header
+                .then(|| {
+                    (
+                        TRUST_BUNDLE_VERSION_HEADER.to_string(),
+                        if malformed {
+                            "not-a-version".to_string()
+                        } else {
+                            version.to_string()
+                        },
+                    )
+                })
+                .into_iter()
+                .collect::<Vec<_>>();
+            if duplicate && has_header {
+                headers.push((
+                    TRUST_BUNDLE_VERSION_HEADER.to_string(),
+                    version.to_string(),
+                ));
+            }
+            let mut reports = BTreeMap::new();
+
+            let recorded = record_trust_bundle_client(
+                &mut reports,
+                transport,
+                &headers,
+                authenticated,
+                1234,
+            );
+            let expected_observation = kind == crate::uds_http::RequestTransportKind::TcpTls
+                && authenticated
+                && has_peer;
+            prop_assert_eq!(recorded, expected_observation);
+            prop_assert_eq!(reports.len(), usize::from(expected_observation));
+            if expected_observation {
+                let expected_version = if has_header && !duplicate && !malformed && version > 0 {
+                    Some(version)
+                } else {
+                    None
+                };
+                let report = reports.get(&(client_ip, expected_version)).unwrap();
+                prop_assert_eq!(report.last_seen_unix, 1234);
+            }
+        }
+    }
+
+    #[test]
+    fn handler_records_only_authorized_tls_version_and_health_returns_it() {
+        // Oracle: the direct-TCP TLS+token request updates health; a wrong
+        // token, plaintext header spoof, and UDS header do not create a
+        // version report; a later TLS request without a version is retained
+        // separately as an unverified observation.
+        let state = test_state();
+        let client_ip = "100.64.0.12".parse::<IpAddr>().unwrap();
+        let request = |kind, token: &str, version: Option<&str>| {
+            let mut headers = vec![("X-Agent-Token".to_string(), token.to_string())];
+            if let Some(version) = version {
+                headers.push((TRUST_BUNDLE_VERSION_HEADER.to_string(), version.to_string()));
+            }
+            crate::uds_http::HttpRequest {
+                method: "POST".to_string(),
+                target: "/validate".to_string(),
+                headers,
+                body: br#"{"packet":{}}"#.to_vec(),
+                transport: crate::uds_http::RequestTransport {
+                    kind,
+                    peer_ip: Some(client_ip),
+                    client_cert_fingerprint: None,
+                },
+            }
+        };
+
+        let tls = request(
+            crate::uds_http::RequestTransportKind::TcpTls,
+            "token",
+            Some("17"),
+        );
+        assert_eq!(handle_request(&state, "token", &tls).0, 200);
+        let report = queue_broker_health(&state)["trust_bundle_clients"][0].clone();
+        assert_eq!(report["client_ip"], "100.64.0.12");
+        assert_eq!(report["trust_bundle_version"], 17);
+
+        let bad_token = request(
+            crate::uds_http::RequestTransportKind::TcpTls,
+            "wrong",
+            Some("99"),
+        );
+        assert_eq!(handle_request(&state, "token", &bad_token).0, 401);
+        let plain = request(
+            crate::uds_http::RequestTransportKind::TcpPlain,
+            "token",
+            Some("99"),
+        );
+        assert_eq!(handle_request(&state, "token", &plain).0, 200);
+        let uds = request(
+            crate::uds_http::RequestTransportKind::Uds,
+            "token",
+            Some("99"),
+        );
+        assert_eq!(handle_request(&state, "token", &uds).0, 200);
+        let break_glass = request(crate::uds_http::RequestTransportKind::TcpTls, "token", None);
+        assert_eq!(handle_request(&state, "token", &break_glass).0, 200);
+
+        let clients = &queue_broker_health(&state)["trust_bundle_clients"];
+        assert_eq!(clients.as_array().unwrap().len(), 2);
+        let clients = clients.as_array().unwrap();
+        assert!(clients.iter().any(|client| {
+            client["trust_bundle_version"] == 17 && client["version_status"] == "presented"
+        }));
+        assert!(clients.iter().any(|client| {
+            client["trust_bundle_version"].is_null() && client["version_status"] == "unverified"
+        }));
+
+        let mut authenticated_health =
+            request(crate::uds_http::RequestTransportKind::TcpTls, "token", None);
+        authenticated_health.target = "/healthz".to_string();
+        let (status, health) = handle_request(&state, "token", &authenticated_health);
+        assert_eq!(status, 200);
+        assert_eq!(health, ok(queue_broker_health(&state)));
+    }
+
+    #[test]
+    fn unauthenticated_get_healthz_only_reports_liveness() {
+        // Oracle: a public liveness probe never exposes peer IPs, versions,
+        // or last-seen timestamps from the authenticated rollout inventory.
+        let state = test_state();
+        let client_ip = "100.64.0.12".parse::<IpAddr>().unwrap();
+        state.trust_bundle_clients.lock().unwrap().insert(
+            (client_ip, Some(17)),
+            TrustBundleClientReport {
+                last_seen_unix: 1234,
+            },
+        );
+        let request = crate::uds_http::HttpRequest {
+            method: "GET".to_string(),
+            target: "/healthz".to_string(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpPlain,
+                peer_ip: Some(client_ip),
+                client_cert_fingerprint: None,
+            },
+        };
+
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body, ok(json!({"service": "queue-broker"})));
+        assert!(body.get("trust_bundle_clients").is_none());
+    }
+
+    #[test]
+    fn door_health_uses_authenticated_hosted_queue_contract() {
+        // Oracle: the hosted queue door contract is POST
+        // /v1/queue/health with a Bearer service token and the original
+        // JSON request; its broker-envelope response is returned intact.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 21\r\nconnection: close\r\n\r\n{\"ok\":true,\"rows\":[]}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door
+            .health(&json!({"queue": "repo-health-code-pilot"}))
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/health HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("repo-health-code-pilot"),
+            "hosted request includes the requested queue: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "rows": []}));
+    }
+
+    #[test]
+    fn door_list_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14987 CF-2b shadow read): the broker forwards a
+        // read-only list probe as POST /v1/queue/list with a Bearer
+        // service token and the original JSON request; the door's
+        // broker-envelope response is returned intact so a shadow
+        // comparison can diff it against the Turso plane.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 21\r\nconnection: close\r\n\r\n{\"ok\":true,\"rows\":[]}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door
+            .forward("list", &json!({"queue": "repo-health-code-pilot"}))
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/list HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("repo-health-code-pilot"),
+            "hosted request includes the requested queue: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "rows": []}));
+    }
+
+    #[test]
+    fn shadow_diff_reports_id_set_divergence() {
+        // Oracle (#14987 CF-2b shadow window): identical id sets
+        // certify no divergence; an id on exactly one side is
+        // reported on that side; a truncated window or an unkeyed
+        // row withholds the completeness certificate.
+        let local =
+            json!({"ok": true, "rows": [{"id": 1}, {"id": 2}], "total": 2, "truncated": false});
+        let door =
+            json!({"ok": true, "rows": [{"id": 2}, {"id": 3}], "total": 2, "truncated": false});
+        let diff = shadow_diff(&local, &door).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(true));
+        assert_eq!(diff["turso_rows"], json!(2));
+        assert_eq!(diff["door_rows"], json!(2));
+        assert_eq!(diff["only_in_turso"], json!([1]));
+        assert_eq!(diff["only_in_door"], json!([3]));
+
+        let same =
+            json!({"ok": true, "rows": [{"id": 1}, {"id": 2}], "total": 2, "truncated": false});
+        let diff = shadow_diff(&same, &same).unwrap();
+        assert_eq!(diff["divergent"], json!(false));
+        assert_eq!(diff["complete"], json!(true));
+
+        let truncated = json!({"ok": true, "rows": [{"id": 1}], "total": 2, "truncated": true});
+        let diff = shadow_diff(&same, &truncated).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(false));
+
+        let unkeyed = json!({"ok": true, "rows": [{"id": 1}, {"title": "no id"}], "total": 2, "truncated": false});
+        let diff = shadow_diff(&unkeyed, &unkeyed).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(false));
+        assert_eq!(diff["unkeyed_turso_rows"], json!(1));
+
+        assert!(shadow_diff(&json!({"ok": true}), &same).is_err());
+        assert!(shadow_diff(&same, &json!({"ok": true})).is_err());
+    }
+
+    #[test]
+    fn shadow_diff_reports_row_content_drift() {
+        // Oracle (#14987 CF-2b shadow window, content layer): the
+        // id-set comparison alone certifies membership, not parity —
+        // two planes can carry the same ids while a shared row's
+        // content has drifted (the CF-2 evidence baseline was rows
+        // agreeing, not just ids present). A shared row whose stable
+        // base-projection fields differ is reported as drift, with
+        // the per-field counts the cutover evidence needs.
+        let local = json!({"ok": true, "rows": [
+            {"id": 1, "queue": "q", "title": "a", "priority": "high", "status": "queued",
+             "dedupe_key": "k1", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"},
+            {"id": 2, "queue": "q", "title": "b", "priority": "normal", "status": "done",
+             "dedupe_key": "k2", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"}
+        ], "total": 2, "truncated": false});
+        let door = json!({"ok": true, "rows": [
+            {"id": 1, "queue": "q", "title": "a", "priority": "high", "status": "claimed",
+             "dedupe_key": "k1", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"},
+            {"id": 2, "queue": "q", "title": "b", "priority": "normal", "status": "done",
+             "dedupe_key": "k2", "created_at": "2026-11-25T00:00:00Z", "not_before": null,
+             "platform": "fleet"}
+        ], "total": 2, "truncated": false});
+        let diff = shadow_diff(&local, &door).unwrap();
+        assert_eq!(diff["divergent"], json!(true));
+        assert_eq!(diff["complete"], json!(true));
+        assert_eq!(diff["only_in_turso"], json!([]));
+        assert_eq!(diff["only_in_door"], json!([]));
+        assert_eq!(diff["drifted_rows"], json!(1));
+        assert_eq!(diff["drifted"], json!([1]));
+        assert_eq!(diff["drift_fields"], json!({"status": 1}));
+
+        // Identical content on both planes: no drift, no divergence.
+        let diff = shadow_diff(&local, &local).unwrap();
+        assert_eq!(diff["divergent"], json!(false));
+        assert_eq!(diff["drifted_rows"], json!(0));
+        assert_eq!(diff["drifted"], json!([]));
+        assert_eq!(diff["drift_fields"], json!({}));
+
+        // A field present on only one side is a projection gap, not
+        // row drift: the comparison covers the fields both rows
+        // carry. Volatile rich fields (lease_until) move under live
+        // traffic by design and are never compared.
+        let sparse = json!({"ok": true, "rows": [
+            {"id": 1, "status": "queued", "lease_until": "2026-11-29T00:00:00Z"},
+            {"id": 2, "status": "done", "lease_until": "2026-11-29T00:00:00Z"}
+        ], "total": 2, "truncated": false});
+        let diff = shadow_diff(&sparse, &local).unwrap();
+        assert_eq!(diff["drifted_rows"], json!(0));
+        assert_eq!(diff["divergent"], json!(false));
+    }
+
+    #[test]
+    fn door_shadow_without_door_is_config_error() {
+        // Oracle: POST /door-shadow without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-shadow".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_shadow_without_backend_is_not_ready() {
+        // Oracle: POST /door-shadow with the door configured but
+        // the Turso backend still resolving answers exit 3 without
+        // touching the network — the backend check runs before any
+        // door call.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut state = test_state();
+        state.hosted_door = Some(HostedQueueDoor {
+            base_url: "https://door.invalid".into(),
+            token: "service-token".into(),
+            agent,
+        });
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-shadow".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("backend not ready")
+        );
+    }
+
+    #[test]
+    fn door_list_without_door_is_config_error() {
+        // Oracle: POST /door-list without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-list".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_timeline_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14942 CF-2 shadow read): the broker forwards a
+        // read-only timeline probe as POST /v1/queue/timeline with a
+        // Bearer service token and the original JSON request; the
+        // door's broker-envelope response is returned intact so a
+        // shadow comparison can diff one task's event history
+        // against the Turso plane.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 23\r\nconnection: close\r\n\r\n{\"ok\":true,\"events\":[]}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door
+            .forward("timeline", &json!({"task_id": 23710}))
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/timeline HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("23710"),
+            "hosted request includes the requested task: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "events": []}));
+    }
+
+    #[test]
+    fn door_timeline_without_door_is_config_error() {
+        // Oracle: POST /door-timeline without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-timeline".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"task_id":23710}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_show_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14942 CF-2b shadow read): the broker forwards a
+        // read-only show probe as POST /v1/queue/show with a Bearer
+        // service token and the original JSON request; the door's
+        // broker-envelope response is returned intact so a shadow
+        // comparison can diff one task row against the Turso plane.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 23\r\nconnection: close\r\n\r\n{\"ok\":true,\"task\":null}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door.forward("show", &json!({"task_id": 23710})).unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/show HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("23710"),
+            "hosted request includes the requested task id: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "task": null}));
+    }
+
+    #[test]
+    fn door_show_without_door_is_config_error() {
+        // Oracle: POST /door-show without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-show".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"task_id":23710}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_claim_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14987 CF-2b claim slice): an explicit /door-claim
+        // diagnostic reaches POST /v1/queue/claim with the broker's
+        // authenticated caller payload intact; the response envelope is
+        // returned without changing live /claim routing.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            let body = r#"{"ok":true,"claimed":{"id":23710}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut state = test_state();
+        state.hosted_door = Some(HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        });
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-claim".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"worker":"worker-1","lane":"oc-code-02","repo":"code"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+
+        let (status, response) = handle_request(&state, "token", &request);
+        let forwarded = server.join().unwrap();
+        assert_eq!(status, 200);
+        assert!(forwarded.starts_with("POST /v1/queue/claim HTTP/1.1\r\n"));
+        assert!(
+            forwarded
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            forwarded.contains("worker-1"),
+            "caller payload forwarded: {forwarded:?}"
+        );
+        assert!(
+            forwarded.contains("oc-code-02"),
+            "lane forwarded: {forwarded:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "claimed": {"id": 23710}}));
+    }
+
+    #[test]
+    fn door_claim_without_door_is_config_error() {
+        // Oracle: an explicit /door-claim probe without hosted-door
+        // configuration fails closed with the same exit-3 contract as
+        // the other door probes.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-claim".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"worker":"worker-1","lane":"oc-code-02"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
+
+    #[test]
+    fn door_enqueue_forwards_authenticated_hosted_queue_contract() {
+        // Oracle (#14987 CF-2b first write probe): the broker forwards an
+        // enqueue probe as POST /v1/queue/enqueue with a Bearer service
+        // token and the original JSON request; the door's
+        // broker-envelope response is returned intact. Live /enqueue
+        // traffic still uses Turso — only explicit /door-enqueue calls
+        // reach the door.
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            let body_end = loop {
+                let count = stream.read(&mut buffer).unwrap();
+                assert_ne!(count, 0, "client closed before sending the request");
+                request.extend_from_slice(&buffer[..count]);
+                if let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    let end = header_end + 4 + content_length;
+                    if request.len() >= end {
+                        break end;
+                    }
+                }
+            };
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 26\r\nconnection: close\r\n\r\n{\"ok\":true,\"row\":{\"id\":1}}",
+                )
+                .unwrap();
+            String::from_utf8(request[..body_end].to_vec()).unwrap()
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let door = HostedQueueDoor {
+            base_url: format!("http://{address}"),
+            token: "service-token".into(),
+            agent,
+        };
+
+        let response = door
+            .forward("enqueue", &json!({"queue": "repo-health-code-pilot"}))
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/queue/enqueue HTTP/1.1\r\n"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer service-token\r\n")
+        );
+        assert!(
+            request.contains("repo-health-code-pilot"),
+            "hosted request includes the requested queue: {request:?}"
+        );
+        assert_eq!(response, json!({"ok": true, "row": {"id": 1}}));
+    }
+
+    #[test]
+    fn door_enqueue_without_door_is_config_error() {
+        // Oracle: POST /door-enqueue without QUEUE_BROKER_DOOR_URL
+        // configured answers exit 3, mirroring /door-health and
+        // /door-list.
+        let state = test_state();
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".to_string(),
+            target: "/door-enqueue".to_string(),
+            headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
+            body: br#"{"queue":"q"}"#.to_vec(),
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::Uds,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+        };
+        let (status, body) = handle_request(&state, "token", &request);
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], json!(false));
+        assert_eq!(body["exit"], json!(3));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("not configured")
+        );
+    }
 
     #[test]
     fn landing_from_json_10626() {
@@ -1989,10 +4096,10 @@ mod startup_retry_tests {
 #[cfg(test)]
 mod reprioritize_sync_tests {
     /// T3/T4 contract pins (#14100): the GitHub sync leg runs after
-    /// the queue commit, touches only priority/* labels, sets
-    /// lineage.priority only inside an existing pm-metadata block,
-    /// and records failures as pending + outbox without rolling
-    /// back the queue change.
+    /// the queue commit, touches only the band labels (BAND_LABELS,
+    /// #16857), sets lineage.priority only inside an existing
+    /// pm-metadata block, and records failures as pending + outbox
+    /// without rolling back the queue change.
     const SRC: &str = include_str!("queue_broker.rs");
 
     fn sync_fn() -> &'static str {
@@ -2009,11 +4116,26 @@ mod reprioritize_sync_tests {
     #[test]
     fn sync_touches_only_priority_labels() {
         let f = sync_fn();
-        // Removal is scoped to priority/* labels, add is the mapped one.
-        assert!(f.contains("starts_with(\"priority/\")"), "{f}");
-        // expedite/next-up are never in the sync write set.
-        assert!(!f.contains("expedite"), "must not touch expedite");
-        assert!(!f.contains("next-up"), "must not touch next-up");
+        // Removal is scoped to the band-label table (BAND_LABELS: the
+        // four priority/* categories plus expedite / next-up), and
+        // the label naming the current band is never removed (#16857).
+        assert!(f.contains("BAND_LABELS.contains("), "{f}");
+        assert!(f.contains("!= label"), "current band label kept: {f}");
+        // The added label is the stored value's band projection, so
+        // 15/25 project to expedite / next-up instead of being
+        // rewritten to a priority/* category (#16857, #7030).
+        assert!(f.contains("band_label_for_priority"), "{f}");
+        assert!(
+            !f.contains("validate::label_for_priority"),
+            "must not project through the category-only mapping: {f}"
+        );
+        // The superseded #14100-era prefix filter could never match
+        // expedite / next-up for removal; pin its absence so the
+        // #16857 write-back regression cannot return silently.
+        assert!(
+            !f.contains("starts_with(\"priority/\")"),
+            "prefix filter superseded by BAND_LABELS (#16857)"
+        );
     }
 
     #[test]
@@ -2052,6 +4174,357 @@ mod reprioritize_sync_tests {
         );
         // The retry runs ahead of serving, from the latest task row.
         assert!(SRC.contains("retry_reprioritize_sync(st, turso)"));
+    }
+}
+
+#[cfg(test)]
+/// BT-2 (#14400) secrets-leg tests: a synthetic estate —
+/// a fleet-cert root set → Base issuer → `broker-server`
+/// leaf → trust bundle staged, acknowledged and activated —
+/// then the real `DirectSecrets` client exchange over the
+/// real `tcp_http::serve_tls` broker leg.
+mod bt2_secrets_tls {
+    use crate::broker_tls::{BrokerTlsClient, BrokerTlsLeg, BrokerTlsServer};
+    use fleet_cert::algorithm::AlgorithmId;
+    use fleet_cert::bundle::{load_bundle, read_artifact};
+    use fleet_cert::engine;
+    use fleet_cert::graph::CrossSigningMode;
+    use fleet_cert::model::{
+        IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, RootCreateRequest, SignerSource,
+    };
+    use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
+    use fleet_cert::trust::{
+        TrustExportRequest, acknowledge, activate, export_trust_bundle, stage_bundle,
+    };
+    use fleet_secrets::SecretError;
+    use std::net::TcpListener;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    const NB: &str = "2026-01-01T00:00:00Z";
+    const LEAF_NB: &str = "2026-11-01T00:00:00Z";
+    const AT: &str = "2026-11-20T00:00:00Z";
+    const TOKEN: &str = "tok";
+
+    fn ts(s: &str) -> Rfc3339 {
+        Rfc3339::parse(s).unwrap()
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "fleet-queue-bt2-secrets-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct Estate {
+        /// Trust store with the estate's v1 bundle activated.
+        store: PathBuf,
+        /// The estate's root set (for later bundle exports).
+        root_dir: PathBuf,
+        /// Leaf chain PEM (leaf + issuer) for the broker.
+        chain_pem: Vec<u8>,
+        /// The broker host's PKCS#8 key PEM.
+        key_pem: String,
+    }
+
+    fn build_estate(tmp: &TempDir, tag: &str, org: &str) -> Estate {
+        let root_dir = tmp.path().join(format!("{tag}-roots"));
+        engine::create_root_set(
+            &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
+                organization: org.into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::P256],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::Both,
+                not_before: ts(NB),
+                not_after: ts("2046-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &root_dir,
+        )
+        .unwrap();
+        let issuer_dir = tmp.path().join(format!("{tag}-issuer"));
+        engine::create_issuer_set(
+            &IssuerCreateRequest {
+                root_bundle: root_dir.clone(),
+                root_signer: SignerSource {
+                    key_dir: root_dir.join("private/keys"),
+                },
+                name: "Base".into(),
+                purpose: IssuerPurpose::General,
+                ou: None,
+                slots: vec![(AlgorithmId::P256, "a".to_string())],
+                cross_signing: CrossSigningMode::RootsOnly,
+                not_before: ts(NB),
+                not_after: ts("2031-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                permitted_dns: vec![],
+                private_store: None,
+            },
+            &issuer_dir,
+        )
+        .unwrap();
+
+        // The broker host's own key + CSR (design §4: the key
+        // is generated on the host that runs the broker and
+        // never moves; the issuer only ever sees the CSR).
+        let host_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let csr_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let csr = csr_params.serialize_request(&host_key).unwrap();
+        let csr_path = tmp.path().join(format!("{tag}-broker.csr.pem"));
+        std::fs::write(&csr_path, csr.pem().unwrap()).unwrap();
+
+        let leaf_dir = tmp.path().join(format!("{tag}-leaf"));
+        engine::issue_leaf(
+            &LeafIssueRequest {
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                profile: "broker-server".into(),
+                name: "secrets-broker".into(),
+                common_name: None,
+                dns_names: vec!["secrets-broker.internal".into()],
+                // The broker-server profile's issuance policy
+                // requires tailnet IP SANs; the leaf is served on
+                // loopback and validation keys off the DNS name
+                // (the house estate pattern).
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
+                csr: Some(csr_path),
+                key_algorithm: None,
+                issuer_algorithm: Some(AlgorithmId::P256),
+                issuer_partition: None,
+                not_before: ts(LEAF_NB),
+                not_after: CalendarDuration::days(90).add_to(ts(LEAF_NB)).unwrap(),
+                private_store: None,
+            },
+            &leaf_dir,
+        )
+        .unwrap();
+
+        // The chain the broker presents: its leaf, then the
+        // issuing Base cert.
+        let leaf_bundle = load_bundle(&leaf_dir).unwrap();
+        let leaf_record = leaf_bundle
+            .manifest
+            .certificates
+            .iter()
+            .find(|r| r.role == "leaf")
+            .unwrap();
+        let mut chain_pem = read_artifact(&leaf_bundle, &leaf_record.cert_path).unwrap();
+        let issuer_bundle = load_bundle(&issuer_dir).unwrap();
+        for record in &issuer_bundle.manifest.certificates {
+            if record.role == "issuer" {
+                chain_pem.extend(read_artifact(&issuer_bundle, &record.cert_path).unwrap());
+            }
+        }
+
+        // BT-2: export the trust bundle from the root set and
+        // run the two-phase rollover into a client store.
+        let store = tmp.path().join(format!("{tag}-store"));
+        activate_bundle_version(&root_dir, &store, 1, tmp, tag);
+
+        Estate {
+            store,
+            root_dir,
+            chain_pem,
+            key_pem: host_key.serialize_pem(),
+        }
+    }
+
+    /// Export bundle `version` from the root set and run the
+    /// two-phase rollover (stage → acknowledge → activate)
+    /// into `store`.
+    fn activate_bundle_version(
+        root_dir: &Path,
+        store: &Path,
+        version: u32,
+        tmp: &TempDir,
+        tag: &str,
+    ) {
+        let bundle_dir = tmp.path().join(format!("{tag}-trust-bundle-v{version}"));
+        export_trust_bundle(
+            &TrustExportRequest {
+                root_bundles: vec![root_dir.to_path_buf()],
+                version,
+                name: "Fleet Trust Bundle".into(),
+                at: ts(AT),
+            },
+            &bundle_dir,
+        )
+        .unwrap();
+        stage_bundle(store, &bundle_dir).unwrap();
+        acknowledge(store, None, ts(AT)).unwrap();
+        activate(store, None).unwrap();
+    }
+
+    /// Serve a secrets-shaped handler on a loopback port,
+    /// recording the trust-bundle version each request
+    /// presented (or None) in `seen`.
+    fn serve_recording(
+        estate: &Estate,
+        tls: bool,
+        seen: Arc<Mutex<Vec<Option<String>>>>,
+    ) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let precheck = |req: &crate::uds_http::HttpRequest| {
+            if req.header("X-Agent-Token") == Some(TOKEN) {
+                None
+            } else {
+                Some((401, br#"{"error":"bad token"}"#.to_vec()))
+            }
+        };
+        let handler = move |req: &crate::uds_http::HttpRequest| {
+            seen.lock().unwrap().push(
+                req.header("X-Fleet-Trust-Bundle-Version")
+                    .map(str::to_string),
+            );
+            if req.target == "/secret/alpha" {
+                (200, br#"{"value":"v-alpha"}"#.to_vec())
+            } else {
+                (404, br#"{"error":"not found"}"#.to_vec())
+            }
+        };
+        if tls {
+            let server = Arc::new(
+                BrokerTlsServer::from_pem(&estate.chain_pem, estate.key_pem.as_bytes()).unwrap(),
+            );
+            std::thread::spawn(move || {
+                crate::tcp_http::serve_tls(listener, server, precheck, handler);
+            });
+        } else {
+            std::thread::spawn(move || {
+                crate::tcp_http::serve(listener, precheck, handler);
+            });
+        }
+        addr
+    }
+
+    fn client(addr: std::net::SocketAddr) -> super::DirectSecrets {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        super::DirectSecrets {
+            url: format!("http://{addr}"),
+            token: TOKEN.into(),
+            agent,
+        }
+    }
+
+    #[test]
+    fn secrets_client_validates_presents_and_rolls_over() {
+        // Oracle (BT-2 acceptance, design §6): a client whose
+        // trust store holds the estate's bundle resolves over
+        // validated TLS and presents the active bundle
+        // version; after the two-phase rollover activates v2
+        // in the same store, the next resolve — no client
+        // restart, the posture re-reads the store per
+        // connection — presents v2, so a broker sees stale
+        // and current clients side by side.
+        let tmp = TempDir::new("rollover");
+        let estate = build_estate(&tmp, "a", "Test Org A LLC");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let addr = serve_recording(&estate, true, Arc::clone(&seen));
+        let client = client(addr);
+        // Dial loopback, verify the leaf's tailnet identity —
+        // the resolve_tcp_stream split (in production both come
+        // from the broker URL).
+        let resolve = |posture: &BrokerTlsClient| {
+            client.resolve_tcp_stream("alpha", posture, &addr, "100.99.113.103", &addr.to_string())
+        };
+
+        let posture =
+            BrokerTlsClient::validate_from_store_for(&estate.store, BrokerTlsLeg::SecretsBroker)
+                .unwrap();
+        assert_eq!(posture.bundle_version(), Some(1));
+        let value = resolve(&posture).unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        assert_eq!(seen.lock().unwrap().clone(), vec![Some("1".to_string())]);
+
+        activate_bundle_version(&estate.root_dir, &estate.store, 2, &tmp, "a");
+        let posture =
+            BrokerTlsClient::validate_from_store_for(&estate.store, BrokerTlsLeg::SecretsBroker)
+                .unwrap();
+        assert_eq!(posture.bundle_version(), Some(2));
+        let value = resolve(&posture).unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            vec![Some("1".to_string()), Some("2".to_string())]
+        );
+    }
+
+    #[test]
+    fn secrets_client_fails_closed_on_an_untrusted_leaf() {
+        // Oracle: with a trust store whose anchors come from
+        // a different estate, the resolve is refused at the
+        // TLS handshake — the request never reaches the
+        // broker, and there is no plaintext fallback even
+        // though the broker dual-accepts plaintext on the
+        // same port.
+        let tmp = TempDir::new("failclosed");
+        let estate_a = build_estate(&tmp, "a", "Test Org A LLC");
+        let estate_b = build_estate(&tmp, "b", "Test Org B LLC");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let addr = serve_recording(&estate_b, true, Arc::clone(&seen));
+        let client = client(addr);
+        let posture =
+            BrokerTlsClient::validate_from_store_for(&estate_a.store, BrokerTlsLeg::SecretsBroker)
+                .unwrap();
+        let err = client.resolve_tcp("alpha", &posture).unwrap_err();
+        match err {
+            SecretError::Unavailable { detail, .. } => {
+                assert!(detail.contains("TLS validation failed"), "{detail}");
+                assert!(detail.contains("fail closed"), "{detail}");
+                assert!(detail.contains("secrets-broker"), "{detail}");
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn secrets_client_plain_posture_stays_phase0() {
+        // Oracle: with no trust store configured the leg is
+        // the Phase 0 plaintext exchange and presents no
+        // bundle version, so the broker records no trust
+        // observation for it (design §6).
+        let tmp = TempDir::new("plain");
+        let estate = build_estate(&tmp, "a", "Test Org A LLC");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let addr = serve_recording(&estate, false, Arc::clone(&seen));
+        let client = client(addr);
+        let value = client
+            .resolve_tcp("alpha", &BrokerTlsClient::Plain)
+            .unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        assert_eq!(seen.lock().unwrap().clone(), vec![None]);
     }
 }
 

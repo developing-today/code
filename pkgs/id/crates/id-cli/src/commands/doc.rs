@@ -190,6 +190,17 @@ fn entry_fields(entry: &Entry) -> Vec<(&'static str, Value)> {
                 fields.push(("proposal", json!(proposal.to_hex())));
             }
         }
+        Entry::NoteSetAccess {
+            note,
+            access,
+            parents,
+            ..
+        } => {
+            fields.push(("note", json!(note.to_hex())));
+            fields.push(("access", json!(access)));
+            let named: Vec<String> = parents.iter().map(Hash::to_hex).collect();
+            fields.push(("parents", json!(named.join(","))));
+        }
     }
     fields
 }
@@ -308,6 +319,39 @@ mod tests {
         // The pre-existing arms are unchanged.
         assert_eq!(get("note"), Some(&json!(hash(10).to_hex())));
         assert_eq!(get("parents"), Some(&json!(hash(10).to_hex())));
+    }
+
+    #[test]
+    fn test_note_set_access_listing_row_names_note_access_and_parents() {
+        use id_store::notes::NoteAccess;
+        let entry = Entry::NoteSetAccess {
+            id: hash(13),
+            author: author(1),
+            note: hash(10),
+            access: NoteAccess::Public,
+            parents: vec![hash(11), hash(12)],
+        };
+        let fields = entry_fields(&entry);
+        let get = |name: &str| -> Option<&Value> {
+            fields
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value)
+        };
+        // Oracle: a history row for a note.set_access event names
+        // the note, the policy it set, and the policy events it
+        // supersedes, like the NoteRevise row names its parents.
+        assert_eq!(get("kind"), Some(&json!("note.set_access")));
+        assert_eq!(get("note"), Some(&json!(hash(10).to_hex())));
+        assert_eq!(get("access"), Some(&json!(NoteAccess::Public)));
+        assert_eq!(
+            get("parents"),
+            Some(&json!(format!(
+                "{},{}",
+                hash(11).to_hex(),
+                hash(12).to_hex()
+            )))
+        );
     }
 
     fn test_events() -> (tempfile::TempDir, LocalEvents) {

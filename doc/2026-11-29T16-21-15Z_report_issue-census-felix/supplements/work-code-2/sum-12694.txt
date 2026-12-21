@@ -1,0 +1,32 @@
+=== ISSUE 12694 ===
+TITLE: epic(quota-plane): Stage 3 — predictive, self-tuning quota operations
+STATE: open  ID: 6548699014
+LABELS: kind/feature, priority/high, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Stage 3 of the quota plane: **predictive, self-tuning quota operations** — the stage planned in `files/quota-plane-design-2026-10-26.md` §6 of the usage-billing-hub goal and tracked as design issue #1177.
+
+Design record: `doc/2026-11-22T22-35-00Z_design_quota-plane-stage-3/` in this repo (PR from branch `felix/1177-stage3-design`); hub copy at `files/stage-3-design-2026-11-22.md` in the usage-billing-hub goal files, linked from that goal's GOAL.md.
+
+Precondition (verified 2026-11-22): the gatherer history the design's evidence base requires exists — the aggregator snapshot store (`~/.local/state/pm-aggregator/snapshots/` on the laptop) holds 20,635 usage records spanning **2026-10-20T12:00:00Z → 2026-11-22T22:30:49Z** (33 days; 20,569 records in the gatherer era from 2026-10-27), covering every routing pool (antigravity doors, opencode-go workspaces, anthropic:claude-pro, meta:high-usage, openai:codex, cline-pass, command-code, opendesign). The gatherer is live (heartbeat tick 2026-11-22T22:30:11Z, ok).
+
+Gate: per #1177's method, Drew reviews the design doc; implementation children below are filed now so nothing sits silently, and each child's work starts after that review.
+
+Children, in priority order (the design's slice register):
+1. P0 · S1 forecast product (per-tick quota-forecast)
+2. P0 · S2 forecast accuracy ledger + backtest harness
+3. P1 · S3 shadow placement (forecast-informed ordering, no live effect)
+4. P1 · S4 live forecast-driven admission (pace_hold from forecast)
+5. P1 · S5 anomaly detectors (burn spike / schema drift / plan change)
+6. P2 · S6 re-weighting proposal generator (PRs, never silent edits)
+7. P2 · S7 weekly forecast-accuracy review job
+
+Acceptance for the epic: all children closed, or closed-with-findings per child; the weekly review (S7) has run at least twice and folded at least one measured rule change through the proposal mechanism (S6), or recorded why none was warranted.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T08:09:36Z dezren39: agent-note:v1 agent=repo-worker-code lane=code-g task=22234 state=triaged at=2026-11-24  Triage (fresh read 2026-11-24). #12694 is OPEN with 9 comments; the last progress note (code-j, 2026-11-23) is current.  Verdict: t
+2026-11-24T12:22:48Z dezren39: Lane oc-code-05 triage verdict (queue task 22693, 2026-11-24, pass-2 coverage under #14158). Fresh state: OPEN, correctly sequenced, no new packet routed — filing one would duplicate live work. Children: S1 #12695, S2 #1
+2026-11-26T23:19:27Z dezren39: Triage verdict (lane 5, queue task 24617, 2026-11-26): **not resolved, correctly open and time-gated.**  Fresh child states today: S1 #12695, S2 #12696, S3 #12697, S6 #12700 and S7 #12701 are closed as completed. S5 #126
+2026-11-27T11:10:44Z developing-today-fleet[bot]: The S7 timer is now installed, enabled, and active on the laptop. The first firing is still pending: systemd reports no last trigger and a next elapse of Monday, 2026-11-30 at 07:20 CST. PR #16113 records this deployment
+--- BLOCKED_BY ---

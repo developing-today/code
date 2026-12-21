@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
+use crate::types::{Stmt, Value};
 
 /// The manifest table's name in the corpus database (§3).
 pub const MANIFEST_TABLE: &str = "classification_manifest";
@@ -37,6 +38,17 @@ pub const GENERIC_LABELS_DDL: &str = "CREATE TABLE IF NOT EXISTS generic_labels 
     dimension TEXT NOT NULL, \
     values_json TEXT NOT NULL, \
     PRIMARY KEY (session_id, dimension))";
+
+/// DDL for the manifest table (§3's stored shape): one header row
+/// (`name IS NULL`) plus one row per dimension, every row repeating
+/// `manifest_version` and `content_hash`.
+pub const MANIFEST_DDL: &str = "CREATE TABLE IF NOT EXISTS classification_manifest (\
+    manifest_version INTEGER NOT NULL, \
+    content_hash TEXT NOT NULL, \
+    name TEXT, \
+    shape TEXT, \
+    semantics TEXT, \
+    label_column TEXT)";
 
 /// The highest manifest version this binary understands. A manifest
 /// newer than this falls back to the built-in surface (§7).
@@ -554,4 +566,178 @@ fn glob_to_like(value: &str) -> String {
         }
     }
     out
+}
+
+// ------------------------------------------------------------ writer -----
+
+/// One session's values for one `generic_list` dimension: a row of
+/// the generic label store (§4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericLabel {
+    pub session_id: String,
+    pub dimension: String,
+    pub values: Vec<String>,
+}
+
+impl Manifest {
+    /// A manifest with its `content_hash` computed from the
+    /// dimensions — the form the publish pass writes.
+    pub fn sealed(version: i64, dimensions: Vec<Dimension>) -> Manifest {
+        let mut m = Manifest {
+            version,
+            content_hash: String::new(),
+            dimensions,
+        };
+        m.content_hash = m.compute_hash();
+        m
+    }
+}
+
+/// The manifest half of a publish (§3, phase 5 of §8): the statements
+/// that replace the stored manifest and the whole generic label store
+/// with `manifest` and `generic`. A publish is a snapshot, so generic
+/// rows of an earlier publish go with it — a corpus can never carry
+/// generic labels its manifest doesn't declare.
+///
+/// Everything is checked before any statement exists, so a refused
+/// publish writes nothing: the manifest must pass the loader's own
+/// validation (§6) and hash check, its version must be one this binary
+/// reads, and every generic row must name a declared `generic_list`
+/// dimension, once per session, with at least one non-empty value.
+///
+/// Transport-free, like `parse_manifest_rows`: the local writer runs
+/// these inside the caller's transaction (`publish_manifest_local`);
+/// a Turso publish sends them as one conditioned batch
+/// (`crate::turso::write_batch_request`). Either way they commit with
+/// the labels they describe, or not at all.
+pub fn manifest_publish_stmts(manifest: &Manifest, generic: &[GenericLabel]) -> Result<Vec<Stmt>> {
+    if manifest.version < 1 || manifest.version > SUPPORTED_MANIFEST_VERSION {
+        return Err(Error::fatal(format!(
+            "classification manifest: refusing to publish manifest_version {} \
+             (this binary reads 1..={SUPPORTED_MANIFEST_VERSION})",
+            manifest.version
+        )));
+    }
+    manifest.validate()?;
+    if manifest.compute_hash() != manifest.content_hash {
+        return Err(Error::fatal(
+            "classification manifest: refusing to publish — content_hash does not match the \
+             dimension rows (seal it with Manifest::sealed)",
+        ));
+    }
+    let mut seen: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
+    for g in generic {
+        match manifest.dimension(&g.dimension) {
+            Some(d) if d.shape == Shape::GenericList => {}
+            Some(d) => {
+                return Err(Error::fatal(format!(
+                    "classification manifest: generic label for '{}' but the manifest declares it \
+                     as {}, not generic_list",
+                    g.dimension,
+                    d.shape.name()
+                )));
+            }
+            None => {
+                return Err(Error::fatal(format!(
+                    "classification manifest: generic label for undeclared dimension '{}' — \
+                     a corpus may not carry labels its manifest doesn't declare (design §3)",
+                    g.dimension
+                )));
+            }
+        }
+        if g.session_id.is_empty() {
+            return Err(Error::fatal(format!(
+                "classification manifest: generic label for '{}' has an empty session id",
+                g.dimension
+            )));
+        }
+        if g.values.is_empty() || g.values.iter().any(String::is_empty) {
+            return Err(Error::fatal(format!(
+                "classification manifest: generic label {}/{} needs at least one value and no empty values",
+                g.session_id, g.dimension
+            )));
+        }
+        if !seen.insert((g.session_id.as_str(), g.dimension.as_str())) {
+            return Err(Error::fatal(format!(
+                "classification manifest: duplicate generic label {}/{}",
+                g.session_id, g.dimension
+            )));
+        }
+    }
+
+    let mut stmts = vec![
+        Stmt::new(MANIFEST_DDL, vec![]),
+        Stmt::new(GENERIC_LABELS_DDL, vec![]),
+        Stmt::new(format!("DELETE FROM {MANIFEST_TABLE}"), vec![]),
+        Stmt::new(format!("DELETE FROM {GENERIC_LABELS_TABLE}"), vec![]),
+        Stmt::new(
+            format!(
+                "INSERT INTO {MANIFEST_TABLE} (manifest_version, content_hash, name, shape, semantics, label_column) \
+                 VALUES (?, ?, NULL, NULL, NULL, NULL)"
+            ),
+            vec![
+                Value::Integer(manifest.version),
+                Value::text(manifest.content_hash.clone()),
+            ],
+        ),
+    ];
+    for d in &manifest.dimensions {
+        stmts.push(Stmt::new(
+            format!(
+                "INSERT INTO {MANIFEST_TABLE} (manifest_version, content_hash, name, shape, semantics, label_column) \
+                 VALUES (?, ?, ?, ?, ?, ?)"
+            ),
+            vec![
+                Value::Integer(manifest.version),
+                Value::text(manifest.content_hash.clone()),
+                Value::text(d.name.clone()),
+                Value::text(d.shape.name()),
+                Value::text(d.semantics.name()),
+                d.label_column.clone().map(Value::Text).unwrap_or(Value::Null),
+            ],
+        ));
+    }
+    for g in generic {
+        let values_json = serde_json::to_string(&g.values)
+            .map_err(|e| Error::fatal(format!("classification manifest: encode values: {e}")))?;
+        stmts.push(Stmt::new(
+            format!(
+                "INSERT INTO {GENERIC_LABELS_TABLE} (session_id, dimension, values_json) VALUES (?, ?, ?)"
+            ),
+            vec![
+                Value::text(g.session_id.clone()),
+                Value::text(g.dimension.clone()),
+                Value::text(values_json),
+            ],
+        ));
+    }
+    Ok(stmts)
+}
+
+/// Write the manifest and the generic label store inside the caller's
+/// transaction — the same one that writes `session_labels` (§3). The
+/// signature takes a `Transaction`, not a `Connection`, so the
+/// atomicity premise is a type, not a convention: if the caller rolls
+/// back, the corpus keeps its previous manifest and labels together.
+pub fn publish_manifest_local(
+    tx: &rusqlite::Transaction<'_>,
+    manifest: &Manifest,
+    generic: &[GenericLabel],
+) -> Result<()> {
+    for stmt in manifest_publish_stmts(manifest, generic)? {
+        let args: Vec<rusqlite::types::Value> = stmt
+            .args
+            .iter()
+            .map(|v| match v {
+                Value::Null => rusqlite::types::Value::Null,
+                Value::Integer(i) => rusqlite::types::Value::Integer(*i),
+                Value::Float(f) => rusqlite::types::Value::Real(*f),
+                Value::Text(t) => rusqlite::types::Value::Text(t.clone()),
+                Value::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
+            })
+            .collect();
+        tx.execute(&stmt.sql, rusqlite::params_from_iter(args))
+            .map_err(|e| Error::backend(format!("classification manifest: publish failed: {e}")))?;
+    }
+    Ok(())
 }

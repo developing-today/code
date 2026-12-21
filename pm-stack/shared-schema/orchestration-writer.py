@@ -94,9 +94,18 @@ def main():
     provenance = doc.get("provenance") or {}
     tiers = doc.get("tiers") or {}
     items = []
-    for tier in ("needsDrew", "needsOrchestrator"):
-        for item in tiers.get(tier) or []:
-            items.append((tier, item))
+    # Dual-key window (#13507 slice A10): the document may carry the
+    # user tier under its old key 'needsDrew' or its new key
+    # 'needsUser'; both are accepted and stored under the new tier
+    # value 'needsUser'. The duplicate-id check in document_problem
+    # spans both keys, so an item listed under each is refused.
+    for doc_key, stored_tier in (
+        ("needsDrew", "needsUser"),
+        ("needsUser", "needsUser"),
+        ("needsOrchestrator", "needsOrchestrator"),
+    ):
+        for item in tiers.get(doc_key) or []:
+            items.append((stored_tier, item))
     item_count = len(items)
     problem = document_problem(doc, items)
     if problem:

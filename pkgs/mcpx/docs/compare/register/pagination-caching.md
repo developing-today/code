@@ -17,7 +17,7 @@ earliest declared `ttlMs` for modern upstreams, and `cacheScope: "private"` cata
 cache. What matters most in the rest of this register at `05c78b2` is that its client stops paging on an empty
 `nextCursor`, which 2026 says is a valid cursor. Deterministic `tools/list` order is TOOL-23 in the tools register.
 
-Status column: **mcpx @ 05c78b2**, except PG-08..PG-13, which read **mcpx @ c58507a** (post-#1601, trued up by #1604). Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**, except PG-08..PG-13, which read **mcpx @ c58507a** (post-#1601, trued up by #1604). Legend and citation conventions: [../README.md](../).
 
 | ID    | Difference                                                      | Labels                              | Where it exists                                          | mcpx @ 05c78b2                                                                                                                                                                                                                                       | Value | Effort | Risk |
 | ----- | --------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ | ---- |

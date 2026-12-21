@@ -159,7 +159,9 @@ type Options struct {
 	AllowRepeat []string
 	// PlaceholderFiles declare additional @names a launcher may use.
 	PlaceholderFiles []string
-	// TypeCheck resolves and checks the generated program before running it.
+	// TypeCheck checks the program before running it: "syntax" asks the
+	// selected runtime's parser only, "types" and "strict" resolve
+	// imports and check types under Deno.
 	TypeCheck string
 	// TypeCheckOnError selects how a failed checker affects execution.
 	TypeCheckOnError string
@@ -171,6 +173,13 @@ type Options struct {
 	// zero value is deliberate -- a caller that names a mode in
 	// Options asked for the check.
 	TypeCheckDefaulted bool
+	// CheckJs suppresses the type check for JavaScript entries when
+	// false (#1911 slice 2). True (the default) checks // @ts-check
+	// regions and their .d.ts declarations in types/strict mode.
+	CheckJs bool
+	// Compile is off, auto or always. Compiled output is stored in the
+	// existing WorkRoot directory for this client/dependency catalogue.
+	Compile string
 	// TypeCheckTimeout bounds that check.
 	TypeCheckTimeout time.Duration
 	// Imports selects the preflight import-graph stage: "off" or "report"
@@ -508,7 +517,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		harnessClient(opts, d)
 		return runDispatched(ctx, opts, d)
 	}
-	rt, err := Resolve(opts.Runtime, opts.Permissions, opts.Setup)
+	var rt *Runtime
+	var err error
+	if opts.Compile == "auto" || opts.Compile == "always" {
+		rt, err = ResolveForCompile(opts.Runtime, opts.Permissions, opts.Setup)
+	} else {
+		rt, err = Resolve(opts.Runtime, opts.Permissions, opts.Setup)
+	}
 	if err != nil {
 		// A JavaScript shebang's runtime is looked up against the PATH
 		// the shebang establishes, below, once the run's directory is
@@ -752,10 +767,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	// programPath is the program itself, before a launcher takes its
+	// place as what the runtime is handed: the syntax check parses the
+	// program, not the generated launcher around it (#1911 slice 3).
+	var programPath string
+
 	// A module with a default export is a program with an entry point; one
 	// without is a program that ran on import. Supporting both is what lets a
 	// single file be imported as a library and still invoked directly.
 	{
+		programPath = scriptPath
 		launcher, lerr := writeLauncher(workDir, scriptPath, opts.Export,
 			opts.Phases, opts.CaptureConsole, opts)
 		if lerr != nil {
@@ -800,7 +821,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			rt.Bin = abs
 		}
 	}
-	if rt.Kind == KindNode && (!devshellIsFlake(opts.Devshell) || rt.Bin != rt.Invoke) {
+	if opts.Compile == "off" && rt.Kind == KindNode && (!devshellIsFlake(opts.Devshell) || rt.Bin != rt.Invoke) {
 		// A devshell-deferred runtime has no host binary to probe: Bin
 		// is still the bare name the shell will resolve. Probing it
 		// here would fail the run before the shell gets its chance.
@@ -812,7 +833,36 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	// Checked after the launcher is written, because the launcher is what
 	// actually gets run and therefore what has to be valid. Doing it here
 	// also means a broken import is found before a single server starts.
-	if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) {
+	// script.checkJs=false suppresses JavaScript checking without
+	// changing TypeScript checking (#1911 slice 2). Key on the user
+	// script, not the generated launcher, which is always TypeScript.
+	checkEntry := opts.File
+	if checkEntry == "" {
+		checkEntry = scriptPath
+	}
+	if opts.TypeCheck == string(preflight.TypeCheckSyntax) {
+		// Syntax only (#1911 slice 3): the selected runtime's own
+		// parser reads the program, with no import resolved and no
+		// type checked. script.checkJs is about type checking
+		// JavaScript, so it does not gate a parse.
+		timeout := opts.TypeCheckTimeout
+		if timeout == 0 {
+			timeout = defaults.TypecheckTimeout
+		}
+		entry := programPath
+		if entry == "" {
+			entry = scriptPath
+		}
+		rep := preflight.SyntaxCheck(ctx, preflight.SyntaxRuntime{Kind: rt.Kind, Bin: rt.Bin}, entry, timeout, opts.Dir,
+			opts.TypeCheckOnError, opts.TypeCheckOnUnsupported, !opts.TypeCheckDefaulted)
+		if err := rep.Err(); err != nil {
+			return nil, err
+		}
+		for _, w := range rep.Warnings() {
+			reportWarning(opts, w)
+		}
+	} else if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) &&
+		!preflight.ShouldSkipJSCheck(checkEntry, opts.CheckJs) {
 		timeout := opts.TypeCheckTimeout
 		if timeout == 0 {
 			timeout = defaults.TypecheckTimeout
@@ -886,6 +936,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 				preflight.DynamicImportMode(opts.ImportsOnDynamic), timeout,
 				append(append([]string{}, rt.ConfigArgs...), depsFlags...), execDir, resolveOpts)
 		}
+		if rep.Prepared != nil {
+			defer rep.Prepared.ReleaseWarmLeases()
+		}
 		if err := rep.Err(); err != nil {
 			return nil, err
 		}
@@ -921,9 +974,44 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	// Compile only after checks have run against the source launcher. The
+	// bundle is a content-addressed file inside this run's existing WorkRoot,
+	// so it follows the catalogue/dependency lifecycle rather than creating a
+	// second cache. Keep the normal path byte-for-byte direct when compilation
+	// is off, and let auto use Node's own parser capability before bundling.
+	compiled := false
+	if compile, cerr := preflight.ShouldCompile(runCtx, opts.Compile,
+		preflight.SyntaxRuntime{Kind: string(rt.Kind), Bin: rt.Bin}, scriptPath); cerr != nil {
+		return nil, cerr
+	} else if compile {
+		source, rerr := os.ReadFile(scriptPath)
+		if rerr != nil {
+			return nil, fmt.Errorf("read script before compilation: %w", rerr)
+		}
+		sum := sha256.Sum256(source)
+		compiledPath := filepath.Join(workDir, "compiled-"+hex.EncodeToString(sum[:])[:16]+".mjs")
+		if err := preflight.Compile(runCtx, "", scriptPath, compiledPath); err != nil {
+			return nil, err
+		}
+		scriptPath = compiledPath
+		compiled = true
+	}
+
 	// Every supported runtime passes anything after the script path straight
 	// through to the script, so no "--" separator is needed.
-	args := append(rt.Args(scriptPath), opts.Args...)
+	runtimeArgs := rt.Args(scriptPath)
+	ext := strings.ToLower(filepath.Ext(scriptPath))
+	typescript := ext == ".ts" || ext == ".mts" || ext == ".cts" || ext == ".tsx"
+	if rt.Kind == KindNode && (compiled || (opts.Compile != "" && opts.Compile != "off" && !typescript)) {
+		filtered := runtimeArgs[:0]
+		for _, arg := range runtimeArgs {
+			if arg != "--experimental-transform-types" {
+				filtered = append(filtered, arg)
+			}
+		}
+		runtimeArgs = filtered
+	}
+	args := append(runtimeArgs, opts.Args...)
 
 	bin, cmdArgs, werr := wrapDevshell(opts.Devshell, devshellSpawnName(opts.Devshell, rt.Bin, rt.Invoke), args, exec.LookPath)
 	if werr != nil {
@@ -1279,7 +1367,7 @@ func pointRunAtPreparedEnv(ctx context.Context, opts Options, kind string, prepa
 	}
 	scriptDir := filepath.Dir(abs)
 	manifestDir := preparedManifestScope(opts, scriptDir)
-	if prepared == nil || prepared.Dir == "" {
+	if prepared == nil || (prepared.Dir == "" && len(prepared.PreparedSubsets) == 0) {
 		if alreadyLocked {
 			removePreparedLink(scriptDir)
 			if manifestDir != "" {
@@ -1306,35 +1394,41 @@ func pointRunAtPreparedEnv(ctx context.Context, opts Options, kind string, prepa
 		}
 		return unlock, nil, nil
 	}
-	modules := filepath.Join(prepared.Dir, "node_modules")
-	if st, serr := os.Stat(modules); serr != nil || !st.IsDir() {
-		return nil, nil, fmt.Errorf("imports: the prepared dependency environment at %s has no node_modules to run against", prepared.Dir)
+	if prepared.Dir != "" {
+		modules := filepath.Join(prepared.Dir, "node_modules")
+		if st, serr := os.Stat(modules); serr != nil || !st.IsDir() {
+			return nil, nil, fmt.Errorf("imports: the prepared dependency environment at %s has no node_modules to run against", prepared.Dir)
+		}
 	}
 	// Lease the cache entry for the run's lifetime so pruning cannot
 	// delete it from under a live exec (#1908) -- the same lease the
 	// exec workdir takes above.
 	var lease *cache.Lease
-	if l, lerr := cache.Acquire(prepared.Dir); lerr == nil {
-		lease = l
+	if prepared.Dir != "" {
+		if l, lerr := cache.Acquire(prepared.Dir); lerr == nil {
+			lease = l
+		}
 	}
 	release := func() {
 		if lease != nil {
 			lease.Release()
 		}
 	}
-	if !alreadyLocked {
-		// The links are shared by every file run in their
-		// directories, and refreshing one mid-flight would swap the
-		// environment under a run still importing; hold the
-		// directories' locks from linking until this run returns,
-		// as the deps link does. When the deps block ran it already
-		// holds those locks for this run -- it locks the manifest's
-		// directory beside the script's -- and the single-capacity
-		// semaphores must not be taken twice.
-		lockDirs := []string{scriptDir}
-		if manifestDir != "" {
-			lockDirs = append(lockDirs, manifestDir)
+	lockDirs := make([]string, 0, 2+len(prepared.PreparedSubsets))
+	lockDirs = append(lockDirs, scriptDir)
+	if manifestDir != "" {
+		lockDirs = append(lockDirs, manifestDir)
+	}
+	for _, subset := range prepared.PreparedSubsets {
+		if subset.ManifestDir != "" {
+			lockDirs = append(lockDirs, subset.ManifestDir)
 		}
+	}
+	if !alreadyLocked {
+		// Acquire every placement in one sorted pass so overlapping
+		// project scopes cannot deadlock between concurrent runs. The
+		// deps block already owns the entry script/manifest locks when
+		// alreadyLocked is true.
 		unlock, lerr := lockScriptDirs(ctx, lockDirs...)
 		if lerr != nil {
 			release()
@@ -1342,15 +1436,65 @@ func pointRunAtPreparedEnv(ctx context.Context, opts Options, kind string, prepa
 		}
 		inner := release
 		release = func() { unlock(); inner() }
+	} else {
+		// The deps block owns only the script and entry-manifest scopes;
+		// acquire foreign scopes together, without re-taking those locks.
+		var foreignDirs []string
+		for _, subset := range prepared.PreparedSubsets {
+			if subset.ManifestDir != "" && filepath.Clean(subset.ManifestDir) != filepath.Clean(scriptDir) && filepath.Clean(subset.ManifestDir) != filepath.Clean(manifestDir) {
+				foreignDirs = append(foreignDirs, subset.ManifestDir)
+			}
+		}
+		if len(foreignDirs) > 0 {
+			unlock, lerr := lockScriptDirs(ctx, foreignDirs...)
+			if lerr != nil {
+				release()
+				return nil, nil, preflightErr(ctx, lerr)
+			}
+			inner := release
+			release = func() { unlock(); inner() }
+		}
 	}
-	if lerr := linkPreparedNodeModules(scriptDir, prepared.Dir, workDir); lerr != nil {
-		release()
-		return nil, nil, fmt.Errorf("imports: link the prepared environment beside the script: %w", lerr)
-	}
-	if manifestDir != "" {
-		if lerr := linkPreparedNodeModules(manifestDir, prepared.Dir, workDir); lerr != nil {
+	if prepared.Dir != "" {
+		if lerr := linkPreparedNodeModules(scriptDir, prepared.Dir, workDir); lerr != nil {
 			release()
-			return nil, nil, fmt.Errorf("imports: link the prepared environment at the manifest's directory: %w", lerr)
+			return nil, nil, fmt.Errorf("imports: link the prepared environment beside the script: %w", lerr)
+		}
+		if manifestDir != "" {
+			if lerr := linkPreparedNodeModules(manifestDir, prepared.Dir, workDir); lerr != nil {
+				release()
+				return nil, nil, fmt.Errorf("imports: link the prepared environment at the manifest's directory: %w", lerr)
+			}
+		}
+	}
+	for _, subset := range prepared.PreparedSubsets {
+		if subset.ManifestDir == "" || subset.Dir == "" {
+			release()
+			return nil, nil, fmt.Errorf("imports: prepared cross-project subset has no manifest scope or cache directory")
+		}
+		subsetModules := filepath.Join(subset.Dir, "node_modules")
+		if st, serr := os.Stat(subsetModules); serr != nil || !st.IsDir() {
+			release()
+			return nil, nil, fmt.Errorf("imports: prepared cross-project environment at %s has no node_modules to run against", subset.Dir)
+		}
+		lease, lerr := cache.Acquire(subset.Dir)
+		if lerr != nil {
+			release()
+			return nil, nil, fmt.Errorf("imports: lease cross-project environment at %s: %w", subset.Dir, lerr)
+		}
+		inner := release
+		release = func() { lease.Release(); inner() }
+		changed, lerr := linkPreparedNodeModulesOwned(subset.ManifestDir, subset.Dir, workDir)
+		if lerr != nil {
+			release()
+			return nil, nil, fmt.Errorf("imports: link the prepared environment for %s: %w", subset.ManifestPath, lerr)
+		}
+		if changed {
+			inner := release
+			release = func() {
+				removePreparedNodeModulesLink(subset.ManifestDir, subset.Dir)
+				inner()
+			}
 		}
 	}
 	return release, nil, nil
@@ -1391,49 +1535,87 @@ func preparedManifestScope(opts Options, scriptDir string) string {
 //   - a dangling link is replaced only when one of those mechanisms
 //     left it; any other symlink is left as the project put it.
 func linkPreparedNodeModules(scriptDir, preparedDir, workDir string) error {
+	_, err := linkPreparedNodeModulesOwned(scriptDir, preparedDir, workDir)
+	return err
+}
+
+// linkPreparedNodeModulesOwned has the same ownership rules as
+// linkPreparedNodeModules and reports whether this call created or refreshed
+// the symlink. Subset links are removed at run end only when this call owned
+// the change and the target still matches the prepared cache entry.
+func linkPreparedNodeModulesOwned(scriptDir, preparedDir, workDir string) (bool, error) {
 	modules := filepath.Join(preparedDir, "node_modules")
 	link := filepath.Join(scriptDir, "node_modules")
 	fi, err := os.Lstat(link)
 	if err != nil {
-		return os.Symlink(modules, link)
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if fi.Mode()&os.ModeSymlink == 0 {
-		return nil // a real directory or file: the project's own
+		return false, nil // a real directory or file: the project's own
 	}
 	target, rerr := os.Readlink(link)
 	if rerr != nil {
-		return nil
+		return false, nil
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(scriptDir, target)
 	}
 	target = filepath.Clean(target)
 	if target == filepath.Clean(modules) {
-		return nil // already points at this environment
+		return false, nil // already points at this environment
 	}
 	if _, serr := os.Stat(target); serr != nil {
-		// Dangling: replace it only when a prepare run or this
-		// runner left it -- a user-managed link that happens to
-		// dangle is the project's own and stays.
 		if !preflight.IsPreparedNodeModules(target) && !runnerOwnedLinkTarget(target, workDir) {
-			return nil
+			return false, nil
 		}
-		_ = os.Remove(link)
-		return os.Symlink(modules, link)
+		if err := os.Remove(link); err != nil {
+			return false, err
+		}
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	// A live link elsewhere: refresh it only when a prepare run or
-	// this runner left it -- an earlier prepared environment
-	// (recognisable by its manifest), or a workdir set (recognisable
-	// by the generated client sitting beside its node_modules).
 	if preflight.IsPreparedNodeModules(target) {
-		_ = os.Remove(link)
-		return os.Symlink(modules, link)
+		if err := os.Remove(link); err != nil {
+			return false, err
+		}
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if _, serr := os.Stat(filepath.Join(filepath.Dir(target), clientFileName)); serr == nil {
-		_ = os.Remove(link)
-		return os.Symlink(modules, link)
+		if err := os.Remove(link); err != nil {
+			return false, err
+		}
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	return nil
+	return false, nil
+}
+
+func removePreparedNodeModulesLink(scope, preparedDir string) {
+	link := filepath.Join(scope, "node_modules")
+	fi, err := os.Lstat(link)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+	target, err := os.Readlink(link)
+	if err != nil {
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(scope, target)
+	}
+	if filepath.Clean(target) == filepath.Clean(filepath.Join(preparedDir, "node_modules")) {
+		_ = os.Remove(link)
+	}
 }
 
 // removePreparedLink removes the node_modules link at a placement

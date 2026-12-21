@@ -1,0 +1,31 @@
+=== ISSUE 13647 ===
+TITLE: id: embedded presenter slice — rotary-knob input: the knob as a carrier for the touch verb vocabulary (S3-Knob-Touch-LCD-1.8 / P4-Knob-Touch-AMOLED-1.75)
+STATE: open  ID: 6567186382
+LABELS: kind/feature, status/blocked, priority/normal, priority/low, app/id, effort/l, epic/id-program, roadmap/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+## Origin
+
+Filed from the #13630 supported-device roster pass (2026-11-23). Drewry's roster names a knob board — identified on #13630 as the **Waveshare ESP32-S3-Knob-Touch-LCD-1.8**, with the **Waveshare ESP32-P4-Knob-Touch-AMOLED-1.75** as the P4 sibling in the same input class. The research's input model (§5.3) is a six-verb *touch* vocabulary bounded by the CST816S gesture set; a rotary knob is an input modality that vocabulary does not cover, and neither #13632 (touch-only round panel) nor #13643 (keyboard) can prove the mapping. Its own slice.
+
+**Not enqueued as a pilot task:** the shortlist is operator-managed (the #13342 pattern) — Felix/Drewry draw slices deliberately. This slice additionally waits on a physical knob board being on the desk.
+
+## Scope
+
+1. **Targets.** ESP32-S3-Knob-Touch-LCD-1.8 (ESP32-S3R8 + ESP32-U4WDH, 1.8″ round IPS 360×360 ST77916 over QSPI, CST816 touch, dual rotary encoders, DRV2605 haptic driver, PDM microphone) and ESP32-P4-Knob-Touch-AMOLED-1.75 (ESP32-P4NRW32X, 1.75″ AMOLED 466×466 CO5300, CST9217 touch, rotary knob with vibration feedback). One input-mapping implementation, per-device bindings.
+2. **The knob as a verb carrier.** An explicit mapping table beside §5.3, not ad-hoc handling: detents step the within-card value (the swipe ↑/↓ verbs), detents with press held move prev/next card (swipe ←/→), knob press = tap (select/ack), double-press = secondary, long-press = back/context. Every one of the six verbs must be producible from the knob alone.
+3. **The one genuinely new question.** Continuous rotation carries velocity that stepped verbs discard. Decide and record: either rotation folds into stepped verbs only (with a detents-per-verb rate), or the typed-event vocabulary gains a `step ±n` event with a count. The decision and its reason go on this issue and are proposed for the research record.
+4. **Haptics as an output channel.** DRV2605 confirmation and alert patterns as the knob class's equivalent of the backlight alert cue (§5.3): the presenter contract gains an optional haptic cue, fired on ack and on alert takeover, silent on boards without a driver.
+5. **Touch parity.** Both boards keep their touch panels live; the knob is an additional carrier, not a replacement — the same card stack must be fully operable by touch alone and by knob alone.
+
+## Acceptance
+
+On-hardware evidence recorded on this issue: the full six-verb set produced from the knob alone against the bridge fixture (in the #13632 back-channel manner), the same set by touch alone, the rotation decision recorded, and a haptic ack observed on alert takeover.
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T19:31:02Z developing-today[bot]: [CODE-4997](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/sm1jpfymiudfuauadxg3iw84)
+2026-11-24T10:47:45Z dezren39: ## Triage verdict — queue task 22369 (coverage reconciliation pass 2, 2026-11-24)  **Verdict: no follow-on packet, do not close. Recorded exception — deliberately held, not missing coverage.**  Verified fresh (2026-11-24
+2026-11-27T03:26:10Z developing-today-fleet[bot]: Triage revalidation (code-j, 2026-11-27; queue task 26077, follow-on to terminal task 24576): prior verdict from task 22369 still holds. Issue OPEN, scoped, hardware-gated (no board-on-desk evidence on the issue), and ex
+2026-11-29T14:54:15Z developing-today-fleet[bot]: Issue census — 2026-11-29  Census audit of #13647 (embedded presenter slice, rotary-knob input).  Strengths: both target boards named with full specs; clear rationale (the knob is a verb carrier the touch vocabulary in #
+--- BLOCKED_BY ---

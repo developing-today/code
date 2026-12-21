@@ -61,6 +61,25 @@ describe("decodeViewPatch", () => {
     });
   });
 
+  it("rejects unknown cell fields per the strict Rust wire schema", () => {
+    const bytes = new Packr({ useRecords: false }).pack({
+      version: 1,
+      frame: {
+        sequence: 1,
+        view_revision: 1,
+        base_view_revision: null,
+        resume_token: null,
+        patch: {
+          version: 1,
+          width: 1,
+          height: 1,
+          runs: [{ start: 0, cells: [{ symbol: "A", fg: 0, bg: 0, bold: false, columns: 1, future: true }] }],
+        },
+      },
+    });
+    expect(decodeViewPatch(bytes)).toBeNull();
+  });
+
   it("rejects an unsupported codec version", () => {
     const bytes = new Uint8Array(GOLDEN_VIEW_PATCH);
     bytes[9] = 2; // the version value, as in the Rust rejection test
@@ -98,9 +117,7 @@ describe("decodeViewPatchAsync", () => {
 
   /** Raw-DEFLATE (RFC 1951) via the platform compressor. */
   async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
-    const stream = new Blob([bytes as BlobPart])
-      .stream()
-      .pipeThrough(new CompressionStream("deflate-raw"));
+    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream("deflate-raw"));
     const out = new Uint8Array(await new Response(stream).arrayBuffer());
     return out;
   }

@@ -1,0 +1,26 @@
+=== ISSUE 12355 ===
+TITLE: ruleset: verify protection for dezren39/Final_dpope3_JAVA
+STATE: open  ID: 6537819856
+LABELS: priority/low, kind/infrastructure, epic/github-dynamic-compute, primary-parent/github-dynamic-compute, stray-work
+ASSIGNEES: 
+BODY:
+Per-repository follow-up from #8445 / audit #7010.
+
+## Scope
+Only `dezren39/Final_dpope3_JAVA`. Add separate active `non_fast_forward` and `deletion` rulesets targeting `~DEFAULT_BRANCH`, with admins exempt via bypass actors; preserve existing settings and read back exact post-state.
+
+## Fresh pre-state (2026-11-22)
+- Repository is public, active, user-owned (`dezren39`), default branch `master`; acting identity has admin permission.
+- Rulesets GET returned an empty list.
+- Classic branch-protection GET returned HTTP 403 “Resource not accessible by integration”; state unknown, not changed.
+
+## Queue disposition
+Parent task 20281 handles #8445 one repository at a time. This follow-up is being processed under that claimed task; no second task will be claimed.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:27:34Z dezren39: ## Fresh verification — 2026-11-24 (queue task 22175, worker felix)  Probed fresh via `gh api`; no repository settings were changed.  **Repository:** `dezren39/Final_dpope3_JAVA` is **public**, user-owned, default branch
+2026-11-24T11:48:53Z dezren39: ## Triage verdict (oc-code-03, 2026-11-24)  Fresh state re-verified: issue open; `dezren39/Final_dpope3_JAVA` still user-owned (owner.type=User), public, default branch `master`, not archived; rulesets GET returns `[]`. 
+2026-11-24T12:23:49Z dezren39: <!-- decision:v1 -->  **Decided: leave the repo unprotected for now.** Drewry, 2026-11-24 06:23 CST (main chat, options widget on the personal-repo protection question).  Context: this repo is public and user-owned, with
+2026-11-29T14:25:34Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **Decided exception — not actionable work:** `dezren39/Final_dpope3_JAVA` is public and user-owned; its rulesets read back empt
+--- BLOCKED_BY ---

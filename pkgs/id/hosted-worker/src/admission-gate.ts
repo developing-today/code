@@ -24,7 +24,12 @@
 // node whose dispatch excludes the profile refuses it; the Rust
 // core remains the authority for blake3 admissions.
 
-import { CborError, decodeCanonical, encodeCanonical, type CborValue } from "./canonical-cbor.ts";
+import {
+  CborError,
+  decodeCanonical,
+  encodeCanonical,
+  type CborValue,
+} from "../../../hosted-primitives/src/canonical-cbor.ts";
 
 /** The stable failure class of a rejection (mirrors the Rust `class()`). */
 export type AdmissionRejectionClass =
@@ -62,14 +67,18 @@ export interface AdmissionContext {
   authorizationScope: string;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
+
 function checkContextField(field: string, text: string): void {
-  const bytes = new TextEncoder().encode(text);
-  const visible = [...text].every((ch) => {
-    const code = ch.codePointAt(0) ?? 0;
-    return code >= 0x21 && code <= 0x7e;
-  });
-  if (bytes.length === 0 || bytes.length > MAX_CONTEXT_BYTES || !visible) {
+  if (text.length === 0 || text.length > MAX_CONTEXT_BYTES) {
     throw malformed(`context field ${field}: is not 1 to 255 visible ASCII characters`);
+  }
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) {
+      throw malformed(`context field ${field}: is not 1 to 255 visible ASCII characters`);
+    }
   }
 }
 
@@ -156,7 +165,7 @@ export interface AdmissionReceipt {
   envelopeDigestHex: string;
 }
 
-const SIGNATURE_DOMAIN_PREFIX = new TextEncoder().encode("id/signed-body/v1\0");
+const SIGNATURE_DOMAIN_PREFIX = TEXT_ENCODER.encode("id/signed-body/v1\0");
 const SUITE_ED25519 = "ed25519";
 const BODY_VERSION = 1n;
 const MAX_LABEL_BYTES = 256;
@@ -211,19 +220,31 @@ function requireUint(value: CborValue | undefined, field: string): bigint {
   return value.value;
 }
 
+const ENVELOPE_FIELDS = new Set(["body", "payload", "signature"]);
+const PAYLOAD_ID_FIELDS = new Set(["profile", "digest"]);
+
 function checkLabel(field: string, label: string): void {
-  const bytes = new TextEncoder().encode(label);
+  const bytes = TEXT_ENCODER.encode(label);
   if (bytes.length === 0) throw malformed(`field ${field}: must not be empty`);
   if (bytes.length > MAX_LABEL_BYTES) throw malformed(`field ${field}: is too long`);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
-  return a.every((byte, i) => byte === b[i]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
 }
 
 function toHex(data: Uint8Array): string {
-  return [...data].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let out = "";
+  for (let i = 0; i < data.length; i++) {
+    const b = data[i];
+    out += b < 16 ? `0${b.toString(16)}` : b.toString(16);
+  }
+  return out;
 }
 
 interface ParsedEnvelope {
@@ -244,7 +265,10 @@ interface ParsedEnvelope {
 function parseEnvelope(decoded: CborValue): ParsedEnvelope {
   const envelope = requireMap(decoded, "envelope");
   for (const [key] of envelope) {
-    if (key.kind === "text" && !["body", "payload", "signature"].includes(key.value)) {
+    if (key.kind !== "text") {
+      throw malformed("envelope: map keys must be text");
+    }
+    if (!ENVELOPE_FIELDS.has(key.value)) {
       throw malformed(`envelope: unknown field ${key.value}`);
     }
   }
@@ -252,7 +276,10 @@ function parseEnvelope(decoded: CborValue): ParsedEnvelope {
   if (bodyValue === undefined) throw malformed("field body: missing");
   const body = requireMap(bodyValue, "body");
   for (const [key] of body) {
-    if (key.kind === "text" && !BODY_FIELDS.has(key.value)) {
+    if (key.kind !== "text") {
+      throw malformed("body: map keys must be text");
+    }
+    if (!BODY_FIELDS.has(key.value)) {
       throw malformed(`body: unknown field ${key.value}`);
     }
   }
@@ -268,6 +295,14 @@ function parseEnvelope(decoded: CborValue): ParsedEnvelope {
     })(),
     "payload_id",
   );
+  for (const [key] of payloadId) {
+    if (key.kind !== "text") {
+      throw malformed("payload_id: map keys must be text");
+    }
+    if (!PAYLOAD_ID_FIELDS.has(key.value)) {
+      throw malformed(`payload_id: unknown field ${key.value}`);
+    }
+  }
   return {
     bodyValue,
     domain: requireText(mapField(body, "domain"), "domain"),
@@ -286,7 +321,7 @@ function parseEnvelope(decoded: CborValue): ParsedEnvelope {
 /** The exact bytes the body signature covers (mirrors the Rust preimage). */
 function signaturePreimage(bodyValue: CborValue, domain: string): Uint8Array {
   const encoded = encodeCanonical(bodyValue);
-  const domainBytes = new TextEncoder().encode(domain);
+  const domainBytes = TEXT_ENCODER.encode(domain);
   const out = new Uint8Array(SIGNATURE_DOMAIN_PREFIX.length + 4 + domainBytes.length + encoded.length);
   let pos = 0;
   out.set(SIGNATURE_DOMAIN_PREFIX, pos);
@@ -299,16 +334,37 @@ function signaturePreimage(bodyValue: CborValue, domain: string): Uint8Array {
   return out;
 }
 
+const DEFAULT_MAX_KEY_CACHE_SIZE = 256;
+
+/** Optional runtime tuning for {@link AdmissionGate}. */
+export interface AdmissionGateOptions {
+  /** Maximum number of imported Ed25519 CryptoKeys cached per gate instance (0 disables caching). */
+  maxKeyCacheSize?: number;
+}
+
 /** The admission gate. One gate, every path. */
 export class AdmissionGate {
   readonly #policy: GatePolicy;
   readonly #directory: SignerDirectory;
   readonly #authorizer: AdmissionAuthorizer;
+  readonly #maxKeyCacheSize: number;
+  readonly #keyCache = new Map<string, CryptoKey>();
+  readonly #pendingKeyImports = new Map<string, Promise<CryptoKey>>();
 
-  constructor(policy: GatePolicy, directory: SignerDirectory, authorizer: AdmissionAuthorizer) {
+  constructor(
+    policy: GatePolicy,
+    directory: SignerDirectory,
+    authorizer: AdmissionAuthorizer,
+    options?: AdmissionGateOptions,
+  ) {
     this.#policy = policy;
     this.#directory = directory;
     this.#authorizer = authorizer;
+    const maxKeyCacheSize = options?.maxKeyCacheSize ?? DEFAULT_MAX_KEY_CACHE_SIZE;
+    if (!Number.isSafeInteger(maxKeyCacheSize) || maxKeyCacheSize < 0) {
+      throw new RangeError(`invalid maxKeyCacheSize: ${String(maxKeyCacheSize)}`);
+    }
+    this.#maxKeyCacheSize = maxKeyCacheSize;
   }
 
   /**
@@ -387,6 +443,9 @@ export class AdmissionGate {
       throw new AdmissionRejection("policy", `domain ${JSON.stringify(parsed.domain)} is not admitted by policy`);
     }
     const maxPayload = this.#policy.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+    if (!Number.isSafeInteger(maxPayload) || maxPayload < 0) {
+      throw new AdmissionRejection("policy", `invalid policy maximum payload budget: ${String(maxPayload)}`);
+    }
     if (parsed.payloadLength > BigInt(maxPayload)) {
       throw new AdmissionRejection(
         "policy",
@@ -409,7 +468,7 @@ export class AdmissionGate {
     if (parsed.payloadProfile === PROFILE_ATLAS_SHA256_UTF8) {
       // The atlas profile is defined over UTF-8 text.
       try {
-        new TextDecoder("utf-8", { fatal: true }).decode(parsed.payload);
+        UTF8_FATAL_DECODER.decode(parsed.payload);
       } catch {
         throw new AdmissionRejection("payload", "atlas-chunk-sha256-utf8 is defined over UTF-8 text");
       }
@@ -425,14 +484,40 @@ export class AdmissionGate {
   }
 
   async #verifySignature(parsed: ParsedEnvelope): Promise<void> {
-    let key: CryptoKey;
-    try {
-      key = await crypto.subtle.importKey("raw", parsed.key as BufferSource, "Ed25519", false, ["verify"]);
-    } catch {
-      throw new AdmissionRejection(
-        "signer_binding",
-        `signer ${JSON.stringify(parsed.signerId)}: the body key is not a valid Ed25519 public key`,
-      );
+    const cacheKey = toHex(parsed.key);
+    let key = this.#keyCache.get(cacheKey);
+    if (key !== undefined) {
+      // Refresh LRU order on cache hit.
+      this.#keyCache.delete(cacheKey);
+      this.#keyCache.set(cacheKey, key);
+    } else {
+      // Coalesce concurrent cold-cache imports for the same raw public key.
+      let pending = this.#pendingKeyImports.get(cacheKey);
+      if (pending === undefined) {
+        pending = crypto.subtle
+          .importKey("raw", parsed.key as BufferSource, "Ed25519", false, ["verify"])
+          .finally(() => {
+            this.#pendingKeyImports.delete(cacheKey);
+          });
+        this.#pendingKeyImports.set(cacheKey, pending);
+      }
+      try {
+        key = await pending;
+      } catch {
+        throw new AdmissionRejection(
+          "signer_binding",
+          `signer ${JSON.stringify(parsed.signerId)}: the body key is not a valid Ed25519 public key`,
+        );
+      }
+      if (this.#maxKeyCacheSize > 0) {
+        if (this.#keyCache.has(cacheKey)) {
+          this.#keyCache.delete(cacheKey);
+        } else if (this.#keyCache.size >= this.#maxKeyCacheSize) {
+          const oldest = this.#keyCache.keys().next().value;
+          if (oldest !== undefined) this.#keyCache.delete(oldest);
+        }
+        this.#keyCache.set(cacheKey, key);
+      }
     }
     const ok = await crypto.subtle.verify(
       "Ed25519",

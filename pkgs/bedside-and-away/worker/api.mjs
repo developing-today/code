@@ -1,4 +1,5 @@
 import {historyTransition} from './history.mjs';
+import {buildExport} from './surfaces.mjs';
 import {evaluateAccess,projectSnapshot,projectEvents,assertSnapshotMutation,validateAccessConfig,hasScopedAccess,assertPolicyWrite,queryScope} from './access.mjs';
 import {transitionSteering,assertSteeringUnchanged} from './steering.mjs';
 import {validateVariantGraph,assertVariantMetadataUnchanged} from './variant-graph.mjs';
@@ -195,6 +196,11 @@ export async function api(request,env){
    const source=parse(s.state_json),context={principal:user,role:s.role,openVisitor:!!(s.is_open&&!s.member_role)};
    return json({snapshotWritable:!hasScopedAccess(source)&&['editor','admin'].includes(s.role)&&!s.archived,store:storeData(s),state:projectSnapshot(source,context),version:s.version,events:projectEvents(rows.results.map(x=>publicEvent(parse(x.payload_json))),source,context)});
   }
+  if(sub==='export'&&path.length===4&&method==='GET'){
+   // Export builder (BA-W01 L7, contract §5): only readable rows, with the source revision stated.
+   const s=await access(db,sid,user);
+   return json(buildExport(parse(s.state_json),{principal:user,role:s.role,openVisitor:!!(s.is_open&&!s.member_role)},{storeId:s.id,sourceRevision:s.version}));
+  }
   if(sub==='policy'&&method==='GET'){
    const s=await access(db,sid,user,'admin');
    const members=await db.prepare('SELECT user_id AS userId,email,role FROM memberships WHERE store_id=?').bind(sid).all();
@@ -225,7 +231,7 @@ export async function api(request,env){
      event={id:commandId,after:result.state,label:'Request '+command.action,operation:'steering',target:command.requestId};
     }else if(sub==='history'){
      if(hasScopedAccess(source))fail(403,'Scoped history edits are unavailable');
-     assertSnapshotMutation(source,source,context);
+     if(!evaluateAccess({...context,access:source.access,entityId:'*',action:'write'}).allowed)fail(403,'Insufficient write access');
      if(!ident(b.targetEventId)||!['undo','redo'].includes(b.action))fail(400,'History action and targetEventId required');
      const original=await db.prepare('SELECT payload_json FROM events WHERE id=? AND store_id=?').bind(b.targetEventId,sid).first();
      if(!original)fail(404,'Historical event not found');

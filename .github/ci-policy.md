@@ -16,9 +16,13 @@ differ: "main push" venues are nightly venues, and post-merge evidence for
 a commit is the next nightly run whose head contains it.
 
 Deploys are not CI and keep their push trigger: `container-images` (image
-publish), `mcpx docs` (GitHub Pages), and `pm-console android` (the app's
+publish), `mcpx docs` (GitHub Pages), `pm-console android` (the app's
 release, on pushes that touch the app; owner's instruction of 2026-11-22
-that the app is built and released by Actions without a person). Jobs that only ran on `push`
+that the app is built and released by Actions without a person), and
+`fleet-delivery` (the single automatic event-driven coalesced delivery
+orchestrator for `main`, with `paths-ignore` for non-deployable docs and a
+30-minute recovery `schedule` whose tiny `gate` job exits before allocating
+build runners when idle; Refs #25896, #25899, #28188, #28189, #28190). Jobs that only ran on `push`
 were widened to `schedule` where the nightly run must do the same work:
 the id arm64 world-snapshot job, the mcpx `basic: test` job, the mcpx and
 mcpx-conformance `ON_MAIN` recording, and the Go module tidy commit. To
@@ -66,8 +70,15 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - Automatic CI runs on a nightly `schedule`, not on push (2026-11-16 ruling
   above). The only push triggers left are deploys, and any push trigger is
   still restricted to exactly `branches: [main]`.
-- No `pull_request`, `pull_request_target`, PR review/comment, or `merge_group`
-  triggers. PR-only venues become manual-only, not new deployments on main.
+- `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
+  triggers are forbidden except for the named app-roster guard below. PR-only
+  venues otherwise become manual-only, not new deployments on main.
+- **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
+  Its `pull_request` trigger is path-limited to app manifests, the generated
+  roster, its generator/tests, and the workflow itself. It runs the existing
+  docs and roster freshness checks before merge; it does not deploy. The
+  agreement checker and workflow tests enforce this exception's file and path
+  boundary. All other PR-derived triggers remain forbidden.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
@@ -77,8 +88,56 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - `main-broken` keeps its `workflow_run` filter `branches: [main]`; no
   completion from an unrelated branch triggers that chain. Its main-failure
   monitoring and schedule/manual entrypoints remain.
+- **Sanctioned exception — `rebuild-flake-lock`** (#12520; recorded
+  2026-12-01 via #17965). This workflow is automation, not CI: it is the
+  receiving half of the laptop repo-keeper handoff — on a push to
+  `rebuild/**` it opens a pull request to main and merges it itself when
+  the diff is flake.lock alone. The branch push is its input mechanism,
+  so its `push` trigger on `branches: [rebuild/**]` is sanctioned here
+  and excepted by name in `check-ci-policy-agreement.sh`. It runs no
+  test CI, and no other non-main push trigger is sanctioned.
+- **Conformance pass, 2026-12-01 (#17965).** The `pull_request` legs
+  that had accumulated on eleven test/deploy workflows
+  (atlas-search-python-tests, d1-gateway-deploy,
+  desktop-commander-worker-tests, fleet-python-tests,
+  fleet-queue-backup-tests, fleet-search-parity-guard,
+  laptop-agent-tests, mcpx-worker-tests, pm-cloudflare-config,
+  queue-backup-tests, transport-adapter-schema) were removed to conform
+  to this contract; each keeps its `push: branches: [main]` leg with
+  its existing path filters (and `workflow_dispatch` where it already
+  had one).
+- **Conformance follow-up, 2026-12-01 (#18187).** The `pull_request`
+  legs that 2fe68467cf had wired into the seven docs workflows
+  (atlas-docs, code-book-docs, fleet-docs, id-docs, lab-docs,
+  mcpx-docs, pm-docs) were removed on the same terms; each keeps its
+  `push: branches: [main]` leg, its nightly schedule, and
+  `workflow_dispatch`. With this, `check-ci-policy-agreement.sh`
+  passes over the full workflow directory again.
 - Do not change Actions enablement, runner/security settings, credentials or
   in-flight runs as part of this trigger policy.
+
+## Cargo lockfile consistency
+
+`.github/workflows/cargo-fresh-resolution.yml` has two separate jobs. The
+`frozen-lockfile` job runs `cargo metadata --frozen` for each committed Rust
+workspace lockfile: Cargo's `--frozen` means both `--locked` and `--offline`,
+so the gate neither rewrites `Cargo.lock` nor resolves newer compatible
+versions. The job first uses `cargo fetch --locked` to seed the exact locked
+package sources on GitHub-hosted runners, then runs the gate with network
+access disabled. A fully air-gapped runner must provide the matching Cargo
+registry/index cache or vendor directory before running the same check; the
+offline fixture test proves the gate itself works without network access.
+
+When a manifest change intentionally needs a lock update, run the relevant
+workspace command without `--locked` (for example,
+`cargo check --manifest-path pkgs/id/Cargo.toml` after a dependency edit, or
+`cargo update -p <package> --manifest-path <workspace>/Cargo.toml` for an
+intentional version bump), inspect the `Cargo.lock` diff, and commit the
+manifest and lock together. Do not run `cargo generate-lockfile` to satisfy
+the frozen gate. The separate `fresh-resolution` job remains the weekly
+SemVer/yank audit; it compares temporary re-resolutions and does not write
+committed locks. This workflow remains weekly/manual-only under the repository's
+no-PR-CI policy.
 
 ## Agreement registry
 
@@ -97,22 +156,24 @@ recurring cadence recorded under #6187. A disagreement in any leg is a
 defect with exactly one recorded disposition — re-arm, fold, or retire —
 never a state that persists by default.
 
-| Workflow                  | Automatic venue       | Manual |
-| ------------------------- | --------------------- | ------ |
-| workflow-lint             | none                  | yes    |
-| pm-console-android        | main push, path gated | yes    |
-| proxy-port-fallbacks      | none                  | yes    |
-| fleet-search-parity-guard | none                  | yes    |
-| fleet-rust-tests          | nightly schedule      | yes    |
-| fleet-smoke               | main push, path gated | yes    |
-| opencode-config-guard     | nightly schedule      | yes    |
-| mcpx fix-test guard       | nightly schedule      | yes    |
-| production-line guard     | nightly schedule      | yes    |
-| root-status guard         | nightly schedule      | yes    |
-| go modules build          | nightly schedule      | yes    |
-| identity build            | nightly schedule      | yes    |
-| map build                 | nightly schedule      | yes    |
-| mcpx nix build            | nightly schedule      | yes    |
+| Workflow                  | Automatic venue                     | Manual |
+| ------------------------- | ----------------------------------- | ------ |
+| workflow-lint             | none                                | yes    |
+| pm-console-android        | main push, path gated               | yes    |
+| proxy-port-fallbacks      | none                                | yes    |
+| fleet-search-parity-guard | none                                | yes    |
+| fleet-rust-tests          | nightly schedule                    | yes    |
+| pmo-contract-conformance  | nightly schedule                    | yes    |
+| fleet-smoke               | main push, path gated               | yes    |
+| opencode-config-guard     | nightly schedule                    | yes    |
+| mcpx fix-test guard       | nightly schedule                    | yes    |
+| production-line guard     | nightly schedule                    | yes    |
+| root-status guard         | nightly schedule                    | yes    |
+| go modules build          | nightly schedule                    | yes    |
+| identity build            | nightly schedule                    | yes    |
+| map build                 | nightly schedule                    | yes    |
+| mcpx nix build            | nightly schedule                    | yes    |
+| fleet-delivery            | main push, path gated; 30m fallback | yes    |
 
 Other former PR venues retain their existing main/manual/nightly venues;
 `deploy-flake-checks` remains manually runnable. Historical `basic:` job
@@ -169,7 +230,7 @@ judged by trigger class (verified against the workflow files on main,
 build`, `go modules build`, `identity build`, `map build`, `id bench`):
   an exact-SHA push run when one exists, else the latest push-to-main
   run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, schedule/workflow_dispatch only): the
+- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
   latest completed run on main, of any event, whose head SHA is the
   release SHA or an ancestor of it (decision on #1782, 2026-11-13,
   option (b) of issue note 6782949534). The judged code is always
@@ -177,9 +238,14 @@ build`, `go modules build`, `identity build`, `map build`, `id bench`):
   push-only rule would refuse every tag release permanently.
 
 The script keeps its watched-workflow lists in sync with
-`main-broken.yml` and the workflow triggers explicitly; if a watched
+`main-broken.yml` and the workflow triggers explicitly; its
+`--self-test` compares `WATCHED_WORKFLOWS` against
+`main-broken.yml`'s `workflow_run.workflows` list (when that file is
+present in the checkout) and fails when the two disagree; if a watched
 workflow is renamed or its trigger class changes, update both in the
-same change. A failed, cancelled, skipped, or in-progress verdict — or
+same change. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. A failed,
+cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.
@@ -197,3 +263,29 @@ current-main SHA; then remove the exception in a follow-up PR. Never
 add a wildcard or a standing "skip gate" switch. The normal recovery
 path for missing or red checks is to fix forward on main, wait for all
 watched checks to succeed, and tag that green main head.
+
+## Action pinning (2026-12-06, #20540)
+
+Every external GitHub Action referenced from `.github/workflows/` or
+`.github/actions/` is pinned to a full commit SHA, with the version it
+resolves to recorded in a trailing comment:
+
+```yaml
+uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+One action name carries exactly one ref across the whole tree. Mutable
+refs (`@v7`, `@v7.1.0`, `@main`, …) are not used for external actions:
+a major tag can be re-pointed upstream, so a tag-pinned workflow does
+not necessarily run the code this repo reviewed, and two forms of the
+same action defeat Dependabot-style reconciliation. When bumping an
+action, change the SHA and the version comment together, everywhere
+that action appears.
+
+Documented exceptions — the ref is not a version pin:
+
+- `dtolnay/rust-toolchain@stable` / `@<version>`: the ref selects the
+  Rust toolchain the action installs; it is an input, not a pin.
+- Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
+  same-repo reusable-workflow refs: they resolve inside this repo, so
+  no external code is fetched by ref.

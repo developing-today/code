@@ -19,7 +19,11 @@ reports FENCED, the target's table/row counts equal the source's, and the
 latest backup record is a complete generation with verified local, R2, and
 Drive copies finished within 36 hours (override only for a documented window
 decision). Pass its path with `--backup-record-file`; the receipt records the
-restore-point timestamp without exposing a DSN.
+restore-point timestamp without exposing a DSN. The Grist/Pad file-store
+finals go through the same consumer gate in
+`pm-stack/scripts/grist-pad-sync.sh --mode final --store <store>`
+(plan §4): a fenced writer, a fresh verified backup restore point, and (for
+pad) a clean WAL, before any copy runs.
 
 Failover posture (Drew's #1258 rulings, 2026-11-03): all PM-stack state to
 Supabase `muse-dev2`, nothing laptop-only; **tested cold restore, no warm
@@ -53,6 +57,21 @@ route; no backup archive contains plaintext secrets. A new computer first
 bootstraps its roots of trust (BWS token, Google Drive OAuth) per
 [`BOOTSTRAP-CREDENTIALS.md`](BOOTSTRAP-CREDENTIALS.md).
 
+## Rollback after a target promotion
+
+Before restoring a target snapshot into the source, keep both writer sets
+fenced. `pm-stack/scripts/kaneo-cutover.sh --mode rollback` replaces the
+source objects from that snapshot in one transaction and stops on restore
+errors. It checks the local
+source writer with `fence-check.sh` and requires an executable
+`--rollback-target-fence-check PATH` for the promoted target. That checker
+must accept `--target-host HOST`, exit 0 with a `FENCED:` result only when the
+target writer is disabled, and fail closed otherwise. The driver checks both
+writer sets before the snapshot and again after export; it checks the promoted
+target first and the local source last, immediately before source replay. If
+either second check fails, it records a refusal and does not restore into the
+source; leave both writers stopped while resolving the fence.
+
 ## Drill / restore steps
 
 Times are UTC. One operator drives; a second person (or a later operator)
@@ -61,9 +80,15 @@ loss, not from when work got convenient.
 
 1. **Declare.** Note the loss time and scope (whole host / single store).
    Fence the old writer if the old host is reachable at all: stop
-   `pm-stack-kaneo-1`, `pm-grist`, `pm-pad`. If unreachable, state that —
-   an unreachable host is fenced by definition, and it must be fenced
-   (services disabled) before it is allowed to rejoin later.
+   `pm-stack-kaneo-1`, `pm-stack-postgres-1`, `pm-grist`, `pm-pad`, and
+   stop the Kaneo manager user service and its retry timer
+   (`systemctl --user stop pm-kaneo.service pm-kaneo.timer`) — the
+   manager runs `deploy.sh` (`compose up`) and revives stopped
+   containers on its next run or timer elapse. Verify with
+   `pm-stack/scripts/fence-check.sh` (FENCED, exit 0). If unreachable,
+   state that — an unreachable host is fenced by definition, and it
+   must be fenced (services disabled) before it is allowed to rejoin
+   later.
 2. **Provision the restore host.** Any clean host with Docker + this repo:
    clone `developing-today/code`, check out the commit the plan names.
 3. **Kaneo.** Restore the `kaneo` database into the target Postgres
@@ -105,7 +130,11 @@ loss, not from when work got convenient.
    hostname.
 7. **Measure.** Record end time; compute measured RTO (declare → smoke
    pass) and RPO (loss time → newest restored record per store) against
-   the table above.
+   the table above. The restore point's per-store RPO ages — the loss
+   each store would take if the host died at measure time — come from
+   `pm-stack/scripts/restore-freshness.py --record <run record>`
+   (exit 1 names every store past its target); record its table in
+   the drill report alongside the restored-record figures.
 8. **Record.** Write the drill report (template below) to
    `doc/pm-stack/restore-drills/YYYY-MM.md`, link it from #6816 and the backup
    tracker (#1514), and file follow-up issues for every gap. A drill with

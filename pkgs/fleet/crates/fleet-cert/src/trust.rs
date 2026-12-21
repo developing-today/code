@@ -298,14 +298,18 @@ pub fn export_trust_bundle(req: &TrustExportRequest, out_dir: &Path) -> Result<B
         country,
         purpose: Some("trust-distribution".to_string()),
         generation,
+        revision: 1,
+        predecessor: None,
         created_at: req.at,
         engine_version: env!("CARGO_PKG_VERSION").to_string(),
         parent: None,
         // A trust bundle holds no key material in any location.
         key_location: "none".to_string(),
         cross_signing: None,
+        base_domain: None,
         certificates,
         files: Vec::new(),
+        revocations: Vec::new(),
         warnings: Vec::new(),
     };
     write_bundle(out_dir, manifest, &artifacts)

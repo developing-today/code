@@ -27,10 +27,12 @@
 
 use std::collections::BTreeSet;
 
+use serde::Serialize;
+
 use crate::cap_baseline::{BaselineHistoryEntry, BaselineStore};
 use crate::cap_class::resolve_cap_class;
 use crate::cap_diff::{CapDiff, uncomputable_diff};
-use crate::world_caps::{ProviderRegistry, ProviderSide};
+use crate::world_caps::{HttpFetchSource, ProviderRegistry, ProviderSide};
 
 /// The standing honesty line carried wherever a world's policy is
 /// grant-on-use (#5959 §3.3): no reconnect notice can cover grants
@@ -53,7 +55,7 @@ pub fn honesty_line_for_policy(policy: &str) -> Option<&'static str> {
 /// client's fixed text for that class id (#5959 §3.1). The registry
 /// entry supplies the id, never the sentence — a server cannot soften
 /// the wording of the warning it triggers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NoticeLine {
     /// The new class this line names.
     pub class: String,
@@ -163,6 +165,15 @@ pub struct CapNotice {
     /// New server-side classes: disclosure only, decided by the
     /// server's admin (#5959 §6) — never granted or denied here.
     pub server_side: Vec<NoticeLine>,
+    /// The `http.fetch` sources the world declares in its signed
+    /// manifest (#18746): the disclosure half of the grant — before
+    /// granting, the user sees exactly which origins the app means
+    /// to depend on, in the allowlist's exact-match form, with the
+    /// capture lifetime the app states for each. Disclosure only:
+    /// a declared source is admitted only when the operator
+    /// allowlist also admits it, and listing one here grants
+    /// nothing. Empty when the manifest declares none.
+    pub fetch_sources: Vec<HttpFetchSource>,
     /// True where the world's `CapsReport.policy` is grant-on-use:
     /// the notice carries [`GRANT_ON_USE_HONESTY_LINE`] (#5959 §3.3).
     pub grant_on_use: bool,
@@ -185,6 +196,26 @@ impl CapNotice {
     /// classes only. Server-side lines are disclosure only and carry
     /// no controls (#5959 §4).
     #[must_use]
+    /// The declared `http.fetch` sources as fixed disclosure lines,
+    /// one per source, in declaration order (#18746): the entry
+    /// verbatim, plus the stated capture lifetime when the app
+    /// declares one. The wording is the client's, built from the
+    /// manifest's data — a server cannot rephrase what the app
+    /// declared. Empty exactly when [`Self::fetch_sources`] is.
+    #[must_use]
+    pub fn fetch_source_lines(&self) -> Vec<String> {
+        self.fetch_sources
+            .iter()
+            .map(|source| match source.capture_lifetime_ms {
+                Some(ms) => format!(
+                    "{} (captured responses stay valid for {ms} ms)",
+                    source.entry
+                ),
+                None => source.entry.clone(),
+            })
+            .collect()
+    }
+
     pub fn deniable_classes(&self) -> BTreeSet<&str> {
         self.client_side
             .iter()
@@ -199,7 +230,11 @@ impl CapNotice {
 /// world's `CapsReport.policy` verbatim (`"deny"` or
 /// `"grant-on-use"`). `load_bearing_classes` carries the world's
 /// manifest load-bearing declarations (#5960 §2) as class ids —
-/// empty when the manifest declares none.
+/// empty when the manifest declares none. `fetch_sources` carries
+/// the manifest's declared `http.fetch` sources (#18746) verbatim,
+/// for the grant disclosure — they are listed whether or not the
+/// capability delta prompts, because the disclosure is about what
+/// the app declares, not about what changed.
 #[must_use]
 pub fn notice_for_diff(
     world_name: &str,
@@ -208,6 +243,7 @@ pub fn notice_for_diff(
     optional: &BTreeSet<String>,
     load_bearing_classes: &BTreeSet<&str>,
     diff: &CapDiff,
+    fetch_sources: &[HttpFetchSource],
     policy: &str,
 ) -> CapNotice {
     let mut client_side = Vec::new();
@@ -226,6 +262,7 @@ pub fn notice_for_diff(
         world_name: world_name.to_owned(),
         client_side,
         server_side,
+        fetch_sources: fetch_sources.to_vec(),
         grant_on_use: honesty_line_for_policy(policy).is_some(),
         uncomputable: false,
     }
@@ -253,6 +290,10 @@ pub fn uncomputable_notice(world_name: &str, policy: &str) -> CapNotice {
             load_bearing: true,
         }],
         server_side: Vec::new(),
+        // The comparison could not be computed, so no manifest data
+        // was understood — the disclosure lists no fetch sources
+        // rather than guessing at them.
+        fetch_sources: Vec::new(),
         grant_on_use: honesty_line_for_policy(policy).is_some(),
         uncomputable: true,
     }
@@ -355,7 +396,7 @@ pub fn apply_choice(
 /// history in display order (oldest first — the order the record
 /// stores, suitable for rendering as a timeline). The actual `id-web`
 /// rendering is follow-on work; this is the data it reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GrantPageWorld {
     /// The world instance id.
     pub world_id: String,
@@ -455,6 +496,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &diff,
+            &[],
             "deny",
         );
         assert!(notice.should_prompt());
@@ -506,6 +548,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &diff,
+            &[],
             "deny",
         );
         assert!(!notice.should_prompt());
@@ -544,6 +587,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &diff,
+            &[],
             "deny",
         );
         assert!(notice.deniable_classes().contains(CLASS_FS_READ_SELECTED));
@@ -596,6 +640,7 @@ mod tests {
             &BTreeSet::new(),
             &refs(&[CLASS_FS_READ_SELECTED]),
             &diff,
+            &[],
             "deny",
         );
         assert!(
@@ -632,6 +677,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &diff,
+            &[],
             "deny",
         );
         let new: BTreeSet<String> = new_names.iter().map(ToString::to_string).collect();
@@ -662,6 +708,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 &diff,
+                &[],
                 "grant-on-use",
             )
             .grant_on_use
@@ -674,6 +721,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 &diff,
+                &[],
                 "deny",
             )
             .grant_on_use
@@ -708,6 +756,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &diff,
+            &[],
             "deny",
         );
         assert!(notice.should_prompt());
@@ -744,6 +793,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &accepted.evaluate(&new),
+            &[],
             "deny",
         );
         assert!(!notice.should_prompt());
@@ -828,5 +878,71 @@ mod tests {
             listing[0].current[0].message,
             resolve_cap_class(CLASS_CHAT_READ).message.unwrap()
         );
+    }
+
+    #[test]
+    fn notice_discloses_the_declared_fetch_sources() {
+        // #18746 criterion: the capability disclosure shown before a
+        // grant lists the declared sources — verbatim entries, the
+        // stated capture lifetime spelled out, declaration order
+        // kept. Oracle: the manifest's declaration itself.
+        let accepted = baseline(&[CLASS_CHAT_READ]);
+        let declared = names(&["chat.history", "http.fetch"]);
+        let new = crate::cap_diff::message_set(&PROVIDER_REGISTRY, &declared, &BTreeSet::new());
+        let diff = accepted.evaluate(&new);
+        let sources = vec![
+            HttpFetchSource {
+                entry: "api.example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+            HttpFetchSource {
+                entry: "feeds.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(60_000),
+            },
+        ];
+        let notice = notice_for_diff(
+            "world-1",
+            &PROVIDER_REGISTRY,
+            &declared,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &diff,
+            &sources,
+            "deny",
+        );
+        assert_eq!(notice.fetch_sources, sources);
+        assert_eq!(
+            notice.fetch_source_lines(),
+            [
+                "api.example.com".to_owned(),
+                "feeds.example.com:8443 (captured responses stay valid for 60000 ms)".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn notice_without_a_declaration_discloses_no_fetch_sources() {
+        // An app that declares nothing adds no disclosure lines, and
+        // the fail-closed notice — computed from no understood
+        // manifest data — lists none either.
+        let accepted = baseline(&[CLASS_CHAT_READ]);
+        let declared = names(&["chat.history", "http.fetch"]);
+        let new = crate::cap_diff::message_set(&PROVIDER_REGISTRY, &declared, &BTreeSet::new());
+        let diff = accepted.evaluate(&new);
+        let notice = notice_for_diff(
+            "world-1",
+            &PROVIDER_REGISTRY,
+            &declared,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &diff,
+            &[],
+            "deny",
+        );
+        assert!(notice.fetch_sources.is_empty());
+        assert!(notice.fetch_source_lines().is_empty());
+        let unknown = uncomputable_notice("world-1", "deny");
+        assert!(unknown.fetch_sources.is_empty());
+        assert!(unknown.fetch_source_lines().is_empty());
     }
 }

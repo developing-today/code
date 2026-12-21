@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -43,8 +44,11 @@ type HTTPTransport struct {
 	// negotiated is the legacy version initialize settled on; it is what
 	// MCP-Protocol-Version carries on every later legacy request.
 	negotiated string
-	// getStream is set once the standalone GET stream has been started.
-	getStream bool
+	// getStream prevents duplicate listeners within one session, including
+	// when the upstream refuses standalone streams with HTTP 405.
+	// getStreamCancel retires the listener when session recovery replaces it.
+	getStream       bool
+	getStreamCancel context.CancelFunc
 
 	incoming chan inbound
 	errCh    chan error
@@ -63,9 +67,12 @@ type HTTPTransport struct {
 
 // HTTPOptions configure a remote MCP server.
 type HTTPOptions struct {
-	URL     string
-	Headers map[string]string
-	Timeout time.Duration
+	URL string
+	// UnixSocket routes HTTP requests through a Unix-domain socket while
+	// retaining Streamable HTTP framing. URL is the synthetic HTTP origin.
+	UnixSocket string
+	Headers    map[string]string
+	Timeout    time.Duration
 }
 
 // sameHTTPOrigin compares scheme, host and effective port. Explicit default
@@ -121,10 +128,16 @@ func refuseCrossOriginRedirect(req *http.Request, via []*http.Request) error {
 // (a pool call canceled on release, the abandoned GET stream) could be
 // handed to another transport's request, which net/http then fails with
 // context.Canceled before writing anything -- the #290 flake.
-func newHTTPClients(timeout time.Duration) (hc, streamHC *http.Client) {
+func newHTTPClients(timeout time.Duration, socket string) (hc, streamHC *http.Client) {
 	clone := func() http.RoundTripper {
 		if base, ok := http.DefaultTransport.(*http.Transport); ok {
-			return base.Clone()
+			tr := base.Clone()
+			if socket != "" {
+				tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+				}
+			}
+			return tr
 		}
 		return http.DefaultTransport
 	}
@@ -141,7 +154,7 @@ func NewHTTP(opts HTTPOptions) (*HTTPTransport, error) {
 	if timeout == 0 {
 		timeout = defaults.HTTPRequestTimeout
 	}
-	hc, streamHC := newHTTPClients(timeout)
+	hc, streamHC := newHTTPClients(timeout, opts.UnixSocket)
 	return &HTTPTransport{
 		url:      opts.URL,
 		headers:  opts.Headers,
@@ -262,6 +275,9 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 		// one -- which is how an UnsupportedProtocolVersionError reaches the
 		// code that knows to retry.
 		if he.rpc != nil && he.id != nil && sameID(he.id, msg) {
+			if he.isLegacySessionGone() {
+				return he
+			}
 			t.push(he.Body)
 			return nil
 		}
@@ -568,18 +584,23 @@ var streamClient = &http.Client{CheckRedirect: refuseCrossOriginRedirect}
 //
 // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#listening-for-messages-from-the-server
 func (t *HTTPTransport) listen() {
+	ctx, cancel := context.WithCancel(context.Background())
 	t.sessionMu.Lock()
 	if t.getStream {
 		t.sessionMu.Unlock()
+		cancel()
 		return
 	}
 	t.getStream = true
+	t.getStreamCancel = cancel
 	t.sessionMu.Unlock()
 
-	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		<-t.closed
-		cancel()
+		select {
+		case <-t.closed:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 	t.wg.Add(1)
 	go func() {
@@ -857,16 +878,30 @@ func (t *HTTPTransport) Resume(h HTTPHandoff) {
 // the transport seam for legacy session recovery (#1637): the client calls
 // it when a request has failed with 404 for the session, and the fresh
 // initialize that follows must go out with no session id -- and no later
-// request may echo the dead one. It reports whether a session was held at
-// all: a stateless legacy server holds none, and its 404s are ordinary
-// errors, not a forgotten session.
+// request may echo the dead one. The negotiated version goes with the
+// session (#26622): it was settled with the dead session's server, and a
+// restarted upstream may no longer accept it, so the recovery initialize
+// must not carry it either; the replacement handshake settles a fresh
+// one. It reports whether a session was held at all: a stateless legacy
+// server holds none, and its 404s are ordinary errors, not a forgotten
+// session.
 func (t *HTTPTransport) forgetSession() bool {
 	t.sessionMu.Lock()
-	defer t.sessionMu.Unlock()
 	if t.sessionID == "" {
+		t.sessionMu.Unlock()
 		return false
 	}
 	t.sessionID = ""
+	t.negotiated = ""
+	cancel := t.getStreamCancel
+	t.getStreamCancel = nil
+	t.getStream = false
+	t.sessionMu.Unlock()
+	// A standalone GET belongs to the session being retired. Stop it before
+	// initialize finishes and listen() opens the replacement session's stream.
+	if cancel != nil {
+		cancel()
+	}
 	return true
 }
 
@@ -924,6 +959,13 @@ func (e *HTTPStatusError) RPCCode() (int, bool) {
 		return 0, false
 	}
 	return e.rpc.Code, true
+}
+
+const legacyUnknownSessionMessage = "no such session; send initialize without Mcp-Session-Id to start one"
+
+func (e *HTTPStatusError) isLegacySessionGone() bool {
+	return e.Status == http.StatusNotFound && e.rpc != nil &&
+		e.rpc.Code == -32600 && e.rpc.Message == legacyUnknownSessionMessage
 }
 
 // parseRPCError reads a JSON-RPC error response out of a body.

@@ -12,29 +12,42 @@
  *
  * Routes:
  *   GET  /health                    (open; liveness only)
- *   POST /v1/search  {query, k?, session?} (gated) -> miss or hit envelope
+ *   GET  /version                   (open; deployed commit, #15793)
+ *   POST /v1/search  {query, k?, session?, no_cache?, realtime?} (gated) -> miss or hit envelope
  *   GET  /v1/cache/inspect?query=&k= (gated) -> DO metadata readback
  *   POST /v1/cache/purge {query, k?} (gated) -> delete one cached query
  *   POST /mcp                       (gated) -> MCP endpoint (#8625; src/mcp.ts)
  *   POST /v1/admin/retained/audit {object, version} (gated) -> pin a version for audit (#9140)
  *   GET  /v1/admin/retained/compare?object=&from=&to= (gated) -> before/after report (#9140)
  *   POST /v1/admin/retained/report  (gated) -> on-demand retention dry-run report (#9140)
+ *   POST /v1/admin/retained/promote {class} (gated) -> move a class to live-cold once earned (#9140)
+ *
+ * Cron (wrangler.toml [triggers]): each scheduled event runs one retention
+ * cycle (#9140 slice 7) when a RETAINED binding exists; otherwise nothing.
  */
 import { readTextUpTo } from "./body";
 import { QueryCache } from "./cache_do";
 import { normalizeQuery, queryKey } from "./key";
 import { handleMcp } from "./mcp";
+import { authenticateMcpAgent } from "./mcp_auth";
+import { ceilingForAgent, corporaForAgent, parseAgentPolicy } from "./mcp_policy";
 import { clampK, DEFAULT_K, doJsonObject, executeSearch, malformedDoPayload } from "./search";
 import { AuditError, compareAudited, pinForAudit } from "./audit_report";
 import { RetainedObjectError } from "./retained_object";
-import { RetentionReportError, runRetentionReport } from "./retention_report";
+import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCycle } from "./retention_report";
 import { recordSearch, validSession } from "./search_history";
-import { CONTEXT } from "./space";
+import { recordArchivedAnswer, type ArchiveSink } from "./query_archive";
+import { CEILING, CONTEXT, EMBED_MODEL } from "./space";
+import { versionAnswer } from "./version";
+import { WatermarkCoordinator } from "./watermark_do";
 
-export { QueryCache };
+export { QueryCache, WatermarkCoordinator };
 
 export interface Env {
   QUERY_CACHE: DurableObjectNamespace;
+  /** Corpus watermark coordinating DO (#18630, design §5.1): keeps
+   * the highest corpus_watermark the service has reported. */
+  WATERMARK: DurableObjectNamespace;
   /** D1 tenant hot cache binding (#9134 §5, #13100); optional so a
    * deploy without the database provisioned still typechecks and
    * runs the pre-cache path. */
@@ -45,7 +58,27 @@ export interface Env {
    * session, kept only while its class is enabled there, and the admin
    * audit set the comparison report reads. */
   RETAINED?: D1Database;
+  /** Cold-tier archive sink (#9099 §4.2, slice G3): the daily
+   * query-archive files' store, provisioned with the §B backup mesh;
+   * absent until then, in which case no served answer is archived. */
+  ARCHIVE_SINK?: ArchiveSink;
   GATE_TOKEN: string;
+  /** Optional secret JSON object mapping stable agent ids to MCP bearer tokens. */
+  AGENT_TOKENS?: string;
+  /** Optional JSON object mapping stable agent ids to per-agent query
+   * ceilings (#8625 slice: ceilings); absent entries default to the
+   * surface pin. Malformed policy fails the MCP route closed. */
+  AGENT_POLICY?: string;
+  /** The commit this deployment was built from, stamped per deploy at
+   * build time (cloudflare.config.ts; #15793 criterion 1); absent or
+   * blank when the deploy was unstamped, in which case /version
+   * answers "unknown". */
+  VERSION?: string;
+  /** Cloudflare version metadata for this deploy (G4, #18610),
+   * bound as CF_VERSION_METADATA in wrangler.toml /
+   * cloudflare.config.ts; /version reports its id and tag beside
+   * the stamped commit. Absent on deploys without the binding. */
+  CF_VERSION_METADATA?: { id: string; tag?: string };
   SERVICE_BASE: string;
   SERVICE_TOKEN: string;
   ACCESS_CLIENT_ID: string;
@@ -99,17 +132,42 @@ async function retainedAdmin(req: Request, env: Env, url: URL): Promise<Response
       // On-demand only: these reports never count toward promotion.
       return Response.json(await runRetentionReport(db, `on-demand-${crypto.randomUUID()}`, "on-demand"));
     }
+    if (req.method === "POST" && url.pathname === "/v1/admin/retained/promote") {
+      // The reviewed step (design §6): a class goes live only on this call,
+      // and only once its two latest scheduled reports agree.
+      const raw = await readTextUpTo(req);
+      if (raw === null) return errorJson(413, "payload_too_large", "body is larger than the 64 KiB limit");
+      let body: unknown;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return errorJson(400, "bad_request", "body must be JSON");
+      }
+      const name = (typeof body === "object" && body !== null ? body : {}) as { class?: unknown };
+      if (typeof name.class !== "string" || name.class.length === 0) {
+        return errorJson(400, "bad_request", "class must be a non-empty string");
+      }
+      const earned = await promoteClass(db, name.class);
+      return Response.json({ class: name.class, mode: "live-cold", promoted_from: earned });
+    }
   } catch (error) {
     if (error instanceof AuditError) {
       return errorJson(error.code === "family_mismatch" ? 409 : 404, error.code, error.message);
     }
     if (error instanceof RetainedObjectError) return errorJson(409, error.code, error.message);
-    if (error instanceof RetentionReportError) return errorJson(409, error.code, error.message);
+    if (error instanceof RetentionReportError) {
+      return errorJson(error.code === "unknown_retention_class" ? 404 : 409, error.code, error.message);
+    }
     throw error;
   }
-  const known = ["/v1/admin/retained/audit", "/v1/admin/retained/compare", "/v1/admin/retained/report"];
+  const known = [
+    "/v1/admin/retained/audit",
+    "/v1/admin/retained/compare",
+    "/v1/admin/retained/report",
+    "/v1/admin/retained/promote",
+  ];
   if (!known.includes(url.pathname)) return errorJson(404, "not_found", "no route");
-  return errorJson(405, "method_not_allowed", "use POST for audit and report, GET for compare");
+  return errorJson(405, "method_not_allowed", "use POST for audit, report and promote, GET for compare");
 }
 
 /** Constant-time bearer comparison (via digests, so length-safe). */
@@ -137,6 +195,13 @@ export default {
       return Response.json({ status: "ok", service: "atlas-search-worker" });
     }
 
+    if (url.pathname === "/version") {
+      // #15793 criterion 1: unauthenticated, with /health ahead of every
+      // gated route — it reads no state and no secret.
+      if (req.method !== "GET") return errorJson(405, "method_not_allowed", "use GET for /version");
+      return Response.json(versionAnswer(env));
+    }
+
     if (req.method === "POST" && url.pathname === "/v1/search") {
       if (!(await gateOk(env, req))) {
         return errorJson(401, "unauthorized", "missing or invalid gate token");
@@ -146,7 +211,7 @@ export default {
       if (raw === null) {
         return errorJson(413, "payload_too_large", "body is larger than the 64 KiB limit");
       }
-      let body: { query?: unknown; k?: unknown; session?: unknown };
+      let body: { query?: unknown; k?: unknown; session?: unknown; no_cache?: unknown; realtime?: unknown };
       try {
         body = JSON.parse(raw) as typeof body;
       } catch {
@@ -168,8 +233,42 @@ export default {
       if (session === null) {
         return errorJson(400, "bad_request", "session must be 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' or '-'");
       }
+      // Cache flags (#9092 A3, issue #18629; design s5.3): absent
+      // = false, present must be a boolean — a stated flag of the
+      // wrong shape is refused, never silently dropped.
+      if (body.no_cache !== undefined && typeof body.no_cache !== "boolean") {
+        return errorJson(400, "bad_request", "no_cache must be a boolean");
+      }
+      if (body.realtime !== undefined && typeof body.realtime !== "boolean") {
+        return errorJson(400, "bad_request", "realtime must be a boolean");
+      }
       const k = clampK(body.k);
-      const { status, payload } = await executeSearch(env, query, k);
+      const { status, payload } = await executeSearch(env, query, k, {
+        noCache: body.no_cache === true,
+        realtime: body.realtime === true,
+      });
+      if (status === 200) {
+        // Query archive (#9099 §4, slice G3) is best effort and covers
+        // every answered search, session or not: it never changes or
+        // fails the answer.
+        try {
+          await recordArchivedAnswer(env.RETAINED, env.ARCHIVE_SINK, {
+            queryId: `q-${crypto.randomUUID()}`,
+            query,
+            parameters: { k, ceiling: CEILING, context: CONTEXT, corpora: [] },
+            versions: {
+              search_build: null,
+              worker: versionAnswer(env).version,
+              embedder: EMBED_MODEL,
+              corpus_watermark: null,
+              registry_digest: null,
+            },
+            result: payload.result,
+          });
+        } catch (error) {
+          console.warn(`query archive not recorded: ${(error as Error).message}`);
+        }
+      }
       if (status === 200 && session !== undefined) {
         // Search history (#9140 slice 3) is best effort: it never changes
         // or fails the answer.
@@ -201,7 +300,7 @@ export default {
       // keyed or reach a Durable Object.
       if (!query) return errorJson(400, "bad_request", "query must not be empty");
       const k = clampK(Number(url.searchParams.get("k") ?? DEFAULT_K));
-      const key = await queryKey({ q: query, k, context: CONTEXT });
+      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT, corpora: [] });
       const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
       const resp = await stub.fetch("https://do/inspect");
       const meta = await doJsonObject(resp);
@@ -233,7 +332,7 @@ export default {
       const query = normalizeQuery(body.query);
       if (!query) return errorJson(400, "bad_request", "query must not be empty");
       const k = clampK(body.k);
-      const key = await queryKey({ q: query, k, context: CONTEXT });
+      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT, corpora: [] });
       const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
       const resp = await stub.fetch("https://do/purge", { method: "POST" });
       const result = await doJsonObject(resp);
@@ -260,12 +359,42 @@ export default {
         resp.headers.set("Allow", "POST");
         return resp;
       }
-      if (!(await gateOk(env, req))) {
-        return errorJson(401, "unauthorized", "missing or invalid gate token");
+      const agentId = await authenticateMcpAgent(req.headers.get("Authorization"), env.GATE_TOKEN, env.AGENT_TOKENS);
+      if (!agentId) {
+        return errorJson(401, "unauthorized", "missing or invalid MCP agent token");
       }
-      return handleMcp(req, env);
+      // The ceiling travels with the request (never caller-chosen):
+      // policy names it per agent, defaulting to the surface pin. A
+      // malformed policy fails the route closed — serving under an
+      // unknown ceiling rule is worse than serving nothing.
+      let ceiling: ReturnType<typeof ceilingForAgent> = CEILING;
+      let corpora: ReturnType<typeof corporaForAgent>;
+      if (env.AGENT_POLICY !== undefined) {
+        const table = parseAgentPolicy(env.AGENT_POLICY);
+        if (!table) {
+          return errorJson(500, "policy_misconfigured", "the agent policy is malformed");
+        }
+        ceiling = ceilingForAgent(table, agentId);
+        corpora = corporaForAgent(table, agentId);
+      }
+      return handleMcp(req, env, agentId, ceiling, corpora);
     }
 
     return errorJson(404, "not_found", "no route");
+  },
+
+  /** One retention cycle per cron event (#9140 slice 7); a no-op with no RETAINED binding. */
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    if (!env.RETAINED) return;
+    const cycle = await runScheduledCycle(env.RETAINED, controller.scheduledTime);
+    console.log(
+      JSON.stringify({
+        event: "retention_cycle",
+        run_id: cycle.run_id,
+        ran: cycle.ran,
+        retired: cycle.retired.length,
+        deferred: cycle.deferred,
+      }),
+    );
   },
 };

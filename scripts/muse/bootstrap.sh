@@ -39,15 +39,9 @@
 # Exit: 0 ok, 1 a phase failed (the message names it), 2 usage.
 set -euo pipefail
 
-# ---- pinned artifacts (update together; sha256 of the downloaded file) ----
-FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-74eee89/fleet-x86_64-linux-musl}"
-FLEET_SHA256="${FLEET_SHA256:-27eedcf9e0d6a1c251d6bc9ddf41212747f47cbce6d0cfe2cf96ea820708085d}"
-BWS_URL="https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-musl-2.1.0.zip"
-BWS_SHA256="f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6"
-RESTIC_URL="https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_amd64.bz2"
-RESTIC_SHA256="0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7"
-TS_URL="https://pkgs.tailscale.com/stable/tailscale_1.104.7_amd64.tgz"
-TS_SHA256="e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c"
+# ---- Fleet's independent release pin (non-Fleet pins: pinned-binaries.tsv) ----
+FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-89c26ff/fleet-x86_64-linux-musl}"
+FLEET_SHA256="${FLEET_SHA256:-e8e9fd6433fcf71f72670c43f3c020a30f3e7fe40df9913ffbdd7cceff4c545a}"
 
 R2_BASE="s3:https://234b866b99ce2b142d7963d8d139cbfa.r2.cloudflarestorage.com/supabase-backups"
 SANDBOX_HOME=/home/hatch # the old sandbox's home; the restored tools hard-code it
@@ -174,7 +168,8 @@ sys.exit(0 if any(x["name"] == "bridge" and x["available"] for x in d.get("domai
 fetch() { # fetch URL SHA256 DEST
   local url=$1 sum=$2 dest=$3 tmp
   case "$sum" in @*@ | "") die "no pinned sha256 for $url (unpublished build?)" ;; esac
-  tmp=$(mktemp)
+  tmp=$(mktemp) || tmp=""
+  [ -n "$tmp" ] || die "mktemp failed to create download temp file for $url"
   curl -fsSL --retry 4 --retry-delay 2 -o "$tmp" "$url" 2>/dev/null || {
     rm -f "$tmp"
     [ -n "${FETCH_SOFT:-}" ] && return 1
@@ -187,8 +182,104 @@ fetch() { # fetch URL SHA256 DEST
   mv "$tmp" "$dest"
 }
 
+# Keep this reader embedded: curl-downloaded and persisted copies have no
+# mandatory sibling scripts. Only tools needs the table, never boot/help.
+load_tool_pins() {
+  local table="$(dirname "$SELF")/pinned-binaries.tsv" temporary="" pins
+  if [ ! -e "$table" ]; then
+    temporary=$(mktemp) || temporary=""
+    [ -n "$temporary" ] || die "tools: mktemp failed to create pinned-binaries table temp file"
+    table=$temporary
+    if ! curl -fsSL --retry 4 --retry-delay 2 -o "$table" \
+      https://raw.githubusercontent.com/developing-today/code/main/scripts/muse/pinned-binaries.tsv; then
+      rm -f "$temporary"
+      die "tools: pinned-binaries table download failed"
+    fi
+  fi
+  if ! pins=$(
+    python3 - "$table" <<'PY'
+import re
+import sys
+from urllib.parse import urlsplit
+
+try:
+    with open(sys.argv[1]) as source:
+        lines = [line.rstrip("\n") for line in source if line.strip() and not line.startswith("#")]
+    header = "binary\tversion\turl\tsha256\tformat\tversion_args"
+    if not lines or lines[0] != header:
+        raise ValueError("expected six-column header")
+    rows = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != 6 or not all(fields):
+            raise ValueError("expected six non-empty fields per row")
+        name = fields[0]
+        if name in rows:
+            raise ValueError(f"duplicate binary: {name}")
+        rows[name] = fields[1:]
+    for name, expected_format in (("bws", "zip"), ("restic", "bz2"),
+                                  ("tailscale", "tgz"), ("tailscaled", "tgz")):
+        if name not in rows:
+            raise ValueError(f"missing required binary: {name}")
+        version, url, checksum, fmt, _ = rows[name]
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+            raise ValueError(f"{name}: invalid pinned version")
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in url):
+            raise ValueError(f"{name}: expected https artifact URL")
+        if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+            raise ValueError(f"{name}: invalid pinned sha256")
+        if fmt != expected_format:
+            raise ValueError(f"{name}: expected {expected_format} format")
+    if rows["tailscale"][:4] != rows["tailscaled"][:4]:
+        raise ValueError("tailscale/tailscaled must share version, URL, sha256 and format")
+    # op is optional for rollout compatibility (#14134): a pinned row is
+    # validated like the required rows; an unpinned "-" row stays
+    # accepted and simply installs nothing (restore provisions op).
+    if "op" in rows:
+        version, url, checksum, fmt, _ = rows["op"]
+        if version == "-":
+            if (url, checksum, fmt) != ("-", "-", "-"):
+                raise ValueError("op: unpinned row must carry '-' for url, sha256 and format")
+        else:
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+                raise ValueError("op: invalid pinned version")
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in url):
+                raise ValueError("op: expected https artifact URL")
+            if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+                raise ValueError("op: invalid pinned sha256")
+            if fmt != "zip":
+                raise ValueError("op: expected zip format")
+    for name in ("bws", "restic", "tailscale"):
+        print("\t".join(rows[name][1:3]))
+    if "op" in rows and rows["op"][0] != "-":
+        print("\t".join(rows["op"][1:3]))
+    else:
+        print("-\t-")
+except (OSError, ValueError) as error:
+    print(f"bootstrap: invalid pinned-binaries table: {error}", file=sys.stderr)
+    sys.exit(1)
+PY
+  ); then
+    [ -z "$temporary" ] || rm -f "$temporary"
+    die "tools: invalid pinned-binaries table"
+  fi
+  [ -z "$temporary" ] || rm -f "$temporary"
+  # Only validated URL/checksum pairs cross into shell; no sourcing or eval.
+  {
+    IFS=$'\t' read -r BWS_URL BWS_SHA256
+    IFS=$'\t' read -r RESTIC_URL RESTIC_SHA256
+    IFS=$'\t' read -r TS_URL TS_SHA256
+    IFS=$'\t' read -r OP_URL OP_SHA256
+  } <<<"$pins"
+  if [ "$OP_URL" = "-" ]; then OP_URL=""; fi
+}
+
 # ---- tools ----
 if want tools; then
+  # Validate all required rows before downloading even Fleet's artifact.
+  load_tool_pins
   if [ ! -x "$FLEET_DL" ] || ! has_bridge "$FLEET_DL"; then
     fetch "$FLEET_URL" "$FLEET_SHA256" "$FLEET_DL"
     chmod 755 "$FLEET_DL"
@@ -219,6 +310,12 @@ PY
       say "tools: tailscale download failed; the tailnet phase will be skipped"
     fi
     rm -f "$BIN/ts.tgz"
+  fi
+  if [ -n "$OP_URL" ] && [ ! -x "$BIN/op" ]; then
+    fetch "$OP_URL" "$OP_SHA256" "$BIN/op.zip"
+    python3 -c 'import sys,zipfile,os; z=zipfile.ZipFile(sys.argv[1]); name=next(n for n in z.namelist() if os.path.basename(n)=="op"); open(os.path.join(sys.argv[2],"op"),"wb").write(z.read(name))' "$BIN/op.zip" "$BIN"
+    rm -f "$BIN/op.zip"
+    chmod 755 "$BIN/op"
   fi
   say "tools: fleet $("$FLEET_DL" version 2>/dev/null | sed -n 's/^Source rev: //p'); in $BIN: $(ls "$BIN" | tr "\n" " ")"
 fi
@@ -351,7 +448,8 @@ if want restore; then
   # A box that runs as root in a restricted namespace cannot set the
   # snapshot's file ownership or some sandbox xattrs: restic reports each
   # as an error but restores the contents. Only those are tolerated.
-  rlog=$(mktemp)
+  rlog=$(mktemp) || rlog=""
+  [ -n "$rlog" ] || die "restore: mktemp failed to create restic log temp file"
   if ! restic restore latest --no-lock --target "$ROOT" --path "$SANDBOX_HOME/.config" >/dev/null 2>"$rlog"; then
     other=$(grep -v -e '^[[:space:]]*$' -e 'operation not permitted' -e 'xattr' -E -e '^Fatal: There were [0-9]+ errors' "$rlog" | head -5 || true)
     if [ -n "$other" ] || ! grep -q 'operation not permitted' "$rlog"; then
@@ -522,7 +620,8 @@ elif want tailnet; then
       sleep 1
     done
     if [ "$state" != Running ]; then
-      keyfile=$(mktemp)
+      keyfile=$(mktemp) || keyfile=""
+      [ -n "$keyfile" ] || die "tailnet: mktemp failed to create auth-key temp file"
       (
         umask 077
         secret tailscale.auth-key >"$keyfile"
@@ -610,6 +709,9 @@ fi
 # sandbox-boot-init, every 5 min), so hook a small boot script into it that
 # reruns the idempotent tailnet and fleet phases from a saved copy of this
 # script. When the tailnet is already up the hook returns in about a second.
+# The same persistent hook also checks the secrets reconcile cadence (immediate
+# on a fresh seat, then at most once per six hours); its shared marker makes
+# concurrent laptop/seat passes stand down safely.
 if want persist; then
   if [ -n "$SELF" ]; then
     [ "$SELF" = "$HOME/tools/muse-bootstrap.sh" ] ||
@@ -618,6 +720,11 @@ if want persist; then
     die "persist: run this script from a file (bash bootstrap.sh), not a pipe, so it can keep a copy"
   fi
   mkdir -p "$HOME/logs"
+  RECONCILE_DIR="$(dirname "$SELF")/../fleet/op-bws-reconcile"
+  if [ -f "$RECONCILE_DIR/op_bws_reconcile.py" ] && [ -f "$RECONCILE_DIR/seat-init.sh" ]; then
+    install -m 755 "$RECONCILE_DIR/op_bws_reconcile.py" "$HOME/tools/op_bws_reconcile.py"
+    install -m 755 "$RECONCILE_DIR/seat-init.sh" "$HOME/tools/op-bws-reconcile-seat-init.sh"
+  fi
   cat >"$HOME/tools/muse-boot.sh.tmp" <<EOF
 #!/usr/bin/env bash
 # muse-boot.sh — written by scripts/muse/bootstrap.sh (persist phase).
@@ -626,6 +733,9 @@ if want persist; then
 export HOME=$HOME
 exec >>"\$HOME/logs/muse-boot.log" 2>&1 </dev/null
 echo "== \$(date -u +%FT%TZ)"
+# Secrets reconcile cadence (#17142): immediate on a fresh seat, then <=6h;
+# the runner's shared marker stands the second seat down on overlap.
+[ -x "\$HOME/tools/op-bws-reconcile-seat-init.sh" ] && timeout 3600 "\$HOME/tools/op-bws-reconcile-seat-init.sh" || true
 # One run at a time: init.sh fires every few minutes.
 if command -v flock >/dev/null; then
   exec flock -n "\$HOME/tools/.muse-boot.lock" timeout 300 bash "\$HOME/tools/muse-bootstrap.sh" --only tailnet,fleet

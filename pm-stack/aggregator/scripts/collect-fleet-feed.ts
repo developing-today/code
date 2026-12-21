@@ -71,12 +71,18 @@
 // CHARGE_CANDIDATES_PATH / CHARGES_SURFACED_STATE_PATH (#1057: the
 // producer's candidates file and the collector's surfaced-once state),
 // AA_OPENCODE_CONFIG_PATH (default: the repo's .opencode/opencode.jsonc).
+// FLEET_FEED_CHECKOUT_ROOT (#15827 slice 1: the checkout the collector
+// inspects — .opencode/opencode.jsonc lookup and checkout-drift
+// measurement. Unset or blank preserves the historical default of the
+// checkout this script runs from; a deployed copy sets it explicitly).
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
+import { getDnsPublisher } from "../src/dns-publisher.ts";
+import { FEED_DOOR_DEFAULT_URL, FEED_DOOR_TOKEN_NAME, getFeedPublisher } from "../src/feed-publisher.ts";
 import {
   disabledProvidersFromConfig,
   aaAbsent,
@@ -85,7 +91,7 @@ import {
   type AaRawPayload,
 } from "../src/aa.ts";
 import {
-  AA_BATCH_INDEX_SQL,
+  AA_INGEST_BATCH_METADATA_SQL,
   AA_PAYLOAD_SQL_REVISION,
   AA_MEASUREMENTS_SQL,
   AA_PRICES_SQL,
@@ -95,13 +101,16 @@ import {
   aaSectionQueries,
   aaRankingValuesSql,
   rankAaValues,
+  aaSourceRowsForBatch,
+  fetchAinventorySources,
+  mergeAinventoryBatchIndex,
+  type AinventorySourceRow,
 } from "../src/aa-turso-sql.ts";
 import {
   aaBatchFingerprint,
   aaCacheFileName,
   aaPricesFingerprint,
   isAaBatchCacheEntry,
-  parseBatchIndex,
   summarizeBatches,
   type AaBatchCacheEntry,
   type AaBatchIndexRow,
@@ -160,7 +169,7 @@ import {
 } from "../src/saas-extract.ts";
 import type { ChargeRow, PaygLine, SaasService, SnapshotRecord } from "../src/model.ts";
 import { recordsFromDns, recordsFromPaygLines, recordsFromSaasServices } from "../src/snapshot-records.ts";
-import { isSnapshotRecord, snapshotKey } from "../src/snapshots.ts";
+import { stageCollectorSnapshotBatch } from "../src/snapshot-delivery.ts";
 import { fetchProjectBoardsSnapshot, fetchProjectSnapshot, type ProjectFetch } from "../src/projects.ts";
 import { PROJECT_BOARDS, validateBoardRegistry } from "../src/board-registry.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
@@ -179,6 +188,20 @@ import { requireHome } from "../src/home.ts";
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = requireHome("the collect-fleet-feed paths");
 const HIDDEN = defaultHiddenDir(HOME);
+
+// #15827 slice 1 (M4): the collector must run from a deployed copy, not
+// the live checkout, so the checkout it inspects is explicit
+// configuration, not derived from this script's own file location. An
+// explicit root controls the .opencode/opencode.jsonc lookup and the
+// checkout-drift inspection; unset or blank preserves the historical
+// default (the checkout this script runs from). Relative values resolve
+// against the process working directory.
+export function resolveCheckoutRoot(env = process.env.FLEET_FEED_CHECKOUT_ROOT): string {
+  const explicit = env?.trim();
+  if (!explicit) return join(PKG, "..", "..");
+  return resolve(explicit);
+}
+const CHECKOUT_ROOT = resolveCheckoutRoot();
 
 export type FleetFeedPublication = Readonly<{
   /** Absolute destination path that was replaced. */
@@ -315,7 +338,7 @@ const chargeCandidatesPath = process.env.CHARGE_CANDIDATES_PATH ?? join(HIDDEN, 
 const chargesSurfacedStatePath = process.env.CHARGES_SURFACED_STATE_PATH ?? join(HIDDEN, "charges-surfaced-state.json");
 const burnHistoryStatePath =
   process.env.BURN_HISTORY_STATE_PATH ?? join(dirname(chargesSurfacedStatePath), "burn-history-state.json");
-const opencodeConfigPath = process.env.AA_OPENCODE_CONFIG_PATH ?? join(PKG, "..", "..", ".opencode", "opencode.jsonc");
+const opencodeConfigPath = process.env.AA_OPENCODE_CONFIG_PATH ?? join(CHECKOUT_ROOT, ".opencode", "opencode.jsonc");
 const opencodeRuntimeConfigPath =
   process.env.AA_OPENCODE_RUNTIME_CONFIG_PATH ?? join(HOME, ".local", "state", "opencode", "opencode-runtime.jsonc");
 const serverUrl = process.env.OPENCODE_SERVER_URL ?? process.env.SANDBOX_OPENCODE_URL ?? "http://127.0.0.1:4096";
@@ -367,41 +390,6 @@ function poolFor(provider: string, model: string): string | null {
 }
 
 /**
- * Drain the §4 writers' outbox: records appended by stewardship-cycle
- * (scripts/append-usage-snapshots.ts) and the keeper's check-usage.
- * Rename-then-read so a writer appending mid-collection lands in the
- * fresh file for the next run — nothing is lost, and the laptop store
- * dedupes anything forwarded twice.
- */
-async function drainSnapshotOutbox(): Promise<SnapshotRecord[]> {
-  const drainPath = `${snapshotOutboxPath}.drain-${process.pid}`;
-  try {
-    await rename(snapshotOutboxPath, drainPath);
-  } catch {
-    return []; // no outbox yet — the normal state until a writer runs
-  }
-  try {
-    const text = await readFile(drainPath, "utf8");
-    const out: SnapshotRecord[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const parsed: unknown = JSON.parse(line);
-        if (isSnapshotRecord(parsed)) out.push(parsed);
-      } catch {
-        // one bad line never blocks the drain
-      }
-    }
-    return out;
-  } catch (err) {
-    console.error(`collector: snapshot outbox drain failed (${err}); records stay for the next run`);
-    return [];
-  } finally {
-    await unlink(drainPath).catch(() => {});
-  }
-}
-
-/**
  * Resolve one Bitwarden Secrets Manager secret by key, without ever
  * logging its value: the bws CLI + the machine-account access-token
  * file under $HOME/.config/bitwarden — both already present under the
@@ -434,6 +422,31 @@ async function resolveBwsSecret(key: string): Promise<string | null> {
   }
 }
 
+/**
+ * Build the rejection for a failed `fleet gh` child process (#18583).
+ * The old code rejected with a bare "fleet gh request failed" and
+ * discarded err/stderr entirely, so when every census started failing
+ * at once the journal could not say which leg broke (binary missing
+ * from the service PATH, broker/secrets failure inside fleet, GitHub
+ * error, timeout). The message now carries the failure class (exec
+ * code / exit status / signal) plus the first stderr line, run
+ * through the collection sanitizer so tokens in stderr are redacted
+ * before the message reaches any log or panel field. Oracle: the
+ * returned string names the class and never contains a credential
+ * that was present in the input.
+ */
+export function fleetGhFailure(args: string[], err: unknown, stderr?: string): Error {
+  const e = err as { code?: unknown; status?: unknown; signal?: unknown; message?: unknown } | null;
+  const parts: string[] = ["fleet gh request failed"];
+  if (typeof e?.code === "string" || typeof e?.code === "number") parts.push(`code=${String(e.code)}`);
+  if (typeof e?.status === "number") parts.push(`exit=${e.status}`);
+  if (typeof e?.signal === "string") parts.push(`signal=${e.signal}`);
+  if (parts.length === 1 && typeof e?.message === "string") parts.push(e.message);
+  const detail = (stderr ?? "").split(/\r?\n/).find((line) => line.trim()) ?? "";
+  const message = sanitizeCollectionError(detail ? `${parts.join(" ")}: ${detail}` : parts.join(" "));
+  return new Error(message);
+}
+
 /** Execute gh through the fleet's rotation, preferring the named org's App installations. */
 function runFleetGh(args: string[], owner: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -445,7 +458,7 @@ function runFleetGh(args: string[], owner: string): Promise<string> {
         maxBuffer: 16 * 1024 * 1024,
         timeout: 60_000,
       },
-      (err, stdout) => (err ? reject(new Error("fleet gh request failed")) : resolve(stdout)),
+      (err, stdout, stderr) => (err ? reject(fleetGhFailure(args, err, stderr)) : resolve(stdout)),
     );
   });
 }
@@ -593,25 +606,48 @@ async function storeQuery(sql: string): Promise<unknown> {
   return client.query(sql);
 }
 
+let ainventoryTokenPromise: Promise<string | null> | null = null;
+async function getAinventorySources(): Promise<AinventorySourceRow[]> {
+  if (!ainventoryTokenPromise) {
+    const pending = resolveBwsSecret(FEED_DOOR_TOKEN_NAME);
+    ainventoryTokenPromise = pending;
+    void pending.then(
+      (token) => {
+        if (!token && ainventoryTokenPromise === pending) ainventoryTokenPromise = null;
+      },
+      () => {
+        if (ainventoryTokenPromise === pending) ainventoryTokenPromise = null;
+      },
+    );
+  }
+  const token = await ainventoryTokenPromise;
+  if (!token) throw new Error("fleet-config source credential unavailable");
+  return fetchAinventorySources({
+    token,
+    baseUrl: process.env.FLEET_FEED_DOOR_URL ?? FEED_DOOR_DEFAULT_URL,
+  });
+}
+
 function aaRawFromRows(rows: unknown): AaRawPayload | null {
   if (!Array.isArray(rows) || typeof rows[0]?.aa !== "object" || rows[0].aa === null) return null;
   return rows[0].aa as AaRawPayload;
 }
 
-/** Fetch one batch payload (a uuid; null is the latest fallback). */
-async function fetchAaPayload(batch: string | null, currentMeasurements = false): Promise<AaRawPayload> {
-  // Pin one batch before independent section reads so an import during the
-  // request cannot mix different workbook versions into one cache entry.
-  if (batch === null) {
-    const latest = (await storeQuery(
-      "select import_batch from ainventory_sources where kind='drive-workbook' order by imported_at desc limit 1",
-    )) as { import_batch: string }[];
-    if (!latest[0]?.import_batch) throw new Error("Turso returned no AA workbook batch");
-    batch = latest[0].import_batch;
-  }
+export function aaLastGoodFallback(lastGood: AaSection | null, reason: string, generatedAt: string): AaFeedSection {
+  const safeReason = sanitizeCollectionError(reason);
+  return lastGood ? { ...lastGood, stale: true, staleReason: safeReason } : aaAbsent(safeReason, generatedAt);
+}
+
+/** Fetch one explicitly selected batch payload from the existing Turso store. */
+async function fetchAaPayload(
+  batch: string,
+  currentMeasurements = false,
+  sourceBatches = [batch],
+  sourceRows: readonly AinventorySourceRow[] = [],
+): Promise<AaRawPayload> {
   assertAaNumericInputs((await storeQuery(aaNumericInputsSql(batch))) as { cell: unknown }[]);
   const payload: Record<string, unknown> = {};
-  for (const [key, sql] of Object.entries(aaSectionQueries(batch, currentMeasurements))) {
+  for (const [key, sql] of Object.entries(aaSectionQueries(batch, currentMeasurements, sourceBatches))) {
     if (key === "rankings") {
       payload[key] = rankAaValues((await storeQuery(aaRankingValuesSql(batch))) as Record<string, unknown>[]);
     } else {
@@ -620,6 +656,7 @@ async function fetchAaPayload(batch: string | null, currentMeasurements = false)
       payload[key] = key === "batch" ? rows[0].section : JSON.parse(rows[0].section as string);
     }
   }
+  payload.sources = aaSourceRowsForBatch(sourceRows, batch);
   return payload as unknown as AaRawPayload;
 }
 
@@ -638,8 +675,7 @@ async function fetchAaPayload(batch: string | null, currentMeasurements = false)
 async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
   const lastGood = await readAaLastGood();
   const fingerprint = await opencodeConfigFingerprint();
-  const degrade = (reason: string): AaFeedSection =>
-    lastGood ? { ...lastGood.section, stale: true, staleReason: reason } : aaAbsent(reason, generatedAt);
+  const degrade = (reason: string): AaFeedSection => aaLastGoodFallback(lastGood?.section ?? null, reason, generatedAt);
   // Batch-independent config reads, done once for every assembly.
   let configText: string | null = null;
   try {
@@ -680,17 +716,32 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     return section;
   };
 
-  // The workbook index is the complete sources register; ingest_batches is
-  // optional metadata and a missing join row does not hide a batch.
+  // D1 owns the complete source register. Turso still owns AA payload and
+  // optional ingest-run metadata, which are joined here by the stable batch id.
   let index: AaBatchIndexRow[];
+  let sourceRegistry: AinventorySourceRow[];
   try {
-    const rows = (await storeQuery(AA_BATCH_INDEX_SQL)) as { batches?: unknown }[];
-    index = parseBatchIndex(Array.isArray(rows) ? rows[0]?.batches : null);
+    const [sources, ingestMetadata] = await Promise.all([
+      getAinventorySources(),
+      storeQuery(AA_INGEST_BATCH_METADATA_SQL),
+    ]);
+    sourceRegistry = sources;
+    index = mergeAinventoryBatchIndex(sources, ingestMetadata);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "error";
-    return degrade(msg.startsWith("Turso") ? msg : `Turso unreachable (${msg})`);
+    return degrade(
+      msg.startsWith("Turso") || msg.startsWith("fleet-config") ? msg : `AA registry lookup failed (${msg})`,
+    );
   }
-  if (index.length === 0) return degrade("no workbook batches in ainventory.sources");
+  if (index.length === 0) return degrade("no workbook batches in fleet-config ainventory_sources");
+  const sourceBatchesThrough = (batch: string): string[] => {
+    const selected = index.find((row) => row.importBatch === batch);
+    if (!selected) throw new Error("selected AA batch is absent from fleet-config");
+    if (selected.importedAt === null) return [batch];
+    return index
+      .filter((row) => row.importedAt !== null && row.importedAt <= selected.importedAt!)
+      .map((row) => row.importBatch);
+  };
 
   // The current-price overlay, hashed once per tick: it is the
   // validity key for every cached section's prices and price-derived
@@ -786,7 +837,10 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     try {
       // Swap in the arrays read above rather than the payload's own separate
       // configs and CAI reads, which an ingest between them could split.
-      const raw = { ...(await fetchAaPayload(latestBatch, true)), ...currentMeasurements };
+      const raw = {
+        ...(await fetchAaPayload(latestBatch, true, sourceBatchesThrough(latestBatch), sourceRegistry)),
+        ...currentMeasurements,
+      };
       latestSection = await assemble(raw, "current", currentMeasurementsFingerprint);
       if (!latestSection) return degrade("Turso payload failed its structural check");
     } catch (err) {
@@ -817,7 +871,10 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     if (cacheMeta.get(row.importBatch)?.cached) continue;
     attempts++;
     try {
-      await assemble(await fetchAaPayload(row.importBatch), "as-of");
+      await assemble(
+        await fetchAaPayload(row.importBatch, false, sourceBatchesThrough(row.importBatch), sourceRegistry),
+        "as-of",
+      );
     } catch (err) {
       console.error(`collector: AA historical batch build failed (${err instanceof Error ? err.message : "error"})`);
     }
@@ -839,6 +896,19 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     section: withIndex,
   });
   return withIndex;
+}
+
+/** Describe the collection attempt independently of whether a useful
+ *  last-good payload is still available to serve. */
+export function aaCollectionOutcome(section: AaFeedSection): { status: "ok" | "error"; error?: string } {
+  if (section.status === "absent") return { status: "error", error: section.reason };
+  if (section.stale) {
+    return {
+      status: "error",
+      error: section.staleReason ?? "AA refresh failed; serving the last good payload",
+    };
+  }
+  return { status: "ok" };
 }
 
 export async function main(): Promise<void> {
@@ -1111,6 +1181,34 @@ export async function main(): Promise<void> {
     }
   }
 
+  // --- DNS snapshot publication (#14968 slice 2) -------------------------
+  // The hosted /dns surface reads a single-row snapshot of this exact
+  // validated section from fleet-platform D1. Publication is
+  // best-effort beside the fleet-feed write: unconfigured (no D1
+  // account/database env, or no token by name) skips, logged; a failed
+  // publish is logged, never silent, and never fails the collector —
+  // the hosted surface fails visibly on its own 15-minute freshness
+  // rule instead of serving a stale snapshot as current.
+  if (dns) {
+    try {
+      const publisher = await getDnsPublisher();
+      if (publisher) {
+        await publisher.publish(dns, now.toISOString());
+        console.log(
+          `collector: published DNS snapshot to D1 (${dns.entries.length} domains, generated ${dns.generatedAt})`,
+        );
+      } else {
+        console.log(
+          "collector: DNS snapshot publication not configured; skipping (hosted /dns keeps its last snapshot)",
+        );
+      }
+    } catch (err) {
+      console.error(
+        `collector: DNS snapshot publication failed (${sanitizeCollectionError(err)}); fleet feed still written`,
+      );
+    }
+  }
+
   // --- orchestration section (#899; reader flip #10504) ------------------
   // Post-flip the section is read from the latest orch_runs.document;
   // orchestration.json is the fallback + rollback path only (see
@@ -1306,9 +1404,12 @@ export async function main(): Promise<void> {
     collectedAa.status === "absent"
       ? { ...collectedAa, reason: sanitizeCollectionError(collectedAa.reason) }
       : collectedAa;
-  if (aa.status === "absent") {
-    console.error(`collector: AA section absent (${sanitizeCollectionError(aa.reason)})`);
-    markSection("aa", "error", aa.reason);
+  const aaOutcome = aaCollectionOutcome(aa);
+  if (aaOutcome.status === "error") {
+    console.error(
+      `collector: AA ${aa.status === "absent" ? "section absent" : "refresh failed; serving last good payload"} (${sanitizeCollectionError(aaOutcome.error)})`,
+    );
+    markSection("aa", "error", aaOutcome.error);
   } else {
     markSection("aa", "ok");
   }
@@ -1330,18 +1431,11 @@ export async function main(): Promise<void> {
       console.error("collector: DNS register stat failed; dns snapshot records omitted this run");
     }
   }
-  snapshotRecords.push(...(await drainSnapshotOutbox()));
-  const dedupedSnapshots: SnapshotRecord[] = [];
-  {
-    const seen = new Set<string>();
-    for (const r of snapshotRecords) {
-      const k = snapshotKey(r);
-      if (!seen.has(k)) {
-        seen.add(k);
-        dedupedSnapshots.push(r);
-      }
-    }
-  }
+  const dedupedSnapshots = await stageCollectorSnapshotBatch({
+    feedFile: outPath,
+    outboxFile: snapshotOutboxPath,
+    records: snapshotRecords,
+  });
   markSection("snapshots", dedupedSnapshots.length ? "ok" : "skipped");
 
   // #1116 item 3: this collector runs from the pm-feed checkout of
@@ -1349,7 +1443,7 @@ export async function main(): Promise<void> {
   // (collector running old code) is visible in the health view
   // instead of lying quietly. Fail-soft: any git problem becomes
   // state "unknown" with the reason, never a failed collection.
-  const checkout = await computeCheckoutDrift(join(PKG, "..", ".."));
+  const checkout = await computeCheckoutDrift(CHECKOUT_ROOT);
 
   // --- historical burn + measured rate (#3933) -------------------------
   // Persist this run's pool-window observations beside the
@@ -1472,6 +1566,33 @@ export async function main(): Promise<void> {
     });
     if (!response.ok) throw new Error(`freshness publisher returned ${response.status}`);
   });
+
+  // --- Fleet-feed hosted publication (#18229) -------------------------
+  // The feed door on fleet-hosted holds the feed's consumer
+  // projection ({generatedAt, answers, decisionResolutions,
+  // sections}) so off-laptop consumers — the dropped-thread
+  // catcher's answer application, the stewardship fleet-feed
+  // check — can read it when the laptop leg is down. Publication
+  // is best-effort beside the local write above: unconfigured
+  // (door token not resolvable by name) skips, logged; a failed
+  // publish is logged, never silent, and never fails the
+  // collector — the door's readers label staleness from
+  // generatedAt instead of serving a stale copy as current.
+  try {
+    const publisher = await getFeedPublisher();
+    if (publisher) {
+      const answer = await publisher.publish(feed);
+      console.log(
+        `collector: published feed projection to the feed door (generated ${feed.generatedAt}; ${answer.answers} answers, ${answer.decisionResolutions} resolutions)`,
+      );
+    } else {
+      console.log("collector: feed-door publication not configured; skipping (hosted feed keeps its last projection)");
+    }
+  } catch (err) {
+    console.error(
+      `collector: feed-door publication failed (${sanitizeCollectionError(err)}); fleet feed still written`,
+    );
+  }
   const withReads = pools.filter((p) => p.windows.length > 0).length;
   console.log(
     `collector: wrote ${outPath} — ${pools.length} pools (${withReads} with reads), ${attention.length} sessions (${sessionSource}${attentionCarried ? ", carried last-good" : ""})` +

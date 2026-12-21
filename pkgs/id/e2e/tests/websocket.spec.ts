@@ -111,9 +111,19 @@ test.setTimeout(30_000);
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** The server-rendered form silently ignores submit before this handler exists. */
+async function openReadyCreateForm(page: Page): Promise<void> {
+  await page.goto("/files");
+  await page.waitForFunction(
+    () => typeof (window as unknown as { idApp?: { createFile?: unknown } }).idApp?.createFile === "function",
+    undefined,
+    { timeout: 15_000 },
+  );
+}
+
 /** Create a file and navigate to its editor, returning the filename */
 async function createFile(page: Page, name: string): Promise<void> {
-  await page.goto("/files");
+  await openReadyCreateForm(page);
   await page.fill("#new-file-name", name);
   await page.click("#new-file-form button[type='submit']");
   await page.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -255,8 +265,8 @@ test.describe("WebSocket Connection + Editor Ready", () => {
   test("editor shows connecting state initially", async ({ page }) => {
     const fileName = `ws-initial-${Date.now()}.txt`;
 
-    // Navigate and check initial status before WS connects
-    await page.goto("/files");
+    // Wait for the Files form, without waiting for the editor's WS connection.
+    await openReadyCreateForm(page);
     await page.fill("#new-file-name", fileName);
     await page.click("#new-file-form button[type='submit']");
     await page.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -633,9 +643,8 @@ test.describe("Multi-User Collab", () => {
     const page1 = await context1.newPage();
     const page2 = await context2.newPage();
 
-    // User 1 creates file. The file list (with the new-file form) lives on
-    // /files — "/" is the home/discovery page and has no #new-file-name.
-    await page1.goto("/files");
+    // User 1 creates the file through the real initialized Files form.
+    await openReadyCreateForm(page1);
     await page1.fill("#new-file-name", fileName);
     await page1.click("#new-file-form button[type='submit']");
     await page1.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });

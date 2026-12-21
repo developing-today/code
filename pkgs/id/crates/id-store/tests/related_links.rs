@@ -9,16 +9,9 @@
 //! of input order — and a proptest asserting that canonical
 //! ordering is invariant under input permutation.
 //!
-//! Why the modules are included by path: slice 9110-02 owns the
-//! crate roots, so neither `sidecar_snapshot` nor `related_links`
-//! is exported from id-store yet.
+//! The harness deliberately imports the public id-store API.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-#[path = "../src/related_links.rs"]
-mod related_links;
-#[path = "../src/sidecar_snapshot.rs"]
-mod sidecar_snapshot;
 
 use std::collections::BTreeMap;
 
@@ -31,12 +24,12 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_core::location_ref::{LocationRef, R2Locator, TypedLocator};
 use id_core::namespace_definition::NamespaceId;
 
-use related_links::{
+use id_store::related_links::{
     LINKS_VIEW_KEY, LinkError, LinkResolution, LinkTarget, MAX_PATH_REF_BYTES, PathComparison,
     PathRef, RelatedLink, canonical_links, envelope_links, is_valid_relation, resolve_link,
     resolve_links, set_view_links, view_links,
 };
-use sidecar_snapshot::{SidecarBodyV1, SidecarEnvelopeV1, SnapshotId};
+use id_store::sidecar_snapshot::{self, SidecarBodyV1, SidecarEnvelopeV1, SnapshotId};
 
 const PROFILE: HashProfile = HashProfile::RawBlake3_256;
 const NAMESPACE: &str = "ns/alpha";

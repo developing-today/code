@@ -1,4 +1,4 @@
-//! turso_queue::lifecycle — lane assignment and transfer, claim verbs, heartbeat, checkpoint, park, release, wake.
+//! turso_queue::lifecycle — lane assignment and transfer, claim verbs, checkpoint, park, release, wake.
 //!
 //! Split from turso_queue.rs for #8589 (F11.10 production-line
 //! guard): a sequential, behavior-preserving module split. The
@@ -91,7 +91,7 @@ pub(crate) fn verb_reprioritize(t: &TursoBackend, req: &Value) -> Value {
             // Persist the external side-effect intent in the same
             // transaction. Queue-only tasks have no linked issue and
             // intentionally produce no sync row.
-            ("INSERT INTO reprioritize_sync_outbox (task_id, repo, issue, category, label, state, attempts, available_at, created_at, updated_at) SELECT ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ? WHERE changes() = 1 AND ? IS NOT NULL AND ? > 0", vec![Arg::Int(id), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null), Arg::Text(category.to_owned()), Arg::Text(crate::validate::label_for_priority(to).unwrap_or("priority/unknown").to_owned()), Arg::Text(now_iso()), Arg::Text(now_iso()), Arg::Text(now_iso()), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null)]),
+            ("INSERT INTO reprioritize_sync_outbox (task_id, repo, issue, category, label, state, attempts, available_at, created_at, updated_at) SELECT ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ? WHERE changes() = 1 AND ? IS NOT NULL AND ? > 0", vec![Arg::Int(id), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null), Arg::Text(category.to_owned()), Arg::Text(crate::validate::band_label_for_priority(to).unwrap_or("priority/unknown").to_owned()), Arg::Text(now_iso()), Arg::Text(now_iso()), Arg::Text(now_iso()), repo.map(|s| Arg::Text(s.to_owned())).unwrap_or(Arg::Null), issue_number.map(Arg::Int).unwrap_or(Arg::Null)]),
             ("COMMIT", vec![]),
         ]).map_err(|e| e)?;
         if update.get(1).map(|r| r.affected).unwrap_or(0) != 1 {
@@ -105,6 +105,359 @@ pub(crate) fn verb_reprioritize(t: &TursoBackend, req: &Value) -> Value {
     })();
     match work {
         Ok(row) => ok(json!({"row": row})),
+        Err(e) => fail(2, e),
+    }
+}
+
+/// #9178 §1 criterion 2, update half (FDR-0001): set, replace, or
+/// clear a live task's `resume_session_id` after enqueue — the
+/// authorized later-update path the storage slice deliberately
+/// left unwired. Authorization (§1): only the task creator (the
+/// actor recorded on the task's `enqueued` event, when that actor
+/// is a real caller rather than the broker's `enqueue_repo_task`
+/// system stamp), the currently bound worker (the claim holder on
+/// the row) or the live-bound session (the lane ledger's session,
+/// presented as `session_id` in the request), or an explicit
+/// operator action (`operator: true`) carrying a reason. Every
+/// change is audit-logged as a `resume_updated` event carrying
+/// actor, prior value, new value, and reason; a refusal is logged
+/// as `resume_update_refused`. Terminal tasks are refused.
+/// Validation mirrors enqueue: a set value is trimmed and must be
+/// non-empty; an explicit null (or `clear: true`) clears.
+/// Oracle: the task row's `resume_session_id` plus the
+/// `resume_updated` event detail.
+pub(crate) fn verb_resume_update(t: &TursoBackend, req: &Value) -> Value {
+    let id = req_i64(req, "task_id")
+        .or_else(|| req_i64(req, "id"))
+        .unwrap_or(0);
+    // Authenticated caller identity (#14100), exactly like the
+    // other lifecycle verbs: the worker id presented over the
+    // broker's authenticated channel; a legacy `actor` string is
+    // honored only when no worker is present.
+    let actor = req_str(req, "worker")
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| req_str(req, "actor"))
+        .unwrap_or("fleet-queue-cli")
+        .to_string();
+    let reason = req_str(req, "reason")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let operator = req_bool(req, "operator").unwrap_or(false);
+    // The requested value: a present `resume_session_id` key sets
+    // (string) or clears (null); `clear: true` clears; neither is
+    // a usage error — there is nothing to update.
+    let requested: Result<Option<String>, String> = match req.get("resume_session_id") {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Err("resume_update: resume_session_id must be a non-empty string".to_string())
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
+        Some(_) => Err("resume_update: resume_session_id must be a string or null".to_string()),
+        None if req_bool(req, "clear").unwrap_or(false) => Ok(None),
+        None => Err(
+            "resume_update: nothing to do — pass resume_session_id (a session id, or null to clear) or clear"
+                .to_string(),
+        ),
+    };
+    let new = match requested {
+        Ok(v) => v,
+        Err(e) => return fail(2, e),
+    };
+    let work = (|| -> Result<Value, String> {
+        let row = get_task(t, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("resume_update: task {id} does not exist"))?;
+        let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+        if !["queued", "claimed", "parked", "blocked"].contains(&status) {
+            return Err(format!("resume_update: task {id} is terminal ({status})"));
+        }
+        let prior = row
+            .get("resume_session_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        // Authorization (§1): creator, bound worker/session, or an
+        // operator action with a reason — checked in that order so
+        // the audit record names the path that authorized.
+        let creator = t
+            .query_objs(
+                "SELECT worker_id FROM events WHERE task_id = ? AND kind = 'enqueued' ORDER BY id LIMIT 1",
+                &[Arg::Int(id)],
+                &[],
+            )
+            .map_err(|e| e.to_string())?
+            .first()
+            .and_then(|e| e.get("worker_id"))
+            .and_then(Value::as_str)
+            .filter(|w| !w.is_empty() && *w != "enqueue_repo_task")
+            .map(str::to_string);
+        let bound_worker = status == "claimed"
+            && row.get("worker_id").and_then(Value::as_str) == Some(actor.as_str());
+        let bound_session_hit = (|| -> Option<()> {
+            let ledger = get_ledger(t, id).ok()??;
+            let bound = bound_session(
+                ledger.get("session_id").and_then(Value::as_str),
+                cleared_session_id(&row),
+            )?;
+            let presented = req_str(req, "session_id")?;
+            (presented == bound).then_some(())
+        })();
+        let authorized_via = if creator.as_deref() == Some(actor.as_str()) {
+            Some("creator")
+        } else if bound_worker {
+            Some("bound_worker")
+        } else if bound_session_hit.is_some() {
+            Some("bound_session")
+        } else if operator && reason.is_some() {
+            Some("operator")
+        } else {
+            None
+        };
+        let Some(authorized_via) = authorized_via else {
+            let _ = event(
+                t,
+                Some(&actor),
+                Some(id),
+                "resume_update_refused",
+                &with_marks(
+                    &json!({"actor": actor, "prior": prior, "requested": new, "reason": reason, "operator": operator, "via": "resume_update"}),
+                    &row,
+                ),
+            );
+            return Err(format!(
+                "resume_update: task {id} resume hint may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor {actor})"
+            ));
+        };
+        if prior == new {
+            return Ok(json!({"row": row, "changed": false}));
+        }
+        let detail = with_marks(
+            &json!({"actor": actor, "prior": prior, "new": new, "reason": reason, "operator": operator, "authorized_via": authorized_via, "via": "resume_update"}),
+            &row,
+        );
+        let now = now_iso();
+        let updated_at = row
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("resume_update: task {id} has no updated_at timestamp"))?;
+        let results = t
+            .exec_batch(&[
+                ("BEGIN IMMEDIATE", vec![]),
+                (
+                    "UPDATE tasks SET resume_session_id = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND resume_session_id IS ?",
+                    vec![
+                        new.clone().map(Arg::Text).unwrap_or(Arg::Null),
+                        Arg::Text(now.clone()),
+                        Arg::Int(id),
+                        Arg::Text(updated_at.to_string()),
+                        prior.clone().map(Arg::Text).unwrap_or(Arg::Null),
+                    ],
+                ),
+                (
+                    "INSERT INTO events (worker_id, task_id, kind, detail, created_at) SELECT ?, ?, 'resume_updated', ?, ? WHERE changes() = 1",
+                    vec![
+                        Arg::Text(actor.clone()),
+                        Arg::Int(id),
+                        Arg::Text(detail.to_string()),
+                        Arg::Text(now),
+                    ],
+                ),
+                (HISTORY_INSERT_SQL, vec![Arg::Null, Arg::Null]),
+                ("COMMIT", vec![]),
+            ])
+            .map_err(|e| e.to_string())?;
+        if results.get(1).is_none_or(|result| result.affected == 0) {
+            return Err(format!(
+                "resume_update: task {id} changed concurrently; retry the update"
+            ));
+        }
+        let row = get_task(t, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("resume_update: task {id} disappeared"))?;
+        Ok(json!({"row": row, "changed": true}))
+    })();
+    match work {
+        Ok(v) => ok(v),
+        Err(e) => fail(2, e),
+    }
+}
+
+/// #9178 §4 criterion 1, update half (#16666): set or clear a live
+/// task's `manual_only` flag after enqueue. Enqueue can set it
+/// (PR #14860) and both automatic pick paths honor it, but until
+/// this verb no production path could change it on an existing
+/// task — the §4 migration's parked-for-manual conversions were
+/// blocked on exactly this. Authorization mirrors the
+/// resume-update path (§1): only the task creator (the actor
+/// recorded on the task's `enqueued` event, when that actor is a
+/// real caller rather than the broker's `enqueue_repo_task`
+/// system stamp), the currently bound worker (the claim holder
+/// on the row) or the live-bound session (the lane ledger's
+/// session, presented as `session_id` in the request), or an
+/// explicit operator action (`operator: true`) carrying a
+/// reason. Every change is audit-logged as a
+/// `manual_only_updated` event carrying actor, prior value, new
+/// value, and reason; a refusal is logged as
+/// `manual_only_update_refused`. Terminal tasks are refused.
+/// The requested value: `manual_only` must be a JSON boolean;
+/// `clear: true` is accepted as sugar for `manual_only: false`.
+/// Oracle: the task row's `manual_only` plus the
+/// `manual_only_updated` event detail.
+pub(crate) fn verb_manual_only_update(t: &TursoBackend, req: &Value) -> Value {
+    let id = req_i64(req, "task_id")
+        .or_else(|| req_i64(req, "id"))
+        .unwrap_or(0);
+    // Authenticated caller identity (#14100), exactly like the
+    // other lifecycle verbs: the worker id presented over the
+    // broker's authenticated channel; a legacy `actor` string is
+    // honored only when no worker is present.
+    let actor = req_str(req, "worker")
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| req_str(req, "actor"))
+        .unwrap_or("fleet-queue-cli")
+        .to_string();
+    let reason = req_str(req, "reason")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let operator = req_bool(req, "operator").unwrap_or(false);
+    // The requested value: a present `manual_only` key must be a
+    // boolean; `clear: true` clears; neither is a usage error —
+    // there is nothing to update.
+    let requested: Result<bool, String> = match req.get("manual_only") {
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err("manual_only_update: manual_only must be a boolean".to_string()),
+        None if req_bool(req, "clear").unwrap_or(false) => Ok(false),
+        None => Err(
+            "manual_only_update: nothing to do — pass manual_only (true to set, false to clear) or clear"
+                .to_string(),
+        ),
+    };
+    let new = match requested {
+        Ok(v) => v,
+        Err(e) => return fail(2, e),
+    };
+    let work = (|| -> Result<Value, String> {
+        let row = get_task(t, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("manual_only_update: task {id} does not exist"))?;
+        let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+        if !["queued", "claimed", "parked", "blocked"].contains(&status) {
+            return Err(format!(
+                "manual_only_update: task {id} is terminal ({status})"
+            ));
+        }
+        let prior = row
+            .get("manual_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        // Authorization (§1, mirrored): creator, bound
+        // worker/session, or an operator action with a reason —
+        // checked in that order so the audit record names the
+        // path that authorized.
+        let creator = t
+            .query_objs(
+                "SELECT worker_id FROM events WHERE task_id = ? AND kind = 'enqueued' ORDER BY id LIMIT 1",
+                &[Arg::Int(id)],
+                &[],
+            )
+            .map_err(|e| e.to_string())?
+            .first()
+            .and_then(|e| e.get("worker_id"))
+            .and_then(Value::as_str)
+            .filter(|w| !w.is_empty() && *w != "enqueue_repo_task")
+            .map(str::to_string);
+        let bound_worker = status == "claimed"
+            && row.get("worker_id").and_then(Value::as_str) == Some(actor.as_str());
+        let bound_session_hit = (|| -> Option<()> {
+            let ledger = get_ledger(t, id).ok()??;
+            let bound = bound_session(
+                ledger.get("session_id").and_then(Value::as_str),
+                cleared_session_id(&row),
+            )?;
+            let presented = req_str(req, "session_id")?;
+            (presented == bound).then_some(())
+        })();
+        let authorized_via = if creator.as_deref() == Some(actor.as_str()) {
+            Some("creator")
+        } else if bound_worker {
+            Some("bound_worker")
+        } else if bound_session_hit.is_some() {
+            Some("bound_session")
+        } else if operator && reason.is_some() {
+            Some("operator")
+        } else {
+            None
+        };
+        let Some(authorized_via) = authorized_via else {
+            let _ = event(
+                t,
+                Some(&actor),
+                Some(id),
+                "manual_only_update_refused",
+                &with_marks(
+                    &json!({"actor": actor, "prior": prior, "requested": new, "reason": reason, "operator": operator, "via": "manual_only_update"}),
+                    &row,
+                ),
+            );
+            return Err(format!(
+                "manual_only_update: task {id} manual_only may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor {actor})"
+            ));
+        };
+        if prior == new {
+            return Ok(json!({"row": row, "changed": false}));
+        }
+        let detail = with_marks(
+            &json!({"actor": actor, "prior": prior, "new": new, "reason": reason, "operator": operator, "authorized_via": authorized_via, "via": "manual_only_update"}),
+            &row,
+        );
+        let now = now_iso();
+        let updated_at = row
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("manual_only_update: task {id} has no updated_at timestamp"))?;
+        let results = t
+            .exec_batch(&[
+                ("BEGIN IMMEDIATE", vec![]),
+                (
+                    "UPDATE tasks SET manual_only = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND manual_only = ?",
+                    vec![
+                        Arg::Int(i64::from(new)),
+                        Arg::Text(now.clone()),
+                        Arg::Int(id),
+                        Arg::Text(updated_at.to_string()),
+                        Arg::Int(i64::from(prior)),
+                    ],
+                ),
+                (
+                    "INSERT INTO events (worker_id, task_id, kind, detail, created_at) SELECT ?, ?, 'manual_only_updated', ?, ? WHERE changes() = 1",
+                    vec![
+                        Arg::Text(actor.clone()),
+                        Arg::Int(id),
+                        Arg::Text(detail.to_string()),
+                        Arg::Text(now),
+                    ],
+                ),
+                (HISTORY_INSERT_SQL, vec![Arg::Null, Arg::Null]),
+                ("COMMIT", vec![]),
+            ])
+            .map_err(|e| e.to_string())?;
+        if results.get(1).is_none_or(|result| result.affected == 0) {
+            return Err(format!(
+                "manual_only_update: task {id} changed concurrently; retry the update"
+            ));
+        }
+        let row = get_task(t, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("manual_only_update: task {id} disappeared"))?;
+        Ok(json!({"row": row, "changed": true}))
+    })();
+    match work {
+        Ok(v) => ok(v),
         Err(e) => fail(2, e),
     }
 }
@@ -138,188 +491,8 @@ pub(crate) fn cleared_session_id(task: &Value) -> Option<&str> {
         .and_then(|v| v.as_str())
 }
 
-/// Whether an EXISTING ledger row flips to direct (#8187): only an
-/// opencode row, only when the caller passes --exclusion-reason
-/// (a Muse lane taking a sink/legacy opencode task direct), and
-/// never once a session is bound (session_id set) — a bound row's
-/// assignment is history, not a routing decision. Claimant flows
-/// that pass no exclusion keep their existing assignment.
-pub(crate) fn lane_reassignment_flip(
-    assigned_lane: &str,
-    session_id: Option<&str>,
-    exclusion: Option<&str>,
-) -> bool {
-    assigned_lane == "opencode"
-        && exclusion.is_some()
-        && session_id.map(str::trim).unwrap_or("").is_empty()
-}
-
-/// Whether an EXISTING direct ledger row flips to opencode
-/// (#8210): only a direct row, only when the caller passes
-/// --opencode-reason (a Muse session sending its task to
-/// opencode with a stated reason), and never once a session is
-/// bound — the mirror of lane_reassignment_flip. Before #8210 the
-/// existing-row path of verb_lane only flipped opencode -> direct,
-/// so a lane that had claimed a task (fresh direct ledger row)
-/// had no way to record an opencode assignment on it at all.
-pub(crate) fn lane_flip_to_opencode(
-    assigned_lane: &str,
-    session_id: Option<&str>,
-    opencode_reason: Option<&str>,
-) -> bool {
-    assigned_lane == "direct"
-        && !opencode_reason.map(str::trim).unwrap_or("").is_empty()
-        && session_id.map(str::trim).unwrap_or("").is_empty()
-}
-
-/// Platform limitation validity (#8210 — Drew: a task may be
-/// limited to muse or opencode "but better be good reason"). A
-/// limitation is an EXCEPTION beside the open default: it exists
-/// only with a reason recorded next to it. A stored limitation
-/// whose reason is blank is invalid — never enforced; the
-/// transfer path clears it and records the clearing.
-pub(crate) fn platform_limit_invalid(limit: Option<&str>, reason: Option<&str>) -> bool {
-    !limit.map(str::trim).unwrap_or("").is_empty() && reason.map(str::trim).unwrap_or("").is_empty()
-}
-
-/// Why a requested limitation cannot be recorded, or None when
-/// it can: the family must be a real platform family (#8187's
-/// vocabulary), and the reason must be present and non-blank —
-/// the lane verb refuses the set otherwise. A reason without a
-/// limitation is likewise refused (it would record nothing).
-pub(crate) fn platform_limit_error(limit: Option<&str>, reason: Option<&str>) -> Option<String> {
-    let l = limit.map(str::trim).unwrap_or("");
-    let r = reason.map(str::trim).unwrap_or("");
-    if l.is_empty() {
-        if !r.is_empty() {
-            return Some("platform_limit_reason requires a platform_limit to limit".to_string());
-        }
-        return None;
-    }
-    if let Err(e) = parse_platform(Some(l)) {
-        return Some(e);
-    }
-    if r.is_empty() {
-        return Some(format!(
-            "a platform limitation requires a recorded reason \
-             (--limit-reason): a task is limited to '{l}' only for \
-             a good reason, recorded on the task"
-        ));
-    }
-    None
-}
-
-/// Transfer refusal for a platform limitation (#8210), or None
-/// when the limitation does not bind this claim: no limitation,
-/// an invalid (reason-less) limitation — those are cleared, not
-/// enforced — or a limitation naming the claimer's own family.
-/// A valid limitation refuses every other family, and refuses a
-/// claim that declares no family at all (it cannot show it is
-/// the allowed one). The refusal names the limitation and its
-/// recorded reason.
-pub(crate) fn platform_limit_refusal(
-    limit: Option<&str>,
-    reason: Option<&str>,
-    family: Option<&str>,
-) -> Option<String> {
-    let l = limit.map(str::trim).unwrap_or("");
-    if l.is_empty() || platform_limit_invalid(limit, reason) {
-        return None;
-    }
-    let r = reason.map(str::trim).unwrap_or("");
-    match family {
-        Some(f) if f == l => None,
-        Some(f) => Some(format!(
-            "task is limited to platform '{l}' (reason: {r}); \
-             a '{f}' transfer-claim cannot take it"
-        )),
-        None => Some(format!(
-            "task is limited to platform '{l}' (reason: {r}); \
-             the transfer-claim must declare its platform family to take it"
-        )),
-    }
-}
-
-/// Session-to-session transfer refusal (#8210), or None when the
-/// transfer may proceed. Pure over the gathered marks so the
-/// tests pin every guard without a live store; claim_transfer
-/// runs this BEFORE any mutation, so a refusal leaves the
-/// original claim untouched. Guards, in order:
-/// - the row must be claimed under a live lease — terminal rows,
-///   queued rows and parked rows (genuine broker wait-parks stay
-///   excluded from by-id taking, exactly as by_id_claimable has
-///   them) are not transfer sources;
-/// - from_session must match a holder session mark: the bound
-///   progress.session_id, a progress.from_session the holder
-///   checkpointed, or the session on the task's latest claimed
-///   event — only the current holder can give a task away;
-/// - a row already bound to a session that is neither the passer
-///   nor the claiming session refuses: that binding is a live
-///   launch, not a pass.
-pub(crate) fn transfer_refusal(
-    row: &Value,
-    from_session: &str,
-    claimed_event_session: Option<&str>,
-    ledger_session: Option<&str>,
-    new_session: Option<&str>,
-    now: &str,
-) -> Option<String> {
-    let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if status != "claimed" {
-        return Some(format!(
-            "task is {status}, not claimed: only a live claim can be transferred"
-        ));
-    }
-    let lease = row
-        .get("lease_until")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if lease <= now {
-        return Some("the holder's lease is not live: no live claim to transfer".to_string());
-    }
-    if from_session.trim().is_empty() {
-        return Some("from_session is empty".to_string());
-    }
-    let progress = row.get("progress").cloned().unwrap_or(json!({}));
-    let bound = progress
-        .get("session_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let offered = progress
-        .get("from_session")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let marks = [bound, offered, claimed_event_session.unwrap_or("")];
-    if !marks.iter().any(|m| !m.is_empty() && *m == from_session) {
-        return Some(
-            "from_session does not match the current holder's session mark: \
-             only the current holder can give this task away"
-                .to_string(),
-        );
-    }
-    for existing in [bound, ledger_session.unwrap_or("")] {
-        if !existing.is_empty() && existing != from_session && Some(existing) != new_session {
-            return Some(format!(
-                "task is already bound to session {existing}: \
-                 a bound launch is not a transfer"
-            ));
-        }
-    }
-    None
-}
-
-/// The transfer UPDATE (#8210): one conditional statement moves
-/// a live claim holder -> claimer. Status stays 'claimed',
-/// attempts are NOT touched (a transfer is not a new attempt),
-/// and the WHERE re-checks the status and the HOLDER worker read
-/// above, so a competing transition in between loses cleanly
-/// (0 rows -> refusal, original claim intact).
-pub(crate) fn transfer_update_sql() -> &'static str {
-    "UPDATE tasks SET worker_id = ?, claimed_at = ?, lease_until = ?, \
-       lane_id = ?, platform = COALESCE(?, platform), \
-       park_kind = NULL, wait_kind = NULL, not_before = NULL, updated_at = ? \
-     WHERE id = ? AND status = 'claimed' AND worker_id = ?"
-}
+// Lane-assignment flips, platform limitations, and transfer guards live in
+// lifecycle_limits.rs (split for #16255); re-exported through turso_queue.
 
 /// The claim preamble (#8217: shared by the single claim and
 /// the batch claim): validate the caller's lane against the
@@ -407,7 +580,36 @@ pub(crate) fn claim_preamble(
     Ok(())
 }
 
+/// What one default pick spent on contention (#26841, design
+/// `doc/2026-12-16T20-05-00Z_design_fleet-scheduler-optimistic-commits/`).
+/// Lost races stay event-free; their count rides the claim response
+/// instead, so a client can tell an empty stream from one it lost to
+/// other claimers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PickStats {
+    /// Conditional claim UPDATEs that matched no row because another
+    /// claimer took the picked row first.
+    pub race_losses: u32,
+    /// The pick stopped because the race budget ran out, not because
+    /// no eligible row was left.
+    pub contention_exhausted: bool,
+}
+
+impl PickStats {
+    /// Add this pick's contention fields to a claim response.
+    pub(crate) fn annotate(self, resp: &mut Value) {
+        if let Some(obj) = resp.as_object_mut() {
+            obj.insert("race_losses".to_string(), json!(self.race_losses));
+            if self.contention_exhausted {
+                obj.insert("outcome".to_string(), json!("contention_exhausted"));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_pick_once(
+    stats: &mut PickStats,
     t: &TursoBackend,
     scope: &ClaimScope,
     worker: String,
@@ -415,6 +617,7 @@ pub(crate) fn claim_pick_once(
     lease_seconds: i64,
     family: Option<String>,
     claim_session: Option<String>,
+    resume_fallback: Option<String>,
     model: &Option<ClaimModel>,
     handoff_pick: bool,
     remaining_budget_minutes: Option<i64>,
@@ -537,7 +740,9 @@ pub(crate) fn claim_pick_once(
         if upd.affected == 0 {
             // Lost the race for the picked row; re-pick.
             skipped += 1;
+            stats.race_losses = stats.race_losses.saturating_add(1);
             if skipped >= 32 {
+                stats.contention_exhausted = true;
                 return Ok(None);
             }
             continue;
@@ -598,7 +803,7 @@ pub(crate) fn claim_pick_once(
             &[Arg::Text(progress.to_string()), Arg::Int(id)],
         )?;
         if let Some(obj) = row.as_object_mut() {
-            obj.insert("progress".to_string(), progress);
+            obj.insert("progress".to_string(), progress.clone());
         }
     }
     t.exec(
@@ -629,23 +834,54 @@ pub(crate) fn claim_pick_once(
     if let Some(old) = &cleared {
         on_binding_cleared(t, &worker, id, old, "claim_repo_task")?;
     }
+    // #16909 (#2072 req 5, R1): a pick that names no session binds
+    // the worker's assigned session instead, so the claimed work
+    // is visible to the session-keyed attribution rollups. The
+    // bind lands AFTER the binding clear above: on_binding_cleared
+    // NULLs the ledger's session column, and the assigned write
+    // must not be cleared by the claim that produced it.
+    let assigned_session = if claim_session.is_none() {
+        let (progress, assigned) = bind_assigned_session(t, &worker, id, &row, &progress, "claim")?;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("progress".to_string(), progress);
+        }
+        Some(assigned)
+    } else {
+        None
+    };
+    let mut claim_detail = json!({
+        "lease_seconds": lease_seconds, "via": "claim_repo_task_turso",
+        "cleared_session_id": cleared, "lane_id": lane,
+        "platform": family, "session_id": assigned_session.clone().or(claim_session.clone()),
+        "model_provider": model.as_ref().map(|m| m.provider.clone()),
+        "model_id": model.as_ref().and_then(|m| m.model.clone()),
+        "model_variant": model.as_ref().and_then(|m| m.variant.clone()),
+        "pick": if handoff_pick { "handed_off" } else { "default" },
+    });
+    if assigned_session.is_some() {
+        claim_detail["session_id_source"] = json!("assigned");
+    }
+    // #9178 §1 (FDR-0001), claim-wire slice: same requested/actual
+    // pair as the by-id path, plus the fallback reason (explicit
+    // null when the claim names none); unhinted picks stay
+    // byte-identical.
+    if let Some(requested) = row.get("resume_session_id").and_then(|v| v.as_str()) {
+        claim_detail["resume_requested_session_id"] = json!(requested);
+        claim_detail["resume_actual_session_id"] = claim_session
+            .as_deref()
+            .map(|s| json!(s))
+            .unwrap_or(Value::Null);
+        claim_detail["resume_fallback"] = resume_fallback
+            .as_deref()
+            .map(|f| json!(f))
+            .unwrap_or(Value::Null);
+    }
     event(
         t,
         Some(&worker),
         Some(id),
         "claimed",
-        &with_marks(
-            &json!({
-                "lease_seconds": lease_seconds, "via": "claim_repo_task_turso",
-                "cleared_session_id": cleared, "lane_id": lane,
-                "platform": family, "session_id": claim_session,
-                "model_provider": model.as_ref().map(|m| m.provider.clone()),
-                "model_id": model.as_ref().and_then(|m| m.model.clone()),
-                "model_variant": model.as_ref().and_then(|m| m.variant.clone()),
-                "pick": if handoff_pick { "handed_off" } else { "default" },
-            }),
-            &row,
-        ),
+        &with_marks(&claim_detail, &row),
     )?;
     Ok(Some(row))
 }
@@ -681,6 +917,40 @@ pub(crate) fn parse_batch_count(req: &Value) -> Result<i64, String> {
             "count {n} is out of range: a batch claim takes              1..={BATCH_CLAIM_MAX} items (#8217)"
         )),
     }
+}
+
+/// #9178 §3: the named task ids of a by-ids batch claim. The list
+/// is explicit (never a pick), so it is validated strictly: an
+/// array of 1..=BATCH_CLAIM_MAX positive ids. Duplicates are kept
+/// — a repeated id resolves against the state the first claim in
+/// the same batch left behind (claimed, then
+/// already-owned-by-this-session), which is the composition the
+/// section specifies.
+pub(crate) fn parse_task_ids(raw: &Value) -> Result<Vec<i64>, String> {
+    let arr = raw
+        .as_array()
+        .ok_or_else(|| "task_ids must be an array of task ids (#9178 §3)".to_string())?;
+    if arr.is_empty() {
+        return Err("task_ids must name at least one task (#9178 §3)".to_string());
+    }
+    if arr.len() as i64 > BATCH_CLAIM_MAX {
+        return Err(format!(
+            "task_ids names {} tasks: a by-ids batch claim takes 1..={BATCH_CLAIM_MAX} items (#9178 §3)",
+            arr.len()
+        ));
+    }
+    let mut ids = Vec::with_capacity(arr.len());
+    for v in arr {
+        match v.as_i64() {
+            Some(id) if id > 0 => ids.push(id),
+            _ => {
+                return Err(format!(
+                    "task_ids entry {v} is not a positive task id (#9178 §3)"
+                ));
+            }
+        }
+    }
+    Ok(ids)
 }
 
 /// The bundle cap's counting query (#11333): how many ordinary
@@ -781,6 +1051,7 @@ pub(crate) fn verb_claim_batch(
     remaining_budget_minutes: Option<i64>,
     count: i64,
 ) -> Value {
+    let mut stats = PickStats::default();
     let work = (|| -> Result<Vec<Value>, TErr> {
         claim_preamble(t, queue, worker, lane)?;
         // #11333: a batch may not carry a launch past its
@@ -803,6 +1074,7 @@ pub(crate) fn verb_claim_batch(
         let mut rows = Vec::new();
         for _ in 0..take {
             let Some(row) = claim_pick_once(
+                &mut stats,
                 t,
                 scope,
                 worker.to_string(),
@@ -810,6 +1082,7 @@ pub(crate) fn verb_claim_batch(
                 lease_seconds,
                 family.clone(),
                 claim_session.clone(),
+                None,
                 model,
                 handoff_pick,
                 remaining_budget_minutes,
@@ -829,6 +1102,7 @@ pub(crate) fn verb_claim_batch(
                 "claimed": claimed,
                 "requested": count,
             });
+            stats.annotate(&mut env);
             // #8154: an empty batch names why, same as a single claim.
             if claimed == 0 {
                 let counts = no_claim_counts(t, &iso(now_unix()), scope);
@@ -847,7 +1121,280 @@ pub(crate) fn verb_claim_batch(
     }
 }
 
+/// The session a live claim is recorded under, for a §3 take-over:
+/// the latest claimed event's session mark, else the lane ledger's
+/// session, else the session bound in the row's progress. This is
+/// the same holder evidence claim_transfer checks the named
+/// from-session against; a batch take-over names it from the
+/// record instead of asking the caller to know it.
+pub(crate) fn recorded_holder_session(
+    t: &TursoBackend,
+    task_id: i64,
+    row: &Value,
+) -> Option<String> {
+    if let Ok(ev_rows) = t.query_objs(
+        "SELECT detail FROM events WHERE task_id = ? AND kind = 'claimed' \
+         ORDER BY id DESC LIMIT 1",
+        &[Arg::Int(task_id)],
+        &[],
+    ) {
+        let detail = ev_rows
+            .first()
+            .and_then(|e| e.get("detail"))
+            .and_then(|d| match d {
+                Value::String(s) => serde_json::from_str(s).ok(),
+                Value::Object(_) => Some(d.clone()),
+                _ => None,
+            });
+        if let Some(s) = detail
+            .as_ref()
+            .and_then(|d| d.get("session_id"))
+            .and_then(|v| v.as_str())
+        {
+            return Some(s.to_string());
+        }
+    }
+    if let Ok(Some(ledger)) = get_ledger(t, task_id) {
+        if let Some(s) = ledger.get("session_id").and_then(|v| v.as_str()) {
+            return Some(s.to_string());
+        }
+    }
+    row.get("progress")
+        .and_then(|p| p.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
+/// One named task of a by-ids batch claim (#9178 §3). Always
+/// resolves to a per-task result — never an error envelope — so
+/// one task's refusal cannot strand the rest of the batch:
+/// {task_id, outcome, reason?, row?} with outcome one of
+/// claimed / already-owned-by-this-session / skipped-claimed /
+/// not-found / failed. A skipped task is not passed to the by-id
+/// path at all: its claim (and its record) stays exactly as it
+/// was, per the section's "existing claims are unchanged".
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn claim_one_named(
+    t: &TursoBackend,
+    task_id: i64,
+    queue: Option<&str>,
+    worker: &str,
+    lane: &Option<String>,
+    lease_seconds: i64,
+    family: Option<&str>,
+    claim_session: &Option<String>,
+    model: &Option<ClaimModel>,
+    pool: &Option<String>,
+    take_over: bool,
+) -> Value {
+    let row = match get_task(t, task_id) {
+        Ok(Some(r)) => r,
+        Ok(None) => return json!({"task_id": task_id, "outcome": "not-found"}),
+        Err(e) => {
+            return json!({"task_id": task_id, "outcome": "failed", "reason": e});
+        }
+    };
+    if let Some(q) = queue {
+        if row.get("queue").and_then(|v| v.as_str()) != Some(q) {
+            return json!({
+                "task_id": task_id, "outcome": "not-found",
+                "reason": format!("task is not in queue {q}"),
+            });
+        }
+    }
+    let now = iso(now_unix());
+    if let Some((holder_worker, holder_lane, holder_lease_until)) = live_claim_holder(&row, &now) {
+        let bound_session = row
+            .get("progress")
+            .and_then(|p| p.get("session_id"))
+            .and_then(|v| v.as_str());
+        let same_owner = holder_worker == worker
+            && holder_lane == *lane
+            && bound_session == claim_session.as_deref();
+        if same_owner {
+            return json!({
+                "task_id": task_id,
+                "outcome": "already-owned-by-this-session",
+                "row": row,
+            });
+        }
+        if !take_over {
+            return json!({
+                "task_id": task_id,
+                "outcome": "skipped-claimed",
+                "reason": format!(
+                    "live claim held by worker {holder_worker} until {holder_lease_until}"
+                ),
+                "holder_worker_id": holder_worker,
+                "holder_lane_id": holder_lane,
+                "holder_lease_until": holder_lease_until,
+            });
+        }
+        // --take-over (#9178 §3): transfer directly from the
+        // recorded holder session through the #8210 machinery,
+        // whose claimed event records both sides of the transfer
+        // (previous worker/session, new worker/session, actor,
+        // time) — the audit the section requires.
+        let Some(from_session) = recorded_holder_session(t, task_id, &row) else {
+            return json!({
+                "task_id": task_id,
+                "outcome": "failed",
+                "reason": "take-over: the live claim records no holder session to transfer from",
+            });
+        };
+        return match claim_transfer(
+            t,
+            task_id,
+            queue,
+            worker,
+            lane,
+            lease_seconds,
+            family,
+            model,
+            &from_session,
+            claim_session.as_deref(),
+            pool,
+        ) {
+            Ok(Some(new_row)) => json!({
+                "task_id": task_id, "outcome": "claimed",
+                "take_over": true, "from_session": from_session, "row": new_row,
+            }),
+            Ok(None) => json!({
+                "task_id": task_id, "outcome": "failed",
+                "reason": "take-over: the claim changed under the transfer",
+            }),
+            Err(e) => json!({"task_id": task_id, "outcome": "failed", "reason": e}),
+        };
+    }
+    // Not live-claimed: the ordinary by-id path, with its guard
+    // quarantine, requirements, and platform-limit semantics
+    // unchanged. Manual-only rows compose per §4: claim_by_id is
+    // the explicit path that may take them.
+    match claim_by_id(
+        t,
+        task_id,
+        queue,
+        worker,
+        lane,
+        lease_seconds,
+        family,
+        model,
+        claim_session.as_deref(),
+        None,
+        pool,
+        None,
+    ) {
+        Ok(Some(new_row)) => json!({
+            "task_id": task_id, "outcome": "claimed", "row": new_row,
+        }),
+        Ok(None) => {
+            let status = get_task(t, task_id)
+                .ok()
+                .flatten()
+                .and_then(|r| r.get("status").and_then(|v| v.as_str()).map(str::to_string))
+                .unwrap_or_else(|| "missing".to_string());
+            let reason = match status.as_str() {
+                "parked" => "parked: a by-ids claim takes a parked row only with the \
+                     single-task --manual-override claim (#9178 §2)"
+                    .to_string(),
+                "claimed" => "already claimed".to_string(),
+                other => format!("not claimable by id: status {other}"),
+            };
+            json!({"task_id": task_id, "outcome": "failed", "reason": reason})
+        }
+        Err(e) => json!({"task_id": task_id, "outcome": "failed", "reason": e}),
+    }
+}
+
+/// By-ids batch claim (#9178 §3): one operation claims several
+/// NAMED tasks for one session — the claim preamble once, then
+/// claim_one_named per id, in the caller's order. Unlike the
+/// #8217 count batch (the broker picks), every id is explicit and
+/// every id gets its own result, so a mixed batch (unclaimed,
+/// already owned by the requester, owned by another worker,
+/// missing, parked) resolves per task without disturbing the
+/// skipped rows. The envelope carries the per-task results, the
+/// rows this session now holds (claimed + already-owned), and
+/// the claimed/requested counts.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verb_claim_by_ids(
+    t: &TursoBackend,
+    queue: Option<&str>,
+    worker: &str,
+    lane: &Option<String>,
+    lease_seconds: i64,
+    family: Option<&str>,
+    claim_session: &Option<String>,
+    model: &Option<ClaimModel>,
+    pool: &Option<String>,
+    take_over: bool,
+    task_ids: &[i64],
+) -> Value {
+    let work = (|| -> Result<Vec<Value>, TErr> {
+        claim_preamble(t, queue, worker, lane)?;
+        let mut results = Vec::with_capacity(task_ids.len());
+        for &task_id in task_ids {
+            results.push(claim_one_named(
+                t,
+                task_id,
+                queue,
+                worker,
+                lane,
+                lease_seconds,
+                family,
+                claim_session,
+                model,
+                pool,
+                take_over,
+            ));
+        }
+        Ok(results)
+    })();
+    match work {
+        Ok(results) => {
+            let claimed = results
+                .iter()
+                .filter(|r| r.get("outcome").and_then(|v| v.as_str()) == Some("claimed"))
+                .count();
+            let rows: Vec<Value> = results
+                .iter()
+                .filter_map(|r| r.get("row").cloned())
+                .collect();
+            ok(json!({
+                "results": results,
+                "rows": rows,
+                "claimed": claimed,
+                "requested": task_ids.len(),
+            }))
+        }
+        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
+        Err(e) => terr(e),
+    }
+}
+
 pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
+    // Reject malformed manual-override intent before the claim preamble
+    // can expire leases, touch lanes, or otherwise mutate the test/store.
+    if let Some(reason) = req.get("manual_override") {
+        if reason.as_str().map_or(true, |s| s.trim().is_empty()) {
+            return fail(
+                2,
+                "claim_repo_task: manual_override requires a non-empty reason",
+            );
+        }
+        if req_i64(req, "task_id").filter(|id| *id > 0).is_none()
+            || req.get("from_session").is_some()
+            || req.get("pick").is_some()
+            || req
+                .get("count")
+                .is_some_and(|count| count.as_i64() != Some(1))
+        {
+            return fail(
+                2,
+                "claim_repo_task: manual_override requires one --task and cannot combine with transfer, handoff, or batch",
+            );
+        }
+    }
     let worker = req_str(req, "worker").unwrap_or("").to_string();
     // One-queue model (#8097, 2026-11-10): the request's queue
     // is OPTIONAL. Absent, empty, "*" or "all" names no stream:
@@ -892,6 +1439,20 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
     // The claiming session's own id, when the surface knows it:
     // another mark for the claimed event, never required.
     let claim_session = req_str(req, "session_id").map(str::to_string);
+    // #9178 §1 (FDR-0001): the claimer's recorded reason when the
+    // session actually used is a fallback for the task's resume
+    // hint. Only the two FDR-0001 values exist; anything else is a
+    // caller error, never silently recorded or dropped.
+    let resume_fallback = match req_str(req, "resume_fallback") {
+        None => None,
+        Some(f @ ("missing_session" | "worktree_mismatch")) => Some(f.to_string()),
+        Some(other) => {
+            return fail(
+                2,
+                format!("claim_repo_task: unknown resume_fallback {other:?}"),
+            );
+        }
+    };
     // #8176: the claiming session's own model, stamped on the row
     // the claim returns (claim_provider / claim_model /
     // claim_variant). Absent fields stamp nothing.
@@ -938,6 +1499,50 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         Ok(c) => c,
         Err(e) => return fail(2, format!("claim_repo_task: {e}")),
     };
+    // #9178 §3: by-ids batch claim. `task_ids` names the exact
+    // rows (the #8217 count batch picks; this one never does), so
+    // it combines with nothing that names or picks a task any
+    // other way: no task_id, no transfer, no handoff pick, no
+    // count, and no manual_override (the §2 override stays a
+    // single-task, single-reason audit). --take-over is the one
+    // modifier: it lets a named live-claimed row transfer through
+    // the #8210 path instead of skipping.
+    if let Some(raw_ids) = req.get("task_ids") {
+        let task_ids = match parse_task_ids(raw_ids) {
+            Ok(ids) => ids,
+            Err(e) => return fail(2, format!("claim_repo_task: {e}")),
+        };
+        if req_i64(req, "task_id").is_some()
+            || req_str(req, "from_session").is_some()
+            || handoff_pick
+            || count > 1
+            || req_str(req, "manual_override").is_some()
+        {
+            return fail(
+                2,
+                "claim_repo_task: task_ids cannot combine with task_id, \
+                 from_session, pick, count, or manual_override (#9178 §3)"
+                    .to_string(),
+            );
+        }
+        let take_over = req
+            .get("take_over")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        return verb_claim_by_ids(
+            t,
+            queue.as_deref(),
+            &worker,
+            &lane,
+            lease_seconds,
+            family.as_deref(),
+            &claim_session,
+            &model,
+            &pool,
+            take_over,
+            &task_ids,
+        );
+    }
     if count > 1 {
         if req_i64(req, "task_id").is_some() {
             return fail(
@@ -963,6 +1568,10 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         );
     }
 
+    // #26841: set when the pick path (not a by-id or transfer claim)
+    // ran, so only a pick's response carries its contention fields.
+    let mut stats = PickStats::default();
+    let mut picked = false;
     let work = (|| -> Result<Option<Value>, TErr> {
         claim_preamble(t, queue.as_deref(), &worker, &lane)?;
         // By-id claim — the SPECIAL CASE (#8097 Rule 1): when the
@@ -1001,10 +1610,14 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
                 family.as_deref(),
                 &model,
                 claim_session.as_deref(),
+                resume_fallback.as_deref(),
                 &pool,
+                req_str(req, "manual_override"),
             );
         }
+        picked = true;
         claim_pick_once(
+            &mut stats,
             t,
             &scope,
             worker.clone(),
@@ -1012,19 +1625,29 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
             lease_seconds,
             family,
             claim_session,
+            resume_fallback,
             &model,
             handoff_pick,
             remaining_budget_minutes,
         )
     })();
     match work {
-        Ok(Some(row)) => ok(json!({"row": row})),
+        Ok(Some(row)) => {
+            let mut resp = json!({"row": row});
+            if picked {
+                stats.annotate(&mut resp);
+            }
+            ok(resp)
+        }
         Ok(None) => {
             // #3418 (#4712): surface the budget-skip summary on an
             // empty default pick so impossible-fit work escalates
             // instead of skipping silently forever. By-id and
             // handoff picks name their row/mode, so no summary.
             let mut resp = json!({"row": Value::Null});
+            if picked {
+                stats.annotate(&mut resp);
+            }
             if !handoff_pick && req_i64(req, "task_id").is_none() {
                 let summary =
                     budget_skip_summary(t, &iso(now_unix()), &scope, remaining_budget_minutes);
@@ -1439,6 +2062,170 @@ pub(crate) fn verb_lane(t: &TursoBackend, req: &Value) -> Value {
     }
 }
 
+/// Reserved `launched_by` markers the claimant's supervision may use
+/// for guarded lane-session recovery (#16066): the old session was
+/// verified deleted while zero-message, verified absent from the
+/// server, or verified error-stopped and deleted — and the task
+/// lease has expired. The recovery branch compare-clears the prior
+/// session id against BOTH the task progress and the lane ledger
+/// before clearing either, records stage `launch_failed`, and
+/// consumes one attempt, so the next fire relaunches the task
+/// through its recorded route. This is the Turso mirror of
+/// pm-stack/opencode-claimant/migration-0027.sql's Postgres branch.
+pub(crate) const RECOVERY_LAUNCHED_BY: [&str; 3] = [
+    "opencode-claimant-recovery:zero-message-deleted",
+    "opencode-claimant-recovery:gone-session",
+    "opencode-claimant-recovery:error-stopped",
+];
+
+fn recovery_reason(launched_by: &str) -> &'static str {
+    match launched_by {
+        "opencode-claimant-recovery:zero-message-deleted" => {
+            "verified zero-message session deleted before recovery"
+        }
+        "opencode-claimant-recovery:error-stopped" => {
+            "verified error-stopped session deleted before recovery"
+        }
+        _ => "bound session verified absent before recovery",
+    }
+}
+
+/// Guarded recovery half of `verb_bind` (#16066). The initial reads
+/// only provide diagnostics; the transaction's task UPDATE rechecks
+/// every guard against BOTH bindings before clearing either. Keep
+/// COMMIT out of the pipeline: Hrana continues after a statement
+/// error, so any error or failed conditional write must roll back.
+fn verb_bind_recovery(
+    t: &TursoBackend,
+    task_id: i64,
+    worker: &str,
+    session_id: &str,
+    launched_by: &str,
+    task: &Value,
+) -> Result<Value, TErr> {
+    if worker != "opencode-claimant" {
+        return Err(
+            "bind_repo_task_lane_session: recovery must be performed by opencode-claimant"
+                .to_string(),
+        );
+    }
+    let Some(ledger) = get_ledger(t, task_id)? else {
+        return Err(format!(
+            "bind_repo_task_lane_session: no lane ledger row for task {task_id}"
+        ));
+    };
+    let now = now_iso();
+    if let Some(lease) = task.get("lease_until").and_then(|v| v.as_str()) {
+        if lease > now.as_str() {
+            return Err(format!(
+                "bind_repo_task_lane_session: recovery for task {task_id} requires an expired lease (lease_until {lease})"
+            ));
+        }
+    }
+    let progress = task.get("progress").cloned().unwrap_or(json!({}));
+    let progress_lane = progress.get("lane").and_then(|v| v.as_str()).unwrap_or("");
+    let progress_session = progress.get("session_id").and_then(|v| v.as_str());
+    let ledger_lane = ledger
+        .get("assigned_lane")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let ledger_session = ledger.get("session_id").and_then(|v| v.as_str());
+    if task.get("status").and_then(|v| v.as_str()) != Some("claimed")
+        || progress_lane != "opencode"
+        || progress_session != Some(session_id)
+        || ledger_lane != "opencode"
+        || ledger_session != Some(session_id)
+    {
+        return Err(format!(
+            "bind_repo_task_lane_session: recovery binding mismatch for task {task_id}"
+        ));
+    }
+    let attempts = task.get("attempts").and_then(|v| v.as_i64()).unwrap_or(0);
+    if let Some(max) = task.get("max_attempts").and_then(|v| v.as_i64()) {
+        if attempts >= max {
+            return Err(format!(
+                "bind_repo_task_lane_session: recovery attempts exhausted for task {task_id}"
+            ));
+        }
+    }
+    let reason = recovery_reason(launched_by);
+    let detail = with_marks(
+        &json!({"session_id": session_id, "reason": reason,
+                "stage": "launch_failed", "via": "bind_repo_task_lane_session_turso"}),
+        task,
+    );
+    // begin_stream takes BEGIN IMMEDIATE and retains the Hrana baton.
+    // Nothing can change either binding between these conditional writes.
+    let tx = t.begin_stream()?;
+    let work = (|| -> Result<Value, TErr> {
+        let results = tx.exec_batch(&[
+            (
+                "UPDATE tasks SET attempts = COALESCE(attempts, 0) + 1, \
+                 progress = json_set(COALESCE(progress, '{}'), \
+                   '$.session_id', NULL, '$.launched_by', NULL, \
+                   '$.stage', 'launch_failed', '$.launch_failed_session_id', ?, \
+                   '$.launch_failed_at', ?, '$.launch_failed_reason', ?), updated_at = ? \
+               WHERE id = ? AND ? = 'opencode-claimant' AND status = 'claimed' \
+                 AND (lease_until IS NULL OR lease_until <= ?) \
+                 AND (max_attempts IS NULL OR COALESCE(attempts, 0) < max_attempts) \
+                 AND json_extract(progress, '$.lane') = 'opencode' \
+                 AND json_extract(progress, '$.session_id') = ? \
+                 AND EXISTS (SELECT 1 FROM repo_task_lane_ledger \
+                   WHERE task_id = tasks.id AND assigned_lane = 'opencode' AND session_id = ?)",
+                vec![
+                    Arg::Text(session_id.to_owned()),
+                    Arg::Text(now.clone()),
+                    Arg::Text(reason.to_owned()),
+                    Arg::Text(now.clone()),
+                    Arg::Int(task_id),
+                    Arg::Text(worker.to_owned()),
+                    Arg::Text(now.clone()),
+                    Arg::Text(session_id.to_owned()),
+                    Arg::Text(session_id.to_owned()),
+                ],
+            ),
+            (
+                "UPDATE repo_task_lane_ledger SET session_id = NULL, updated_at = ? \
+               WHERE changes() = 1 AND task_id = ? \
+                 AND assigned_lane = 'opencode' AND session_id = ?",
+                vec![
+                    Arg::Text(now.clone()),
+                    Arg::Int(task_id),
+                    Arg::Text(session_id.to_owned()),
+                ],
+            ),
+            (
+                "INSERT INTO events (worker_id, task_id, kind, detail, created_at) \
+               SELECT ?, ?, 'lane_session_recovered', ?, ? WHERE changes() = 1",
+                vec![
+                    Arg::Text(worker.to_owned()),
+                    Arg::Int(task_id),
+                    Arg::Text(detail.to_string()),
+                    Arg::Text(now.clone()),
+                ],
+            ),
+        ])?;
+        if results.len() != 3 || results.iter().any(|r| r.affected != 1) {
+            return Err(format!(
+                "bind_repo_task_lane_session: recovery binding, lease or attempts changed for task {task_id}; retry"
+            ));
+        }
+        get_ledger(&tx, task_id)?.ok_or_else(|| {
+            format!("bind_repo_task_lane_session: no lane ledger row for task {task_id}")
+        })
+    })();
+    match work {
+        Ok(row) => {
+            tx.end_stream(true)?;
+            Ok(row)
+        }
+        Err(e) => {
+            let _ = tx.end_stream(false);
+            Err(e)
+        }
+    }
+}
+
 pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
     let worker = req_str(req, "worker").unwrap_or("").to_string();
@@ -1473,6 +2260,13 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
                 "bind_repo_task_lane_session: task {task_id} does not exist"
             ));
         };
+        // #16066: a reserved recovery marker takes the guarded
+        // compare-and-clear path even though the lease has expired
+        // (that is the point: recovery runs AFTER expiry). The live
+        // guard below still rejects every other expired-lease bind.
+        if RECOVERY_LAUNCHED_BY.contains(&launched_by.as_str()) {
+            return verb_bind_recovery(t, task_id, &worker, &session_id, &launched_by, &task);
+        }
         let now = now_iso();
         let live = task.get("status").and_then(|v| v.as_str()) == Some("claimed")
             && task
@@ -1495,7 +2289,11 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
             ));
         };
         if let Some(existing) = ledger.get("session_id").and_then(|v| v.as_str()) {
-            if existing != session_id {
+            // #16909: an assigned (asg_) ledger ID is a pickup
+            // placeholder, not a binding — the session the claimant
+            // actually launched replaces it here. Any other
+            // existing session refuses, as before.
+            if existing != session_id && !existing.starts_with(ASSIGNED_SESSION_PREFIX) {
                 return Err(format!(
                     "bind_repo_task_lane_session: task {task_id} already bound to session {existing}"
                 ));
@@ -1514,6 +2312,15 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
             &task.get("progress").cloned().unwrap_or(json!({})),
             &json!({"session_id": session_id, "launched_by": launched_by}),
         );
+        // #16909: a native bind supersedes any pickup assignment —
+        // the assigned provenance mark goes with the assigned ID.
+        let progress = match progress {
+            Value::Object(mut m) => {
+                m.remove("session_id_source");
+                Value::Object(m)
+            }
+            other => other,
+        };
         t.exec(
             "UPDATE tasks SET progress = ?, updated_at = ? WHERE id = ?",
             &[
@@ -1557,294 +2364,6 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
     match work {
         Ok(row) => ok(json!({"row": row})),
         Err(e) if e.starts_with("bind_repo_task_lane_session:") => fail(4, e),
-        Err(e) => terr(e),
-    }
-}
-
-/// Whether a broker envelope reports success.
-pub(crate) fn envelope_is_ok(v: &Value) -> bool {
-    v.get("ok").and_then(|o| o.as_bool()) == Some(true)
-}
-
-/// #5757-A: claim + lane-assign + session-bind in one broker
-/// round trip — the composition of the three verbs, in order,
-/// with the same semantics as calling them in sequence: the
-/// claim step's error envelope, or an empty claim, returns
-/// verbatim and later steps are not attempted. A LANE/BIND
-/// failure is different: the claim has already committed, so it
-/// answers as a partial success (ok envelope + claimed row +
-/// `claim_flow_partial` naming the failed step), never as an
-/// error envelope — a retryable error there would make the
-/// client's call_result replay the WHOLE flow and claim a
-/// second task, leaking this one (Codex P1 on PR #8493).
-/// The caller finishes the failed step with the single-verb
-/// /lane or /bind call for this task id. The answer carries
-/// every step's row: `row` is the claimed task row (the shape
-/// /claim answers and the client's claim_output consumes);
-/// `lane_row` and `bind_row` are exactly what /lane and /bind
-/// answer in the three-verb flow.
-pub(crate) fn verb_claim_flow(t: &TursoBackend, req: &Value) -> Value {
-    if let Err(e) = crate::client::claim_flow_precheck(req) {
-        return fail(2, e);
-    }
-    let claim = verb_claim(t, req);
-    if !envelope_is_ok(&claim) {
-        return claim;
-    }
-    let row = claim.get("row").cloned().unwrap_or(Value::Null);
-    if row.is_null() {
-        return claim;
-    }
-    let task_id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-    let mut lane_req = req.clone();
-    if let Some(obj) = lane_req.as_object_mut() {
-        obj.insert("task_id".to_string(), json!(task_id));
-    }
-    let lane = verb_lane(t, &lane_req);
-    if !envelope_is_ok(&lane) {
-        return ok(json!({
-            "row": row,
-            "claim_flow_partial": {
-                "step": "lane",
-                "exit": lane.get("exit").cloned().unwrap_or(Value::Null),
-                "error": lane.get("error").cloned().unwrap_or(Value::Null),
-            },
-        }));
-    }
-    let bind_req = json!({
-        "task_id": task_id,
-        "worker": req.get("worker"),
-        "session_id": req.get("session_id"),
-        "launched_by": req.get("launched_by"),
-    });
-    let bind = verb_bind(t, &bind_req);
-    if !envelope_is_ok(&bind) {
-        return ok(json!({
-            "row": row,
-            "lane_row": lane.get("row").cloned().unwrap_or(Value::Null),
-            "claim_flow_partial": {
-                "step": "bind",
-                "exit": bind.get("exit").cloned().unwrap_or(Value::Null),
-                "error": bind.get("error").cloned().unwrap_or(Value::Null),
-            },
-        }));
-    }
-    ok(json!({
-        "row": row,
-        "lane_row": lane.get("row").cloned().unwrap_or(Value::Null),
-        "bind_row": bind.get("row").cloned().unwrap_or(Value::Null),
-    }))
-}
-
-/// Shared guard for the claimed-by verbs: returns the task row or
-/// the PG-shaped refusal.
-///
-/// #6985: every scheduled lane claims as the same worker
-/// (repo-worker-code), so a worker match alone let one lane
-/// heartbeat, checkpoint, park or complete another lane's live
-/// claim — the second lane's verbs all succeeded and the overlap
-/// showed only on GitHub as two agent notes. When the request
-/// names the caller's lane (`lane`, a registry lane id) and the
-/// row records the claiming lane, the two must agree. Either side
-/// missing keeps the worker-only check (older callers, claims made
-/// with no --lane).
-pub(crate) fn claimed_by(
-    t: &TursoBackend,
-    task_id: i64,
-    worker: &str,
-    verb: &str,
-    req: &Value,
-) -> Result<Value, Value> {
-    match get_task(t, task_id) {
-        Ok(Some(row))
-            if row.get("status").and_then(|v| v.as_str()) == Some("claimed")
-                && row.get("worker_id").and_then(|v| v.as_str()) == Some(worker) =>
-        {
-            if let Some((holder, caller)) = foreign_lane_claim(&row, req) {
-                let _ = event(
-                    t,
-                    Some(worker),
-                    Some(task_id),
-                    "claim_refused",
-                    &json!({
-                        "via": verb,
-                        "reason": "claimed_by_another_lane",
-                        "holder_lane_id": holder,
-                        "caller_lane_id": caller,
-                    }),
-                );
-                return Err(fail(
-                    5,
-                    format!(
-                        "{verb}: task {task_id} is not claimed by {worker} on lane {caller}: lane {holder} holds it"
-                    ),
-                ));
-            }
-            Ok(row)
-        }
-        Ok(row) => {
-            // #12618: say what the task is now, so a worker whose
-            // claim lapsed can tell that from a claim held under
-            // another name. The latest claim or lease expiry is read
-            // fail-soft: a miss only drops the lease detail.
-            let last_event = row.as_ref().and_then(|_| {
-                t.query_objs(
-                    "SELECT worker_id, kind, created_at FROM events WHERE task_id = ? \
-                     AND kind IN ('claimed', 'lease_expired') ORDER BY id DESC LIMIT 1",
-                    &[Arg::Int(task_id)],
-                    &[],
-                )
-                .ok()
-                .and_then(|rows| rows.into_iter().next())
-            });
-            Err(fail(
-                5,
-                format!(
-                    "{verb}: task {task_id} is not claimed by {worker}: {}",
-                    not_claimed_reason(row.as_ref(), last_event.as_ref(), worker)
-                ),
-            ))
-        }
-        Err(e) => Err(terr(e)),
-    }
-}
-
-/// Why a task is not claimed by `worker`, for the claimed-by
-/// refusal (#12618): the task's status and holder, and, when the
-/// task's latest claim or lease expiry (`last_event`) is this
-/// worker's own lease expiring, that the claim
-/// lapsed and the task went back to the queue, so it must be claimed
-/// again before it can be completed.
-pub(crate) fn not_claimed_reason(
-    row: Option<&Value>,
-    last_event: Option<&Value>,
-    worker: &str,
-) -> String {
-    let Some(row) = row else {
-        return "no such task".to_string();
-    };
-    let status = row
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-    let holder = row
-        .get("worker_id")
-        .and_then(|v| v.as_str())
-        .filter(|w| !w.is_empty());
-    let mut reason = match (status, holder) {
-        ("claimed", Some(h)) => format!("it is claimed by {h}"),
-        (s, _) => format!("it is {s}"),
-    };
-    let field = |key: &str| last_event.and_then(|e| e.get(key)).and_then(|v| v.as_str());
-    if status != "claimed"
-        && field("kind") == Some("lease_expired")
-        && field("worker_id") == Some(worker)
-    {
-        reason.push_str(&format!(
-            "; {worker}'s lease expired{} and the task went back to the queue, so claim it \
-             again before completing it (heartbeat to keep a lease; checkpoint saves \
-             progress but does not renew it)",
-            field("created_at")
-                .map(|at| format!(" at {at}"))
-                .unwrap_or_default()
-        ));
-    }
-    reason
-}
-
-/// The (holder lane, caller lane) pair when a claimed row's lane
-/// and the request's lane are both registry lane ids and differ
-/// (#6985). An execution mode ("direct", "opencode") or a missing
-/// lane on either side is no lane identity and never refuses.
-pub(crate) fn foreign_lane_claim(row: &Value, req: &Value) -> Option<(String, String)> {
-    let caller = req_str(req, "lane")
-        .map(str::trim)
-        .filter(|l| !l.is_empty())?;
-    let holder = row
-        .get("lane_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|l| !l.is_empty())?;
-    if matches!(caller, "direct" | "opencode") || matches!(holder, "direct" | "opencode") {
-        return None;
-    }
-    (caller != holder).then(|| (holder.to_string(), caller.to_string()))
-}
-
-/// #9487 (REL-02 design record §10): the holder guard every
-/// holder write carries. `claimed_by` reads the claim, then the
-/// write commits later; an unconditional `WHERE id = ?` let a
-/// writer whose claim lapsed and was re-taken in that window
-/// overwrite the new holder's row. The guard is the heartbeat's
-/// claim tuple (heartbeat.sql), so a write lands only while the
-/// claim it read is still the claim on the row. Lanes share one
-/// worker id, so worker_id alone would not tell two claims apart;
-/// claimed_at, lane_id and attempts do.
-pub(crate) const HOLDER_GUARD: &str = " AND status = 'claimed' AND worker_id = ? AND claimed_at IS ? AND lane_id IS ? AND attempts = ?";
-
-/// The four arguments that bind HOLDER_GUARD, taken from the row
-/// `claimed_by` returned.
-pub(crate) fn holder_guard_args(worker: &str, row: &Value) -> [Arg; 4] {
-    [
-        Arg::Text(worker.to_string()),
-        arg_str(row["claimed_at"].as_str()),
-        arg_str(row["lane_id"].as_str()),
-        Arg::Int(row["attempts"].as_i64().unwrap_or(0)),
-    ]
-}
-
-/// The refusal a guarded holder write returns when it matched no
-/// row: the claim changed between the read and the write, and
-/// nothing was written.
-pub(crate) fn claim_changed(verb: &str, task_id: i64) -> Value {
-    fail(
-        5,
-        format!("{verb}: claim for task {task_id} changed before the write committed"),
-    )
-}
-
-pub(crate) fn verb_heartbeat(t: &TursoBackend, req: &Value) -> Value {
-    let task_id = req_i64(req, "task_id").unwrap_or(0);
-    let worker = req_str(req, "worker").unwrap_or("").to_string();
-    let extend = req_i64(req, "extend_seconds").unwrap_or(HEARTBEAT_DEFAULT_EXTEND_SECONDS);
-    let row = match claimed_by(t, task_id, &worker, "heartbeat_task", req) {
-        Ok(r) => r,
-        Err(v) => return v,
-    };
-    let progress = merge_obj(
-        &row.get("progress").cloned().unwrap_or(json!({})),
-        &req.get("progress").cloned().unwrap_or(json!({})),
-    );
-    // Compare against the deadline in the row at write time. The trigger
-    // installed with the schema mirrors the effective deadline in this same
-    // statement, including on an early heartbeat that only updates progress.
-    let sql = format!("{} RETURNING {TASK_COLS}", include_str!("heartbeat.sql"));
-    let result = t.query_objs(
-        &sql,
-        &[
-            Arg::Text(after_iso(extend)),
-            Arg::Text(progress.to_string()),
-            Arg::Text(now_iso()),
-            Arg::Int(task_id),
-            Arg::Text(worker.clone()),
-            arg_str(row["claimed_at"].as_str()),
-            arg_str(row["lane_id"].as_str()),
-            Arg::Int(row["attempts"].as_i64().unwrap_or(0)),
-        ],
-        &TASK_JSON_COLS,
-    );
-    let mut rows = match result {
-        Ok(rows) => rows,
-        Err(e) => return terr(e),
-    };
-    let Some(updated) = rows.pop() else {
-        return fail(
-            5,
-            format!("heartbeat_task: claim for task {task_id} changed"),
-        );
-    };
-    match touch_worker(t, &worker, Some(task_id)) {
-        Ok(()) => ok(json!({"row": updated})),
         Err(e) => terr(e),
     }
 }
@@ -1916,558 +2435,10 @@ pub(crate) fn verb_checkpoint(t: &TursoBackend, req: &Value) -> Value {
     }
 }
 
-/// wait_kind mapping, copied from the PG park_task body (0023 §3).
-pub(crate) fn wait_kind(condition: &Value) -> &'static str {
-    match condition.get("kind").and_then(|k| k.as_str()) {
-        Some("time") => "timer",
-        Some("triage") => "triage",
-        Some("ci") | Some("ci_green") | Some("pr_merged") | Some("issue_closed")
-        | Some("upstream_pr") => "ci",
-        Some("review") | Some("codex_review") | Some("pr_review") | Some("person_answer") => {
-            "review"
-        }
-        Some("capacity") | Some("quota_reset") => "capacity",
-        _ => "external",
-    }
-}
+// Park/wait-condition verbs (wait_kind, wait floors, verb_park) live in
+// lifecycle_park.rs (split for #16255); re-exported through turso_queue.
 
-/// Broker-owned minimum wait TTLs (#8184): whatever delay a lane
-/// asks for, a recorded wait is held at least this long. Lanes
-/// re-discovering an unchanged wait every 20-25 minutes was the
-/// park churn: one discovery park per wait at these scales costs
-/// ~3% of the cycles. Floors: triage waits 6h (the triage step
-/// works on its own cadence and wakes the item via /wake when
-/// done), ci and capacity waits 1h (backlog-scale, not
-/// poll-scale). Timer/review/external waits keep the caller's
-/// delay — those parks carry an explicit owner-chosen horizon.
-pub(crate) fn wait_floor_seconds(wait_kind: &str) -> Option<i64> {
-    match wait_kind {
-        "triage" => Some(21_600),
-        "ci" | "capacity" => Some(3_600),
-        _ => None,
-    }
-}
-
-/// Apply the wait-kind floor to a park's not_before: a requested
-/// wake earlier than the floor is bumped to the floor (and the
-/// park becomes relative); a later one stands.
-pub(crate) fn apply_wait_floor(
-    wait_kind: &str,
-    not_before: String,
-    park_kind: &'static str,
-) -> (String, &'static str) {
-    match wait_floor_seconds(wait_kind) {
-        Some(floor) => {
-            let earliest = after_iso(floor);
-            if not_before < earliest {
-                (earliest, "relative")
-            } else {
-                (not_before, park_kind)
-            }
-        }
-        None => (not_before, park_kind),
-    }
-}
-
-/// #3418: the required budget a park records. An explicit
-/// `required_budget_minutes` in the park request wins. Otherwise a
-/// capacity wait (ready-condition kind `capacity`) defaults the
-/// requirement from the packet's own `timebox_minutes` — the
-/// natural default source in the #3418 design sketch — so a
-/// capacity park is budget-matched without the parker restating
-/// the packet's number. Any other park records no requirement and
-/// keeps behaving exactly as before. Non-positive values record
-/// no requirement.
-pub(crate) fn park_required_budget(
-    explicit: Option<i64>,
-    condition: &Value,
-    payload: &Value,
-) -> Option<i64> {
-    if let Some(v) = explicit {
-        return (v > 0).then_some(v);
-    }
-    if condition.get("kind").and_then(|k| k.as_str()) == Some("capacity") {
-        return payload
-            .get("timebox_minutes")
-            .and_then(|v| v.as_i64())
-            .filter(|v| *v > 0);
-    }
-    None
-}
-
-pub(crate) fn verb_park(t: &TursoBackend, req: &Value) -> Value {
-    let task_id = req_i64(req, "task_id").unwrap_or(0);
-    let worker = req_str(req, "worker").unwrap_or("").to_string();
-    let reason = req_str(req, "reason").unwrap_or("").to_string();
-    let row = match claimed_by(t, task_id, &worker, "park_task", req) {
-        Ok(r) => r,
-        Err(v) => return v,
-    };
-    // #9179: an explicit not_before is validated HERE, at the
-    // storage layer — the dispatch gate (#6426) only covers
-    // requests that pass through it, and the audit's malformed
-    // rows ("3600"/"7200" stored verbatim) prove a path around it
-    // existed. A value that fails the rule fails the park before
-    // any state changes.
-    if let Some(nb) = req_str(req, "not_before") {
-        if let Err(e) = validate_stored_not_before(nb) {
-            return fail(2, format!("park_task: {e}"));
-        }
-    }
-    let (not_before, park_kind) = match req_str(req, "not_before") {
-        Some(nb) => (nb.to_string(), "absolute"),
-        None => (
-            after_iso(req_i64(req, "delay_seconds").unwrap_or(1200)),
-            "relative",
-        ),
-    };
-    let given_progress = req.get("progress").cloned().unwrap_or(json!({}));
-    let mut condition_defaulted = false;
-    let condition = match req
-        .get("ready_condition")
-        .filter(|v| !v.is_null())
-        .cloned()
-        .or_else(|| given_progress.get("ready_condition").cloned())
-    {
-        Some(c) => c,
-        None => {
-            condition_defaulted = true;
-            json!({"kind": "time", "until": not_before})
-        }
-    };
-    // #8184: a park whose recorded stage is awaiting_triage IS a
-    // triage wait, whatever condition the caller attached — the
-    // broker classifies it, floors its TTL, and owns the wait.
-    let wk = if progress_stage(&given_progress) == Some("awaiting_triage") {
-        "triage"
-    } else {
-        wait_kind(&condition)
-    };
-    let (not_before, park_kind) = apply_wait_floor(wk, not_before, park_kind);
-    let condition = if condition_defaulted {
-        json!({"kind": "time", "until": not_before})
-    } else {
-        condition
-    };
-    // #3418: the budget requirement this park records (explicit in
-    // the request, or defaulted from the packet timebox for a
-    // capacity wait). A capacity park stays timer-floored as
-    // before, but a claim declaring enough remaining budget takes
-    // it immediately through the pick predicate's capacity bypass;
-    // external-wait parks record no requirement unless the parker
-    // sets one explicitly, and the two conditions then compose.
-    let required_budget = park_required_budget(
-        req_i64(req, "required_budget_minutes"),
-        &condition,
-        row.get("payload").unwrap_or(&Value::Null),
-    );
-    let required_budget_arg = match required_budget {
-        Some(v) => Arg::Int(v),
-        None => Arg::Null,
-    };
-    let (progress, cleared) = clear_binding(
-        &row.get("progress").cloned().unwrap_or(json!({})),
-        "park_task",
-    );
-    let progress = merge_obj(&progress, &given_progress);
-    let result = merge_obj(
-        &row.get("result").cloned().unwrap_or(json!({})),
-        &json!({"park_reason": reason}),
-    );
-    // #8234: the park verb classifies its own landing. A park whose
-    // merged progress is a recorded opencode handoff with no
-    // caller-declared genuine wait is not a wait at all: it lands
-    // in the handoff sink (status 'handed_off', every wait field
-    // NULL) instead of 'parked' under the default timer. The
-    // triage classification above is a genuine wait by #8184's own
-    // rule and never sinks.
-    let to_sink = wk != "triage" && handoff_park(&progress, condition_defaulted, &condition);
-    // #8368: an explicit caller delay (delay_seconds / not_before in
-    // the request) is a caller-declared wait. The sink landing below
-    // keeps it as not_before even though every other wait field is
-    // NULL — discarding it re-served bound tasks immediately,
-    // defeating the park.
-    let explicit_delay = req.get("not_before").is_some_and(|v| !v.is_null())
-        || req.get("delay_seconds").is_some_and(|v| !v.is_null());
-    let work = (|| -> Result<Value, TErr> {
-        // #9487: both landings carry the holder guard; a park from
-        // a claim that changed after claimed_by read it writes
-        // nothing.
-        let upd = if to_sink {
-            let mut args = vec![
-                if explicit_delay {
-                    Arg::Text(not_before.clone())
-                } else {
-                    Arg::Null
-                },
-                Arg::Text(now_iso()),
-                Arg::Text(progress.to_string()),
-                Arg::Text(result.to_string()),
-                Arg::Text(now_iso()),
-                Arg::Int(task_id),
-            ];
-            args.extend(holder_guard_args(&worker, &row));
-            t.exec(
-                &format!(
-                    "UPDATE tasks SET status = 'handed_off', worker_id = NULL, lease_until = NULL, \
-                       not_before = ?, park_kind = NULL, wait_kind = NULL, ready_condition = NULL, \
-                       required_budget_minutes = NULL, \
-                       last_checked_at = ?, check_outcome = NULL, progress = ?, result = ?, \
-                       updated_at = ? WHERE id = ?{HOLDER_GUARD}"
-                ),
-                &args,
-            )?
-        } else {
-            let mut args = vec![
-                Arg::Text(not_before.clone()),
-                Arg::Text(park_kind.to_string()),
-                Arg::Text(wk.to_string()),
-                Arg::Text(condition.to_string()),
-                required_budget_arg,
-                Arg::Text(now_iso()),
-                Arg::Text(progress.to_string()),
-                Arg::Text(result.to_string()),
-                Arg::Text(now_iso()),
-                Arg::Int(task_id),
-            ];
-            args.extend(holder_guard_args(&worker, &row));
-            t.exec(
-                &format!(
-                    "UPDATE tasks SET status = 'parked', worker_id = NULL, lease_until = NULL, \
-                       not_before = ?, park_kind = ?, wait_kind = ?, ready_condition = ?, \
-                       required_budget_minutes = ?, \
-                       last_checked_at = ?, check_outcome = NULL, progress = ?, result = ?, \
-                       updated_at = ? WHERE id = ?{HOLDER_GUARD}"
-                ),
-                &args,
-            )?
-        };
-        if upd.affected == 0 {
-            return Ok(claim_changed("park_task", task_id));
-        }
-        t.exec("DELETE FROM leases WHERE task_id = ?", &[Arg::Int(task_id)])?;
-        if let Some(old) = &cleared {
-            on_binding_cleared(t, &worker, task_id, old, "park_task")?;
-        }
-        let detail = if to_sink {
-            json!({
-                "reason": reason, "status": "handed_off",
-                "park_kind": Value::Null, "wait_kind": Value::Null,
-                "not_before": if explicit_delay {
-                    Value::String(not_before.clone())
-                } else {
-                    Value::Null
-                },
-                "ready_condition": Value::Null,
-                "cleared_session_id": cleared,
-            })
-        } else {
-            json!({
-                "reason": reason, "status": "parked",
-                "park_kind": park_kind, "wait_kind": wk,
-                "not_before": not_before, "ready_condition": condition,
-                "required_budget_minutes": required_budget,
-                "cleared_session_id": cleared,
-            })
-        };
-        event(
-            t,
-            Some(&worker),
-            Some(task_id),
-            "parked",
-            &with_marks(&detail, &row),
-        )?;
-        let row = get_task(t, task_id).map(|r| r.unwrap_or(Value::Null))?;
-        verb_with_execution(t, req, row)
-    })();
-    match work {
-        Ok(v) => v,
-        Err(e) => terr(e),
-    }
-}
-
-/// Whether a task row may be woken by the /wake verb (#8184):
-/// only a parked (broker-held waiting) row. Claimed/queued rows
-/// are already in the claim flow; terminal rows are done.
-pub(crate) fn wake_eligible(status: &str) -> Result<(), String> {
-    match status {
-        "parked" => Ok(()),
-        // #8234: a sink row is not a wait and cannot be woken —
-        // it is already claimable; the refusal says so instead of
-        // the generic not-a-wait message.
-        "handed_off" => Err(
-            "task status handed_off cannot be woken: a handed_off row is not \
-             a wait — it is already claimable, claim it instead"
-                .to_string(),
-        ),
-        other => Err(format!(
-            "task status {other} cannot be woken (only parked waits)"
-        )),
-    }
-}
-
-/// The wake verb (#8184): release a broker-held wait NOW because
-/// its condition was satisfied — the triage step waking an item
-/// it just triaged is the canonical caller. The row returns to
-/// queued with its wait fields cleared, due immediately; the
-/// next claim is an ordinary execution claim. This replaces the
-/// lanes' 25-minute re-check loop as the wake path for recorded
-/// waits: the park TTL floor is only the backstop.
-/// Release a claimed task straight back to queued (#8217): the
-/// holder gives the item back to the pool NOW — no park timer, no
-/// attempt change (the claim happened; the `released` event
-/// carries the reason, and revive remains the cap-repair tool).
-/// One exception (#12901): when the released claim consumed the
-/// task's last attempt, a queued return would be a zombie — the
-/// claim pick (attempts < max_attempts) can never select the row
-/// again — so the release lands where an at-cap lease expiry
-/// lands (#6463): failed, with the release reason in last_error,
-/// and revive takes it from there.
-/// Holder-only, through the same claimed_by guard as checkpoint.
-/// This is the dispatch failure path: an item whose sub-task
-/// session failed to launch/bind returns to the pool immediately
-/// instead of sitting claimed-idle under the dispatcher.
-/// A release may also carry a platform limitation (#14993): the
-/// route-mismatch hand-back, recorded on the lane ledger so the
-/// claim pick stops offering the task to the wrong family.
-pub(crate) fn verb_release(t: &TursoBackend, req: &Value) -> Value {
-    let task_id = req_i64(req, "task_id").unwrap_or(0);
-    let worker = req_str(req, "worker").unwrap_or("").to_string();
-    let reason = req_str(req, "reason").unwrap_or("").to_string();
-    if reason.trim().is_empty() {
-        return fail(
-            2,
-            "release_repo_task: a release requires a reason              (--reason): the audit event is the only record of why              the item went back"
-                .to_string(),
-        );
-    }
-    // #14993: a release may carry a platform limitation -- the
-    // route-mismatch hand-back. A lane that draws a task routed to
-    // a seat it is not (a laptop checkout, an opencode-only
-    // packet) records the limitation as it hands the task back,
-    // and the claim pick (PLATFORM_LIMIT_PICK_CLAUSE) then never
-    // offers the task to another family again, instead of
-    // re-offering it on every redraw. Validated exactly like the
-    // lane verb's set (#8210): a real family, and a recorded
-    // reason of its own.
-    let limit_platform = req_str(req, "platform_limit").map(str::to_string);
-    let limit_reason = req_str(req, "platform_limit_reason").map(str::to_string);
-    if let Some(e) = platform_limit_error(limit_platform.as_deref(), limit_reason.as_deref()) {
-        return fail(2, format!("release_repo_task: {e}"));
-    }
-    let limit_family = limit_platform
-        .as_deref()
-        .and_then(|l| parse_platform(Some(l)).ok().flatten());
-    let row = match claimed_by(t, task_id, &worker, "release_repo_task", req) {
-        Ok(r) => r,
-        Err(v) => return v,
-    };
-    let work = (|| -> Result<Value, TErr> {
-        // A released claim never leaves a binding behind
-        // (migration 0023 §4's rule, mirrored from the claim path).
-        let progress = row.get("progress").cloned().unwrap_or(json!({}));
-        // #12901: where a released claim lands is the question
-        // lease expiry already answers — expire_leases'
-        // expiry_disposition oracle, computed on the same inputs
-        // (the sink shape is read from the progress BEFORE the
-        // binding is cleared, exactly as expire_leases reads it).
-        // Below the cap the row returns to queued as before. At
-        // the cap a queued return is the silent zombie of the
-        // claim→release churn (task 21418: four sessionless
-        // claim/release cycles in ~13 minutes left the row queued
-        // at attempts == max_attempts, unclaimable, counted as
-        // queued work, with nothing on the row recording why) —
-        // so an at-cap release fails the row with the release
-        // reason in last_error, and the audit event is the fail
-        // event, whose history transition (claimed → failed) is
-        // the true one. Sink rows are exempt, as in expire_leases:
-        // the sink pick serves them under its own rule.
-        let attempts = row.get("attempts").and_then(|v| v.as_i64()).unwrap_or(0);
-        let max_attempts = row
-            .get("max_attempts")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(crate::validate::TASK_DEFAULT_MAX_ATTEMPTS as i64);
-        let to_sink = expired_claim_returns_to_sink(&progress);
-        let fail_at_cap = !to_sink
-            && expiry_disposition(attempts, max_attempts) == ExpiryDisposition::FailAtCap;
-        let (progress, cleared) = clear_binding(&progress, "release_repo_task");
-        let cap_error = format!("released at attempt cap ({attempts}/{max_attempts}): {reason}");
-        let mut args = vec![];
-        let sql = if fail_at_cap {
-            args.push(Arg::Text(cap_error.clone()));
-            format!(
-                "UPDATE tasks SET status = 'failed', worker_id = NULL, \
-                   lease_until = NULL, not_before = NULL, park_kind = NULL, \
-                   wait_kind = NULL, last_error = ?, progress = ?, updated_at = ? \
-                 WHERE id = ?{HOLDER_GUARD}"
-            )
-        } else {
-            format!(
-                "UPDATE tasks SET status = 'queued', worker_id = NULL, \
-                   lease_until = NULL, not_before = NULL, park_kind = NULL, \
-                   wait_kind = NULL, progress = ?, updated_at = ? \
-                 WHERE id = ?{HOLDER_GUARD}"
-            )
-        };
-        args.push(Arg::Text(progress.to_string()));
-        args.push(Arg::Text(now_iso()));
-        args.push(Arg::Int(task_id));
-        args.extend(holder_guard_args(&worker, &row));
-        let upd = t.exec(&sql, &args)?;
-        if upd.affected == 0 {
-            return Ok(claim_changed("release_repo_task", task_id));
-        }
-        t.exec("DELETE FROM leases WHERE task_id = ?", &[Arg::Int(task_id)])?;
-        // #14993: record the limitation on the task's lane ledger
-        // (the row the claim pick reads). A claimed task may have
-        // no ledger row yet -- assignment creates one, a bare claim
-        // does not -- so the write upserts: update the row when one
-        // exists, insert a minimal one carrying just the limit
-        // when none does.
-        if let Some(fam) = &limit_family {
-            let upd = t.exec(
-                "UPDATE repo_task_lane_ledger SET platform_limit = ?, \
-                   platform_limit_reason = ?, updated_at = ? \
-                 WHERE task_id = ?",
-                &[
-                    Arg::Text(fam.clone()),
-                    arg_str(limit_reason.as_deref()),
-                    Arg::Text(now_iso()),
-                    Arg::Int(task_id),
-                ],
-            )?;
-            if upd.affected == 0 {
-                let queue = row
-                    .get("queue")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let now = now_iso();
-                t.exec(
-                    "INSERT INTO repo_task_lane_ledger \
-                     (queue, task_id, platform_limit, platform_limit_reason, assigned_by, assigned_at, updated_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    &[
-                        Arg::Text(queue),
-                        Arg::Int(task_id),
-                        Arg::Text(fam.clone()),
-                        arg_str(limit_reason.as_deref()),
-                        Arg::Text(worker.clone()),
-                        Arg::Text(now.clone()),
-                        Arg::Text(now),
-                    ],
-                )?;
-            }
-        }
-        touch_worker(t, &worker, Some(task_id))?;
-        if let Some(old) = &cleared {
-            on_binding_cleared(t, &worker, task_id, old, "release_repo_task")?;
-        }
-        // #12901: an at-cap release records a `failed` event (the
-        // verb_fail shape: the error text plus the release's own
-        // marks), so the history transition written for the event
-        // is the true claimed → failed; a below-cap release keeps
-        // the `released` event.
-        let (kind, detail) = if fail_at_cap {
-            (
-                "failed",
-                json!({
-                    "reason": reason, "error": cap_error,
-                    "attempts": attempts, "max_attempts": max_attempts,
-                    "released_at_cap": true,
-                    "via": "release_repo_task_turso",
-                    "cleared_session_id": cleared,
-                    "platform_limit": limit_family,
-                    "platform_limit_reason": limit_reason,
-                }),
-            )
-        } else {
-            (
-                "released",
-                json!({
-                    "reason": reason, "via": "release_repo_task_turso",
-                    "cleared_session_id": cleared,
-                    "platform_limit": limit_family,
-                    "platform_limit_reason": limit_reason,
-                }),
-            )
-        };
-        event(t, Some(&worker), Some(task_id), kind, &with_marks(&detail, &row))?;
-        let row = get_task(t, task_id).map(|r| r.unwrap_or(Value::Null))?;
-        Ok(ok(json!({ "row": row })))
-    })();
-    match work {
-        Ok(v) => v,
-        Err(e) => terr(e),
-    }
-}
-
-pub(crate) fn verb_wake(t: &TursoBackend, req: &Value) -> Value {
-    let task_id = req_i64(req, "task_id").unwrap_or(0);
-    let worker = req_str(req, "worker")
-        .unwrap_or("fleet-queue-cli")
-        .to_string();
-    let reason = req_str(req, "reason").unwrap_or("").to_string();
-    let work = (|| -> Result<Value, String> {
-        let Some(row) = get_task(t, task_id).map_err(|e| e)? else {
-            return Err(format!("wake_task: task {task_id} does not exist"));
-        };
-        let status = row
-            .get("status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let prev_wait_kind = row
-            .get("wait_kind")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        if status == "blocked" && dep_block_active(&row) {
-            // #8276: wake on a dep-blocked task forces an immediate
-            // recheck of that task — the only honest answer to
-            // "is the gate clear yet?" is the broker's own check.
-            // The recheck unblocks iff every dep has resolved; the
-            // row returned is the post-recheck state either way.
-            let mut cache = std::collections::HashMap::new();
-            dep_recheck_one(t, &row, &mut cache, now_unix()).map_err(|e| e)?;
-            return get_task(t, task_id)
-                .map(|r| r.unwrap_or(Value::Null))
-                .map_err(|e| e);
-        }
-        wake_eligible(&status).map_err(|e| format!("wake_task: task {task_id}: {e}"))?;
-        t.exec(
-            "UPDATE tasks SET status = 'queued', not_before = NULL, \
-               park_kind = NULL, wait_kind = NULL, worker_id = NULL, \
-               lease_until = NULL, updated_at = ? \
-             WHERE id = ? AND status = 'parked'",
-            &[Arg::Text(now_iso()), Arg::Int(task_id)],
-        )
-        .map_err(|e| e)?;
-        event(
-            t,
-            Some(&worker),
-            Some(task_id),
-            "woken",
-            &with_marks(
-                &json!({
-                    "reason": reason, "previous_status": status,
-                    "previous_wait_kind": prev_wait_kind,
-                    "via": "wake_task_turso",
-                }),
-                &row,
-            ),
-        )
-        .map_err(|e| e)?;
-        get_task(t, task_id)
-            .map(|r| r.unwrap_or(Value::Null))
-            .map_err(|e| e)
-    })();
-    match work {
-        Ok(row) if !row.is_null() => ok(json!({"row": row})),
-        Ok(_) => fail(5, format!("wake_task: task {task_id} does not exist")),
-        Err(e) if e.starts_with("wake_task:") => fail(5, e),
-        Err(e) => terr(e),
-    }
-}
+// Release/wake verbs live in lifecycle_wake.rs (split for #16255).
 
 // ---------------------------------------------------------------------------
 // Tests (#14100): reprioritize T1–T7 against a rusqlite-backed fake of
@@ -2475,10 +2446,15 @@ pub(crate) fn verb_wake(t: &TursoBackend, req: &Value) -> Value {
 // real SQL semantics, so the guarded CAS UPDATE, the claim order,
 // and the lease/worker/attempts invariance are exercised, not
 // mimicked). GitHub itself is not touched: the sync leg's contract
-// (queue-first, priority/*-only labels, durable outbox + visible
+// (queue-first, band-labels-only writes, durable outbox + visible
 // pending marker) is covered through the rows the verb commits
 // atomically and the broker source pins in queue_broker.rs.
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "bind_recovery_tests.rs"]
+#[allow(clippy::unwrap_used)]
+mod bind_recovery_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -2753,8 +2729,8 @@ mod reprioritize_tests {
     fn terminal_tasks_are_refused() {
         let (t, _) = fake_backend();
         for status in ["done", "failed", "cancelled"] {
-            let id = seed_task(&t, status, 90, json!({}), None);
-            let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 20, "worker": "w"}));
+            let id = seed_task(&t, status, 9, json!({}), None);
+            let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 2, "worker": "w"}));
             assert_eq!(out["ok"], false, "{status}: {out}");
             assert!(
                 out["error"].as_str().unwrap_or("").contains("terminal"),
@@ -2764,24 +2740,60 @@ mod reprioritize_tests {
         }
     }
 
-    /// T6b: off-scale targets are refused with the scale error.
+    /// T6b: values outside 1..=999 are refused with the profile error.
     #[test]
-    fn off_scale_targets_are_refused() {
+    fn out_of_range_priority_targets_are_refused() {
         let (t, _) = fake_backend();
-        let id = seed_task(&t, "queued", 90, json!({}), None);
-        for bad in [json!(15), json!(25), json!(5), json!(99), json!("high")] {
+        let id = seed_task(&t, "queued", 9, json!({}), None);
+        for bad in [json!(0), json!(1000), json!("high")] {
             let out =
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"].as_str().unwrap_or("").contains("design scale"),
+                out["error"].as_str().unwrap_or("").contains("priority"),
                 "{bad}: {out}"
             );
         }
         // The row is untouched by every refusal.
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 90);
+        assert_eq!(row["priority"], 9);
         assert!(events_for(&t, id, "reprioritized").is_empty());
+    }
+
+    /// #16857: the ratified anchors are settable targets, and the sync
+    /// intent the verb commits projects them faithfully — 15 → `expedite`,
+    /// 25 → `next-up`, never `priority/high`. The stored row, the packet
+    /// mirror and the outbox label all carry the band the operator
+    /// asked for.
+    #[test]
+    fn ratified_band_targets_round_trip() {
+        let (t, _) = fake_backend();
+        let id = seed_task(
+            &t,
+            "queued",
+            4,
+            json!({"priority": 4, "repo": "developing-today/code", "issue": {"number": 7030}}),
+            None,
+        );
+        for (target, label) in [(15, "expedite"), (25, "next-up"), (20, "priority/high")] {
+            let out = verb_reprioritize(
+                &t,
+                &json!({"task_id": id, "priority": target, "worker": "w"}),
+            );
+            assert_eq!(out["ok"], true, "{target}: {out}");
+            let row = get_task(&t, id).unwrap().unwrap();
+            assert_eq!(row["priority"], target);
+            assert_eq!(row["payload"]["priority"], target);
+            let outbox = t
+                .query_objs(
+                    "SELECT label FROM reprioritize_sync_outbox WHERE task_id = ? AND state = 'pending' ORDER BY id DESC LIMIT 1",
+                    &[Arg::Int(id)],
+                    &[],
+                )
+                .unwrap();
+            assert_eq!(outbox.len(), 1, "{target}: {outbox:?}");
+            assert_eq!(outbox[0]["label"], label, "{target}");
+        }
     }
 
     /// T2: the reprioritized event carries from/to/category/actor and
@@ -2792,21 +2804,21 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "queued",
-            90,
+            9,
             json!({"repo": "developing-today/code", "issue": {"number": 1}}),
             None,
         );
         let out = verb_reprioritize(
             &t,
-            &json!({"task_id": id, "priority": 20, "worker": "conductor", "reason": "hot"}),
+            &json!({"task_id": id, "priority": 2, "worker": "conductor", "reason": "hot"}),
         );
         assert_eq!(out["ok"], true, "{out}");
         let evs = events_for(&t, id, "reprioritized");
         assert_eq!(evs.len(), 1, "{evs:?}");
         let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
-        assert_eq!(detail["from"], 90);
-        assert_eq!(detail["to"], 20);
-        assert_eq!(detail["category"], "high");
+        assert_eq!(detail["from"], 9);
+        assert_eq!(detail["to"], 2);
+        assert_eq!(detail["category"], "critical");
         assert_eq!(detail["actor"], "conductor");
         assert_eq!(detail["reason"], "hot");
         assert_eq!(detail["task_id"], id);
@@ -2818,7 +2830,7 @@ mod reprioritize_tests {
     #[test]
     fn claimed_task_changes_priority_only() {
         let (t, _) = fake_backend();
-        let id = seed_task(&t, "claimed", 90, json!({}), Some("holder-1"));
+        let id = seed_task(&t, "claimed", 9, json!({}), Some("holder-1"));
         t.exec(
             "UPDATE tasks SET attempts = 3 WHERE id = ?",
             &[Arg::Int(id)],
@@ -2827,11 +2839,11 @@ mod reprioritize_tests {
         let before = get_task(&t, id).unwrap().unwrap();
         let out = verb_reprioritize(
             &t,
-            &json!({"task_id": id, "priority": 30, "worker": "conductor"}),
+            &json!({"task_id": id, "priority": 3, "worker": "conductor"}),
         );
         assert_eq!(out["ok"], true, "{out}");
         let after = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(after["priority"], 30);
+        assert_eq!(after["priority"], 3);
         for k in ["worker_id", "lease_until", "attempts", "status"] {
             assert_eq!(after[k], before[k], "column {k} moved");
         }
@@ -2845,15 +2857,15 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "queued",
-            90,
-            json!({"priority": 90, "repo": "developing-today/code", "issue": {"number": 2}}),
+            9,
+            json!({"priority": 9, "repo": "developing-today/code", "issue": {"number": 2}}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 40, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 4, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 40);
-        assert_eq!(row["payload"]["priority"], 40);
+        assert_eq!(row["priority"], 4);
+        assert_eq!(row["payload"]["priority"], 4);
         // Claim-guard revalidation: the row priority is on-scale and
         // the packet mirror agrees.
         assert!(crate::validate::PRIORITY_SCALE.contains(&row["priority"].as_i64().unwrap()));
@@ -2861,14 +2873,14 @@ mod reprioritize_tests {
         let bare = seed_task(
             &t,
             "parked",
-            90,
+            9,
             json!({"repo": "developing-today/code"}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 20, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
-        assert_eq!(row["priority"], 20);
+        assert_eq!(row["priority"], 2);
         assert!(row["payload"].get("priority").is_none());
         // Queue-only change notes that no issue is linked.
         let evs = events_for(&t, bare, "reprioritized");
@@ -2882,8 +2894,8 @@ mod reprioritize_tests {
     #[test]
     fn reprioritize_flips_claim_order() {
         let (t, _) = fake_backend();
-        let early = seed_task(&t, "queued", 70, json!({}), None);
-        let late = seed_task(&t, "queued", 90, json!({}), None);
+        let early = seed_task(&t, "queued", 7, json!({}), None);
+        let late = seed_task(&t, "queued", 9, json!({}), None);
         let first_before: Vec<Value> = t
             .query_objs(
                 "SELECT id FROM tasks WHERE status = 'queued' ORDER BY priority ASC, id ASC LIMIT 1",
@@ -2892,7 +2904,7 @@ mod reprioritize_tests {
             )
             .unwrap();
         assert_eq!(first_before[0]["id"], early);
-        let out = verb_reprioritize(&t, &json!({"task_id": late, "priority": 20, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": late, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let first_after: Vec<Value> = t
             .query_objs(
@@ -2913,16 +2925,16 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "blocked",
-            90,
-            json!({"priority": 90, "repo": "developing-today/code", "issue": {"number": 14100}}),
+            9,
+            json!({"priority": 9, "repo": "developing-today/code", "issue": {"number": 14100}}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 10, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 1, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         // The row carries the visible pending marker fleet queue show reads.
         // (json_set stores the boolean as 1 — the production readback shape.)
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 10);
+        assert_eq!(row["priority"], 1);
         assert!(
             row["progress"]["reprioritize_sync_pending"] == json!(1)
                 || row["progress"]["reprioritize_sync_pending"] == json!(true),
@@ -2941,11 +2953,13 @@ mod reprioritize_tests {
         assert_eq!(rows[0]["repo"], "developing-today/code");
         assert_eq!(rows[0]["issue"], 14100);
         assert_eq!(rows[0]["category"], "critical");
+        // Priority 1 uses its category label; the 15 anchor keeps the
+        // separate expedite label in the dedicated band-projection test.
         assert_eq!(rows[0]["label"], "priority/critical");
         assert_eq!(rows[0]["state"], "pending");
         // Queue-only tasks produce no sync row and no pending marker.
-        let bare = seed_task(&t, "queued", 90, json!({}), None);
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 20, "worker": "w"}));
+        let bare = seed_task(&t, "queued", 9, json!({}), None);
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 25, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
         assert!(row["progress"].get("reprioritize_sync_pending").is_none());
@@ -2964,7 +2978,7 @@ mod reprioritize_tests {
     /// Park one claimed task with a caller-supplied ready
     /// condition; returns (task id, park envelope).
     fn park_with_condition(t: &TursoBackend) -> (i64, Value) {
-        let id = seed_task(t, "claimed", 90, json!({}), Some("w"));
+        let id = seed_task(t, "claimed", 9, json!({}), Some("w"));
         let out = verb_park(
             t,
             &json!({
@@ -3306,6 +3320,125 @@ mod task_history_tests {
         let blocked = rows.iter().find(|r| r["kind"] == "blocked").unwrap();
         assert_eq!(blocked["to_status"], "blocked");
         assert_eq!(blocked["actor"], "oracle-w");
+    }
+
+    /// Oracle (#16904 item 2): a completion records its telemetry
+    /// on the stored result and on the completed event. Caller
+    /// fields win; fields the caller left out are filled from the
+    /// claim stamp (a route-provider stamp fills pool, never
+    /// model; a "default" variant is not an effort); cost_usd is
+    /// never invented. Before this, the broker stored the result
+    /// verbatim and the completed event carried no telemetry at
+    /// all, so completions arriving outside the filling client
+    /// recorded another null row for #4919's measurement.
+    #[test]
+    fn verb_complete_records_completion_telemetry_16904() {
+        let (t, _) = fake_backend();
+        let run_scenario = |queue: &str,
+                            issue_no: i64,
+                            claim: Value,
+                            mut result: Value|
+         -> (Value, Value) {
+            let disposition = json!({
+                "checked_at": now_iso(), "source": "oracle",
+                "issue": {"number": issue_no, "state": "closed", "closed_at": now_iso()},
+                "pulls": [{"number": 16925, "state": "closed", "merged_at": now_iso()}],
+                "verdict": "merged_verified"
+            });
+            let enq = verb_enqueue(
+                &t,
+                &json!({"queue": queue, "packet": {
+                    "title": "telemetry oracle", "priority": 90,
+                    "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{issue_no}"),
+                    "payload": {
+                        "schema": "repo-task/v1", "kind": "small_fix",
+                        "repo": "developing-today/code", "problem": "p", "priority_reason": "r",
+                        "evidence": ["e"], "acceptance": ["a"], "tests": ["t"], "context_refs": [],
+                        "scope": {"include": ["x"], "exclude": ["y"]}, "risk": {"level": "low", "flags": []},
+                        "timebox_minutes": 45, "issue": {"number": issue_no},
+                        "dedupe": {"checked_at": "2026-11-29T00:00:00Z", "basis": "test"}
+                    }
+                }}),
+            );
+            assert_eq!(enq["ok"], true, "{enq}");
+            let id = enq["row"]["id"].as_i64().expect("enqueued task id");
+            let mut claim_req = json!({"worker": "oracle-w", "queue": queue});
+            for (k, v) in claim.as_object().unwrap() {
+                claim_req[k] = v.clone();
+            }
+            let c = verb_claim(&t, &claim_req);
+            assert_eq!(c["ok"], true, "{c}");
+            result["evidence"] = json!("https://github.com/developing-today/code/pull/16925");
+            result["disposition"] = disposition;
+            let done = verb_complete(
+                &t,
+                &json!({"task_id": id, "worker": "oracle-w", "result": result}),
+            );
+            assert_eq!(done["ok"], true, "{done}");
+            let row = get_task(&t, id).unwrap().unwrap();
+            let evs = events_for(&t, id, "completed");
+            assert_eq!(evs.len(), 1, "exactly one completed event");
+            let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
+            (row["result"].clone(), detail["telemetry"].clone())
+        };
+
+        // (a) No caller telemetry: the claim stamp supplies model
+        // and effort; pool and cost stay honestly null.
+        let (stored, event_tel) = run_scenario(
+            "tel-a",
+            16904,
+            json!({"session_id": "ses_a", "model_provider": "anthropic",
+                   "model_id": "claude-sonnet-5-5", "model_variant": "high"}),
+            json!({}),
+        );
+        assert_eq!(stored["model"], json!("claude-sonnet-5-5"), "{stored}");
+        assert_eq!(stored["effort"], json!("high"), "{stored}");
+        assert_eq!(stored["pool"], Value::Null, "{stored}");
+        assert_eq!(stored["cost_usd"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": null, "model": "claude-sonnet-5-5", "effort": "high", "cost_usd": null}),
+            "{event_tel}"
+        );
+
+        // (b) Route-provider stamp: claim_model is the pool (route
+        // id), never the model; a "default" variant is no effort.
+        let (stored, event_tel) = run_scenario(
+            "tel-b",
+            16905,
+            json!({"session_id": "ses_b", "model_provider": "opencode-route",
+                   "model_id": "workhorse", "model_variant": "default"}),
+            json!({}),
+        );
+        assert_eq!(stored["pool"], json!("workhorse"), "{stored}");
+        assert_eq!(stored["model"], Value::Null, "{stored}");
+        assert_eq!(stored["effort"], Value::Null, "{stored}");
+        assert_eq!(stored["cost_usd"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": "workhorse", "model": null, "effort": null, "cost_usd": null}),
+            "{event_tel}"
+        );
+
+        // (c) Caller fields win where well-formed; the rest fill
+        // from the claim stamp; an ill-typed caller field (pool as
+        // a number) is sanitized to the honest value.
+        let (stored, event_tel) = run_scenario(
+            "tel-c",
+            16906,
+            json!({"session_id": "ses_c", "model_provider": "anthropic",
+                   "model_id": "claim-model", "model_variant": "low"}),
+            json!({"model": "caller-model", "cost_usd": 2.5, "pool": 42}),
+        );
+        assert_eq!(stored["model"], json!("caller-model"), "{stored}");
+        assert_eq!(stored["effort"], json!("low"), "{stored}");
+        assert_eq!(stored["cost_usd"], json!(2.5), "{stored}");
+        assert_eq!(stored["pool"], Value::Null, "{stored}");
+        assert_eq!(
+            event_tel,
+            json!({"pool": null, "model": "caller-model", "effort": "low", "cost_usd": 2.5}),
+            "{event_tel}"
+        );
     }
 
     /// Oracle (#14170 Q1): backfill inserts one row per mapped event
@@ -3746,6 +3879,1308 @@ mod task_labels_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod manual_claim_override_audit_tests {
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use serde_json::{Value, json};
+
+    const QUEUE: &str = "repo-health-code-pilot";
+
+    fn packet(number: i64) -> Value {
+        json!({
+            "title": format!("manual claim oracle {number}"),
+            "priority": 50,
+            "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{number}"),
+            "payload": {
+                "schema": "repo-task/v1",
+                "kind": "small_fix",
+                "repo": "developing-today/code",
+                "problem": "manual claim test fixture",
+                "priority_reason": "test oracle",
+                "evidence": ["fixture"],
+                "acceptance": ["fixture"],
+                "tests": ["fixture"],
+                "context_refs": [],
+                "scope": {"include": ["fixture"], "exclude": ["none"]},
+                "risk": {"level": "low", "flags": []},
+                "timebox_minutes": 45,
+                "issue": {"number": number},
+                "dedupe": {"checked_at": "2026-11-26T00:00:00Z", "basis": "test"}
+            }
+        })
+    }
+
+    #[test]
+    fn manual_override_records_full_audit_9178() {
+        // Oracle: the prior park state and explicit actor are auditable on
+        // both the task result and the claimed event; unrelated result data
+        // and historical attempt counts survive.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91781)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        t.exec(
+            "UPDATE tasks SET status = 'parked', attempts = 2, max_attempts = 5, \
+             not_before = '2027-01-01T00:00:00Z', park_kind = 'backoff', \
+             wait_kind = 'dependency', ready_condition = ?, result = ? WHERE id = ?",
+            &[
+                Arg::Text(json!({"kind": "time", "until": "2027-01-01T00:00:00Z"}).to_string()),
+                Arg::Text(
+                    json!({"park_reason": "waiting on dependency", "unrelated": {"keep": true}})
+                        .to_string(),
+                ),
+                Arg::Int(id),
+            ],
+        )
+        .unwrap();
+        let before = get_task(&t, id).unwrap().expect("parked task");
+        assert_eq!(
+            claim_guard_reason(&before),
+            None,
+            "fixture must be claimable: {before}"
+        );
+
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "manual-override-worker",
+                "queue": QUEUE,
+                "lane": "manual-override-lane",
+                "task_id": id,
+                "session_id": "ses_manual_override",
+                "manual_override": "  dependency independently verified  "
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], id, "{out}");
+        let row = get_task(&t, id).unwrap().expect("claimed task row");
+        assert_eq!(row["status"], "claimed");
+        assert_eq!(row["attempts"], 2);
+        assert_eq!(row["max_attempts"], 5);
+        for field in ["not_before", "park_kind", "wait_kind", "ready_condition"] {
+            assert!(row[field].is_null(), "{field}: {row}");
+        }
+        let expected_audit = json!({
+            "reason": "dependency independently verified",
+            "claimed_at": row["claimed_at"],
+            "worker_id": "manual-override-worker",
+            "lane_id": "manual-override-lane",
+            "session_id": "ses_manual_override",
+            "previous_status": "parked",
+            "previous_attempts": before["attempts"],
+            "previous_max_attempts": before["max_attempts"],
+            "previous_not_before": before["not_before"],
+            "previous_park_reason": before["result"]["park_reason"],
+            "previous_park_kind": before["park_kind"],
+            "previous_wait_kind": before["wait_kind"],
+            "previous_ready_condition": before["ready_condition"]
+        });
+        assert_eq!(row["result"]["manual_override"], expected_audit);
+        let mut expected_result = before["result"].clone();
+        expected_result["manual_override"] = expected_audit.clone();
+        assert_eq!(row["result"], expected_result);
+        let events = events_for(&t, id, "claimed");
+        assert_eq!(events.len(), 1);
+        let detail: Value = serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["manual_override"], expected_audit);
+    }
+
+    #[test]
+    fn max_attempts_manual_override_preserves_history_and_is_idempotent_9178() {
+        // Oracle: a capped parked task refuses without explicit intent;
+        // override claims atomically without changing historical attempts,
+        // records its full prior state, retries for the same owner are
+        // idempotent, and another owner cannot disturb the live claim.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91783)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        t.exec(
+            "UPDATE tasks SET status = 'parked', attempts = 5, max_attempts = 5, \
+             not_before = '2027-01-01T00:00:00Z', park_kind = 'backoff', \
+             wait_kind = 'dependency', result = ? WHERE id = ?",
+            &[
+                Arg::Text(json!({"park_reason": "retry budget exhausted"}).to_string()),
+                Arg::Int(id),
+            ],
+        )
+        .unwrap();
+        let before = get_task(&t, id).unwrap().expect("capped parked task");
+        assert_eq!(
+            claim_guard_reason(&before),
+            None,
+            "fixture must be claimable: {before}"
+        );
+
+        let refused = verb_claim(
+            &t,
+            &json!({"worker": "max-attempt-worker", "queue": QUEUE, "task_id": id}),
+        );
+        assert_eq!(
+            refused["ok"], true,
+            "refusal is a clean no-claim result: {refused}"
+        );
+        assert!(refused.get("row").is_none_or(Value::is_null), "{refused}");
+        assert_eq!(get_task(&t, id).unwrap().unwrap(), before);
+
+        let request = json!({
+            "worker": "max-attempt-worker",
+            "queue": QUEUE,
+            "lane": "max-attempt-lane",
+            "task_id": id,
+            "session_id": "ses_max_attempt_override",
+            "manual_override": "  retry after independent review  "
+        });
+        let claimed = verb_claim(&t, &request);
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        assert_eq!(claimed["row"]["attempts"], 5, "{claimed}");
+        assert_eq!(claimed["row"]["max_attempts"], 5, "{claimed}");
+        let row = get_task(&t, id).unwrap().expect("claimed task");
+        let audit = &row["result"]["manual_override"];
+        assert_eq!(audit["previous_status"], "parked");
+        assert_eq!(audit["previous_attempts"], 5);
+        assert_eq!(audit["previous_max_attempts"], 5);
+        assert_eq!(audit["previous_not_before"], "2027-01-01T00:00:00Z");
+        assert_eq!(audit["previous_park_reason"], "retry budget exhausted");
+        assert_eq!(audit["previous_park_kind"], "backoff");
+        assert_eq!(audit["previous_wait_kind"], "dependency");
+        assert_eq!(audit["reason"], "retry after independent review");
+        assert_eq!(audit["worker_id"], "max-attempt-worker");
+        assert_eq!(audit["lane_id"], "max-attempt-lane");
+        assert_eq!(audit["session_id"], "ses_max_attempt_override");
+        assert!(
+            audit["claimed_at"]
+                .as_str()
+                .is_some_and(|at| !at.is_empty())
+        );
+        let events = events_for(&t, id, "claimed");
+        let detail: Value =
+            serde_json::from_str(events.last().unwrap()["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["manual_override"], *audit);
+
+        let retry = verb_claim(&t, &request);
+        assert_eq!(
+            retry["ok"], true,
+            "same-owner retry should succeed idempotently: {retry}"
+        );
+        assert_eq!(retry["row"], row);
+        let other_owner = verb_claim(
+            &t,
+            &json!({
+                "worker": "different-worker", "queue": QUEUE, "lane": "other-lane",
+                "task_id": id, "session_id": "ses_other",
+                "manual_override": "different reason"
+            }),
+        );
+        assert!(
+            other_owner.get("row").is_none_or(Value::is_null),
+            "{other_owner}"
+        );
+        let after = get_task(&t, id).unwrap().expect("live claim remains");
+        assert_eq!(after["worker_id"], "max-attempt-worker");
+        assert_eq!(after["attempts"], 5);
+    }
+
+    #[test]
+    fn first_boot_honors_manual_override_same_condition_repark_refused_9178() {
+        // Oracle for #9178 §2's remaining criterion (FDR-0002): the
+        // boot trap — a worker booting under a manual claim whose
+        // supervision re-parks for the UNCHANGED recorded condition
+        // must keep the task claimed, with the honored override on
+        // the refusal record. A materially new condition may still
+        // park it, and the new condition is recorded.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91785)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let claimed = verb_claim(
+            &t,
+            &json!({"worker": "boot-worker", "queue": QUEUE, "task_id": id}),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        let condition = json!({"kind": "dependency", "on": ["queue:42"]});
+        let parked = verb_park(
+            &t,
+            &json!({
+                "worker": "boot-worker", "task_id": id,
+                "reason": "waiting on dependency", "ready_condition": condition.clone(),
+            }),
+        );
+        assert_eq!(parked["ok"], true, "{parked}");
+
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "boot-worker", "queue": QUEUE, "task_id": id,
+                "session_id": "ses_boot_override",
+                "manual_override": "dependency independently verified"
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let row = get_task(&t, id).unwrap().expect("claimed task row");
+        assert_eq!(row["status"], "claimed");
+        assert_eq!(row["attempts"], 1);
+        let audit = row["result"]["manual_override"].clone();
+        assert_eq!(audit["previous_wait_kind"], "external");
+        assert_eq!(audit["previous_ready_condition"], condition);
+
+        // First boot: supervision re-evaluates the unchanged
+        // condition and re-parks. The override holds.
+        let boot = verb_park(
+            &t,
+            &json!({
+                "worker": "boot-worker", "task_id": id,
+                "reason": "waiting on dependency", "ready_condition": condition.clone(),
+            }),
+        );
+        assert_eq!(
+            boot["ok"], false,
+            "same-condition re-park under a live manual override must refuse: {boot}"
+        );
+        assert!(
+            boot["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("manual-claim override")),
+            "{boot}"
+        );
+        let row = get_task(&t, id).unwrap().expect("task row");
+        assert_eq!(row["status"], "claimed");
+        assert_eq!(row["worker_id"], "boot-worker");
+        assert_eq!(row["attempts"], 1);
+        assert_eq!(row["result"]["manual_override"], audit);
+        let refusals = events_for(&t, id, "park_refused");
+        assert_eq!(refusals.len(), 1, "one recorded refusal");
+        let detail: Value = serde_json::from_str(refusals[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["refusal"], "manual_override_honored");
+        assert_eq!(detail["manual_override"], audit);
+
+        // A materially new condition may still park, and records
+        // itself.
+        let new_condition = json!({"kind": "review", "by": "owner"});
+        let parked = verb_park(
+            &t,
+            &json!({
+                "worker": "boot-worker", "task_id": id,
+                "reason": "needs owner review", "ready_condition": new_condition.clone(),
+            }),
+        );
+        assert_eq!(parked["ok"], true, "{parked}");
+        let row = get_task(&t, id).unwrap().expect("parked task row");
+        assert_eq!(row["status"], "parked");
+        assert_eq!(row["wait_kind"], "review");
+        assert_eq!(row["ready_condition"], new_condition);
+        assert_eq!(row["result"]["park_reason"], "needs owner review");
+    }
+
+    #[test]
+    fn first_boot_honors_manual_override_default_timer_repark_refused_16392() {
+        // Oracle for #16392: a bare (default-timer) park stores
+        // {"kind": "time", "until": T1}; a bare re-park under the
+        // manual override mints a FRESH until (T2), so exact
+        // ready_condition equality can never hold — yet it is the
+        // unchanged wait and the §2 cover must still refuse it.
+        // Fixed explicit not_before values keep the repro
+        // deterministic (no wall-clock dependence).
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91786)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let claimed = verb_claim(
+            &t,
+            &json!({"worker": "timer-boot-worker", "queue": QUEUE, "task_id": id}),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        let parked = verb_park(
+            &t,
+            &json!({
+                "worker": "timer-boot-worker", "task_id": id,
+                "reason": "supervision backoff", "not_before": "2027-01-01T00:00:00Z",
+            }),
+        );
+        assert_eq!(parked["ok"], true, "{parked}");
+        let before = get_task(&t, id).unwrap().expect("parked task row");
+        assert_eq!(before["wait_kind"], "timer", "{before}");
+        assert_eq!(before["ready_condition"]["kind"], "time", "{before}");
+
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "timer-boot-worker", "queue": QUEUE, "task_id": id,
+                "session_id": "ses_timer_boot_override",
+                "manual_override": "timer wait independently verified"
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let row = get_task(&t, id).unwrap().expect("claimed task row");
+        assert_eq!(row["status"], "claimed");
+        let audit = row["result"]["manual_override"].clone();
+        assert_eq!(audit["previous_wait_kind"], "timer");
+        assert_eq!(audit["previous_ready_condition"], before["ready_condition"]);
+
+        // Boot re-parks bare with a later explicit not_before: the
+        // stored condition's until differs from the recorded one,
+        // but the wait is unchanged — the override must hold.
+        let boot = verb_park(
+            &t,
+            &json!({
+                "worker": "timer-boot-worker", "task_id": id,
+                "reason": "supervision backoff", "not_before": "2027-06-01T00:00:00Z",
+            }),
+        );
+        assert_eq!(
+            boot["ok"], false,
+            "default-timer re-park under a live manual override must refuse: {boot}"
+        );
+        assert!(
+            boot["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("manual-claim override")),
+            "{boot}"
+        );
+        let row = get_task(&t, id).unwrap().expect("task row");
+        assert_eq!(row["status"], "claimed");
+        assert_eq!(row["result"]["manual_override"], audit);
+        let refusals = events_for(&t, id, "park_refused");
+        assert_eq!(refusals.len(), 1, "one recorded refusal");
+        let detail: Value = serde_json::from_str(refusals[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["refusal"], "manual_override_honored");
+    }
+
+    #[test]
+    fn ordinary_queued_by_id_claim_keeps_attempt_increment_9178() {
+        // Oracle: a normal queued by-ID claim still increments attempts
+        // and does not create a manual-override audit record.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91784)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let claimed = verb_claim(
+            &t,
+            &json!({"worker": "ordinary-queued-worker", "queue": QUEUE, "task_id": id}),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        assert_eq!(claimed["row"]["status"], "claimed");
+        assert_eq!(claimed["row"]["attempts"], 1);
+        assert!(claimed["row"]["result"].get("manual_override").is_none());
+    }
+
+    #[test]
+    fn parked_by_id_claim_without_manual_override_still_refuses_9178() {
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91782)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        t.exec(
+            "UPDATE tasks SET status = 'parked', attempts = 3, max_attempts = 5, \
+             not_before = '2027-01-01T00:00:00Z', park_kind = 'backoff', \
+             result = ? WHERE id = ?",
+            &[
+                Arg::Text(json!({"park_reason": "waiting on dependency"}).to_string()),
+                Arg::Int(id),
+            ],
+        )
+        .unwrap();
+        let before = get_task(&t, id).unwrap().expect("parked task");
+        assert_eq!(
+            claim_guard_reason(&before),
+            None,
+            "fixture must be claimable: {before}"
+        );
+
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "ordinary-worker", "queue": QUEUE, "task_id": id}),
+        );
+        assert_eq!(out["ok"], true, "refusal is a clean no-claim result: {out}");
+        assert!(out.get("row").is_none_or(Value::is_null), "{out}");
+        let row = get_task(&t, id).unwrap().expect("parked task row");
+        assert_eq!(row["status"], "parked");
+        assert_eq!(row["attempts"], 3);
+        assert_eq!(row["result"]["park_reason"], "waiting on dependency");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod manual_claim_override_tests {
+    use super::reprioritize_tests::fake_backend;
+    use super::*;
+    use serde_json::{Value, json};
+
+    const QUEUE: &str = "repo-health-code-pilot";
+
+    fn packet(number: i64) -> Value {
+        json!({
+            "title": format!("manual claim oracle {number}"),
+            "priority": 50,
+            "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{number}"),
+            "payload": {
+                "schema": "repo-task/v1",
+                "kind": "small_fix",
+                "repo": "developing-today/code",
+                "problem": "manual claim test fixture",
+                "priority_reason": "test oracle",
+                "evidence": ["fixture"],
+                "acceptance": ["fixture"],
+                "tests": ["fixture"],
+                "context_refs": [],
+                "scope": {"include": ["fixture"], "exclude": ["none"]},
+                "risk": {"level": "low", "flags": []},
+                "timebox_minutes": 45,
+                "issue": {"number": number},
+                "dedupe": {"checked_at": "2026-11-26T00:00:00Z", "basis": "test"}
+            }
+        })
+    }
+
+    #[test]
+    fn manual_override_claims_parked_task_and_preserves_attempts_9178() {
+        // Oracle: a parked row under its cap is claimed with an explicit
+        // reason, but its historical attempts and cap remain unchanged.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91781)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        t.exec(
+            "UPDATE tasks SET status = 'parked', attempts = 2, max_attempts = 5, \
+             not_before = '2027-01-01T00:00:00Z', park_kind = 'backoff', \
+             wait_kind = 'dependency', ready_condition = ?, result = ? WHERE id = ?",
+            &[
+                Arg::Text(json!({"kind": "time", "until": "2027-01-01T00:00:00Z"}).to_string()),
+                Arg::Text(json!({"park_reason": "waiting on dependency"}).to_string()),
+                Arg::Int(id),
+            ],
+        )
+        .unwrap();
+        let before = get_task(&t, id).unwrap().expect("parked task");
+        assert_eq!(
+            claim_guard_reason(&before),
+            None,
+            "fixture must be claimable: {before}"
+        );
+
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "manual-override-worker",
+                "queue": QUEUE,
+                "lane": "manual-override-lane",
+                "task_id": id,
+                "session_id": "ses_manual_override",
+                "manual_override": "dependency independently verified"
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], id, "{out}");
+        let row = get_task(&t, id).unwrap().expect("claimed task row");
+        assert_eq!(row["status"], "claimed");
+        assert_eq!(row["attempts"], 2);
+        assert_eq!(row["max_attempts"], 5);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod resume_session_storage_tests {
+    // #9178 §1 (FDR-0001), storage slice: `resume_session_id`
+    // persists from packet to row; the claim wire is a later slice,
+    // so the claim/pick path must behave exactly as before.
+    // Oracle: the task row is the contract.
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use crate::validate::{task_from_packet, validate_packet};
+    use serde_json::{Value, json};
+
+    const QUEUE: &str = "repo-health-code-pilot";
+
+    fn packet(number: i64) -> Value {
+        json!({
+            "title": format!("resume storage oracle {number}"),
+            "priority": 50,
+            "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{number}"),
+            "payload": {
+                "schema": "repo-task/v1",
+                "kind": "small_fix",
+                "repo": "developing-today/code",
+                "problem": "resume storage test fixture",
+                "priority_reason": "test oracle",
+                "evidence": ["fixture"],
+                "acceptance": ["fixture"],
+                "tests": ["fixture"],
+                "context_refs": [],
+                "scope": {"include": ["fixture"], "exclude": ["none"]},
+                "risk": {"level": "low", "flags": []},
+                "timebox_minutes": 45,
+                "issue": {"number": number},
+                "dedupe": {"checked_at": "2026-11-26T00:00:00Z", "basis": "test"}
+            }
+        })
+    }
+
+    fn packet_with_hint(number: i64, hint: Value) -> Value {
+        let mut p = packet(number);
+        p["resume_session_id"] = hint;
+        p
+    }
+
+    #[test]
+    fn resume_hint_persists_from_packet_to_row_9178() {
+        // Oracle: a packet hint lands on the row verbatim and is
+        // audit-visible on the enqueued event.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(
+            &t,
+            &json!({"queue": QUEUE, "packet": packet_with_hint(91801, json!("ses_resume_target"))}),
+        );
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let row = get_task(&t, id).unwrap().expect("task row");
+        assert_eq!(
+            row["resume_session_id"],
+            json!("ses_resume_target"),
+            "{row}"
+        );
+        assert_eq!(
+            enqueued["row"]["resume_session_id"],
+            json!("ses_resume_target"),
+            "{enqueued}"
+        );
+        let events = events_for(&t, id, "enqueued");
+        assert_eq!(events.len(), 1);
+        let detail: Value = serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            detail["resume_session_id"],
+            json!("ses_resume_target"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn absent_hint_reads_null_9178() {
+        // Oracle: no hint in the packet means NULL on the row —
+        // never an empty string — so "no hint" stays one state.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91802)}));
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let row = get_task(&t, id).unwrap().expect("task row");
+        assert!(row["resume_session_id"].is_null(), "{row}");
+    }
+
+    #[test]
+    fn resume_hint_survives_rich_list_readback_16939() {
+        // Oracle (#16939 gap 1): the hint verb_enqueue persists on
+        // the row is visible through the rich /list read-back — the
+        // claimant's own read path (poll's rich /list). Before the
+        // fix the rich projection in verb_list omitted
+        // resume_session_id (the #14317 defect shape), so a hinted
+        // task read back null even though the stored row carried
+        // the hint. An unhinted task reads back null, never a
+        // fabricated value.
+        let (t, _) = fake_backend();
+        let enqueued = verb_enqueue(
+            &t,
+            &json!({"queue": QUEUE, "packet": packet_with_hint(91805, json!("ses_resume_target"))}),
+        );
+        assert_eq!(enqueued["ok"], true, "{enqueued}");
+        let id = enqueued["row"]["id"].as_i64().expect("task id");
+        let list = verb_list(&t, &json!({"rich": true, "task": id, "limit": 1}));
+        assert_eq!(list["ok"], true, "{list}");
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert_eq!(
+            rows[0]["resume_session_id"],
+            json!("ses_resume_target"),
+            "{list}"
+        );
+        let plain = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91806)}));
+        assert_eq!(plain["ok"], true, "{plain}");
+        let plain_id = plain["row"]["id"].as_i64().expect("task id");
+        let list = verb_list(&t, &json!({"rich": true, "task": plain_id, "limit": 1}));
+        let rows = list["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert!(rows[0]["resume_session_id"].is_null(), "{list}");
+    }
+
+    #[test]
+    fn hint_whitespace_is_trimmed_at_normalization_9178() {
+        // Oracle: task_from_packet stores the trimmed hint.
+        let task = task_from_packet(&packet_with_hint(91803, json!("  ses_trimmed  ")), QUEUE);
+        assert_eq!(task["resume_session_id"], json!("ses_trimmed"), "{task}");
+    }
+
+    #[test]
+    fn blank_and_non_string_hints_rejected_9178() {
+        // Oracle: validate_packet refuses empty, whitespace-only,
+        // and non-string hints; absent and null pass.
+        for bad in [json!(""), json!("   "), json!(123), json!(true)] {
+            let (errors, _) = validate_packet(&packet_with_hint(91804, bad.clone()));
+            assert!(
+                errors.iter().any(|e| e.contains("resume_session_id")),
+                "hint {bad} must be refused: {errors:?}"
+            );
+        }
+        for good in [packet(91805), packet_with_hint(91806, Value::Null)] {
+            let (errors, _) = validate_packet(&good);
+            assert!(
+                !errors.iter().any(|e| e.contains("resume_session_id")),
+                "packet must pass resume hint validation: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hint_changes_nothing_on_the_claim_path_9178() {
+        // Oracle: storage without the wire — a hinted task claims
+        // through the ordinary by-id path with the hint untouched,
+        // and a hint-less task claims exactly as before.
+        let (t, _) = fake_backend();
+        let hinted = verb_enqueue(
+            &t,
+            &json!({"queue": QUEUE, "packet": packet_with_hint(91807, json!("ses_not_yet_wired"))}),
+        );
+        assert_eq!(hinted["ok"], true, "{hinted}");
+        let hinted_id = hinted["row"]["id"].as_i64().expect("task id");
+        let plain = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(91808)}));
+        assert_eq!(plain["ok"], true, "{plain}");
+        let plain_id = plain["row"]["id"].as_i64().expect("task id");
+        for id in [hinted_id, plain_id] {
+            let out = verb_claim(
+                &t,
+                &json!({"worker": "resume-storage-worker", "queue": QUEUE, "task_id": id}),
+            );
+            assert_eq!(out["ok"], true, "{out}");
+            assert_eq!(out["row"]["id"], id, "{out}");
+        }
+        let row = get_task(&t, hinted_id).unwrap().expect("claimed row");
+        assert_eq!(row["status"], "claimed");
+        assert_eq!(
+            row["resume_session_id"],
+            json!("ses_not_yet_wired"),
+            "{row}"
+        );
+        let plain_row = get_task(&t, plain_id).unwrap().expect("claimed row");
+        assert!(plain_row["resume_session_id"].is_null(), "{plain_row}");
+    }
+}
+
+#[cfg(test)]
+mod resume_update_tests {
+    // #9178 §1 criterion 2, update half: the authorized
+    // later-update path for `resume_session_id`. Oracle: the task
+    // row's `resume_session_id` plus the `resume_updated` audit
+    // event (actor, prior, new, reason, authorized_via).
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn seed(t: &TursoBackend, status: &str, worker: Option<&str>, hint: Option<&str>) -> i64 {
+        let r = t
+            .exec(
+                "INSERT INTO tasks (queue, title, payload, priority, status, worker_id, resume_session_id, attempts, progress, created_at, updated_at) \
+                 VALUES ('repo-health-code-pilot', 't', '{}', 50, ?, ?, ?, 0, '{}', '2026-11-24T01:00:00Z', '2026-11-24T01:00:00Z')",
+                &[
+                    Arg::Text(status.to_string()),
+                    worker.map(|w| Arg::Text(w.to_string())).unwrap_or(Arg::Null),
+                    hint.map(|h| Arg::Text(h.to_string())).unwrap_or(Arg::Null),
+                ],
+            )
+            .unwrap();
+        r.last_insert_rowid.unwrap()
+    }
+
+    fn seed_creator(t: &TursoBackend, id: i64, creator: &str) {
+        t.exec(
+            "INSERT INTO events (worker_id, task_id, kind, detail, created_at) VALUES (?, ?, 'enqueued', '{}', '2026-11-24T01:00:00Z')",
+            &[Arg::Text(creator.to_string()), Arg::Int(id)],
+        )
+        .unwrap();
+    }
+
+    fn hint(t: &TursoBackend, id: i64) -> Value {
+        get_task(t, id).unwrap().expect("task row")["resume_session_id"].clone()
+    }
+
+    fn updated_detail(t: &TursoBackend, id: i64) -> Value {
+        let events = events_for(t, id, "resume_updated");
+        assert_eq!(events.len(), 1, "{events:?}");
+        serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn creator_sets_and_clears_with_audit_9178() {
+        // Oracle: the creator named on the enqueued event can set
+        // and clear the hint; each change lands on the row and in
+        // exactly one audit event naming actor/prior/new.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, None);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "resume_session_id": "ses_target"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["changed"], true, "{out}");
+        assert_eq!(hint(&t, id), json!("ses_target"));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["actor"], "creator-w", "{detail}");
+        assert_eq!(detail["authorized_via"], "creator", "{detail}");
+        assert!(detail["prior"].is_null(), "{detail}");
+        assert_eq!(detail["new"], "ses_target", "{detail}");
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "resume_session_id": Value::Null}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(hint(&t, id).is_null());
+        let events = events_for(&t, id, "resume_updated");
+        assert_eq!(events.len(), 2, "{events:?}");
+        let detail: Value = serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["prior"], "ses_target", "{detail}");
+        assert!(detail["new"].is_null(), "{detail}");
+    }
+
+    #[test]
+    fn bound_worker_sets_the_hint_9178() {
+        // Oracle: the worker holding the claim can replace the
+        // hint; the audit names the bound_worker path.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "claimed", Some("holder-w"), Some("ses_old"));
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "holder-w", "resume_session_id": "ses_new"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(hint(&t, id), json!("ses_new"));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["authorized_via"], "bound_worker", "{detail}");
+        assert_eq!(detail["prior"], "ses_old", "{detail}");
+    }
+
+    #[test]
+    fn stranger_is_refused_and_the_refusal_is_logged_9178() {
+        // Oracle: a worker who is neither creator, bound worker,
+        // nor a reasoned operator changes nothing on the row, and
+        // the refusal itself is on the event record.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, Some("ses_keep"));
+        seed_creator(&t, id, "creator-w");
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "stranger-w", "resume_session_id": "ses_evil"}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert_eq!(hint(&t, id), json!("ses_keep"));
+        assert!(events_for(&t, id, "resume_updated").is_empty());
+        let refusals = events_for(&t, id, "resume_update_refused");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+    }
+
+    #[test]
+    fn operator_path_requires_a_reason_9178() {
+        // Oracle: `operator: true` without a reason is refused;
+        // with a reason it authorizes and the audit says so.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "parked", None, None);
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "ops-w", "operator": true, "resume_session_id": "ses_ops"}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(hint(&t, id).is_null());
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "ops-w", "operator": true, "reason": "session moved hosts", "resume_session_id": "ses_ops"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(hint(&t, id), json!("ses_ops"));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["authorized_via"], "operator", "{detail}");
+        assert_eq!(detail["reason"], "session moved hosts", "{detail}");
+    }
+
+    #[test]
+    fn terminal_tasks_are_refused_9178() {
+        // Oracle: no authorization path — not even a reasoned
+        // operator action — can change a terminal task's hint.
+        let (t, _) = fake_backend();
+        for status in ["done", "failed", "cancelled"] {
+            let id = seed(&t, status, Some("holder-w"), None);
+            let out = verb_resume_update(
+                &t,
+                &json!({"task_id": id, "worker": "ops-w", "operator": true, "reason": "r", "resume_session_id": "ses_x"}),
+            );
+            assert_eq!(out["ok"], false, "{status}: {out}");
+            assert!(hint(&t, id).is_null(), "{status}");
+        }
+    }
+
+    #[test]
+    fn validation_mirrors_enqueue_9178() {
+        // Oracle: set values are trimmed before storage; blank and
+        // non-string values are refused; a request naming no change
+        // is refused. (Enqueue's rules, validate.rs resume arm.)
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, None);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "resume_session_id": "  ses_trimmed  "}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(hint(&t, id), json!("ses_trimmed"));
+        for bad in [json!("   "), json!(123), json!(true)] {
+            let out = verb_resume_update(
+                &t,
+                &json!({"task_id": id, "worker": "creator-w", "resume_session_id": bad}),
+            );
+            assert_eq!(out["ok"], false, "{bad}: {out}");
+        }
+        let out = verb_resume_update(&t, &json!({"task_id": id, "worker": "creator-w"}));
+        assert_eq!(out["ok"], false, "{out}");
+        assert_eq!(hint(&t, id), json!("ses_trimmed"));
+    }
+
+    #[test]
+    fn noop_update_records_no_event_9178() {
+        // Oracle: setting the value the row already carries is a
+        // no-op — changed:false and no audit event (mirrors
+        // verb_meta's unchanged path).
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, Some("ses_same"));
+        seed_creator(&t, id, "creator-w");
+        let out = verb_resume_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "resume_session_id": "ses_same"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["changed"], false, "{out}");
+        assert!(events_for(&t, id, "resume_updated").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod manual_only_update_tests {
+    // #9178 §4 criterion 1, update half (#16666): the authorized
+    // later-update path for `manual_only`. Oracle: the task row's
+    // `manual_only` plus the `manual_only_updated` audit event
+    // (actor, prior, new, reason, authorized_via).
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn seed(t: &TursoBackend, status: &str, worker: Option<&str>, manual_only: bool) -> i64 {
+        let r = t
+            .exec(
+                "INSERT INTO tasks (queue, title, payload, priority, status, worker_id, manual_only, attempts, progress, created_at, updated_at) \
+                 VALUES ('repo-health-code-pilot', 't', '{}', 50, ?, ?, ?, 0, '{}', '2026-11-24T01:00:00Z', '2026-11-24T01:00:00Z')",
+                &[
+                    Arg::Text(status.to_string()),
+                    worker.map(|w| Arg::Text(w.to_string())).unwrap_or(Arg::Null),
+                    Arg::Int(i64::from(manual_only)),
+                ],
+            )
+            .unwrap();
+        r.last_insert_rowid.unwrap()
+    }
+
+    fn seed_creator(t: &TursoBackend, id: i64, creator: &str) {
+        t.exec(
+            "INSERT INTO events (worker_id, task_id, kind, detail, created_at) VALUES (?, ?, 'enqueued', '{}', '2026-11-24T01:00:00Z')",
+            &[Arg::Text(creator.to_string()), Arg::Int(id)],
+        )
+        .unwrap();
+    }
+
+    fn flag(t: &TursoBackend, id: i64) -> bool {
+        get_task(t, id).unwrap().expect("task row")["manual_only"]
+            .as_bool()
+            .expect("manual_only is a bool on the row")
+    }
+
+    fn updated_detail(t: &TursoBackend, id: i64) -> Value {
+        let events = events_for(t, id, "manual_only_updated");
+        assert_eq!(events.len(), 1, "{events:?}");
+        serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn creator_sets_and_clears_with_audit_16666() {
+        // Oracle: the creator named on the enqueued event can set
+        // and clear the flag; each change lands on the row and in
+        // exactly one audit event naming actor/prior/new.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "parked", None, false);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["changed"], true, "{out}");
+        assert!(flag(&t, id));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["actor"], "creator-w", "{detail}");
+        assert_eq!(detail["authorized_via"], "creator", "{detail}");
+        assert_eq!(detail["prior"], false, "{detail}");
+        assert_eq!(detail["new"], true, "{detail}");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "manual_only": false}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(!flag(&t, id));
+        let events = events_for(&t, id, "manual_only_updated");
+        assert_eq!(events.len(), 2, "{events:?}");
+        let detail: Value = serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["prior"], true, "{detail}");
+        assert_eq!(detail["new"], false, "{detail}");
+    }
+
+    #[test]
+    fn bound_worker_sets_the_flag_16666() {
+        // Oracle: the worker holding the claim can set the flag;
+        // the audit names the bound_worker path.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "claimed", Some("holder-w"), false);
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "holder-w", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(flag(&t, id));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["authorized_via"], "bound_worker", "{detail}");
+        assert_eq!(detail["prior"], false, "{detail}");
+    }
+
+    #[test]
+    fn stranger_is_refused_and_the_refusal_is_logged_16666() {
+        // Oracle: a worker who is neither creator, bound worker,
+        // nor a reasoned operator changes nothing on the row, and
+        // the refusal itself is on the event record.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, true);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "stranger-w", "manual_only": false}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(flag(&t, id));
+        assert!(events_for(&t, id, "manual_only_updated").is_empty());
+        let refusals = events_for(&t, id, "manual_only_update_refused");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+    }
+
+    #[test]
+    fn operator_path_requires_a_reason_16666() {
+        // Oracle: `operator: true` without a reason is refused;
+        // with a reason it authorizes and the audit says so. This
+        // is the §4 migration path: an operator converting a
+        // parked-for-manual task it did not create.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "parked", None, false);
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "ops-w", "operator": true, "manual_only": true}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(!flag(&t, id));
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "ops-w", "operator": true, "reason": "waits on a named session (#9178 §4 audit)", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(flag(&t, id));
+        let detail = updated_detail(&t, id);
+        assert_eq!(detail["authorized_via"], "operator", "{detail}");
+        assert_eq!(
+            detail["reason"], "waits on a named session (#9178 §4 audit)",
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn terminal_tasks_are_refused_16666() {
+        // Oracle: no authorization path — not even a reasoned
+        // operator action — can change a terminal task's flag.
+        let (t, _) = fake_backend();
+        for status in ["done", "failed", "cancelled"] {
+            let id = seed(&t, status, Some("holder-w"), false);
+            let out = verb_manual_only_update(
+                &t,
+                &json!({"task_id": id, "worker": "ops-w", "operator": true, "reason": "r", "manual_only": true}),
+            );
+            assert_eq!(out["ok"], false, "{status}: {out}");
+            assert!(!flag(&t, id), "{status}");
+        }
+    }
+
+    #[test]
+    fn validation_requires_a_boolean_16666() {
+        // Oracle: non-boolean values are refused; a request
+        // naming no change is refused; `clear: true` is sugar
+        // for setting false.
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, true);
+        seed_creator(&t, id, "creator-w");
+        for bad in [json!("yes"), json!(1), json!(Value::Null)] {
+            let out = verb_manual_only_update(
+                &t,
+                &json!({"task_id": id, "worker": "creator-w", "manual_only": bad}),
+            );
+            assert_eq!(out["ok"], false, "{bad}: {out}");
+        }
+        let out = verb_manual_only_update(&t, &json!({"task_id": id, "worker": "creator-w"}));
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(flag(&t, id));
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "clear": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(!flag(&t, id));
+    }
+
+    #[test]
+    fn noop_update_records_no_event_16666() {
+        // Oracle: setting the value the row already carries is a
+        // no-op — changed:false and no audit event (mirrors the
+        // resume-update no-op path).
+        let (t, _) = fake_backend();
+        let id = seed(&t, "queued", None, true);
+        seed_creator(&t, id, "creator-w");
+        let out = verb_manual_only_update(
+            &t,
+            &json!({"task_id": id, "worker": "creator-w", "manual_only": true}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["changed"], false, "{out}");
+        assert!(events_for(&t, id, "manual_only_updated").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod claim_resume_event_tests {
+    // #9178 §1 (FDR-0001), claim-wire slice: a hinted claim's
+    // `claimed` event carries both the requested session and the
+    // session actually used (explicit null when the claim names
+    // none); an unhinted claim's event is byte-identical to before
+    // (neither key present). Oracle: the claimed event detail.
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use serde_json::{Value, json};
+
+    const QUEUE: &str = "repo-health-code-pilot";
+
+    fn packet(number: i64) -> Value {
+        json!({
+            "title": format!("resume event oracle {number}"),
+            "priority": 50,
+            "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{number}"),
+            "payload": {
+                "schema": "repo-task/v1",
+                "kind": "small_fix",
+                "repo": "developing-today/code",
+                "problem": "resume event test fixture",
+                "priority_reason": "test oracle",
+                "evidence": ["fixture"],
+                "acceptance": ["fixture"],
+                "tests": ["fixture"],
+                "context_refs": [],
+                "scope": {"include": ["fixture"], "exclude": ["none"]},
+                "risk": {"level": "low", "flags": []},
+                "timebox_minutes": 45,
+                "issue": {"number": number},
+                "dedupe": {"checked_at": "2026-11-26T00:00:00Z", "basis": "test"}
+            }
+        })
+    }
+
+    fn packet_with_hint(number: i64, hint: &str) -> Value {
+        let mut p = packet(number);
+        p["resume_session_id"] = json!(hint);
+        p
+    }
+
+    fn enqueue(number: i64, hint: Option<&str>) -> (crate::turso_queue::TursoBackend, i64) {
+        let (t, _) = fake_backend();
+        let p = match hint {
+            Some(h) => packet_with_hint(number, h),
+            None => packet(number),
+        };
+        let out = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": p}));
+        assert_eq!(out["ok"], true, "{out}");
+        let id = out["row"]["id"].as_i64().expect("task id");
+        (t, id)
+    }
+
+    fn claimed_detail(t: &crate::turso_queue::TursoBackend, id: i64) -> Value {
+        let events = events_for(t, id, "claimed");
+        assert_eq!(events.len(), 1, "{events:?}");
+        serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn hinted_by_id_without_session_records_requested_and_null_actual_9178() {
+        let (t, id) = enqueue(91901, Some("ses_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert_eq!(
+            detail["resume_requested_session_id"],
+            json!("ses_requested"),
+            "{detail}"
+        );
+        assert!(detail.get("resume_actual_session_id").is_some(), "{detail}");
+        assert!(detail["resume_actual_session_id"].is_null(), "{detail}");
+    }
+
+    #[test]
+    fn hinted_by_id_with_session_records_both_9178() {
+        let (t, id) = enqueue(91902, Some("ses_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id, "session_id": "ses_actual"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert_eq!(
+            detail["resume_requested_session_id"],
+            json!("ses_requested"),
+            "{detail}"
+        );
+        assert_eq!(
+            detail["resume_actual_session_id"],
+            json!("ses_actual"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn unhinted_by_id_carries_neither_key_9178() {
+        let (t, id) = enqueue(91903, None);
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id, "session_id": "ses_actual"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert!(
+            detail.get("resume_requested_session_id").is_none(),
+            "{detail}"
+        );
+        assert!(detail.get("resume_actual_session_id").is_none(), "{detail}");
+    }
+
+    #[test]
+    fn hinted_by_id_with_fallback_records_reason_9178() {
+        let (t, id) = enqueue(91905, Some("ses_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id, "session_id": "ses_actual", "resume_fallback": "missing_session"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert_eq!(
+            detail["resume_requested_session_id"],
+            json!("ses_requested"),
+            "{detail}"
+        );
+        assert_eq!(
+            detail["resume_actual_session_id"],
+            json!("ses_actual"),
+            "{detail}"
+        );
+        assert_eq!(
+            detail["resume_fallback"],
+            json!("missing_session"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn hinted_by_id_without_fallback_records_null_9178() {
+        let (t, id) = enqueue(91906, Some("ses_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id, "session_id": "ses_actual"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert!(detail.get("resume_fallback").is_some(), "{detail}");
+        assert!(detail["resume_fallback"].is_null(), "{detail}");
+    }
+
+    #[test]
+    fn unhinted_by_id_with_fallback_carries_no_resume_keys_9178() {
+        let (t, id) = enqueue(91907, None);
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id, "session_id": "ses_actual", "resume_fallback": "missing_session"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert!(
+            detail.get("resume_requested_session_id").is_none(),
+            "{detail}"
+        );
+        assert!(detail.get("resume_actual_session_id").is_none(), "{detail}");
+        assert!(detail.get("resume_fallback").is_none(), "{detail}");
+    }
+
+    #[test]
+    fn unknown_resume_fallback_fails_the_claim_9178() {
+        let (t, id) = enqueue(91908, Some("ses_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "task_id": id, "resume_fallback": "bogus_reason"}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+    }
+
+    #[test]
+    fn hinted_pick_with_fallback_records_reason_9178() {
+        let (t, id) = enqueue(91909, Some("ses_pick_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE, "resume_fallback": "worktree_mismatch"}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], id, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert_eq!(
+            detail["resume_fallback"],
+            json!("worktree_mismatch"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn hinted_pick_records_requested_and_null_actual_9178() {
+        let (t, id) = enqueue(91904, Some("ses_pick_requested"));
+        let out = verb_claim(
+            &t,
+            &json!({"worker": "resume-event-worker", "queue": QUEUE}),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], id, "{out}");
+        let detail = claimed_detail(&t, id);
+        assert_eq!(
+            detail["resume_requested_session_id"],
+            json!("ses_pick_requested"),
+            "{detail}"
+        );
+        assert!(detail["resume_actual_session_id"].is_null(), "{detail}");
+    }
+}
+
+#[cfg(test)]
 mod task_resolution_tests {
     use super::super::{verb_cancel, verb_complete, verb_resolution_backfill, verb_revive};
     use super::reprioritize_tests::fake_backend;
@@ -3785,6 +5220,213 @@ mod task_resolution_tests {
 
     fn row(t: &TursoBackend, id: i64) -> Value {
         get_task(t, id).unwrap().expect("task row")
+    }
+
+    fn triage_packet(number: i64) -> Value {
+        let mut packet = packet(number);
+        packet["dedupe_key"] = json!(format!(
+            "repo-health:v1:triage:developing-today/code:issue:{number}"
+        ));
+        packet["payload"]["kind"] = json!("triage");
+        packet["payload"]["timebox_minutes"] = json!(20);
+        packet
+    }
+
+    fn enqueue_claim_triage(t: &TursoBackend, number: i64) -> i64 {
+        let enq = verb_enqueue(t, &json!({"queue": QUEUE, "packet": triage_packet(number)}));
+        assert_eq!(enq["ok"], true, "{enq}");
+        let id = enq["row"]["id"].as_i64().expect("triage task id");
+        let claimed = verb_claim(
+            t,
+            &json!({
+                "worker": "resolution-worker", "queue": QUEUE, "task_id": id,
+                "lane": "resolution-test", "session_id": "ses_resolution",
+                "model_provider": "anthropic", "model_id": "claude-haiku-5-5",
+                "model_variant": "default"
+            }),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        id
+    }
+
+    fn task_count(t: &TursoBackend) -> i64 {
+        t.query_objs("SELECT COUNT(*) AS n FROM tasks", &[], &[])
+            .unwrap()[0]["n"]
+            .as_i64()
+            .expect("task count")
+    }
+
+    fn task_events(t: &TursoBackend, task_id: i64, kind: &str) -> Vec<Value> {
+        t.query_objs(
+            "SELECT id, task_id, kind, detail FROM events WHERE task_id = ? AND kind = ? ORDER BY id",
+            &[Arg::Int(task_id), Arg::Text(kind.to_string())],
+            &[],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn triage_completion_follow_on_routes_to_cross_queue_identity_holder_10627() {
+        // Oracle: the task count is unchanged and the completion
+        // identifies the existing live holder for the same
+        // (repo, issue, kind-family) identity.
+        let (t, _) = fake_backend();
+        let issue = 17627;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:deadbeef"
+        ));
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": fix}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["identity"],
+            json!(format!("developing-today/code#{issue}:fix")),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+        let routed = task_events(&t, triage_id, "triage_follow_on_collision");
+        assert_eq!(routed.len(), 1, "{routed:?}");
+        let detail: Value = serde_json::from_str(routed[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["follow_on_task_id"], json!(holder_id));
+    }
+
+    #[test]
+    fn triage_completion_follow_on_matches_same_queue_dispatch_suffixed_key_20632() {
+        // #20632 oracle (the #13879 pattern): the live work for the
+        // issue sits in the SAME queue under a dispatch-suffixed
+        // dedupe key, so the base-key follow-on must route to it
+        // instead of inserting a duplicate follow-on row.
+        let (t, _) = fake_backend();
+        let issue = 27632;
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        let holder = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": fix}));
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+    }
+
+    #[test]
+    fn enqueue_base_key_filing_absorbed_by_dispatch_key_holder_20667() {
+        // #20667 oracle (follow-on to #20632): a live task holds the
+        // work under a dispatch-suffixed dedupe key and its packet
+        // yields no work identity (the documented dedupe exemption —
+        // dispatcher-shaped packets likewise yield none). A base-key
+        // filing of the same work must be absorbed by that holder at
+        // ENQUEUE time: no duplicate row, and the envelope names the
+        // key-variant match.
+        let (t, _) = fake_backend();
+        let issue = 20667;
+        let mut dispatch = packet(issue);
+        dispatch["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        dispatch["payload"]["dedupe_exempt"] = json!(true);
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let filing = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(issue)}));
+        assert_eq!(filing["ok"], true, "{filing}");
+        assert_eq!(filing["row"]["id"], json!(holder_id), "{filing}");
+        assert_eq!(
+            filing["dedupe_match"]["rule"],
+            json!("dedupe_key_dispatch_variant"),
+            "{filing}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+    }
+
+    #[test]
+    fn triage_completion_follow_on_creates_row_without_identity_holder_10627() {
+        // Oracle: without a live holder, completion increases the
+        // task count by one and links the new small_fix row.
+        let (t, _) = fake_backend();
+        let issue = 17628;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        let follow_on_id = complete["follow_on_task_id"]
+            .as_i64()
+            .expect("follow-on id");
+        assert_eq!(task_count(&t), before + 1, "one follow-on row was inserted");
+        let follow_on = row(&t, follow_on_id);
+        assert_eq!(follow_on["queue"], QUEUE);
+        assert_eq!(follow_on["status"], "queued");
+        assert_eq!(follow_on["payload"]["kind"], "small_fix");
+        assert_eq!(
+            follow_on["payload"]["triage_follow_on"]["from_task"],
+            json!(triage_id)
+        );
+        assert!(
+            complete.get("work_identity_collision").is_none(),
+            "{complete}"
+        );
+        assert_eq!(task_events(&t, follow_on_id, "enqueued").len(), 1);
+        assert_eq!(
+            task_events(&t, triage_id, "triage_follow_on_enqueued").len(),
+            1
+        );
     }
 
     #[test]
@@ -4667,5 +6309,289 @@ mod holder_guard_tests {
             HOLDER_GUARD.matches('?').count(),
             holder_guard_args("w", &json!({})).len()
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod claim_by_ids_tests {
+    use super::reprioritize_tests::{events_for, fake_backend};
+    use super::*;
+    use serde_json::{Value, json};
+
+    const QUEUE: &str = "repo-health-code-pilot";
+
+    fn packet(number: i64) -> Value {
+        json!({
+            "title": format!("batch claim oracle {number}"),
+            "priority": 50,
+            "dedupe_key": format!("repo-health:v1:fix:developing-today/code:issue:{number}"),
+            "payload": {
+                "schema": "repo-task/v1",
+                "kind": "small_fix",
+                "repo": "developing-today/code",
+                "problem": "batch claim test fixture",
+                "priority_reason": "test oracle",
+                "evidence": ["fixture"],
+                "acceptance": ["fixture"],
+                "tests": ["fixture"],
+                "context_refs": [],
+                "scope": {"include": ["fixture"], "exclude": ["none"]},
+                "risk": {"level": "low", "flags": []},
+                "timebox_minutes": 45,
+                "issue": {"number": number},
+                "dedupe": {"checked_at": "2026-11-26T00:00:00Z", "basis": "test"}
+            }
+        })
+    }
+
+    fn enqueue(t: &TursoBackend, number: i64) -> i64 {
+        let out = verb_enqueue(t, &json!({"queue": QUEUE, "packet": packet(number)}));
+        assert_eq!(out["ok"], true, "{out}");
+        out["row"]["id"].as_i64().expect("task id")
+    }
+
+    fn outcomes(out: &Value) -> Vec<(i64, String)> {
+        out["results"]
+            .as_array()
+            .expect("results array")
+            .iter()
+            .map(|r| {
+                (
+                    r["task_id"].as_i64().expect("result task_id"),
+                    r["outcome"].as_str().expect("result outcome").to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn batch_claim_claims_two_unclaimed_for_one_session_9178() {
+        // §3 acceptance 1 (oracle: the claim verb itself): one
+        // operation claims two named unclaimed tasks for the same
+        // session and returns a per-task result for each.
+        let (t, _) = fake_backend();
+        let a = enqueue(&t, 917831);
+        let b = enqueue(&t, 917832);
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "batch-worker", "queue": QUEUE, "lane": "batch-lane",
+                "session_id": "ses_batch", "task_ids": [a, b]
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(
+            outcomes(&out),
+            vec![(a, "claimed".to_string()), (b, "claimed".to_string())]
+        );
+        assert_eq!(out["claimed"], 2, "{out}");
+        assert_eq!(out["requested"], 2, "{out}");
+        assert_eq!(out["rows"].as_array().expect("rows").len(), 2, "{out}");
+        for id in [a, b] {
+            let row = get_task(&t, id).unwrap().expect("claimed row");
+            assert_eq!(row["status"], "claimed", "{row}");
+            assert_eq!(row["worker_id"], "batch-worker", "{row}");
+            let events = events_for(&t, id, "claimed");
+            assert_eq!(events.len(), 1, "{events:?}");
+            let detail: Value =
+                serde_json::from_str(events[0]["detail"].as_str().unwrap()).unwrap();
+            assert_eq!(detail["by_id"], true, "{detail}");
+            assert_eq!(detail["session_id"], "ses_batch", "{detail}");
+        }
+    }
+
+    #[test]
+    fn batch_claim_mixed_batch_outcomes_9178() {
+        // §3 acceptance 2 + 4 (oracle: per-task outcomes and the
+        // untouched rows): a mixed batch — unclaimed, already
+        // owned by the requester, owned by another worker,
+        // missing, parked — resolves per task, and the skipped
+        // rows' claims are byte-identical afterwards.
+        let (t, _) = fake_backend();
+        let unclaimed = enqueue(&t, 917833);
+        let mine = enqueue(&t, 917834);
+        let theirs = enqueue(&t, 917835);
+        let parked = enqueue(&t, 917836);
+        let first = verb_claim(
+            &t,
+            &json!({
+                "worker": "batch-worker", "queue": QUEUE, "lane": "batch-lane",
+                "session_id": "ses_batch", "task_id": mine
+            }),
+        );
+        assert_eq!(first["ok"], true, "{first}");
+        let other = verb_claim(
+            &t,
+            &json!({
+                "worker": "other-worker", "queue": QUEUE, "lane": "other-lane",
+                "session_id": "ses_other", "task_id": theirs
+            }),
+        );
+        assert_eq!(other["ok"], true, "{other}");
+        t.exec(
+            "UPDATE tasks SET status = 'parked', not_before = '2027-01-01T00:00:00Z', \
+             park_kind = 'backoff', wait_kind = 'dependency' WHERE id = ?",
+            &[Arg::Int(parked)],
+        )
+        .unwrap();
+        let theirs_before = get_task(&t, theirs).unwrap().expect("their row");
+        let parked_before = get_task(&t, parked).unwrap().expect("parked row");
+
+        let missing = 999_999_999;
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "batch-worker", "queue": QUEUE, "lane": "batch-lane",
+                "session_id": "ses_batch",
+                "task_ids": [unclaimed, mine, theirs, missing, parked]
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(
+            outcomes(&out),
+            vec![
+                (unclaimed, "claimed".to_string()),
+                (mine, "already-owned-by-this-session".to_string()),
+                (theirs, "skipped-claimed".to_string()),
+                (missing, "not-found".to_string()),
+                (parked, "failed".to_string()),
+            ],
+            "{out}"
+        );
+        let results = out["results"].as_array().expect("results");
+        assert!(
+            results[2]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("other-worker"),
+            "{out}"
+        );
+        assert!(
+            results[4]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("parked"),
+            "{out}"
+        );
+        assert_eq!(out["claimed"], 1, "{out}");
+        // Skipped tasks are undisturbed: same row, no new events.
+        assert_eq!(
+            get_task(&t, theirs).unwrap().expect("their row after"),
+            theirs_before
+        );
+        assert_eq!(
+            get_task(&t, parked).unwrap().expect("parked row after"),
+            parked_before
+        );
+        assert_eq!(events_for(&t, theirs, "claimed").len(), 1);
+        assert!(events_for(&t, parked, "claimed").is_empty());
+    }
+
+    #[test]
+    fn batch_claim_take_over_transfers_with_audit_9178() {
+        // §3 acceptance 3 (oracle: the transfer's claimed event):
+        // with take_over, a task claimed by another session
+        // transfers to the requesting session, and the event
+        // records both sides (previous worker/session, new
+        // worker/session). Without take_over the same batch skips.
+        let (t, _) = fake_backend();
+        let id = enqueue(&t, 917837);
+        let other = verb_claim(
+            &t,
+            &json!({
+                "worker": "other-worker", "queue": QUEUE, "lane": "other-lane",
+                "session_id": "ses_other", "task_id": id
+            }),
+        );
+        assert_eq!(other["ok"], true, "{other}");
+
+        let skipped = verb_claim(
+            &t,
+            &json!({
+                "worker": "batch-worker", "queue": QUEUE, "lane": "batch-lane",
+                "session_id": "ses_batch", "task_ids": [id]
+            }),
+        );
+        assert_eq!(
+            outcomes(&skipped),
+            vec![(id, "skipped-claimed".to_string())],
+            "{skipped}"
+        );
+
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "batch-worker", "queue": QUEUE, "lane": "batch-lane",
+                "session_id": "ses_batch", "task_ids": [id], "take_over": true
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(outcomes(&out), vec![(id, "claimed".to_string())], "{out}");
+        assert_eq!(out["results"][0]["take_over"], true, "{out}");
+        assert_eq!(out["results"][0]["from_session"], "ses_other", "{out}");
+        let row = get_task(&t, id).unwrap().expect("transferred row");
+        assert_eq!(row["status"], "claimed", "{row}");
+        assert_eq!(row["worker_id"], "batch-worker", "{row}");
+        let events = events_for(&t, id, "claimed");
+        assert_eq!(events.len(), 2, "{events:?}");
+        let detail: Value = serde_json::from_str(events[1]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["transfer"], true, "{detail}");
+        assert_eq!(detail["previous_worker"], "other-worker", "{detail}");
+        assert_eq!(detail["previous_session_id"], "ses_other", "{detail}");
+        assert_eq!(detail["session_id"], "ses_batch", "{detail}");
+    }
+
+    #[test]
+    fn batch_claim_manual_only_row_claims_through_by_id_path_9178() {
+        // §3 x §4 composition (oracle: the claimed row), ported
+        // from PR #16396 by lane 2137-H's reconciliation: the
+        // automatic pick excludes manual-only rows, but the
+        // explicit by-id path — single or batch — may claim them,
+        // so a batch naming a manual-only row claims it for the
+        // session.
+        let (t, _) = fake_backend();
+        let id = enqueue(&t, 917839);
+        t.exec(
+            "UPDATE tasks SET manual_only = 1 WHERE id = ?",
+            &[Arg::Int(id)],
+        )
+        .unwrap();
+        let out = verb_claim(
+            &t,
+            &json!({
+                "worker": "batch-worker", "queue": QUEUE, "lane": "batch-lane",
+                "session_id": "ses_batch", "task_ids": [id]
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(outcomes(&out), vec![(id, "claimed".to_string())], "{out}");
+        let row = get_task(&t, id).unwrap().expect("claimed row");
+        assert_eq!(row["status"], "claimed", "{row}");
+        assert_eq!(row["worker_id"], "batch-worker", "{row}");
+    }
+
+    #[test]
+    fn batch_claim_rejects_combinations_and_bad_ids_9178() {
+        // §3 guard (oracle: the fail envelope, and no row moves):
+        // task_ids combines with no other naming/picking shape,
+        // and malformed id lists are caller errors.
+        let (t, _) = fake_backend();
+        let id = enqueue(&t, 917838);
+        for req in [
+            json!({"worker": "w", "queue": QUEUE, "task_ids": [id], "task_id": id}),
+            json!({"worker": "w", "queue": QUEUE, "task_ids": [id], "count": 2}),
+            json!({"worker": "w", "queue": QUEUE, "task_ids": [id], "from_session": "ses_x"}),
+            json!({"worker": "w", "queue": QUEUE, "task_ids": []}),
+            json!({"worker": "w", "queue": QUEUE, "task_ids": [0]}),
+            json!({"worker": "w", "queue": QUEUE, "task_ids": [-3]}),
+            json!({"worker": "w", "queue": QUEUE, "task_ids": ["x"]}),
+        ] {
+            let out = verb_claim(&t, &req);
+            assert_eq!(out["ok"], false, "{req}: {out}");
+        }
+        let row = get_task(&t, id).unwrap().expect("untouched row");
+        assert_eq!(row["status"], "queued", "{row}");
+        assert!(events_for(&t, id, "claimed").is_empty());
     }
 }

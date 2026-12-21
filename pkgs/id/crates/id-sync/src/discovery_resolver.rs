@@ -18,11 +18,12 @@
 //! [`arbitrate`] is the pure rule over what the layers returned;
 //! [`Resolver`] asks the layers and then arbitrates.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use anyhow::{Result, bail};
 
-use crate::announcement::SignedAnnouncement;
+use crate::announcement::{Announcement, Occupancy, SignedAnnouncement, Visibility};
 use crate::announcement_relay::RelaySinks;
 use crate::bridge_http::BridgeHttp;
 use crate::registry::{RegistryEntry, SignedRegistryList};
@@ -127,7 +128,7 @@ pub fn arbitrate(world_id: &[u8; 32], offers: Vec<(Layer, Offer)>, now: u64) -> 
             Offer::Delisted(reason) => Outcome::Delisted(reason),
             Offer::Failed(reason) => Outcome::Failed(reason),
             Offer::Announcement(signed) => {
-                if let Err(error) = check(world_id, &signed, now) {
+                if let Err(error) = check(world_id, layer, &signed, now) {
                     Outcome::Refused(format!("{error:#}"))
                 } else {
                     let fresher = chosen.as_ref().is_none_or(|(_, current)| {
@@ -171,10 +172,19 @@ pub fn arbitrate(world_id: &[u8; 32], offers: Vec<(Layer, Offer)>, now: u64) -> 
     )
 }
 
-/// One candidate's own checks: right world, signature, not expired.
-fn check(world_id: &[u8; 32], signed: &SignedAnnouncement, now: u64) -> Result<()> {
+/// One candidate's own checks: right world, signature, not expired,
+/// and, from a registry, a world that chose to be listed.
+///
+/// An honest registry refuses an unlisted announcement at inclusion,
+/// but the reader checks again: a registry that lists one anyway is
+/// publishing a world its owner kept out of registries (design §6),
+/// and the resolver will not discover it there (#15646).
+fn check(world_id: &[u8; 32], layer: Layer, signed: &SignedAnnouncement, now: u64) -> Result<()> {
     if signed.announcement.world_id != *world_id {
         bail!("the announcement names another world");
+    }
+    if matches!(layer, Layer::Registry(_)) && signed.announcement.visibility != Visibility::Listed {
+        bail!("a registry listed a world that is not listed");
     }
     signed.verify_at(now)
 }
@@ -204,45 +214,65 @@ pub fn registry_offer(list: &SignedRegistryList, world_id: &[u8; 32]) -> Offer {
     }
 }
 
-/// Browse the subscribed registries by name or tag.
+/// Browse the subscribed registries by name, description, or tag.
 ///
-/// Returns every live listed world whose name contains `query` or
-/// whose tags include it, ignoring case, one result per world (the
-/// highest seq any registry holds), ordered by name. An empty query
-/// lists every live world.
+/// Returns every live listed world whose name or description contains
+/// `query` or whose tags include it, ignoring case, one result per
+/// world (the highest seq any registry holds), ordered by name. An
+/// empty query lists every live world.
 ///
 /// Tags are discovery hints only (design §3): a match here says what
-/// a registry holds, never that the world is what its tags say.
+/// a registry holds, never that the world is what its tags say. An
+/// entry that is not listed is skipped, as [`arbitrate`] refuses it.
 #[must_use]
 pub fn search<'a>(
     registries: &'a [SignedRegistryList],
     query: &str,
     now: u64,
 ) -> Vec<&'a RegistryEntry> {
+    search_filtered(registries, query, None, now)
+}
+
+/// [`search`], narrowed to one coarse [`Occupancy`] (v2 design §3:
+/// `has_room` / `near_full` / `full`, conjunctive with the text
+/// match). `None` keeps every occupancy — the same rows [`search`]
+/// returns.
+///
+/// Coarse by design (v1 §3): the endpoint must not invent precision
+/// the announcements deliberately withhold, so the filter is exact
+/// equality, never a range or ranking.
+#[must_use]
+pub fn search_filtered<'a>(
+    registries: &'a [SignedRegistryList],
+    query: &str,
+    occupancy: Option<Occupancy>,
+    now: u64,
+) -> Vec<&'a RegistryEntry> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<&RegistryEntry> = Vec::new();
+    // Where each world's row sits in `found`, so a world held by many
+    // lists is merged in constant time rather than by a scan of every
+    // row so far (a browse is otherwise quadratic in the namespace).
+    let mut at: HashMap<[u8; 32], usize> = HashMap::new();
     for list in registries {
         for entry in list.list.live_entries(now) {
             let announcement = &entry.announcement.announcement;
-            let matches = query.is_empty()
-                || announcement.name.to_lowercase().contains(&query)
-                || announcement
-                    .tags
-                    .iter()
-                    .any(|tag| tag.to_lowercase() == query);
-            if !matches {
+            if announcement.visibility != Visibility::Listed {
                 continue;
             }
-            match found
-                .iter_mut()
-                .find(|held| held.announcement.announcement.world_id == announcement.world_id)
-            {
-                Some(held) => {
-                    if announcement.seq > held.announcement.announcement.seq {
-                        *held = entry;
-                    }
+            if occupancy.is_some_and(|wanted| announcement.occupancy != wanted) {
+                continue;
+            }
+            if !text_matches(announcement, &query) {
+                continue;
+            }
+            if let Some(&row) = at.get(&announcement.world_id) {
+                if announcement.seq > found[row].announcement.announcement.seq {
+                    found[row] = entry;
                 }
-                None => found.push(entry),
+            } else {
+                at.insert(announcement.world_id, found.len());
+                found.push(entry);
             }
         }
     }
@@ -259,6 +289,46 @@ pub fn search<'a>(
             )
     });
     found
+}
+
+/// Whether `announcement` matches a search query that is already
+/// trimmed and lowercased: an empty query matches everything, else the
+/// name or description contains it or a tag equals it, ignoring case.
+///
+/// The same rule as lowercasing each field with [`str::to_lowercase`]
+/// and comparing, without allocating a lowercased copy of every field
+/// when the field and the query are ASCII (Unicode case mapping can
+/// turn a non-ASCII character into an ASCII one, so anything else
+/// takes the allocating path).
+pub(crate) fn text_matches(announcement: &Announcement, query: &str) -> bool {
+    query.is_empty()
+        || contains_ignoring_case(&announcement.name, query)
+        || contains_ignoring_case(&announcement.description, query)
+        || announcement
+            .tags
+            .iter()
+            .any(|tag| equals_ignoring_case(tag, query))
+}
+
+/// `field.to_lowercase().contains(query)` for a lowercased `query`.
+pub(crate) fn contains_ignoring_case(field: &str, query: &str) -> bool {
+    if field.is_ascii() && query.is_ascii() {
+        let (field, query) = (field.as_bytes(), query.as_bytes());
+        return query.is_empty()
+            || (query.len() <= field.len()
+                && field
+                    .windows(query.len())
+                    .any(|window| window.eq_ignore_ascii_case(query)));
+    }
+    field.to_lowercase().contains(query)
+}
+
+/// `field.to_lowercase() == query` for a lowercased `query`.
+pub(crate) fn equals_ignoring_case(field: &str, query: &str) -> bool {
+    if field.is_ascii() && query.is_ascii() {
+        return field.eq_ignore_ascii_case(query);
+    }
+    field.to_lowercase() == query
 }
 
 /// The layers a reader resolves against: pkarr relays, if any, and
@@ -332,7 +402,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
 
     use super::*;
-    use crate::announcement::{Announcement, Occupancy, Subject, Visibility};
+    use crate::announcement::{Announcement, Occupancy, Subject};
     use crate::announcement_pkarr::{PkarrItem, Publisher};
     use crate::bridge_http::{HttpRequest, HttpResponse};
     use crate::registry::Registry;
@@ -362,6 +432,7 @@ mod tests {
             issued_at: NOW - 60,
             expires_at: NOW + 3_600,
             seq,
+            facts_hash: None,
         }
     }
 
@@ -378,6 +449,44 @@ mod tests {
         let mut registry = Registry::new(registry_key(byte), "worlds we like").unwrap();
         if let Some(announcement) = announcement {
             registry.include(announcement, NOW - 30).unwrap();
+        }
+        registry.publish(NOW - 10).unwrap()
+    }
+
+    fn listed_world(
+        seed: u8,
+        name: &str,
+        description: &str,
+        occupancy: Occupancy,
+        seq: u64,
+    ) -> SignedAnnouncement {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        SignedAnnouncement::sign(
+            &key,
+            Announcement {
+                world_id: key.verifying_key().to_bytes(),
+                name: name.to_owned(),
+                description: description.to_owned(),
+                subject: Subject::Endpoint {
+                    node_id: [8; 32],
+                    relay: None,
+                },
+                occupancy,
+                tags: Vec::new(),
+                visibility: Visibility::Listed,
+                issued_at: NOW - 60,
+                expires_at: NOW + 3_600,
+                seq,
+                facts_hash: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn registry_holding(byte: u8, worlds: Vec<SignedAnnouncement>) -> SignedRegistryList {
+        let mut registry = Registry::new(registry_key(byte), "worlds we like").unwrap();
+        for world in worlds {
+            registry.include(world, NOW - 30).unwrap();
         }
         registry.publish(NOW - 10).unwrap()
     }
@@ -611,5 +720,136 @@ mod tests {
             search(&registries, "", NOW + 3_600),
             [] as [&RegistryEntry; 0]
         );
+    }
+
+    #[test]
+    fn search_filtered_matches_descriptions_and_occupancy_conjunctively() {
+        let harbor = listed_world(11, "harbor", "a quiet world", Occupancy::HasRoom, 1);
+        let forge = listed_world(12, "forge", "a busy harbor town", Occupancy::Full, 1);
+        let loft = listed_world(13, "loft", "up high", Occupancy::Full, 1);
+        let registries = vec![registry_holding(1, vec![harbor, forge, loft])];
+
+        // The description carries the word the name does not.
+        let by_description = search_filtered(&registries, "quiet", None, NOW);
+        assert_eq!(by_description.len(), 1);
+        assert_eq!(by_description[0].announcement.announcement.name, "harbor");
+
+        // Occupancy alone narrows to the two full worlds.
+        let full = search_filtered(&registries, "", Some(Occupancy::Full), NOW);
+        assert_eq!(full.len(), 2);
+        assert_eq!(full[0].announcement.announcement.name, "forge");
+        assert_eq!(full[1].announcement.announcement.name, "loft");
+
+        // Text and occupancy are conjunctive: "harbor" names one world
+        // and describes another, but only the full one passes both.
+        let both = search_filtered(&registries, "harbor", Some(Occupancy::Full), NOW);
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].announcement.announcement.name, "forge");
+
+        // The unfiltered search keeps its rows: no occupancy is every
+        // occupancy, and the wrapper still sees descriptions.
+        assert_eq!(search(&registries, "", NOW).len(), 3);
+        assert_eq!(search(&registries, "quiet", NOW).len(), 1);
+    }
+
+    #[test]
+    fn text_matches_agrees_with_lowercasing_every_field() {
+        // The rule `text_matches` must keep: lowercase each field and
+        // compare, as search did before the allocation-free path.
+        fn reference(announcement: &Announcement, query: &str) -> bool {
+            query.is_empty()
+                || announcement.name.to_lowercase().contains(query)
+                || announcement.description.to_lowercase().contains(query)
+                || announcement
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase() == query)
+        }
+        let key = world_key();
+        let texts = [
+            "",
+            "Harbor",
+            "HARBOR town",
+            "a quiet world",
+            "Stra\u{df}e",
+            "\u{212a}elvin",
+            "\u{130}stanbul",
+            "caf\u{e9}",
+            "CAF\u{c9}",
+            "x",
+        ];
+        let queries = [
+            "",
+            "harbor",
+            "rbor t",
+            "quiet",
+            "kelvin",
+            "k",
+            "stra\u{df}e",
+            "caf\u{e9}",
+            "caf",
+            "i\u{307}",
+            "harbor town!",
+            "x",
+            "xx",
+        ];
+        for name in texts {
+            for description in texts {
+                for tag in texts {
+                    let mut announcement = fields(&key, 1, Visibility::Listed);
+                    announcement.name = name.to_owned();
+                    announcement.description = description.to_owned();
+                    announcement.tags = vec![tag.to_owned()];
+                    for query in queries {
+                        let query = query.trim().to_lowercase();
+                        assert_eq!(
+                            text_matches(&announcement, &query),
+                            reference(&announcement, &query),
+                            "name {name:?} description {description:?} tag {tag:?} query {query:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_browse_keeps_one_row_per_world_at_its_highest_seq() {
+        // Three lists over the same 40 worlds, each holding a different
+        // seq: the browse merges them to one row each, at seq 3.
+        let keys: Vec<SigningKey> = (0..40u8)
+            .map(|byte| SigningKey::from_bytes(&[byte.wrapping_add(100); 32]))
+            .collect();
+        let registries: Vec<SignedRegistryList> = (0..3u8)
+            .map(|layer| {
+                let mut registry = Registry::new(registry_key(10 + layer), "every world").unwrap();
+                for (index, key) in keys.iter().enumerate() {
+                    let seq = (index as u64 + u64::from(layer)) % 3 + 1;
+                    let mut announcement = fields(key, seq, Visibility::Listed);
+                    announcement.name = format!("world-{index:02}");
+                    registry
+                        .include(
+                            SignedAnnouncement::sign(key, announcement).unwrap(),
+                            NOW - 30,
+                        )
+                        .unwrap();
+                }
+                registry.publish(NOW - 10).unwrap()
+            })
+            .collect();
+        let browse = search(&registries, "", NOW);
+        assert_eq!(browse.len(), keys.len());
+        for (index, entry) in browse.iter().enumerate() {
+            assert_eq!(
+                entry.announcement.announcement.name,
+                format!("world-{index:02}")
+            );
+            assert_eq!(entry.announcement.announcement.seq, 3);
+        }
+        for (list, key) in registries.iter().zip(&keys) {
+            let world = key.verifying_key().to_bytes();
+            assert!(list.list.entry(&world).is_some());
+            assert!(list.list.tombstone(&world).is_none());
+        }
     }
 }

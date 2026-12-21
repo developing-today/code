@@ -13,7 +13,11 @@
 //      connection is back, if the app is not open to do it itself.
 //
 // Nothing here is written with a secret in it: what is kept is what the
-// app showed, and what the owner did.
+// app showed, and what the owner did. What the app read — the kept
+// screen copies — is sealed at rest under the device key (outbox.js,
+// #13501), as what the owner did is: a copy of this browser's cache
+// taken elsewhere reads as ciphertext. The app's own files are kept
+// as they are: they are the app itself, the same for everyone.
 self.importScripts("/console/outbox.js");
 
 const KEPT = "pm-console-v1";
@@ -162,6 +166,71 @@ async function stamped(res, extra) {
 
 const after = (ms) => new Promise((resolve) => self.setTimeout(() => resolve(null), ms));
 
+/** The device key the kept screen copies are sealed with (#13501):
+ * the same non-extractable key that seals the outbox, asked for once.
+ * Null where this browser has no WebCrypto or no database to keep the
+ * key in: the copies are then kept as they were, never lost for want
+ * of a key. */
+let keyAsked = null;
+const sealingKey = () =>
+  (keyAsked ??= Promise.resolve()
+    .then(() => self.PMOutbox.deviceKey())
+    .catch(() => null));
+
+/** A nonce as it rides in a header: base64, in chunks a long one
+ * cannot overflow. */
+const b64Of = (bytes) => {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += btoa(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
+  return out;
+};
+const bytesOf = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** A copy of a read, sealed under the device key: its headers stay
+ * out (they say when it was kept and what it answers, not what it
+ * says), its body is ciphertext, marked as sealed with its nonce.
+ * With no key, or when sealing itself fails, the copy is kept as it
+ * was rather than not kept. */
+async function sealCopy(res, extra) {
+  const marked = await stamped(res, extra);
+  const key = await sealingKey();
+  if (!key) return marked;
+  try {
+    const { iv, data } = await self.PMOutbox.sealBytes(await marked.arrayBuffer(), key);
+    const headers = new Headers(marked.headers);
+    headers.set("x-pm-sealed", "1");
+    headers.set("x-pm-iv", b64Of(new Uint8Array(iv)));
+    // The ciphertext is not the body's length, and is not encoded as it was.
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    return new Response(data, { status: marked.status, statusText: marked.statusText, headers });
+  } catch {
+    return marked;
+  }
+}
+
+/** A kept copy opened again. One kept before sealing stands as it
+ * is — a copy, read as it was written — and is sealed the next time
+ * the network's answer replaces it. One that will not open (a key
+ * changed, a copy tampered with) is no copy: null, never misread. */
+async function openCopy(copy) {
+  if (copy.headers.get("x-pm-sealed") !== "1") return copy;
+  try {
+    const key = await sealingKey();
+    const plain = await self.PMOutbox.unsealBytes(
+      { iv: bytesOf(copy.headers.get("x-pm-iv") ?? ""), data: await copy.arrayBuffer() },
+      key,
+    );
+    if (!plain) return null;
+    const headers = new Headers(copy.headers);
+    headers.delete("x-pm-sealed");
+    headers.delete("x-pm-iv");
+    return new Response(plain, { status: copy.status, statusText: copy.statusText, headers });
+  } catch {
+    return null;
+  }
+}
+
 /** The network first; the copy when the network gives no answer, or is
  * too slow to wait for. An answer that is not a plain success (a
  * refusal, a way to the sign-in, an error) is passed on as it is and
@@ -181,7 +250,7 @@ function answer(request, kind) {
       const cache = await opened;
       if (!cache) return res;
       if (res.status === 200) {
-        const copy = kind === "read" ? await stamped(res.clone(), { "x-pm-kept-at": String(Date.now()) }) : res.clone();
+        const copy = kind === "read" ? await sealCopy(res.clone(), { "x-pm-kept-at": String(Date.now()) }) : res.clone();
         await cache.put(key, copy);
       } else if (res.status === 304 && kind === "read") {
         // The app's own copy is current, and so is the one kept here:
@@ -197,7 +266,9 @@ function answer(request, kind) {
   const kept = async () => {
     try {
       const cache = await opened;
-      const copy = await cache?.match(key);
+      const raw = await cache?.match(key);
+      if (!raw) return null;
+      const copy = await openCopy(raw);
       if (!copy) return null;
       if (kind !== "read") return copy;
       // As current as it was last said to be, which may be later than

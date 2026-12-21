@@ -107,6 +107,14 @@ reaped with its spool intact. `--grace 0` is the immediate reap.
 Tier 0 always sends a grace of 0, because it moves on to the next
 form when this one fails and must not leave a copy running.
 
+`fleet http fetch REMOTE LOCAL` fetches a file written by a job —
+the T2 form of the fetch the laptop-agent domain documents in
+[fleet laptop-agent](laptop-agent.md) (§ fleet laptop-agent fetch),
+run over this tier's HTTP-only ladder with the chunk size fixed at
+`FILE_CHUNK_MAX`. Both paths are required; a missing one is a usage
+error (exit 2) before anything is dialed. Unlike the laptop-agent
+form it takes no `--chunk` flag.
+
 ## fleet ssh — tier T3
 
 SSH's endpoint-grade shape is a binary-owned client contract: the
@@ -121,3 +129,15 @@ separate from laptop-ssh's master); `fleet ssh close` tears it
 down. The honest limit: sshd owns the remote process, so a
 client-side kill ends the session but cannot cancel the remote
 command protocol-side.
+
+`sessions` lists only tmux sessions whose names begin with `fleet-`;
+it is read-only. `sweep --idle-for DURATION [--dry-run]` considers
+only detached `fleet-*` sessions whose `session_activity` is older
+than the duration, measured against the laptop host clock read over
+SSH. Durations
+accept seconds (`s`), minutes (`m`), hours (`h`), days (`d`), or bare
+seconds. Before each kill, the remote command checks again that the
+exact session has no attached client. `--dry-run` prints eligible
+sessions without removing them. The `fleet-` prefix is reserved for
+callers that use this cleanup; callers that start unnamed tmux
+sessions own their cleanup.

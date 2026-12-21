@@ -3,8 +3,8 @@
 //! This module is deliberately a pure contract: it names the failure legs,
 //! the mode each leg selects, and the machine-readable mode line a routed
 //! verb can report. It does not perform I/O or choose a route. Adapters must
-//! pass the route they actually used; the #8583 replica remains a later
-//! implementation of the database-degraded path.
+//! pass the route they actually used; the #8583 replica is the
+//! implementation of the database-degraded path (client routing in #16874).
 
 /// A dependency leg whose failure changes how a Fleet verb is served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

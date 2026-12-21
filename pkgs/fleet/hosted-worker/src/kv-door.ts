@@ -21,9 +21,8 @@
 //            statement on the success of the one before, COMMIT, and
 //            ROLLBACK unless the commit ran — the client's all-or-
 //            nothing transaction (kv_pipeline_malformed otherwise)
-//   class    admin statements (namespace definitions, grants) need the
-//            kv-admin role, or a service token scoped to the kv-admin
-//            door (kv_admin_required)
+//   class    admin statements need the kv-admin role, or a service
+//            token scoped to the kv-admin door (kv_admin_required)
 //   owner /  a person or agent caller may only write and read as its
 //   writer   own tenancy binding id (kv_identity_refused); a service
 //            token is a host daemon acting for its hosts' users and is
@@ -36,9 +35,28 @@
 // The door brings the primary's schema up to date itself, from the
 // catalogue's migrations, once per isolate; clients never send DDL.
 // Unconfigured (no KV_LIBSQL_URL) → 503, like every missing dependency.
+//
+// Granted group databases (design D014) are reachable through the
+// group door:
+//
+//   POST /v1/kv/groups/<database>/v2/pipeline
+//
+// (so a group pipeline URL is https://<door>/v1/kv/groups/<database>).
+// The same checks run, plus two of the group's own: a `kv_grants` row
+// on the shared primary must authorize the database for every
+// namespace the batch touches (namespace_not_granted otherwise), and
+// the database must be configured on the Worker
+// (KV_GROUP_LIBSQL_URLS / KV_GROUP_LIBSQL_AUTH_TOKENS —
+// group_db_unprovisioned otherwise). Admin statements never run here:
+// definitions and grants live on the primary, and provisioning
+// replicates the namespace subset into the group database, whose own
+// kv_namespaces the scope check runs against.
 
 import type { AuthDeps, CallerContext } from "./auth.ts";
+import { readBodyText } from "./body.ts";
 import { FailClosed } from "./errors.ts";
+import { evaluateGrantAdmission } from "./membership.ts";
+import { MembershipLookupError } from "./tenancy.ts";
 import catalogDocument from "./kv-catalog.json" with { type: "json" };
 
 export type KvClass = "read" | "write" | "admin";
@@ -61,6 +79,7 @@ export interface KvCatalog {
   admin_door: string;
   door_namespace_scope: string;
   door_namespace_placement: string;
+  door_group_grant: string;
   statements: KvCatalogStatement[];
   migrations: {
     table: string;
@@ -456,6 +475,187 @@ export function ensureKvMigrated(primary: KvPrimary): Promise<number[]> {
   return pending;
 }
 
+/** Group database names follow the client crate's rule
+ * (grants::valid_name): a letter, then letters, digits or dashes,
+ * at most 63 characters. */
+export function isKvGroupDatabaseName(name: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9-]{0,62}$/.test(name);
+}
+
+/** Admin statements define namespaces and grants on the shared primary;
+ * on the group door they would land in the wrong store, so they refuse
+ * no matter who calls. */
+export function assertKvGroupStatements(statements: KvStatement[]): void {
+  for (const stmt of statements) {
+    if (BY_SQL.get(stmt.sql)?.class === "admin") {
+      throw new FailClosed(
+        403,
+        "kv_group_admin_refused",
+        "admin statements run on the shared primary, not a group database",
+      );
+    }
+  }
+}
+
+/** Confirms each address is one the database's grants cover: a
+ * `kv_grants` row on the shared primary naming this database, the
+ * address's registry and the address's namespace. One pipeline,
+ * read-only. */
+export async function checkKvGrants(
+  primary: KvPrimary,
+  database: string,
+  addresses: ScopedAddress[],
+): Promise<string[][]> {
+  const requests: unknown[] = addresses.map((a) => ({
+    type: "execute",
+    stmt: {
+      sql: KV_CATALOG.door_group_grant,
+      args: [
+        { type: "text", value: database },
+        { type: "text", value: a.registry },
+        { type: "text", value: a.namespace },
+      ],
+    },
+  }));
+  requests.push({ type: "close" });
+  const res = await primary.pipeline({ requests });
+  if (res.status < 200 || res.status >= 300) {
+    throw new FailClosed(502, "kv_primary_failed", `the primary answered HTTP ${res.status}`);
+  }
+  const results = okResults(res.body);
+  return addresses.map((address, index) => {
+    const rows = rowsOf(results[index]);
+    if (rows.length === 0) {
+      throw new FailClosed(
+        403,
+        "namespace_not_granted",
+        `no grant authorizes database ${database} for namespace ${address.namespace}`,
+      );
+    }
+    const groupIds = rows.map((row) => cellText(row[0]));
+    if (groupIds.some((value) => value === null)) {
+      throw new FailClosed(502, "kv_primary_failed", "the primary returned a malformed grant row");
+    }
+    return [...new Set(groupIds as string[])];
+  });
+}
+
+async function requireCurrentGroupMember(
+  ctx: CallerContext,
+  deps: AuthDeps,
+  groupIdsByAddress: string[][],
+): Promise<void> {
+  const authority = deps.kvTenancyAuthority;
+  if (!authority) {
+    throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
+  }
+  for (const groupIds of groupIdsByAddress) {
+    let admitted = false;
+    for (const groupId of groupIds) {
+      try {
+        const membership = await authority.lookupGroupMembership(ctx.bindingId, groupId);
+        if (membership?.active) {
+          admitted = true;
+          break;
+        }
+      } catch (error) {
+        if (error instanceof MembershipLookupError) {
+          throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is unavailable");
+        }
+        throw error;
+      }
+    }
+    if (!admitted) {
+      throw new FailClosed(
+        403,
+        "kv_group_membership_required",
+        "the caller is not a current member of a granted group",
+      );
+    }
+  }
+}
+
+async function requireGrantAdmission(statements: KvStatement[], ctx: CallerContext, deps: AuthDeps): Promise<void> {
+  const grantEntry = BY_SQL.get(KV_CATALOG.statements.find((entry) => entry.name === "grants.upsert")!.sql)!;
+  const grants = statements.filter((statement) => statement.sql === grantEntry.sql);
+  if (grants.length === 0) return;
+  const authority = deps.kvTenancyAuthority;
+  if (!authority) {
+    throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
+  }
+  for (const statement of grants) {
+    const decision = await evaluateGrantAdmission(authority, authority, {
+      callerBindingId: ctx.bindingId,
+      // Authentication has already resolved an active RP subject or
+      // service token; inactive tenancy records cannot reach this handler.
+      callerActive: true,
+      callerIsKvAdmin: isKvAdmin(ctx),
+      groupId: textArg(statement, grantEntry, 1, "group_id"),
+      registry: textArg(statement, grantEntry, 3, "registry"),
+      namespace: textArg(statement, grantEntry, 4, "namespace"),
+    });
+    if (!decision.admitted) {
+      const status = decision.code === "membership_unavailable" ? 503 : 403;
+      throw new FailClosed(status, decision.code, decision.message);
+    }
+  }
+}
+
+/** The group door's handler: the primary door's checks, the grant
+ * check on the shared primary, then the scope check and the forward
+ * against the group database itself. */
+export async function handleKvGroupPipeline(
+  req: Request,
+  ctx: CallerContext,
+  deps: AuthDeps,
+  database: string,
+): Promise<Response> {
+  if (!isKvGroupDatabaseName(database)) {
+    throw new FailClosed(400, "kv_pipeline_malformed", "the group database name is malformed");
+  }
+  const primary = deps.kvPrimary;
+  if (!primary) {
+    throw new FailClosed(503, "kv_primary_not_configured", "this deployment has no fleet-kv primary configured");
+  }
+  const group = deps.kvGroupPrimaries?.get(database);
+  if (!group) {
+    throw new FailClosed(
+      503,
+      "group_db_unprovisioned",
+      `group database ${database} is not provisioned on this deployment`,
+    );
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBodyText(req));
+  } catch (err) {
+    if (err instanceof FailClosed) throw err;
+    malformed("the body is not JSON");
+  }
+  const statements = parseKvPipeline(body);
+  const addresses = authorizeKvStatements(statements, ctx);
+  assertKvGroupStatements(statements);
+  if (addresses.length === 0) {
+    throw new FailClosed(403, "namespace_not_granted", "the batch names no namespace a grant could authorize");
+  }
+  if (!deps.kvTenancyAuthority) {
+    throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
+  }
+  await ensureKvMigrated(primary);
+  const groupIds = await checkKvGrants(primary, database, addresses);
+  await requireCurrentGroupMember(ctx, deps, groupIds);
+  await ensureKvMigrated(group);
+  await checkKvScopes(group, addresses);
+  const res = await group.pipeline(kvPipelineBody(statements));
+  if (res.status < 200 || res.status >= 300 || res.body === null) {
+    throw new FailClosed(502, "kv_primary_failed", `the group database answered HTTP ${res.status}`);
+  }
+  return new Response(JSON.stringify(res.body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 /** The kv door's handler: check, migrate, confirm scopes, forward. */
 export async function handleKvPipeline(req: Request, ctx: CallerContext, deps: AuthDeps): Promise<Response> {
   const primary = deps.kvPrimary;
@@ -464,12 +664,14 @@ export async function handleKvPipeline(req: Request, ctx: CallerContext, deps: A
   }
   let body: unknown;
   try {
-    body = await req.json();
-  } catch {
+    body = JSON.parse(await readBodyText(req));
+  } catch (err) {
+    if (err instanceof FailClosed) throw err;
     malformed("the body is not JSON");
   }
   const statements = parseKvPipeline(body);
   const addresses = authorizeKvStatements(statements, ctx);
+  await requireGrantAdmission(statements, ctx, deps);
   await ensureKvMigrated(primary);
   await checkKvScopes(primary, addresses);
   const res = await primary.pipeline(kvPipelineBody(statements));

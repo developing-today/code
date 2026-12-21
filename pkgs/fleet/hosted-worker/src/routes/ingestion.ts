@@ -14,13 +14,13 @@
 //     read through the item source (never the payload's copy),
 //     so the webhook and the sweeper answer identically for the
 //     same item state.
-//   POST /v1/ingestion/sweep — the interval sweeper's operator
-//     surface, behind the shared plumbing (a service token
-//     scoped to this door is the scheduled caller). Body:
-//     { "repos": ["owner/name", ...] } — absent, the deployment's
-//     configured scope (INGESTION_REPOS) is swept; neither → 503.
-//     The Worker's scheduled handler (src/worker.ts) runs the
-//     same sweep over the configured scope on the cron trigger.
+//   POST /v1/ingestion/sweep — the sweeper's operator surface,
+//     behind the shared plumbing (a service token scoped to
+//     this door). Body: { "repos": ["owner/name", ...] } —
+//     absent, the deployment's configured scope
+//     (INGESTION_REPOS) is swept; neither → 503. (A scheduled
+//     handler used to run the same sweep on a cron trigger; it
+//     is retired — C2-S4, #17079; design D8.)
 //   POST /v1/ingestion/backfill — the recorded backfill (#14312):
 //     the same sweep over the same scope body, with the run
 //     (counts in/out, failures named by item) stored in the

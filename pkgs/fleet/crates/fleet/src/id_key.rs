@@ -70,9 +70,7 @@ pub enum KeyError {
 impl std::fmt::Display for KeyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KeyError::BadSecretForm => {
-                f.write_str("secret must be 64 hex characters (32 bytes)")
-            }
+            KeyError::BadSecretForm => f.write_str("secret must be 64 hex characters (32 bytes)"),
             KeyError::RngUnavailable => f.write_str("OS RNG unavailable"),
         }
     }
@@ -125,6 +123,12 @@ impl SessionKey {
 
     pub fn source(&self) -> KeySource {
         self.source
+    }
+
+    /// Borrow the session secret for constructing the matching iroh
+    /// endpoint. Callers must not copy it into logs or persistent state.
+    pub(crate) fn secret_bytes(&self) -> &[u8; 32] {
+        &self.secret
     }
 
     /// The NodeId as 64 lowercase hex characters — the form the
@@ -207,6 +211,8 @@ fn to_hex(bytes: &[u8; 32]) -> String {
 
 const USAGE: &str = "\
 Usage: fleet id session-key [--id-secret <hex>] [--stamp | --node-id]
+       fleet id proxy-mode [--raw] [--opaque] [--alpn <alpn>]
+                           [--mode <1|2|3|name>]  (design §4.2, #15434)
 
 Mint (or adopt, via --id-secret / FLEET_ID_SECRET) this session's
 iroh key and render its stamp (design #10391 §4.1):
@@ -230,6 +236,11 @@ pub fn run(args: &[String]) -> i32 {
     // everything after it is this verb's own.
     match rest.next().map(|s| s.as_str()) {
         Some("session-key") => {}
+        // Slice 2 (#15434, §4.2): mode selection lives in id_proxy.
+        Some("proxy-mode") => {
+            let tail: Vec<String> = rest.cloned().collect();
+            return crate::id_proxy::run_proxy_mode(&tail);
+        }
         Some(other) => {
             eprintln!("error: unknown 'fleet id' command '{other}'\n\n{USAGE}");
             return 2;
@@ -319,7 +330,13 @@ mod tests {
 
     #[test]
     fn malformed_secrets_are_refused() {
-        for bad in ["", "00", &"00".repeat(31), &"00".repeat(33), &"zz".repeat(32)] {
+        for bad in [
+            "",
+            "00",
+            &"00".repeat(31),
+            &"00".repeat(33),
+            &"zz".repeat(32),
+        ] {
             assert_eq!(
                 SessionKey::from_secret_hex(bad).map(|_| ()),
                 Err(KeyError::BadSecretForm),
@@ -357,14 +374,62 @@ mod tests {
         assert!(secret_line.contains(&key.secret_hex()));
     }
 
+    struct SessionDumpFixture {
+        key: SessionKey,
+        sentinel: Zeroizing<[u8; 32]>,
+    }
+
+    impl SessionDumpFixture {
+        fn new() -> Self {
+            let sentinel = Zeroizing::new([0xa5; 32]);
+            let key = SessionKey::from_secret_hex(&to_hex(&sentinel)).expect("sentinel key");
+            Self { key, sentinel }
+        }
+
+        // A safe in-memory snapshot of the still-owned secret storage. The
+        // snapshot is zeroized on drop and is never printed or persisted.
+        fn snapshot(&self) -> Zeroizing<Vec<u8>> {
+            Zeroizing::new(self.key.secret_bytes().to_vec())
+        }
+
+        fn contains_sentinel(&self, snapshot: &[u8]) -> bool {
+            snapshot
+                .windows(self.sentinel.len())
+                .any(|window| window == self.sentinel.as_slice())
+        }
+    }
+
     #[test]
     fn end_session_zeroizes_the_secret() {
-        let mut key = SessionKey::generate().expect("rng");
-        assert_ne!(*key.secret, [0u8; 32]);
-        key.end_session();
-        assert_eq!(*key.secret, [0u8; 32], "secret must be zeroized");
+        let mut fixture = SessionDumpFixture::new();
+        let before = fixture.snapshot();
+        assert!(
+            fixture.contains_sentinel(&before),
+            "oracle detects the live sentinel"
+        );
+
+        fixture.key.end_session();
+
+        let after = fixture.snapshot();
+        assert!(
+            !fixture.contains_sentinel(&after),
+            "safe snapshot of still-owned session storage must not contain the sentinel"
+        );
         // The NodeId is public and survives session end.
-        assert_eq!(key.node_id_hex().len(), 64);
+        assert_eq!(fixture.key.node_id_hex().len(), 64);
+    }
+
+    #[test]
+    fn dump_fixture_negative_control_detects_unzeroized_sentinel() {
+        let fixture = SessionDumpFixture::new();
+
+        // Deliberately skip end_session: this negative control proves the
+        // snapshot oracle would catch a teardown path that omitted zeroization.
+        let snapshot = fixture.snapshot();
+        assert!(
+            fixture.contains_sentinel(&snapshot),
+            "negative control must detect the sentinel when zeroization is skipped"
+        );
     }
 
     proptest! {

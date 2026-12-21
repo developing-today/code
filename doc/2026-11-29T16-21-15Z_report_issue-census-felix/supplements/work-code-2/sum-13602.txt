@@ -1,0 +1,20 @@
+=== ISSUE 13602 ===
+TITLE: fleet queue: measure claim contention on disposable fixtures and qualify managed latency separately
+STATE: open  ID: 6565891170
+LABELS: kind/test, status/in-progress, user/review, priority/low, work/assigned, meta/protocol-gap
+ASSIGNEES: 
+BODY:
+Part of #13272, workstream A. This item owns empirical claim scaling on disposable fixtures. #13579 owns packet-repair hardening and its queue rows are outside this experiment.
+
+First pass: pin the current queue claim predicate, normal pick and conditional update at one source SHA. Reuse production tables and indexes in an isolated embedded database. Exercise 1, 8, 16 and 32 concurrent callers against one eligible task and independent eligible work at two stated fixture sizes. Publish sample sizes, repeat count, reader/writer protocol, throughput denominator, latency, wrong-grant and duplicate counts, and any omitted phases. Distinguish a conditional-update win from an end-to-end broker grant. Do not label a census of only blocked/parked work as the total production database size.
+
+Later acceptance: establish realistic per-status volumes from a permitted aggregate, then measure the broker transport and managed failover only in a separately authorized disposable environment with known plan headroom. No production mutation, provider spend or live repair is part of this slice.
+
+Source: [normal claim](https://github.com/developing-today/code/blob/10b0db798295/pkgs/fleet/crates/fleet-queue/src/turso_queue/lifecycle.rs), [SQL composition](https://github.com/developing-today/code/blob/10b0db798295/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs), [historical 449-row partial census](https://github.com/developing-today/code/issues/13191#issuecomment-7104845806).
+
+--- COMMENTS (last 4) ---
+2026-11-28T17:16:23Z dezren39: <!-- agent-note:v1 agent=muse-archer lane=1107-D state=baseline-published at=2026-11-28T17:15:38Z --> 🤖 **Agent note · later-acceptance baseline published — lane 1107-D (charlie ADVANCE queue-draw, queue task 26144, 2026
+2026-11-28T19:32:02Z dezren39: <!-- agent-note:v1 agent=archer lane=1322-D state=parked task=26144 issue=13602 -->  **Lane 1322-D re-verification (queue task 26144 re-served on its wake, delta PRESS run 2026-11-28) — gate unchanged, re-parked.**  Fres
+2026-11-28T23:32:50Z dezren39: <!-- agent-note:v1 agent=archer lane=1722-O state=parked task=26144 issue=13602 -->  ## Lane 1722-O — re-verification (queue task 26144, delta PRESS 2026-11-28)  Premise + ownership check: read the issue + ALL 10 comment
+2026-11-29T15:05:42Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

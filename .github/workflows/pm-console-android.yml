@@ -24,10 +24,11 @@ name: pm-console android
 # The key is here: as two secrets of the pm-console-android environment,
 # PM_CONSOLE_ANDROID_KEYSTORE_B64 and PM_CONSOLE_ANDROID_KEYSTORE_PASSWORD
 # (an environment, not the repository, so that it can be limited to runs
-# on main). Then the APK is signed and released by this run, and the
-# other machine finds nothing to do. Putting the key here is the
-# owner's choice and the owner's to do; no script or agent holds or
-# moves it (pm-stack/console/android/README.md).
+# on main — and the environment is limited to the main branch). Then the
+# APK is signed and released by this run, and the other machine finds
+# nothing to do. The owner ordered the key moved here on 2026-11-29
+# (#16828), so a release no longer waits for the laptop to be up
+# (pm-stack/console/android/README.md).
 #
 # Either way it is released twice: as pm-console-android-v<code>, which
 # is never changed again, and as pm-console-android, whose address stays
@@ -58,7 +59,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build, and sign when this environment holds the key
         id: build
         env:
@@ -78,7 +79,7 @@ jobs:
             echo "::notice::Built unsigned: the signing key is not here. The machine that holds it signs and releases this build within about ten minutes (pm-console-android-release.timer)."
             echo "Built $(sed -n 1p "$out/version") unsigned: the signing key is not here. The machine that holds it signs and releases this build within about ten minutes; it will appear at https://github.com/$GITHUB_REPOSITORY/releases/tag/pm-console-android" >>"$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.build.outputs.signed == 'true' && 'pm-console-apk' || 'pm-console-apk-unsigned' }}
           # The version goes with the build: whoever signs it releases

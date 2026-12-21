@@ -9,7 +9,7 @@ import { filtersFromQuery, ownerKey } from "./views.ts";
 import { createWatchdogGapSyncQueue, watchdogDeliveries } from "./activity.ts";
 import { loadFeed } from "./feed.ts";
 import { AA_PLAN_FACTS } from "./aa.ts";
-import { shouldFetchNeedsDrewCensus, type NeedsDrewCensus } from "./needs-drew.ts";
+import { shouldFetchNeedsUserCensus, type NeedsUserCensus } from "./needs-drew.ts";
 import {
   buildHealth,
   resolveBuildVersion,
@@ -28,8 +28,10 @@ import { isValidRef } from "./model.ts";
 import { programRefs } from "./program.ts";
 import { renderBoard, deriveOverview, renderOverview, buildRoadmapDrill } from "./render.ts";
 import { buildBriefs } from "./brief.ts";
+import { KANEO_RULING_CLASS_ID, RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
 import { buildDigest, type Digest, type DigestKind } from "./digest.ts";
-import { searchWork } from "./search-view.ts";
+import { registrySearchRefs, searchWork } from "./search-view.ts";
+import { createTtlCache, searchCacheKey, searchCacheTtlMs } from "./search-cache.ts";
 import type { Source } from "./source.ts";
 import { buildQueueView, queueInputsStale } from "./queue-view.ts";
 import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
@@ -54,10 +56,23 @@ import {
   source,
   briefCommentsFor,
   assembleConflicts,
+  conflictRulingsStore,
   commentFormOpts,
   emptyQuotaView,
 } from "./server-wiring.ts";
 import { requireHome } from "./home.ts";
+
+export const projectRulingCache = new TodayCache<ConflictRuling | null>(TODAY_CACHE_TTL_MS);
+export async function projectTrustRuling(): Promise<ConflictRuling | null> {
+  return projectRulingCache.get(() => conflictRulingsStore.getForClass(RULING_CLASS_ID).catch(() => null));
+}
+
+// #1282 slice 3: the standing Kaneo-vs-GitHub ruling, which the Today
+// view's Kaneo status notes honor (derive.ts todayStatusNote).
+export const kaneoRulingCache = new TodayCache<ConflictRuling | null>(TODAY_CACHE_TTL_MS);
+export async function kaneoTrustRuling(): Promise<ConflictRuling | null> {
+  return kaneoRulingCache.get(() => conflictRulingsStore.getForClass(KANEO_RULING_CLASS_ID).catch(() => null));
+}
 
 export async function loadBoardContext() {
   const board = await source.board().catch(() => []);
@@ -227,7 +242,49 @@ export function withSearchTimings(response: Response, timings: SearchTimings): R
   return response;
 }
 
+// #14060 remaining slice: the search read is bounded by a short-TTL
+// projection cache (search-cache.ts). Within the TTL, a repeated query
+// — the dashboard page, its JSON twin, and refreshes repeat the same
+// query many times — returns the already-computed results instead of
+// re-reading every source and re-running the full scan. The TTL is the
+// freshness bound: PM_AGG_SEARCH_CACHE_TTL_MS (default 30 s, 0 = off).
+type SearchContextValue = {
+  results: ReturnType<typeof searchWork>;
+  items: Awaited<ReturnType<Source["items"]>>;
+  // #16785: the stage timings recorded while this value was computed ride
+  // the cache entry, so a hit can still expose every stage in the
+  // Server-Timing header instead of collapsing to a lone `cache` entry.
+  timings: SearchTimings;
+};
+const searchContextCache = createTtlCache<SearchContextValue>({
+  ttlMs: searchCacheTtlMs(process.env),
+});
+
 export async function searchContext(query: string) {
+  const started = performance.now();
+  let missTimings: SearchTimings | null = null;
+  const value = await searchContextCache.get(searchCacheKey(query), async () => {
+    const computed = await computeSearchContext(query);
+    missTimings = computed.timings;
+    // Snapshot the timings into the cache entry: callers mutate the live
+    // object they are handed (render/serialize/total), and those
+    // per-request stages must not leak into the stored entry.
+    return { results: computed.results, items: computed.items, timings: { ...computed.timings } };
+  });
+  // The hit fallback is a SearchTimings like the miss path's: typed
+  // as the bare literal, the returned timings would narrow to
+  // { cache: number } on this branch and the handlers' stage writes
+  // (render/serialize/total) would not typecheck (#16901).
+  const hitTimings: SearchTimings = { ...value.timings, cache: performance.now() - started };
+  return {
+    query,
+    results: value.results,
+    items: value.items,
+    timings: missTimings ?? hitTimings,
+  };
+}
+
+async function computeSearchContext(query: string) {
   const timings: SearchTimings = {};
   // #1212 slice 2: registry, DNS, services, and tier items join the
   // board/roadmap subjects. Each extra source fails soft (empty on
@@ -246,9 +303,7 @@ export async function searchContext(query: string) {
   // (registry taskRefs, tier-item refs) join the resolution set, or
   // their search badges always render unresolved even when the live
   // pool/projector could resolve them.
-  const extraRefs = [...registry.flatMap((record) => record.taskRefs), ...tierItems.map((item) => item.ref)].filter(
-    isValidRef,
-  );
+  const extraRefs = [...registrySearchRefs(registry, query), ...tierItems.map((item) => item.ref)].filter(isValidRef);
   const refs = [...new Set([...allRefs(board), ...allRefs(rows), ...extraRefs])];
   const items = await withSearchTiming(timings, "items", () => source.items(refs));
   const extras = { registry, dns, services: usage?.services ?? [], tierItems };
@@ -346,7 +401,7 @@ export async function loadAttentionContext(opts: { census?: boolean } = {}) {
   // the attention page render consumes it, so it opts in; the overview,
   // Today, /api/attention.json and /api/coverage.json must not inherit
   // that external dependency (Codex P2 on PR #3970).
-  const wantsCensus = shouldFetchNeedsDrewCensus(opts);
+  const wantsCensus = shouldFetchNeedsUserCensus(opts);
   const [feed, summary, coverage, census] = await Promise.all([
     source.attention().catch(() => []),
     source.orchestration().catch(() => null),
@@ -354,8 +409,8 @@ export async function loadAttentionContext(opts: { census?: boolean } = {}) {
     // A source without the census (or a failed sweep) yields null and
     // the view renders it as unavailable, never as an empty queue.
     wantsCensus
-      ? ((source.needsDrew?.() ?? Promise.resolve(null)).catch(() => null) as Promise<NeedsDrewCensus | null>)
-      : Promise.resolve<NeedsDrewCensus | null>(null),
+      ? ((source.needsDrew?.() ?? Promise.resolve(null)).catch(() => null) as Promise<NeedsUserCensus | null>)
+      : Promise.resolve<NeedsUserCensus | null>(null),
   ]);
   // Read the diagnosis AFTER orchestration() has run: the live source
   // recomputes it on every orchestration read (#1139).
@@ -440,7 +495,12 @@ export async function boardRender() {
   ];
   const comments = refs.length ? await briefCommentsFor(refs) : [];
   const orchestrationStatus = source.diagnostics?.().orchestration.state;
-  const briefs = buildBriefs(pool, { comments, orchestration, orchestrationStatus });
+  const briefs = buildBriefs(pool, {
+    comments,
+    orchestration,
+    orchestrationStatus,
+    ruling: await projectTrustRuling(),
+  });
   const act = {
     actionsByObject,
     poolByRef,
@@ -455,20 +515,25 @@ export async function boardRender() {
  *  effective Needs-you order preference (#1456). */
 export async function attentionRender() {
   const { view, coverage, orchestration, diagnosis, census } = await attentionContext({ census: true });
-  const [pool, formOpts, actionsByObject, commentsByObject, counts, allActions] = await Promise.all([
+  const [pool, formOpts, actionsByObject, commentsByObject, allActions] = await Promise.all([
     source.projects().catch(() => []),
     commentFormOpts(),
     actionsStore.byObject(),
     commentsStore.byObject(),
-    commentsStore.countsDetailed(),
     actionsStore.all(),
   ]);
+  const counts = await commentsStore.countsDetailed(commentsByObject);
   const order = effectiveNeedsOrder(allActions);
   const refs = [
     ...new Set([...view.drewExtra, ...view.orchestratorExtra].flatMap((item) => (item.ref ? [item.ref] : []))),
   ];
   const comments = refs.length ? await briefCommentsFor(refs) : [];
-  const briefs = buildBriefs(pool, { comments, orchestration, orchestrationStatus: diagnosis?.state });
+  const briefs = buildBriefs(pool, {
+    comments,
+    orchestration,
+    orchestrationStatus: diagnosis?.state,
+    ruling: await projectTrustRuling(),
+  });
   const act = {
     actionsByObject,
     identities: formOpts.identities,
@@ -481,6 +546,10 @@ export async function attentionRender() {
 }
 
 export async function loadTodaySignals() {
+  // The live orchestration diagnosis is refreshed by this read. Keep it
+  // ahead of healthContext so the first /today shell reports the section
+  // in the current feed instead of the source's initial "absent" state.
+  if (cfg.source === "live") await source.orchestration().catch(() => null);
   const [health, quotaResult] = await Promise.all([
     healthContext(false).catch(() => null),
     source
@@ -509,9 +578,9 @@ export async function loadTodayContext() {
     todaySignals(),
   ]);
   const diagnosis = source.diagnostics?.().orchestration;
-  const queue = buildQueueView({ board, pool, items, orchestration });
+  const queue = buildQueueView({ board, pool, items, orchestration, ruling: await projectTrustRuling() });
   return {
-    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool),
+    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool, await kaneoTrustRuling()),
     view,
     coverage,
     ...signals,
@@ -536,7 +605,7 @@ export async function queueContext() {
     source.projects().catch(() => [] as ProjectPoolItem[]),
     source.orchestration().catch(() => null),
   ]);
-  return buildQueueView({ board, pool, items, orchestration });
+  return buildQueueView({ board, pool, items, orchestration, ruling: await projectTrustRuling() });
 }
 
 /** The render inputs the overview (front door, #1134) assembles:
@@ -552,7 +621,17 @@ export async function loadOverviewContext() {
     source.orchestration().catch(() => null),
     actionsStore.byObject().catch(() => new Map()),
   ]);
-  return { attention: view, pool, quota, health, board, items, orchestration, actionsByObject };
+  return {
+    attention: view,
+    pool,
+    quota,
+    health,
+    board,
+    items,
+    orchestration,
+    actionsByObject,
+    ruling: await projectTrustRuling(),
+  };
 }
 
 // #5082: same contract as the board assembly above — the overview
@@ -566,6 +645,13 @@ export async function loadOverviewContext() {
 export const overviewContextCache = new TodayCache<Awaited<ReturnType<typeof loadOverviewContext>>>(TODAY_CACHE_TTL_MS);
 export async function overviewContext(): Promise<Awaited<ReturnType<typeof loadOverviewContext>>> {
   return overviewContextCache.get(loadOverviewContext);
+}
+
+export function invalidateConflictRulingViews(): void {
+  projectRulingCache.invalidate();
+  kaneoRulingCache.invalidate();
+  todayContextCache.invalidate();
+  overviewContextCache.invalidate();
 }
 
 // #3976 (Codex review on PR #9193): a freshness notice means canonical
@@ -840,7 +926,10 @@ export async function healthContext(prime = true): Promise<HealthView> {
     feed,
     feedFileMtimeMs,
     quota,
-    diagnosis: source.diagnostics?.().orchestration,
+    // A missing/unreadable feed cannot establish that orchestration is
+    // absent. Keep the shell fail-soft and report unknown until a feed
+    // snapshot is available to diagnose.
+    diagnosis: cfg.source === "live" && feed === null ? undefined : source.diagnostics?.().orchestration,
     detail: source.provenanceDetail?.(),
     itemsCoverage: lastItemsCoverage,
     comments: await commentsStore.pendingCounts().catch(() => undefined),

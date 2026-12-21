@@ -8,12 +8,22 @@
       "kept": "installed"
     },
     {
+      "path": "tailnet-fallback.js",
+      "type": "text/javascript; charset=utf-8",
+      "kept": "installed"
+    },
+    {
       "path": "outbox.js",
       "type": "text/javascript; charset=utf-8",
       "kept": "installed"
     },
     {
       "path": "look.js",
+      "type": "text/javascript; charset=utf-8",
+      "kept": "installed"
+    },
+    {
+      "path": "ask-options.js",
       "type": "text/javascript; charset=utf-8",
       "kept": "installed"
     },
@@ -39,6 +49,11 @@
     },
     {
       "path": "pages/reports.js",
+      "type": "text/javascript; charset=utf-8",
+      "kept": "installed"
+    },
+    {
+      "path": "pages/components.js",
       "type": "text/javascript; charset=utf-8",
       "kept": "installed"
     },

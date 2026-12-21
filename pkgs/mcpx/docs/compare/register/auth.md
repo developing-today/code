@@ -16,7 +16,7 @@ For mcpx two facts dominate: as a client it performs none of the OAuth flow and 
 `auth:` block, so the only credential that reaches an upstream is a raw `headers:` map or an environment variable; as a
 server it authenticates nothing, on `/mcp` or on the `/v1` endpoint that runs scripts.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID      | Difference                                                          | Labels                                                                                              | Where it exists                                                            | mcpx @ 05c78b2                                         | Value    | Effort | Risk |
 | ------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------ | -------- | ------ | ---- |

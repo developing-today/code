@@ -23,6 +23,28 @@ EARLIER_ISO = "2026-11-20T20:00:00+00:00"
 DONE_ISO = "2026-11-20T21:00:10+00:00"
 
 
+class ShowUnitTimeoutTests(unittest.TestCase):
+    """A hung systemctl must not stall the snapshot (#21325)."""
+
+    def test_a_timed_out_show_is_an_unknown_unit(self):
+        def hang(cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        with patch.object(COLLECTOR.subprocess, "run", side_effect=hang) as run:
+            record = COLLECTOR.show_unit(UNIT)
+        self.assertEqual(
+            record, {"state": "unknown", "detail": "systemctl show timed out"}
+        )
+        self.assertEqual(
+            run.call_args.kwargs.get("timeout"), COLLECTOR.SHOW_TIMEOUT_SECONDS
+        )
+        self.assertGreater(COLLECTOR.SHOW_TIMEOUT_SECONDS, 0)
+
+    def test_the_unit_bounds_the_run_too(self):
+        unit = (SCRIPT.parent / "systemd" / "pm-host-health.service").read_text()
+        self.assertRegex(unit, r"(?m)^TimeoutStartSec=\S+")
+
+
 class HostHealthCollectorTests(unittest.TestCase):
     def read(self, props=None, *, returncode=0):
         lines = "\n".join(f"{key}={value}" for key, value in (props or {}).items())
@@ -236,6 +258,98 @@ class HostHealthCollectorTests(unittest.TestCase):
         self.assertIn("ExecMainCode", props.removeprefix("--property=").split(","))
         unavailable, _ = self.read(returncode=1)
         self.assertEqual(unavailable["state"], "unknown")
+
+
+class ReadOpenCodeRuntimeTests(unittest.TestCase):
+    REV = "abcdef1234567890abcdef1234567890abcdef12"
+
+    def write_lock(self, tmp_path):
+        lock = Path(tmp_path) / "flake.lock"
+        lock.write_text(
+            json.dumps(
+                {
+                    "root": "root",
+                    "nodes": {
+                        "root": {"inputs": {"opencode": "opencode"}},
+                        "opencode": {"locked": {"rev": self.REV}},
+                    },
+                }
+            )
+        )
+        return lock
+
+    def runtime(
+        self, tmp_path, executable, *, props="ActiveState=active\nMainPID=321\n"
+    ):
+        lock = self.write_lock(tmp_path)
+        proc = Path(tmp_path) / "proc"
+        (proc / "321").mkdir(parents=True, exist_ok=True)
+        with (
+            patch.object(
+                COLLECTOR.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, props, ""),
+            ),
+            patch.object(COLLECTOR.os, "readlink", return_value=executable),
+        ):
+            return COLLECTOR.read_opencode_runtime(proc_root=proc, flake_lock=lock)
+
+    def test_running_executable_revision_matches_or_mismatches_pin(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            match = self.runtime(
+                tmp, f"/nix/store/opencode-1.2.3+{self.REV[:12]}/bin/opencode"
+            )
+            self.assertEqual(match["state"], "match")
+            self.assertEqual(match["runtimeRevision"], self.REV[:12])
+            mismatch = self.runtime(
+                tmp, "/nix/store/opencode-1.2.3+1234567/bin/opencode"
+            )
+            self.assertEqual(mismatch["state"], "mismatch")
+
+    def test_nix_store_hash_prefix_does_not_hide_running_revision(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.runtime(
+                tmp,
+                f"/nix/store/0csd2l53lp94r2jjsmsvrc0sx2s12fy8-opencode-2.3.2+{self.REV[:7]}/bin/.opencode-wrapped",
+            )
+        self.assertEqual(result["state"], "match")
+        self.assertEqual(result["runtimeRevision"], self.REV[:7])
+
+    def test_deleted_or_unrecognizable_executable_is_unknown(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            deleted = self.runtime(
+                tmp, f"/nix/store/opencode-1.2.3+{self.REV[:12]}/bin/opencode (deleted)"
+            )
+            self.assertEqual(deleted["state"], "unknown")
+            self.assertTrue(deleted["deleted"])
+            unknown = self.runtime(tmp, "/nix/store/bin/opencode")
+            self.assertEqual(unknown["state"], "unknown")
+            self.assertIsNone(unknown["runtimeRevision"])
+
+    def test_inactive_service_reports_down_without_reading_process(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = self.write_lock(tmp)
+            with (
+                patch.object(
+                    COLLECTOR.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        [], 0, "ActiveState=inactive\nMainPID=0\n", ""
+                    ),
+                ),
+                patch.object(COLLECTOR.os, "readlink") as readlink,
+            ):
+                result = COLLECTOR.read_opencode_runtime(flake_lock=lock)
+            self.assertEqual(result["state"], "down")
+            readlink.assert_not_called()
 
 
 class ReadBackupRecordTests(unittest.TestCase):

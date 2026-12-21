@@ -125,9 +125,15 @@ def split_statements(sql: str) -> list[str]:
 # ---------------------------------------------------------------------
 
 _DROP_PATTERNS = (
-    re.compile(r"^ALTER\s+TABLE\s+\S+\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY$", re.I),
+    re.compile(
+        r"^ALTER\s+TABLE\s+\S+\s+(?:ENABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY$",
+        re.I,
+    ),
     re.compile(r"^GRANT\s+", re.I),
     re.compile(r"^COMMENT\s+ON\s+", re.I),
+)
+_DROP_POSTGRES_ONLY_BLOCK = re.compile(
+    r"(?im)^-- turso: omit-postgres-only-block\s*\nDO\s+\$\$[\s\S]*?\$\$\s*;"
 )
 
 _JSONB_TYPEOF = re.compile(
@@ -210,8 +216,10 @@ def translate_statement(stmt: str) -> str | None:
     out = flat
     out = _translate_jsonb_typeof(out)
     out = _JSON_ARROW_BOOL.sub(
-        lambda m: f"json_extract({m.group(1)}, '$.{m.group(2)}')"
-        f" = {1 if m.group(3) == 'true' else 0}",
+        lambda m: (
+            f"json_extract({m.group(1)}, '$.{m.group(2)}')"
+            f" = {1 if m.group(3) == 'true' else 0}"
+        ),
         out,
     )
     out = _JSON_ARROW_TEXT.sub(
@@ -230,9 +238,7 @@ def translate_statement(stmt: str) -> str | None:
     out = re.sub(r"\bsmallint\b", "INTEGER", out, flags=re.I)
     out = re.sub(r"\bboolean\b", "INTEGER", out, flags=re.I)
     out = re.sub(r"\btext\[\]", "TEXT", out, flags=re.I)
-    out = re.sub(
-        r"\bDEFAULT\s+now\(\)", f"DEFAULT ({NOW_SQL})", out, flags=re.I
-    )
+    out = re.sub(r"\bDEFAULT\s+now\(\)", f"DEFAULT ({NOW_SQL})", out, flags=re.I)
     out = re.sub(r"\bnow\(\)", NOW_SQL, out, flags=re.I)
     out = re.sub(r"\bDEFAULT\s+false\b", "DEFAULT 0", out, flags=re.I)
     out = re.sub(r"\bDEFAULT\s+true\b", "DEFAULT 1", out, flags=re.I)
@@ -253,6 +259,7 @@ def translate_statement(stmt: str) -> str | None:
 
 def translate(sql: str) -> list[str]:
     """Translate a whole migration file to SQLite statements."""
+    sql = _DROP_POSTGRES_ONLY_BLOCK.sub("", sql)
     translated: list[str] = []
     for stmt in split_statements(sql):
         result = translate_statement(stmt)
@@ -395,8 +402,7 @@ class HttpTursoClient:
                 result = json.load(response)["results"][0]
         except urllib.error.HTTPError as exc:
             raise StoreError(
-                f"Turso HTTP {exc.code}; outcome unverified, "
-                "read back before retrying"
+                f"Turso HTTP {exc.code}; outcome unverified, read back before retrying"
             ) from None
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             raise StoreError(

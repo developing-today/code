@@ -1,13 +1,13 @@
 // Tests for per-run scratch worktrees (#11348).
 // Run: node --test bin/scratch-worktree.test.mjs
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { add, remove, runId, parseArgs, validatePrefix, ScratchError } from './scratch-worktree.mjs';
+import { add, remove, runId, parseArgs, validatePrefix, blockingChanges, fetchRefspec, addLockPath, withAddLock, ScratchError } from './scratch-worktree.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'scratch-worktree.mjs');
 
@@ -110,6 +110,35 @@ test('remove needs the owning token and a clean tree, and never forces', () => {
   assert.ok(fs.existsSync(theirs.path));
 });
 
+test('blockingChanges excuses only the exact untracked fleet marker (#14309)', () => {
+  assert.equal(blockingChanges('?? .fleet-session-id'), '');
+  assert.equal(blockingChanges(''), '');
+  // Any other state still blocks: another untracked file alongside the
+  // marker, a modified tracked marker, or a marker below the root.
+  assert.equal(blockingChanges('?? .fleet-session-id\n?? notes.txt'), '?? notes.txt');
+  assert.equal(blockingChanges(' M .fleet-session-id'), ' M .fleet-session-id');
+  assert.equal(blockingChanges('?? sub/.fleet-session-id'), '?? sub/.fleet-session-id');
+});
+
+test('remove succeeds when the only untracked file is the fleet session marker (#14309)', () => {
+  const { repo, root } = fixture();
+  const created = add({ repo, prefix: 'creator', root });
+  // The fixture repo does not ignore the marker, matching openchamber,
+  // opencode and darwin-nix in #14309.
+  fs.writeFileSync(path.join(created.path, '.fleet-session-id'), 'ses_test\n');
+  assert.deepEqual(remove({ path: created.path, token: created.token }), { removed: created.path, head: created.head });
+  assert.ok(!fs.existsSync(created.path));
+});
+
+test('a fleet marker does not excuse any other untracked file (#14309)', () => {
+  const { repo, root } = fixture();
+  const created = add({ repo, prefix: 'creator', root });
+  fs.writeFileSync(path.join(created.path, '.fleet-session-id'), 'ses_test\n');
+  fs.writeFileSync(path.join(created.path, 'notes.txt'), 'unsaved work\n');
+  assert.throws(() => remove({ path: created.path, token: created.token }), refused(3, 'uncommitted changes'));
+  assert.ok(fs.existsSync(path.join(created.path, 'notes.txt')));
+});
+
 test('a worktree this helper did not create is never removed', () => {
   const { repo, root } = fixture();
   const foreign = path.join(root, 'creator-20261117-lane-b-3');
@@ -168,4 +197,61 @@ test('the CLI prints JSON and exits with the refusal code', () => {
   const removed = run(['remove', '--path', created, '--token', token]);
   assert.equal(removed.status, 0, removed.stderr);
   assert.equal(JSON.parse(removed.stdout).removed, created);
+});
+
+test('fetch refspecs target a per-run private ref, never origin/main (#23373)', () => {
+  assert.equal(
+    fetchRefspec('main', '20261212T072400Z-deadbeef'),
+    '+refs/heads/main:refs/scratch-worktree/20261212T072400Z-deadbeef',
+  );
+  assert.equal(fetchRefspec('feature/x', 'id1'), '+refs/heads/feature/x:refs/scratch-worktree/id1');
+  assert.equal(fetchRefspec('HEAD', 'id1'), '+HEAD:refs/scratch-worktree/id1');
+});
+
+test('the add lock lives in the common git dir and a stale lock is broken (#25850)', () => {
+  const { repo } = fixture();
+  const lockPath = addLockPath(repo);
+  assert.equal(lockPath, path.join(sh(['rev-parse', '--path-format=absolute', '--git-common-dir'], repo), 'scratch-worktree-add.lock'));
+  // A lock left by a crashed holder (mtime far past the stale bound) must
+  // not wedge every later add: withAddLock breaks it and proceeds.
+  fs.writeFileSync(lockPath, 'crashed\n');
+  const longAgo = new Date(Date.now() - 11 * 60 * 1000);
+  fs.utimesSync(lockPath, longAgo, longAgo);
+  assert.equal(withAddLock(repo, () => 'ran'), 'ran');
+  assert.ok(!fs.existsSync(lockPath), 'the lock is released afterwards');
+});
+
+test('concurrent adds against one checkout all succeed on the fetched base (#23373, #25850)', async () => {
+  const { dir, seed, repo, root } = fixture();
+  // Advance origin so every add must fetch a new value — the exact shape
+  // that raced on refs/remotes/origin/main before the private-ref fetch.
+  fs.writeFileSync(path.join(seed, 'README'), 'newer\n');
+  sh(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'newer'], seed);
+  sh(['push', '-q', path.join(dir, 'origin.git'), 'main'], seed);
+  const stale = sh(['rev-parse', 'origin/main'], repo);
+  const run = () =>
+    new Promise((resolve) => {
+      const child = spawn(
+        process.execPath,
+        [script, 'add', '--repo', repo, '--prefix', 'creator', '--root', root],
+        { encoding: 'utf8' },
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => { stdout += chunk; });
+      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+  const results = await Promise.all([run(), run(), run(), run(), run(), run(), run(), run()]);
+  const heads = new Set();
+  for (const result of results) {
+    assert.equal(result.status, 0, result.stderr);
+    const created = JSON.parse(result.stdout);
+    heads.add(created.head);
+    assert.ok(fs.existsSync(created.path), 'PATH-MISSING');
+  }
+  assert.deepEqual([...heads], [sh(['rev-parse', 'HEAD'], seed)], 'HEADS-MISMATCH');
+  // No shared remote-tracking ref was written, and no private ref leaked.
+  assert.equal(sh(['rev-parse', 'origin/main'], repo), stale, 'ORIGIN-MOVED');
+  assert.equal(sh(['for-each-ref', 'refs/scratch-worktree'], repo), '', 'PRIVATE-REF-LEAK');
 });

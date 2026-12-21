@@ -92,11 +92,16 @@ goals updates 10,870, …), `agent_quota_records` (75,024), `agg_*`
 `agg_store_documents`, `agg_activity_ingestion`), `agent_token_expirations`,
 `agent_external_comms` (70).
 
-- **Why clean:** every reader and writer is a Cloudflare Worker (`pm-stack/`);
-  the data is _derived_ — a mirror of Muse session/usage state plus quota
+- **Why it is a fit, with a writer-path correction:** the data is _derived_ —
+  a mirror of Muse session/usage state plus quota
   snapshots — so it is rebuildable from source and a cutover mistake loses
-  nothing canonical. No joins against Turso-resident tables; the mirror writer
-  is a scheduled sync, which dual-writes naturally during cutover.
+  nothing canonical. No joins against Turso-resident tables. The writer paths
+  are not all Workers: `agent_quota_records` is also written by the laptop
+  quota gatherer and subscription recorder, and `agg_*` is written by the
+  laptop aggregator through `remote-stores.ts`. These processes need the D1
+  HTTP API; they cannot use a Worker binding. The `agent_mirror_*` writer still
+  needs to be identified before that family can be cut over. A scheduled
+  mirror sync can dual-write only after its concrete writer is located.
 - **Win:** this family is the presumed majority of fleet-platform's 57.4M
   rows written/month (inference: the mirror re-upserts its row set every sync
   cycle; per-table write attribution is not exposed by the Turso API). Even at
@@ -106,11 +111,53 @@ goals updates 10,870, …), `agent_quota_records` (75,024), `agg_*`
   10 GB cap; D1's 50M included writes absorb the churn. One caution: D1's
   single-writer serialization means the sync writer must batch (it already
   writes in sync cycles, not per-event transactions).
-- **Effort/risk:** one Worker-side store swap + dual-write window. Low.
+- **Effort/risk:** a D1 HTTP transport for laptop writers, Worker bindings for
+  any Worker writers, and per-writer dual-write/parity windows. Medium until
+  the `agent_mirror_*` writer and every reader are inventoried.
 - **Side effect:** `fleet-mirror` (175 MB) holds a second, lagging copy of this
   same `agent_mirror_*` dataset (5,952 writes/month — a periodic copy). Once G1
   lands in D1, `fleet-mirror` is redundant and can be retired after a parity
   check (a deletion decision, outside this audit's authority).
+
+#### G1 addendum — `agent_mirror_*` writer ownership (2026-12-02)
+
+The writer the classification above left open is now located. The
+result reverses the side-effect note: the `fleet-platform` copy is the
+stale one, and `fleet-mirror` is the live one.
+
+- **Live writer:** the Muse agent cron job `runtime-db-export`
+  (every 6 hours; body in `pkgs/fleet/runtime-db-export/JOB-BODY.md`).
+  It writes only to Turso `fleet-mirror`, through
+  `pkgs/fleet/runtime-db-export/turso_client.py` (`DB_HTTP_URL` is the
+  `fleet-mirror` host; token name `turso.fleet-mirror-rw-token`).
+  `pkgs/agent-backup/{load_rows,run_sql,turso_client}.py` carry the
+  same loader and also target `fleet-mirror` only.
+- **No live writer for the `fleet-platform` copy:** no code in the
+  repository writes `agent_mirror_*` into `fleet-platform`. Its rows came
+  from the INSERT-only historical recovery
+  (`scripts/recovery/import_platform_missing.py`, 2026-11-17/18). That
+  matches the observed lag: the newest scheduler-run row in the
+  `fleet-platform` copy is dated 2026-11-06. The laptop's
+  `agent-backup.service` is a credentials snapshot, not a mirror writer.
+- **Readers:** no Worker or aggregator code reads `agent_mirror_*`. The
+  only named reader is the quota check's ad-hoc helper
+  (`pm-stack/quota-check/turso-mirror-read.py`), which can query either
+  database. `pm-stack/platform/stores.json` lists `agent_mirror` under
+  `fleet-mirror`.
+- **What this changes for G1:** the `agg_*` and `agent_quota_records`
+  writers already route to D1 `fleet-platform` (PR #15611). The
+  `agent_mirror_*` family has no `fleet-platform` writer to dual-write,
+  so its cutover is a move of `fleet-mirror` (the live copy), not of the
+  stale `fleet-platform` copy. The write-volume inference above
+  ("the mirror re-upserts its row set every sync cycle" in
+  `fleet-platform`) does not hold. `fleet-platform`'s writes come from the
+  other families, so G1's write win must be re-attributed before it is
+  claimed.
+- **Parity scope for the move:** per `agent_mirror_*` table, compare row
+  count and the newest watermark column (`agent_mirror_export_state` holds
+  the per-unit watermarks) between `fleet-mirror` and the D1 target after
+  a full export cycle. The stale `fleet-platform` copy is not a parity
+  source. Retiring it is a deletion decision, outside this audit.
 
 ### G2 — fleet-platform ingest families (Sheets-shaped) — MOVE-CLEAN
 

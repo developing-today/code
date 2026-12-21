@@ -1518,7 +1518,7 @@ mod tests {
         let reduction = world.reduce();
         assert_eq!(reduction.state, V1MatchState::Void);
         assert_eq!(reduction.void_audits, vec![h("clean audit")]);
-        assert!(reduction.audits.is_empty());
+        assert_eq!(reduction.audits, [] as [Hash; 0]);
     }
 
     #[test]
@@ -1563,6 +1563,35 @@ mod tests {
         if let Some(at) = lodged_at {
             w.received("objection", B, at);
         }
+    }
+
+    #[test]
+    fn test_reordered_receipts_keep_the_match_finality_and_objection_disposition() {
+        let mut world = World::with_terms();
+        objected(&mut world, Some(4000));
+
+        let chronological = world.reduce();
+        assert_eq!(chronological.state, V1MatchState::Final);
+        assert_eq!(chronological.basis, Basis::WitnessPartial);
+        assert_eq!(
+            chronological.finality,
+            Finality::Proven {
+                closure: h("closure")
+            },
+        );
+        assert_eq!(chronological.outcome, Some(win(A)));
+        assert_eq!(chronological.late_objections, vec![h("objection")]);
+
+        // Arrival order is not a substitute for issuer receipt times.
+        world.receipts.reverse();
+        world.positions.reverse();
+        world.genesis.reverse();
+        let recovered = world.reduce();
+        assert_eq!(recovered.state, chronological.state);
+        assert_eq!(recovered.basis, chronological.basis);
+        assert_eq!(recovered.outcome, chronological.outcome);
+        assert_eq!(recovered.finality, chronological.finality);
+        assert_eq!(recovered.late_objections, chronological.late_objections);
     }
 
     fn fallback_after(w: &mut World, at: u64) {
@@ -1998,13 +2027,13 @@ mod tests {
         world.received("decision", W, 650);
         let reduction = world.reduce();
         assert_eq!(reduction.superseded, vec![h("fallback")]);
-        assert!(reduction.premature.is_empty());
+        assert_eq!(reduction.premature, [] as [Hash; 0]);
 
         let mut world = World::with_terms();
         fallback_after(&mut world, 699);
         let reduction = world.reduce();
         assert_eq!(reduction.premature, vec![h("fallback")]);
-        assert!(reduction.superseded.is_empty());
+        assert_eq!(reduction.superseded, [] as [Hash; 0]);
     }
 
     #[test]
@@ -2016,7 +2045,7 @@ mod tests {
             seq: 4,
         });
         let reduction = world.reduce();
-        assert!(reduction.void.is_empty());
+        assert_eq!(reduction.void, [] as [Hash; 0]);
         assert_eq!(reduction.void_receipts, vec![h("closure")]);
         assert_eq!(reduction.finality, Finality::Unproven);
     }

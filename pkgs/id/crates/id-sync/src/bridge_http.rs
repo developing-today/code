@@ -1,7 +1,8 @@
 //! The native one-shot HTTPS legs of the hosted signed-object
 //! bridge (#3818): `GET /v1/bridge/challenge`,
 //! `GET /v1/bridge/heads`, `POST /v1/bridge/push`,
-//! `POST /v1/bridge/pull`.
+//! `POST /v1/bridge/pull`, and — the B02 revocation publisher
+//! (#19800) — `POST /v1/bridge/b02-snapshot`.
 //!
 //! The WebSocket session ([`crate::bridge`]) is the bridge's sync
 //! protocol; these are its one-shot counterparts, the routes the
@@ -32,13 +33,24 @@
 //! [`ReqwestHttp`]; tests speak to anything that answers.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde::{Deserialize, Serialize};
 
+use std::collections::{BTreeMap, HashMap};
+
+use id_store::event_types::{Ingest, Refusal};
+
+use crate::admission::BridgeBatchAdmission;
 use crate::bridge::{
-    BridgeLimits, Head, auth_transcript, body_hash_hex, decode_batch, encode_batch,
+    BridgeLimits, BridgeStore, Head, VerifiedBridgeBatchReceipt, auth_transcript, body_hash_hex,
+    decode_batch, encode_batch,
+};
+use crate::federation::slices::b02_key_revocation::{
+    RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
 use crate::hex::hex_encode;
 
@@ -90,21 +102,82 @@ pub trait BridgeHttp {
     ) -> impl Future<Output = Result<HttpResponse>> + Send;
 }
 
+/// The per-request deadline a [`ReqwestHttp`] leg gets by
+/// default (#16423): a wedged or hostile endpoint fails closed
+/// instead of hanging the CLI forever.
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The connect deadline a [`ReqwestHttp`] leg gets by default
+/// (#16423).
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The largest bridge response body [`ReqwestHttp`] will buffer,
+/// by default (#16423): the default [`BridgeLimits::max_batch_bytes`]
+/// — the pull leg's answer is one encoded batch under that bound —
+/// plus a framing allowance for the JSON legs (challenge, heads,
+/// push outcomes) and response headers echoed in the body. A larger
+/// answer is refused before it is buffered whole.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 1024 * 1024 + 64 * 1024;
+
 /// The production [`BridgeHttp`]: reqwest over rustls, the same
 /// stack the workspace's other HTTPS client (id-worlds) uses.
+/// Every request carries a deadline and every response body is
+/// read under a byte cap (#16423), so a stalled or hostile
+/// endpoint fails closed instead of hanging or OOMing the caller.
 #[derive(Debug)]
 pub struct ReqwestHttp {
     client: reqwest::Client,
+    request_timeout: Duration,
+    max_response_bytes: usize,
 }
 
 impl ReqwestHttp {
-    /// A transport on a default reqwest client.
+    /// A transport on a default reqwest client, with the default
+    /// deadline and response cap.
     pub fn new() -> Result<Self> {
+        Self::with_bounds(DEFAULT_REQUEST_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES)
+    }
+
+    /// A transport with an explicit per-request deadline and
+    /// response byte cap (tests use this to exercise both bounds
+    /// without waiting out the defaults).
+    pub fn with_bounds(request_timeout: Duration, max_response_bytes: usize) -> Result<Self> {
         let client = reqwest::Client::builder()
+            .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .build()
             .context("bridge http client")?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            request_timeout,
+            max_response_bytes,
+        })
     }
+}
+
+/// Reads one response body under a byte cap: a declared
+/// `Content-Length` over the cap is refused up front, and the
+/// streamed read bails the moment the accumulated bytes pass the
+/// cap, so an unbounded body is never buffered whole (#16423).
+async fn read_body_capped(response: &mut reqwest::Response, cap: usize) -> Result<Vec<u8>> {
+    if let Some(declared) = response.content_length() {
+        ensure!(
+            declared <= cap as u64,
+            "bridge http response declares {declared} bytes, over the {cap}-byte cap"
+        );
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .context("bridge http response body")?
+    {
+        ensure!(
+            body.len() + chunk.len() <= cap,
+            "bridge http response body is over the {cap}-byte cap"
+        );
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 impl BridgeHttp for ReqwestHttp {
@@ -119,7 +192,8 @@ impl BridgeHttp for ReqwestHttp {
         for (name, value) in &request.headers {
             builder = builder.header(name, value);
         }
-        let response = builder
+        let mut response = builder
+            .timeout(self.request_timeout)
             .body(request.body)
             .send()
             .await
@@ -135,11 +209,7 @@ impl BridgeHttp for ReqwestHttp {
                 )
             })
             .collect();
-        let body = response
-            .bytes()
-            .await
-            .context("bridge http response body")?
-            .to_vec();
+        let body = read_body_capped(&mut response, self.max_response_bytes).await?;
         Ok(HttpResponse {
             status,
             headers,
@@ -284,6 +354,192 @@ pub struct PullResult {
     pub heads: Vec<Head>,
 }
 
+/// The longest validity a B02 snapshot may claim (#19800): the
+/// publisher re-issues at least daily, so a lost publisher fails
+/// closed within a day. Mirrors `B02_SNAPSHOT_MAX_TTL_MS` in the
+/// hosted `bridge-admission.ts`.
+pub const B02_SNAPSHOT_MAX_TTL_MS: u64 = 24 * 3600 * 1000;
+
+/// The default validity a [`B02SnapshotPublisher`] stamps: half
+/// the maximum, so the refresh cadence (half the validity) lands
+/// a replacement a full quarter-day before the installed snapshot
+/// expires.
+pub const B02_SNAPSHOT_DEFAULT_TTL_MS: u64 = 12 * 3600 * 1000;
+
+/// The largest B02 snapshot body the hosted route accepts
+/// (`B02_SNAPSHOT_MAX_BYTES` in `bridge-admission.ts`).
+pub const B02_SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
+
+/// What one snapshot publish did, as the hosted route reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct B02SnapshotReceipt {
+    /// Whether this publish installed a new snapshot (an exact
+    /// resend of the installed sequence is an idempotent no-op).
+    pub installed: bool,
+    /// The installed snapshot's sequence after the publish.
+    pub sequence: u64,
+    /// How many revocation records the installed snapshot carries.
+    pub records: usize,
+    /// The installed snapshot's expiry, in milliseconds.
+    pub expires_at_ms: u64,
+}
+
+/// Builds the wire body of one B02 snapshot for
+/// `POST /v1/bridge/b02-snapshot`: version-1 snake_case JSON
+/// mirroring the native [`RevocationRecord`] fields, records
+/// sorted by record ID (the hosted registry canonicalizes the
+/// same way), inside a tenant-bound, sequenced, time-boxed
+/// envelope. Refuses — before anything is sent — a sequence below
+/// 1, a validity window that is empty or longer than
+/// [`B02_SNAPSHOT_MAX_TTL_MS`], a record with an inverted
+/// interval, and a body over [`B02_SNAPSHOT_MAX_BYTES`].
+pub fn b02_snapshot_wire(
+    binding_id: &str,
+    records: &[RevocationRecord],
+    sequence: u64,
+    issued_at_ms: u64,
+    expires_at_ms: u64,
+) -> Result<Vec<u8>> {
+    ensure!(sequence >= 1, "B02 snapshot sequence must be at least 1");
+    ensure!(
+        expires_at_ms > issued_at_ms,
+        "B02 snapshot expires_at_ms must be after issued_at_ms"
+    );
+    ensure!(
+        expires_at_ms - issued_at_ms <= B02_SNAPSHOT_MAX_TTL_MS,
+        "B02 snapshot validity of {} ms is over the {} ms bound",
+        expires_at_ms - issued_at_ms,
+        B02_SNAPSHOT_MAX_TTL_MS
+    );
+    let mut sorted: Vec<&RevocationRecord> = records.iter().collect();
+    sorted.sort_by(|left, right| left.record_id.cmp(&right.record_id));
+    let wire_records: Vec<serde_json::Value> = sorted
+        .iter()
+        .map(|record| {
+            ensure!(
+                record.interval_valid(),
+                "revocation {} has an inverted effective interval",
+                record.record_id
+            );
+            let (kind, value) = match &record.subject {
+                RevocationSubject::Key(key) => ("key", hex_encode(key)),
+                RevocationSubject::Peer(peer) => ("peer", peer.clone()),
+            };
+            let reason = match record.reason {
+                RevocationReason::KeyCompromise => "key_compromise",
+                RevocationReason::PeerCompromise => "peer_compromise",
+                RevocationReason::AdministrativeDisable => "administrative_disable",
+            };
+            Ok(serde_json::json!({
+                "record_id": record.record_id,
+                "subject": { "kind": kind, "value": value },
+                "effective_from_ms": record.effective_from,
+                "effective_until_ms": record.effective_until,
+                "reason": reason,
+                "recorded_at_ms": record.recorded_at,
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let body = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "binding_id": binding_id,
+        "sequence": sequence,
+        "issued_at_ms": issued_at_ms,
+        "expires_at_ms": expires_at_ms,
+        "records": wire_records,
+    }))
+    .context("the B02 snapshot body does not serialize")?;
+    ensure!(
+        body.len() <= B02_SNAPSHOT_MAX_BYTES,
+        "B02 snapshot body of {} bytes is over the {}-byte bound",
+        body.len(),
+        B02_SNAPSHOT_MAX_BYTES
+    );
+    Ok(body)
+}
+
+/// The B02 snapshot publisher's cadence state (#19800): the
+/// sequence it will stamp next and when the installed snapshot
+/// must be refreshed. Publishing is driven by the caller — on
+/// every revocation change, and again when [`Self::refresh_due`]
+/// fires (half the validity window after the last successful
+/// publish, so a failed refresh still leaves half a window to
+/// retry in before admission fails closed at expiry). A failed
+/// publish consumes no sequence and moves no deadline: the same
+/// publish can simply be retried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct B02SnapshotPublisher {
+    sequence: u64,
+    ttl_ms: u64,
+    last_published_at_ms: Option<u64>,
+}
+
+impl B02SnapshotPublisher {
+    /// A publisher stamping snapshots with `ttl_ms` validity,
+    /// starting at sequence 1.
+    pub fn new(ttl_ms: u64) -> Result<Self> {
+        ensure!(
+            ttl_ms >= 1 && ttl_ms <= B02_SNAPSHOT_MAX_TTL_MS,
+            "B02 snapshot ttl of {ttl_ms} ms is outside 1..={B02_SNAPSHOT_MAX_TTL_MS}"
+        );
+        Ok(Self {
+            sequence: 0,
+            ttl_ms,
+            last_published_at_ms: None,
+        })
+    }
+
+    /// A publisher with [`B02_SNAPSHOT_DEFAULT_TTL_MS`] validity.
+    #[must_use]
+    pub fn with_default_ttl() -> Self {
+        Self {
+            sequence: 0,
+            ttl_ms: B02_SNAPSHOT_DEFAULT_TTL_MS,
+            last_published_at_ms: None,
+        }
+    }
+
+    /// The instant the next refresh is due, if one has published.
+    #[must_use]
+    pub fn refresh_due_at_ms(&self) -> Option<u64> {
+        self.last_published_at_ms
+            .map(|issued| issued + self.ttl_ms / 2)
+    }
+
+    /// Whether a refresh publish is due at `now_ms`: always true
+    /// before the first successful publish.
+    #[must_use]
+    pub fn refresh_due(&self, now_ms: u64) -> bool {
+        self.refresh_due_at_ms().is_none_or(|due| now_ms >= due)
+    }
+
+    /// Publishes the registry's current revocations as the next
+    /// snapshot: sequence one past the last successful publish,
+    /// issued at `now_ms`, expiring `ttl_ms` later. On success the
+    /// sequence and refresh deadline advance; on any refusal or
+    /// transport error nothing advances.
+    pub async fn publish<H: BridgeHttp>(
+        &mut self,
+        client: &BridgeHttpClient,
+        http: &mut H,
+        registry: &RevocationRegistry,
+        now_ms: u64,
+    ) -> Result<B02SnapshotReceipt> {
+        let receipt = client
+            .publish_b02_snapshot(
+                http,
+                registry.revocations(),
+                self.sequence + 1,
+                now_ms,
+                now_ms + self.ttl_ms,
+            )
+            .await?;
+        self.sequence = receipt.sequence;
+        self.last_published_at_ms = Some(now_ms);
+        Ok(receipt)
+    }
+}
+
 #[derive(Deserialize)]
 struct HeadsBody {
     heads: Vec<Head>,
@@ -310,6 +566,7 @@ pub struct BridgeHttpClient {
     key: SigningKey,
     base: String,
     limits: BridgeLimits,
+    admission: Option<Arc<BridgeBatchAdmission>>,
 }
 
 impl std::fmt::Debug for BridgeHttpClient {
@@ -337,7 +594,16 @@ impl BridgeHttpClient {
             key,
             base: base.trim_end_matches('/').to_owned(),
             limits: BridgeLimits::default(),
+            admission: None,
         }
+    }
+
+    /// Attaches the fixed admission pipeline used when the client
+    /// commits batches received from HTTP pull.
+    #[must_use]
+    pub fn with_admission(mut self, admission: Arc<BridgeBatchAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     /// Sets the receipt bounds (the push leg also enforces them
@@ -499,12 +765,304 @@ impl BridgeHttpClient {
             heads,
         })
     }
+
+    /// The B02 snapshot publish leg (#19800): installs `records`
+    /// — the tenant's complete current revocation set, normally
+    /// [`RevocationRegistry::revocations`] — as the hosted
+    /// tenant's authoritative B02 snapshot under `sequence`,
+    /// valid from `issued_at_ms` to `expires_at_ms`. The proof
+    /// signs under the distinct `b02-snapshot` context, so an
+    /// ordinary batch proof can never be replayed as policy and
+    /// this leg's proof authorizes no batch. The snapshot is
+    /// bound-checked here first (see [`b02_snapshot_wire`]), so a
+    /// malformed snapshot is a local error, never a sent call.
+    /// The client key must be the tenant's bound root ID key —
+    /// the only publisher the hosted route accepts.
+    pub async fn publish_b02_snapshot<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        records: &[RevocationRecord],
+        sequence: u64,
+        issued_at_ms: u64,
+        expires_at_ms: u64,
+    ) -> Result<B02SnapshotReceipt> {
+        let body = b02_snapshot_wire(
+            &self.binding_id,
+            records,
+            sequence,
+            issued_at_ms,
+            expires_at_ms,
+        )?;
+        let headers = self.proof_headers(http, "b02-snapshot", &body).await?;
+        let response = http
+            .request(HttpRequest {
+                method: "POST".to_owned(),
+                url: self.url("/v1/bridge/b02-snapshot"),
+                headers,
+                body,
+            })
+            .await?;
+        ensure_success(&response)?;
+        serde_json::from_slice(&response.body)
+            .context("the bridge b02-snapshot answer is not its JSON")
+    }
+}
+
+// ----- whole-store push and pull (#15486) ----------------------------
+
+/// The most pull calls one [`pull_all`] makes before it stops: a
+/// guard against a hosted store that keeps answering `more`.
+pub const MAX_PULLS: usize = 100_000;
+
+/// What a whole-store transfer did, tallied across its batches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TransferReport {
+    /// Events sent (push) or received (pull).
+    pub events: usize,
+    /// Calls made to the push or pull leg.
+    pub calls: usize,
+    /// Stored and applied (including stored but voided).
+    pub accepted: usize,
+    /// Already held.
+    pub duplicate: usize,
+    /// Held for a dependency, not stored.
+    pub waiting: usize,
+    /// Fork proofs: an author signed two events at one sequence.
+    pub forks: usize,
+    /// Refusals, each as `reason: message`.
+    pub refused: Vec<String>,
+    /// The hosted store's heads after the last call.
+    pub heads: Vec<Head>,
+}
+
+impl TransferReport {
+    fn tally_push(&mut self, outcome: &PushOutcome) {
+        match outcome {
+            PushOutcome::Accepted { .. } => self.accepted += 1,
+            PushOutcome::Duplicate { .. } => self.duplicate += 1,
+            PushOutcome::Waiting { .. } => self.waiting += 1,
+            PushOutcome::Fork { .. } => self.forks += 1,
+            PushOutcome::Refused { reason, message } => {
+                self.refused.push(format!("{reason}: {message}"));
+            }
+        }
+    }
+
+    fn tally_ingest(&mut self, outcome: &Ingest) {
+        match outcome {
+            Ingest::Accepted { .. } | Ingest::Voided { .. } => self.accepted += 1,
+            Ingest::Duplicate { .. } => self.duplicate += 1,
+            Ingest::Waiting { .. } => self.waiting += 1,
+            Ingest::Fork { .. } => self.forks += 1,
+            Ingest::Refused(refusal) => self.refused.push(match refusal {
+                Refusal::Malformed(message) => format!("malformed: {message}"),
+                Refusal::Frozen => "frozen: the event is above its author's fork point".to_owned(),
+                Refusal::WaitingFull => {
+                    "waiting_full: the author holds as many waiting events as the caps allow"
+                        .to_owned()
+                }
+            }),
+        }
+    }
+}
+
+/// Splits events into batches under the push bounds: a batch
+/// closes when the next event would cross the count or the encoded
+/// byte bound. An event that cannot fit any batch is an error by
+/// name, before anything is sent.
+fn push_batches(events: Vec<Vec<u8>>, limits: &BridgeLimits) -> Result<Vec<Vec<Vec<u8>>>> {
+    let mut batches = Vec::new();
+    let mut batch: Vec<Vec<u8>> = Vec::new();
+    // The encoded size: the 4-byte count prefix, then each event's
+    // 4-byte length prefix and payload (#14644).
+    let mut batch_bytes = 4usize;
+    for event in events {
+        ensure!(
+            event.len() <= limits.max_event_bytes && 4 + 4 + event.len() <= limits.max_batch_bytes,
+            "a local event of {} bytes cannot fit the bridge's bounds ({} bytes per event, {} per batch)",
+            event.len(),
+            limits.max_event_bytes,
+            limits.max_batch_bytes
+        );
+        if !batch.is_empty()
+            && (batch.len() >= limits.max_batch_events
+                || batch_bytes + 4 + event.len() > limits.max_batch_bytes)
+        {
+            batches.push(std::mem::take(&mut batch));
+            batch_bytes = 4;
+        }
+        batch_bytes += 4 + event.len();
+        batch.push(event);
+    }
+    if !batch.is_empty() {
+        batches.push(batch);
+    }
+    Ok(batches)
+}
+
+/// The author (hex) and sequence number a sync-set key names: the
+/// key is the author's 32-byte key, then the big-endian sequence.
+fn key_author_seq(key: &[u8]) -> Option<(String, u64)> {
+    let author = key.get(0..32)?;
+    let seq: [u8; 8] = key.get(32..40)?.try_into().ok()?;
+    Some((hex_encode(author), u64::from_be_bytes(seq)))
+}
+
+/// Pushes every local event the hosted store has not applied.
+///
+/// It reads the hosted heads, sends each author's events from the
+/// hosted next sequence on, in bounded batches, and tallies the
+/// outcomes. A re-sent event is a duplicate, never a second copy,
+/// so a push that stopped part way is safe to run again.
+///
+/// A sync-set event the local store lists but has no bytes for is
+/// never skipped silently: the push fails, naming the ids it could
+/// not send, rather than report a complete success that left the
+/// hosted store short of the local index (#20206).
+pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
+    client: &BridgeHttpClient,
+    http: &mut H,
+    store: &S,
+) -> Result<TransferReport> {
+    let hosted = client.heads(http).await.context("read the hosted heads")?;
+    let hosted_next: HashMap<&str, u64> = hosted
+        .iter()
+        .map(|head| (head.author.as_str(), head.next_seq))
+        .collect();
+    let mut events = Vec::new();
+    let mut missing = Vec::new();
+    for (key, id) in store.bridge_sync_entries()? {
+        let Some((author, seq)) = key_author_seq(&key) else {
+            continue;
+        };
+        if seq < hosted_next.get(author.as_str()).copied().unwrap_or(0) {
+            continue;
+        }
+        if let Some(bytes) = store.bridge_event_bytes(&id)? {
+            events.push(bytes);
+        } else {
+            missing.push(hex_encode(&id));
+        }
+    }
+    let mut report = TransferReport {
+        heads: hosted.clone(),
+        ..TransferReport::default()
+    };
+    for batch in push_batches(events, &client.limits)? {
+        let pushed = client.push(http, &batch).await.context("push a batch")?;
+        report.calls += 1;
+        report.events += batch.len();
+        for outcome in &pushed.outcomes {
+            report.tally_push(outcome);
+        }
+        report.heads = pushed.heads;
+    }
+    ensure!(
+        missing.is_empty(),
+        "{} indexed event(s) hold no bytes and would not be pushed: {}",
+        missing.len(),
+        missing.join(", ")
+    );
+    Ok(report)
+}
+
+/// Pulls everything the hosted store holds beyond the local heads
+/// into `store`.
+///
+/// It reads one bounded batch per call until the hosted side reports
+/// nothing more. Positions advance past every event
+/// received, applied or not, so an event that waits locally is not
+/// pulled again; a call that reports more but advances nothing is
+/// an error rather than a loop.
+pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
+    client: &BridgeHttpClient,
+    http: &mut H,
+    store: &mut S,
+    now_ms: u64,
+) -> Result<TransferReport> {
+    let admission = client
+        .admission
+        .as_deref()
+        .context("native Bridge HTTP pull requires a configured admission pipeline")?;
+    let mut positions: BTreeMap<String, u64> = store
+        .bridge_heads()?
+        .into_iter()
+        .map(|head| (head.author, head.next_seq))
+        .collect();
+    let mut report = TransferReport::default();
+    loop {
+        ensure!(
+            report.calls < MAX_PULLS,
+            "the hosted store still reports more after {MAX_PULLS} pulls"
+        );
+        let list: Vec<PullPosition> = positions
+            .iter()
+            .map(|(author, next_seq)| PullPosition {
+                author: author.clone(),
+                next_seq: *next_seq,
+            })
+            .collect();
+        let pulled = client
+            .pull(http, &list, None)
+            .await
+            .context("pull a batch")?;
+        report.calls += 1;
+        report.events += pulled.events.len();
+        report.heads = pulled.heads;
+        let peer_id = client
+            .base
+            .strip_prefix("https://")
+            .filter(|peer| !peer.is_empty())
+            .context("Bridge HTTP pull requires a TLS-authenticated HTTPS peer")?;
+        let wire_batch = encode_batch(&pulled.events);
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            &client.binding_id,
+            peer_id,
+            "http/pull",
+            &wire_batch,
+        );
+        let outcome = admission.admit(
+            store,
+            &receipt,
+            &client.binding_id,
+            "http/pull",
+            &wire_batch,
+            now_ms,
+        )?;
+        for outcome in outcome.ingest {
+            report.tally_ingest(&outcome);
+        }
+        let mut advanced = false;
+        for bytes in &pulled.events {
+            // A malformed event was refused above; it names no
+            // position to advance.
+            let Ok(event) = id_store::chain::decode(bytes) else {
+                continue;
+            };
+            let author = hex_encode(event.header.verifying_key.as_bytes());
+            let next = u64::from(event.header.seq_num).saturating_add(1);
+            let position = positions.entry(author).or_insert(0);
+            if next > *position {
+                *position = next;
+                advanced = true;
+            }
+        }
+        if !pulled.more {
+            return Ok(report);
+        }
+        ensure!(
+            advanced,
+            "the hosted pull reported more events but sent none past the local positions"
+        );
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    use std::sync::{Arc, Mutex};
 
     use ed25519_dalek::{Signature as DalekSignature, Verifier as _, VerifyingKey};
     use p2panda_core::SigningKey as PandaSigningKey;
@@ -514,12 +1072,16 @@ mod tests {
     use id_store::chain::{ChainExt, sign};
     use id_store::event_types::{Ingest, Refusal};
 
-    use crate::bridge::BridgeStore as _;
+    use crate::admission::BridgeBatchAdmission;
+    use crate::bridge::VerifiedBridgeBatchReceipt;
+    use crate::federation::slices::b02_key_revocation::RevocationRegistry;
     use crate::hex::hex_to_array;
+    use id_store::range::{Id, Key};
 
     const BINDING: &str = "binding-1";
-    const BASE: &str = "http://mirror";
-    const NOW_MS: u64 = 0;
+    const BASE: &str = "https://mirror";
+    // A fixed nonzero clock keeps the test transport deterministic.
+    const NOW_MS: u64 = 1_000;
     const NONCE_TTL_MS: u64 = 5 * 60 * 1000;
 
     // ----- fixtures (the bridge.rs fixtures' shape) --------------
@@ -572,7 +1134,9 @@ mod tests {
     }
 
     fn client(seed: u8) -> BridgeHttpClient {
-        BridgeHttpClient::new(BINDING, dalek_key(seed), BASE)
+        BridgeHttpClient::new(BINDING, dalek_key(seed), BASE).with_admission(Arc::new(
+            BridgeBatchAdmission::memory(BINDING, Arc::new(Mutex::new(RevocationRegistry::new()))),
+        ))
     }
 
     // ----- the mirror: the hosted routes, in memory ---------------
@@ -591,6 +1155,7 @@ mod tests {
         nonce: Option<(String, u64)>,
         nonce_counter: u64,
         seen: Vec<String>,
+        b02_bodies: Vec<Vec<u8>>,
         _dir: tempfile::TempDir,
     }
 
@@ -605,6 +1170,7 @@ mod tests {
                 nonce: None,
                 nonce_counter: 0,
                 seen: Vec::new(),
+                b02_bodies: Vec::new(),
                 _dir: dir,
             }
         }
@@ -762,7 +1328,23 @@ mod tests {
                             return Ok(Self::refusal(400, "invalid_batch", &format!("{err}")));
                         }
                     };
-                    let outcomes = self.store.bridge_ingest(&events, NOW_MS).unwrap();
+                    let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                        BINDING,
+                        &hex_encode(&self.bound_key.to_bytes()),
+                        "http/push",
+                        &request.body,
+                    );
+                    let outcomes = self
+                        .store
+                        .bridge_ingest_verified(
+                            &events,
+                            &receipt,
+                            BINDING,
+                            "http/push",
+                            &request.body,
+                            NOW_MS,
+                        )
+                        .unwrap();
                     Ok(Self::json(
                         200,
                         serde_json::json!({
@@ -856,6 +1438,22 @@ mod tests {
                         body: encode_batch(&batch),
                     })
                 }
+                ("POST", "/v1/bridge/b02-snapshot") => {
+                    if let Err(refusal) = self.verify(&request, "b02-snapshot", &request.body) {
+                        return Ok(refusal);
+                    }
+                    let value: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                    self.b02_bodies.push(request.body.clone());
+                    Ok(Self::json(
+                        200,
+                        serde_json::json!({
+                            "installed": true,
+                            "sequence": value["sequence"],
+                            "records": value["records"].as_array().map_or(0, Vec::len),
+                            "expires_at_ms": value["expires_at_ms"],
+                        }),
+                    ))
+                }
                 _ => Ok(Self::refusal(404, "not_found", "no such bridge route")),
             }
         }
@@ -872,6 +1470,173 @@ mod tests {
             mirror.seen,
             ["GET /v1/bridge/challenge", "GET /v1/bridge/heads"]
         );
+    }
+
+    // ----- the B02 snapshot publisher (#19800) -------------------
+    //
+    // Oracle: the hosted `parseB02SnapshotWire` contract — a
+    // version-1 envelope naming the binding, a monotonic sequence
+    // and a validity window of at most a day, with snake_case
+    // records mirroring the native RevocationRecord fields.
+
+    fn b02_registry() -> RevocationRegistry {
+        let mut registry = RevocationRegistry::new();
+        registry
+            .apply_revocation(RevocationRecord {
+                record_id: "rev-peer".to_owned(),
+                subject: RevocationSubject::Peer("peer-7".to_owned()),
+                effective_from: 100,
+                effective_until: Some(900),
+                reason: RevocationReason::AdministrativeDisable,
+                recorded_at: 110,
+            })
+            .unwrap();
+        registry
+            .apply_revocation(RevocationRecord {
+                record_id: "rev-key".to_owned(),
+                subject: RevocationSubject::Key([9; 32]),
+                effective_from: 50,
+                effective_until: None,
+                reason: RevocationReason::KeyCompromise,
+                recorded_at: 60,
+            })
+            .unwrap();
+        registry
+    }
+
+    #[tokio::test]
+    async fn publish_b02_snapshot_sends_the_wire_contract() {
+        let mut mirror = MirrorDo::new(1);
+        let registry = b02_registry();
+        let receipt = client(1)
+            .publish_b02_snapshot(&mut mirror, registry.revocations(), 3, 1_000, 13_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt,
+            B02SnapshotReceipt {
+                installed: true,
+                sequence: 3,
+                records: 2,
+                expires_at_ms: 13_000,
+            }
+        );
+        assert_eq!(
+            mirror.seen,
+            ["GET /v1/bridge/challenge", "POST /v1/bridge/b02-snapshot"]
+        );
+        // Records ride sorted by record ID, subjects and reasons in
+        // the hosted wire's terms.
+        let sent: serde_json::Value = serde_json::from_slice(&mirror.b02_bodies[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "version": 1,
+                "binding_id": BINDING,
+                "sequence": 3,
+                "issued_at_ms": 1_000,
+                "expires_at_ms": 13_000,
+                "records": [
+                    {
+                        "record_id": "rev-key",
+                        "subject": { "kind": "key", "value": "09".repeat(32) },
+                        "effective_from_ms": 50,
+                        "effective_until_ms": null,
+                        "reason": "key_compromise",
+                        "recorded_at_ms": 60,
+                    },
+                    {
+                        "record_id": "rev-peer",
+                        "subject": { "kind": "peer", "value": "peer-7" },
+                        "effective_from_ms": 100,
+                        "effective_until_ms": 900,
+                        "reason": "administrative_disable",
+                        "recorded_at_ms": 110,
+                    },
+                ],
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn publish_b02_snapshot_with_a_wrong_key_is_refused_by_name() {
+        let mut mirror = MirrorDo::new(1);
+        let registry = b02_registry();
+        let err = client(2)
+            .publish_b02_snapshot(&mut mirror, registry.revocations(), 1, 1_000, 13_000)
+            .await
+            .unwrap_err();
+        let refused = err.downcast_ref::<BridgeHttpError>().unwrap();
+        assert!(matches!(
+            refused,
+            BridgeHttpError::Refused { status: 403, code, .. } if code == "bridge_proof_invalid"
+        ));
+        assert!(mirror.b02_bodies.is_empty());
+    }
+
+    #[test]
+    fn b02_snapshot_wire_refuses_bad_windows_before_any_send() {
+        let registry = b02_registry();
+        // Sequence below 1, an empty window, and a window over the
+        // one-day bound are all local errors.
+        assert!(b02_snapshot_wire(BINDING, registry.revocations(), 0, 1_000, 2_000).is_err());
+        assert!(b02_snapshot_wire(BINDING, registry.revocations(), 1, 2_000, 2_000).is_err());
+        assert!(
+            b02_snapshot_wire(
+                BINDING,
+                registry.revocations(),
+                1,
+                0,
+                B02_SNAPSHOT_MAX_TTL_MS + 1,
+            )
+            .is_err()
+        );
+        // Exactly one day is the bound, not over it.
+        assert!(
+            b02_snapshot_wire(
+                BINDING,
+                registry.revocations(),
+                1,
+                0,
+                B02_SNAPSHOT_MAX_TTL_MS
+            )
+            .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn b02_publisher_advances_sequence_and_refresh_only_on_success() {
+        let mut mirror = MirrorDo::new(1);
+        let registry = b02_registry();
+        let mut publisher = B02SnapshotPublisher::new(12_000).unwrap();
+        assert!(publisher.refresh_due(0), "unpublished is always due");
+        let receipt = publisher
+            .publish(&client(1), &mut mirror, &registry, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(receipt.sequence, 1);
+        assert_eq!(publisher.refresh_due_at_ms(), Some(7_000));
+        assert!(!publisher.refresh_due(6_999));
+        assert!(publisher.refresh_due(7_000));
+        let receipt = publisher
+            .publish(&client(1), &mut mirror, &registry, 7_000)
+            .await
+            .unwrap();
+        assert_eq!(receipt.sequence, 2);
+        // A refused publish consumes no sequence: the retry after a
+        // wrong-key refusal still stamps the next sequence.
+        let mut failed = B02SnapshotPublisher::new(12_000).unwrap();
+        assert!(
+            failed
+                .publish(&client(2), &mut mirror, &registry, 1_000)
+                .await
+                .is_err()
+        );
+        let receipt = failed
+            .publish(&client(1), &mut mirror, &registry, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(receipt.sequence, 1);
     }
 
     #[tokio::test]
@@ -1068,5 +1833,323 @@ mod tests {
         assert!(format!("{err}").contains("over the"));
         // Not even the challenge was fetched: the bound is local.
         assert_eq!(mirror.seen, [] as [String; 0]);
+    }
+
+    // ----- whole-store push and pull (#15486) -----------------------
+
+    fn local_store(events: &[Vec<u8>]) -> (EventStore, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
+        if !events.is_empty() {
+            EventStore::ingest_batch(&mut store, events, NOW_MS).unwrap();
+        }
+        (store, dir)
+    }
+
+    /// A local store whose event bytes are absent for one indexed
+    /// sync-set id: a store that still lists the event in its range
+    /// sync set but can no longer produce its payload (#20206).
+    struct MissingBytes {
+        store: EventStore,
+        missing: Id,
+        _dir: tempfile::TempDir,
+    }
+
+    impl MissingBytes {
+        fn new(events: &[Vec<u8>], missing_index: usize) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
+            if !events.is_empty() {
+                EventStore::ingest_batch(&mut store, events, NOW_MS).unwrap();
+            }
+            let missing = store.bridge_sync_entries().unwrap()[missing_index].1;
+            Self {
+                store,
+                missing,
+                _dir: dir,
+            }
+        }
+    }
+
+    impl BridgeStore for MissingBytes {
+        fn bridge_heads(&self) -> Result<Vec<Head>> {
+            self.store.bridge_heads()
+        }
+
+        fn bridge_sync_entries(&self) -> Result<Vec<(Key, Id)>> {
+            self.store.bridge_sync_entries()
+        }
+
+        fn bridge_event_bytes(&self, id: &Id) -> Result<Option<Vec<u8>>> {
+            if *id == self.missing {
+                return Ok(None);
+            }
+            self.store.bridge_event_bytes(id)
+        }
+
+        fn bridge_ingest(&mut self, batch: &[Vec<u8>], now_ms: u64) -> Result<Vec<Ingest>> {
+            self.store.bridge_ingest(batch, now_ms)
+        }
+
+        fn bridge_ingest_verified(
+            &mut self,
+            batch: &[Vec<u8>],
+            receipt: &VerifiedBridgeBatchReceipt,
+            binding_id: &str,
+            topic: &str,
+            wire_batch: &[u8],
+            now_ms: u64,
+        ) -> Result<Vec<Ingest>> {
+            self.store
+                .bridge_ingest_verified(batch, receipt, binding_id, topic, wire_batch, now_ms)
+        }
+
+        fn bridge_chain_next_seq(&self, author: &[u8; 32]) -> Result<u64> {
+            self.store.bridge_chain_next_seq(author)
+        }
+    }
+
+    #[tokio::test]
+    async fn push_all_then_pull_all_round_trips_into_a_fresh_store() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let mut events = make_events(7, 3);
+        events.extend(make_events(8, 2));
+        let (local, _dir) = local_store(&events);
+
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((pushed.events, pushed.accepted, pushed.calls), (5, 5, 1));
+        assert!(pushed.refused.is_empty());
+        assert_eq!(pushed.heads, local.bridge_heads().unwrap());
+
+        // Nothing left to send: the hosted heads match the local ones.
+        let again = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((again.events, again.calls), (0, 0));
+
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!((pulled.events, pulled.accepted), (5, 5));
+        assert_eq!(fresh.bridge_heads().unwrap(), local.bridge_heads().unwrap());
+        for (_, id) in local.bridge_sync_entries().unwrap() {
+            assert_eq!(
+                fresh.bridge_event_bytes(&id).unwrap(),
+                local.bridge_event_bytes(&id).unwrap()
+            );
+        }
+
+        // A store already at the hosted heads pulls nothing.
+        let caught_up = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!((caught_up.events, caught_up.calls), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn push_all_sends_only_what_the_hosted_store_lacks() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 5);
+        client.push(&mut mirror, &events[..2]).await.unwrap();
+        let (local, _dir) = local_store(&events);
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!(
+            (pushed.events, pushed.accepted, pushed.duplicate),
+            (3, 3, 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn push_all_and_pull_all_page_through_the_bounds() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.limits.max_batch_events = 2;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((pushed.events, pushed.calls, pushed.accepted), (5, 3, 5));
+
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!((pulled.events, pulled.calls), (5, 3));
+        assert_eq!(fresh.bridge_heads().unwrap(), local.bridge_heads().unwrap());
+    }
+
+    #[tokio::test]
+    async fn push_all_fails_when_an_indexed_event_has_no_bytes() {
+        // One indexed, not-yet-hosted event has no bytes in the local
+        // store: the push must fail, naming the id, rather than
+        // succeed with the event silently omitted (#20206).
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 3);
+        let local = MissingBytes::new(&events, 1);
+        let missing_id = hex_encode(&local.missing);
+
+        let err = push_all(&client, &mut mirror, &local).await.unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("hold no bytes"),
+            "the failure names the condition: {message}"
+        );
+        assert!(
+            message.contains(&missing_id),
+            "the failure names the missing event id {missing_id}: {message}"
+        );
+
+        // The two readable events still reached the hosted store; only
+        // the bytes-less one is missing, and the hosted frontier shows
+        // the gap.
+        let heads = client.heads(&mut mirror).await.unwrap();
+        let author = author_hex(7);
+        let head = heads.iter().find(|head| head.author == author).unwrap();
+        assert_eq!(head.next_seq, 1, "only seq 0 applied");
+    }
+
+    #[tokio::test]
+    async fn push_all_still_succeeds_when_every_indexed_event_has_bytes() {
+        // The missing-bytes guard must not fire on a healthy store.
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 4);
+        let (local, _dir) = local_store(&events);
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((pushed.events, pushed.accepted), (4, 4));
+    }
+
+    #[tokio::test]
+    async fn push_all_does_not_require_bytes_for_an_already_hosted_event() {
+        // The host already holds the complete chain, so an unavailable
+        // local payload for an event below its frontier is irrelevant.
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 3);
+        client.push(&mut mirror, &events).await.unwrap();
+        let local = MissingBytes::new(&events, 1);
+
+        let report = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((report.events, report.calls), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_wrong_key_fails_push_all_and_pull_all_by_name() {
+        let mut mirror = MirrorDo::new(1);
+        let wrong = client(2);
+        let (mut local, _dir) = local_store(&make_events(7, 1));
+        let err = push_all(&wrong, &mut mirror, &local).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("bridge_proof_invalid"),
+            "{err:#}"
+        );
+        let err = pull_all(&wrong, &mut mirror, &mut local, NOW_MS)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("bridge_proof_invalid"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn push_batches_refuses_an_event_no_batch_can_carry() {
+        let limits = BridgeLimits::default();
+        let err = push_batches(vec![vec![0u8; limits.max_event_bytes + 1]], &limits).unwrap_err();
+        assert!(format!("{err}").contains("cannot fit"), "{err}");
+        let batches = push_batches(
+            vec![vec![1u8; 10]; 5],
+            &BridgeLimits {
+                max_batch_events: 2,
+                ..limits
+            },
+        )
+        .unwrap();
+        assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+    }
+
+    // ----- ReqwestHttp bounds (#16423) ---------------------------
+
+    /// Serves one canned raw HTTP response on a loopback socket
+    /// and returns the address to dial.
+    async fn serve_once(response: Vec<u8>) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            use tokio::io::AsyncReadExt as _;
+            let mut sink = [0u8; 1024];
+            let _ = socket.read(&mut sink).await;
+            use tokio::io::AsyncWriteExt as _;
+            let _ = socket.write_all(&response).await;
+        });
+        address
+    }
+
+    fn get(url: String) -> HttpRequest {
+        HttpRequest {
+            method: "GET".to_owned(),
+            url,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn reqwest_http_refuses_an_oversized_body_without_buffering_it() {
+        // The declared length alone is over the cap: refused
+        // before any body byte is read.
+        let address = serve_once(b"HTTP/1.1 200 OK\r\ncontent-length: 4096\r\n\r\n".to_vec()).await;
+        let mut http = ReqwestHttp::with_bounds(Duration::from_secs(5), 1024).unwrap();
+        let err = http
+            .request(get(format!("http://{address}/v1/bridge/heads")))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("over the 1024-byte cap"),
+            "{err:#}"
+        );
+
+        // No declared length: the streamed read bails as soon as
+        // the accumulated body passes the cap.
+        let mut raw = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n".to_vec();
+        raw.extend_from_slice(b"800\r\n");
+        raw.extend_from_slice(&[7u8; 2048]);
+        raw.extend_from_slice(b"\r\n0\r\n\r\n");
+        let address = serve_once(raw).await;
+        let mut http = ReqwestHttp::with_bounds(Duration::from_secs(5), 1024).unwrap();
+        let err = http
+            .request(get(format!("http://{address}/v1/bridge/heads")))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("over the 1024-byte cap"),
+            "{err:#}"
+        );
+    }
+
+    #[tokio::test]
+    async fn reqwest_http_fails_a_stalled_endpoint_at_its_deadline() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // Accept and never answer; the client's deadline is
+            // the only way the request can end.
+            let (_socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let mut http = ReqwestHttp::with_bounds(Duration::from_millis(200), 1024).unwrap();
+        let err = http
+            .request(get(format!("http://{address}/v1/bridge/challenge")))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("bridge http request"),
+            "{err:#}"
+        );
     }
 }

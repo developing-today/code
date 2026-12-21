@@ -19,6 +19,15 @@ use id_core::hex::hex_encode;
 /// Deterministic order for concurrent records extending one chain head.
 pub type MergeKey = (u64, String, String);
 
+/// Continuation-probe counter for the linear-history oracle (#22438):
+/// every record the fold examines as a possible continuation of a head.
+/// The adjacency index must keep this proportional to the log, not to
+/// its square.
+#[cfg(test)]
+thread_local! {
+    static CONTINUATION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// One authorization-log event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -87,7 +96,12 @@ struct SignedBody<'a> {
     entry: &'a KeysetEntry,
 }
 
-fn body_bytes(author: &str, lamport: u64, prev_hash: &str, entry: &KeysetEntry) -> Result<Vec<u8>> {
+pub(crate) fn body_bytes(
+    author: &str,
+    lamport: u64,
+    prev_hash: &str,
+    entry: &KeysetEntry,
+) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&SignedBody {
         author,
         lamport,
@@ -320,12 +334,27 @@ impl Log {
     /// Insert a verified record; invalid records leave the log unchanged.
     pub fn insert(&mut self, record: KeysetRecord) -> Result<bool> {
         record.verify()?;
+        Ok(self.insert_preverified_inner(record))
+    }
+
+    /// Insert a record whose signature was already verified, skipping the
+    /// redundant re-verification (#15142). The fold-order property test
+    /// inserts byte-identical records into four logs; verifying once (the
+    /// forward log, via [`Log::insert`]) covers validity, and the
+    /// dedicated `verify` tests cover rejection. The ordering oracle —
+    /// fold equivalence across insertion orders — is untouched.
+    #[cfg(test)]
+    pub(crate) fn insert_preverified(&mut self, record: KeysetRecord) -> Result<bool> {
+        Ok(self.insert_preverified_inner(record))
+    }
+
+    fn insert_preverified_inner(&mut self, record: KeysetRecord) -> bool {
         let key = record.key();
         if self.records.contains_key(&key) {
-            return Ok(false);
+            return false;
         }
         self.records.insert(key, record);
-        Ok(true)
+        true
     }
 
     /// Records in deterministic merge-key order.
@@ -588,9 +617,16 @@ pub fn fold_with_recovery(
     rule: &dyn RecoveryRule,
 ) -> Result<KeysetState> {
     let (state, lamport) = genesis_state(log, trusted_genesis_hash)?;
+    let mut continuations: HashMap<&str, Vec<&KeysetRecord>> = HashMap::new();
+    for record in log.records.values() {
+        continuations
+            .entry(record.prev_hash.as_str())
+            .or_default()
+            .push(record);
+    }
     let mut branches = HashMap::new();
     let fold = Fold {
-        log,
+        continuations,
         final_heads,
         rule,
     };
@@ -762,7 +798,7 @@ const fn is_recovery(record: &KeysetRecord) -> bool {
 
 /// One fold's fixed inputs.
 struct Fold<'a> {
-    log: &'a Log,
+    continuations: HashMap<&'a str, Vec<&'a KeysetRecord>>,
     final_heads: &'a BTreeSet<String>,
     rule: &'a dyn RecoveryRule,
 }
@@ -790,8 +826,10 @@ impl Fold<'_> {
     /// authorised at the shared parent could sign a sibling that sorts
     /// first and erase its own revocation. When no branch revokes another,
     /// or branches revoke each other, the smallest merge key wins.
-    /// `branches` memoises each record's continuation, so a log folds in
-    /// time proportional to its records however its forks nest.
+    /// `continuations` indexes predecessor edges once per fold and
+    /// `branches` memoises each record's continuation. Candidate lookup
+    /// visits each reachable edge once, without rescanning the full log;
+    /// state cloning and fork-choice work are separate costs.
     fn extend(
         &self,
         state: KeysetState,
@@ -799,12 +837,18 @@ impl Fold<'_> {
         branches: &mut HashMap<String, Branch>,
     ) -> Result<Branch> {
         let candidates: Vec<(&KeysetRecord, KeysetState)> = self
-            .log
-            .records
-            .values()
+            .continuations
+            .get(state.head_hash.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .inspect(|_record| {
+                #[cfg(test)]
+                CONTINUATION_PROBES.with(|probes| probes.set(probes.get() + 1));
+            })
             .filter(|record| {
-                record.prev_hash == state.head_hash
-                    && record.lamport > head_lamport
+                record.lamport > head_lamport
                     && !matches!(
                         &record.entry,
                         KeysetEntry::Genesis { .. } | KeysetEntry::Checkpoint { .. }
@@ -916,6 +960,13 @@ fn apply_entry(state: &mut KeysetState, record: &KeysetRecord) -> Result<()> {
                 authorized_admin,
                 "device enrollment requires an active admin"
             );
+            ensure!(
+                !state
+                    .devices
+                    .get(device_key)
+                    .is_some_and(|device| device.revoked),
+                "a revoked device key cannot be enrolled again"
+            );
             state.devices.insert(
                 device_key.clone(),
                 DeviceState {
@@ -936,6 +987,12 @@ fn apply_entry(state: &mut KeysetState, record: &KeysetRecord) -> Result<()> {
                 .context("unknown device key")?;
             ensure!(!device.revoked, "device is already revoked");
             device.revoked = true;
+            // ADR Decision 4 rule 3: revocation removes the key's
+            // authority, not merely one role. Migrated identities can
+            // use the same key as both admin and device.
+            if let Some(admin) = state.admin_keys.get_mut(device_key) {
+                *admin = AdminKeyState::Revoked;
+            }
         }
         KeysetEntry::AdminKeyRotated { new_admin_key } => {
             ensure!(authorized_admin, "admin rotation requires an active admin");
@@ -1048,6 +1105,84 @@ mod tests {
 
     fn public(seed: u8) -> String {
         hex_encode(&key(seed).verifying_key().to_bytes())
+    }
+
+    proptest! {
+        /// Oracle: ADR Decision 4 rule 3 — revocation removes every
+        /// authority of the revoked key prospectively, including when
+        /// migration assigned the same key both admin and device roles.
+        #[test]
+        fn test_revoked_dual_role_key_cannot_authorize_later_records(
+            seed in 2..=250u8,
+            later_lamport in 3..1000u64,
+            reverse_delivery in any::<bool>(),
+        ) {
+            let admin = key(seed);
+            let public = hex_encode(&admin.verifying_key().to_bytes());
+            let first = KeysetRecord::sign(&admin, 1, "", KeysetEntry::Genesis {
+                admin_key: public.clone(), device_key: public.clone(), label: "initial".into(),
+            }, None).unwrap();
+            let revoked = append(&first, &admin, 2, KeysetEntry::DeviceRevoked {
+                device_key: public.clone(), reason: "compromised".into(),
+            }, None);
+            let later = append(&revoked, &admin, later_lamport, KeysetEntry::IdpBindingBound {
+                binding_id: "must-not-authorize".into(),
+            }, None);
+            let mut records = vec![first.clone(), revoked.clone(), later];
+            if reverse_delivery { records.reverse(); }
+            let mut log = Log::default();
+            for record in records { log.insert(record).unwrap(); }
+            let state = fold(&log, &first.hash).unwrap();
+            prop_assert_eq!(&state.head_hash, &revoked.hash);
+            prop_assert_eq!(state.records_folded, 2);
+            prop_assert!(!state.is_device(&public));
+            prop_assert!(!state.is_admin(&public));
+            prop_assert!(state.idp_bindings.is_empty());
+        }
+    }
+
+    /// Oracle: a linear history folds in work proportional to its
+    /// records. Before the adjacency index, each chain step rescanned
+    /// the whole log, so this probe count grew quadratically (#22438).
+    #[test]
+    fn linear_histories_fold_with_one_continuation_probe_per_record() {
+        for n in [8, 32, 200] {
+            let first = genesis();
+            let admin = key(1);
+            let mut log = Log::default();
+            log.insert(first.clone()).unwrap();
+            let mut prior = first.clone();
+            for lamport in 2..=n {
+                let record = append(
+                    &prior,
+                    &admin,
+                    lamport,
+                    KeysetEntry::IdpBindingBound {
+                        binding_id: format!("binding-{lamport}"),
+                    },
+                    None,
+                );
+                log.insert(record.clone()).unwrap();
+                prior = record;
+            }
+
+            CONTINUATION_PROBES.with(|probes| probes.set(0));
+            let state = fold(&log, &first.hash).unwrap();
+            let probes = CONTINUATION_PROBES.with(std::cell::Cell::get);
+
+            assert_eq!(state.head_hash, prior.hash);
+            assert_eq!(state.records_folded, n);
+            // A linear chain examines each chain head's continuation
+            // exactly once: genesis has one, and the terminal head has
+            // none, so the adjacency index yields n-1 records in total.
+            // A restored per-step full-log scan examines all n records at
+            // each step and fails this bound by orders of magnitude.
+            assert_eq!(
+                probes,
+                n as usize - 1,
+                "linear fold examined {probes} continuations for {n} records"
+            );
+        }
     }
 
     fn genesis() -> KeysetRecord {
@@ -1188,6 +1323,51 @@ mod tests {
         assert!(state.is_admin(&public(1)));
         assert!(!state.is_device(&public(2)));
         assert_eq!(state.devices[&public(2)].enrolled_at, 2);
+    }
+
+    #[test]
+    fn a_revoked_device_key_cannot_be_enrolled_again() {
+        let first = genesis();
+        let admin = key(1);
+        let device = key(2);
+        let enrolled = append(
+            &first,
+            &admin,
+            2,
+            KeysetEntry::DeviceEnrolled {
+                device_key: public(2),
+                label: "tablet".to_owned(),
+            },
+            Some(&device),
+        );
+        let revoked = append(
+            &enrolled,
+            &admin,
+            3,
+            KeysetEntry::DeviceRevoked {
+                device_key: public(2),
+                reason: "lost".to_owned(),
+            },
+            None,
+        );
+        let replay = KeysetRecord::sign(
+            &admin,
+            4,
+            revoked.hash.clone(),
+            KeysetEntry::DeviceEnrolled {
+                device_key: public(2),
+                label: "recovered".to_owned(),
+            },
+            Some(&device),
+        )
+        .unwrap();
+        let mut log = Log::default();
+        for record in [&first, &enrolled, &revoked, &replay] {
+            log.insert(record.clone()).unwrap();
+        }
+        let state = fold(&log, &first.hash).unwrap();
+        assert_eq!(state.head_hash, revoked.hash);
+        assert!(!state.is_device(&public(2)));
     }
 
     /// Lamport 2 at the genesis head, with the rotation's merge key
@@ -1779,6 +1959,23 @@ mod tests {
 
         fn apply(&mut self, op: &HistoryOp) {
             let admin = key(self.admin_seed);
+            // Oracle: after losing its authority, this model's signer
+            // can emit evidence but cannot advance the canonical head.
+            if !self.state.is_admin(&public(self.admin_seed)) {
+                let lamport = self.next_lamport();
+                let record = KeysetRecord::sign(
+                    &admin,
+                    lamport,
+                    self.head.hash.clone(),
+                    KeysetEntry::IdpBindingBound {
+                        binding_id: "unauthorized".into(),
+                    },
+                    None,
+                )
+                .unwrap();
+                self.emit(record, false);
+                return;
+            }
             match op {
                 HistoryOp::Enroll(seed) => {
                     let lamport = self.next_lamport();
@@ -1793,15 +1990,22 @@ mod tests {
                         Some(&key(*seed)),
                     )
                     .unwrap();
-                    self.state.devices.insert(
-                        public(*seed),
-                        DeviceState {
-                            label: format!("device-{seed}"),
-                            enrolled_at: lamport,
-                            revoked: false,
-                        },
-                    );
-                    self.emit(record, true);
+                    let valid = !self
+                        .state
+                        .devices
+                        .get(&public(*seed))
+                        .is_some_and(|device| device.revoked);
+                    if valid {
+                        self.state.devices.insert(
+                            public(*seed),
+                            DeviceState {
+                                label: format!("device-{seed}"),
+                                enrolled_at: lamport,
+                                revoked: false,
+                            },
+                        );
+                    }
+                    self.emit(record, valid);
                 }
                 HistoryOp::Revoke(seed) => {
                     let lamport = self.next_lamport();
@@ -1823,6 +2027,9 @@ mod tests {
                         .is_some_and(|device| !device.revoked);
                     if valid {
                         self.state.devices.get_mut(&public(*seed)).unwrap().revoked = true;
+                        if let Some(admin) = self.state.admin_keys.get_mut(&public(*seed)) {
+                            *admin = AdminKeyState::Revoked;
+                        }
                     }
                     self.emit(record, valid);
                 }
@@ -2004,16 +2211,16 @@ mod tests {
             }
             let mut reverse = Log::default();
             for record in model.records.iter().rev() {
-                prop_assert!(reverse.insert(record.clone()).is_ok());
+                prop_assert!(reverse.insert_preverified(record.clone()).is_ok());
             }
             let split = model.records.len() / 2;
             let mut left = Log::default();
             let mut right = Log::default();
             for record in &model.records[..split] {
-                left.insert(record.clone()).unwrap();
+                left.insert_preverified(record.clone()).unwrap();
             }
             for record in &model.records[split..] {
-                right.insert(record.clone()).unwrap();
+                right.insert_preverified(record.clone()).unwrap();
             }
             let merged = merge(&left, &right);
 

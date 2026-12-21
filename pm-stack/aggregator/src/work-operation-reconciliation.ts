@@ -109,8 +109,25 @@ function isKnownKind(kind: string): kind is RevisionKind {
   return (REVISION_KINDS as readonly string[]).includes(kind);
 }
 
+function normalizedValue(value: unknown): string | undefined {
+  // Preserve JSON's existing normalization (toJSON, omitted undefined object
+  // fields, null array holes/non-finite numbers) before ordering object keys.
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) return undefined;
+  return JSON.stringify(JSON.parse(serialized), (_key, item) =>
+    item !== null && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item,
+  );
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // JSON objects are unordered; JSON arrays retain their element order.
+  return normalizedValue(a) === normalizedValue(b);
 }
 
 /** True when `next` is provably after `prior`. Ordered kinds compare; opaque kinds must differ. */
@@ -142,7 +159,11 @@ function classify(effect: DesiredEffect, reads: readonly Readback[]): { result: 
   if (relevant.length === 0) return { result: "unread", read: null };
   // An ambiguous or mis-targeted read poisons the effect: it is never verified from it.
   const wrong = relevant.find(
-    (r) => r.matchedObjects !== 1 || r.objectRef !== effect.objectRef || r.source !== effect.source || r.field !== effect.field,
+    (r) =>
+      r.matchedObjects !== 1 ||
+      r.objectRef !== effect.objectRef ||
+      r.source !== effect.source ||
+      r.field !== effect.field,
   );
   if (wrong) return { result: "ambiguous", read: wrong };
   const latest = [...relevant].sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0] as Readback;

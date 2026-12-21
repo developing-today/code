@@ -789,6 +789,9 @@ func (r *Resolved) PoolID() string {
 		write(k, v)
 	}
 	write(string(r.Sharing), string(r.Scope))
+	// Direct and supervised stdio have different process ownership and
+	// handoff semantics. Hash the effective value, not Extras' tri-state.
+	write(strconv.FormatBool(r.Mcpx.SupervisedEnabled()))
 	write(strconv.Itoa(r.Max), strconv.Itoa(r.Min))
 	write(r.IdleTimeout.String(), r.CallTimeout.String(), r.StartTimeout.String())
 	return hex.EncodeToString(h.Sum(nil))[:16]
@@ -1586,7 +1589,11 @@ func parse(b []byte) (*Config, error) {
 			return nil, fmt.Errorf("server %q: needs command, url, aliasOf or toolViews", name)
 		}
 		if s.URL != "" && s.Transport == "" {
-			s.Transport = "http"
+			if strings.HasPrefix(s.URL, "unix://") {
+				s.Transport = "unix"
+			} else {
+				s.Transport = "http"
+			}
 		}
 		// Phase 3 of #1384 (#9963): supervised stdio is the default.
 		// Materialize it here, at file load, so every consumer of a

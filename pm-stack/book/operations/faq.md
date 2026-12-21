@@ -4,7 +4,7 @@ Questions a new operator asks, answered from the surveys. Each answer names its 
 
 ## Is the notify relay live?
 
-No (D5). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as "not deployed", with a null address. Its event-mirror route and its edge answer-intake routes are not routed in its code; they arrive with steps 2 and 3 of the relay build. The dead-man's switch — one `stack.silent` push when the laptop falls silent — does not exist in production. Phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
+The Worker is deployed and its routes are routed, but the full relay path is not live end-to-end (D5, resolved as to deployment and routing). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev`. Its event-mirror route and its edge answer-intake routes are routed in its code — the source header lists them in the closed route list. What remains is the laptop side: with no `PM_AGG_NOTIFY_RELAY_URL` configured, the aggregator posts no heartbeats, and phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
 
 ## Is Kaneo our fork?
 
@@ -20,7 +20,7 @@ The console does, and the aggregator service does not (D4). The aggregator's cen
 
 ## How many Cloudflare Workers are there?
 
-Twenty in the platform registry, 22 in the programme census's estate scope (D6). `pm-stack/platform/workers.json` lists 20, and its test holds the list to the repository's wrangler files. The platform README's "eighteen" is stale. The census ledger counts 22 across its wider estate scope. Cite the count with its source.
+Twenty-four in the platform registry, 22 in the programme census's estate scope (D6). `pm-stack/platform/workers.json` lists 24, and its test holds the list to the repository's wrangler files. The platform README now states the same registry figure (its earlier "eighteen" was stale, corrected 2026-11-30). The census ledger counts 22 across its wider estate scope. Cite the count with its source.
 
 ## Does the PM stack call an LLM, or use embeddings?
 
@@ -52,7 +52,7 @@ UNVERIFIED from the code surveyed. Two service workers exist: the aggregator PWA
 
 ## Where does a single-question answer get written?
 
-To the ledger, through the decisions machinery — and the exact store file is UNVERIFIED (D9). `decisions.ts` calls the store in `needs-drew.ts` the question store and treats decision sets as distinct from it, while the routing code sends single-question answers through the same resolution machinery. This book describes the endpoint, `POST /api/needs-drew/&lt;ledgerId&gt;/answer`, and the ledger application, and names no store file for that path.
+To the needs-Drew question store, then the ledger (D9). The endpoint, `POST /api/needs-drew/&lt;ledgerId&gt;/answer`, calls `recordAnswer` in `pm-stack/aggregator/src/needs-drew.ts` writes it to the needs-Drew question store, the file at `cfg.needsDrewFile`. That path is `PM_AGG_NEEDS_USER_FILE`, else the legacy `PM_AGG_NEEDS_DREW_FILE`, else `needs-user.json` (or the legacy `needs-drew.json` where only that exists) under `~/.local/state/pm-aggregator/`, resolved by `needs-user-state-path.ts`. Decision sets keep their own store, `decisions.json`.
 
 ## An item looks done. Is it done?
 

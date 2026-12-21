@@ -1,0 +1,338 @@
+{
+  "schema": "pool-effort-design-slices/v1",
+  "program_issue": "developing-today/code#9399",
+  "design": "D1-effort-tiers",
+  "version": "V2",
+  "status": "D1-S1 through D1-S4 child issues and live queue tasks published; D1-S1 queued, S2/S3/S4 dependency-blocked; D1-S5 remains contingent.",
+  "source_inventory": {
+    "repo": "developing-today/code",
+    "ref": "origin/design/pool-effort-system",
+    "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+    "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/inventory/statement-map.json",
+    "theme_counts": {
+      "T3 context-limits": 2,
+      "T4 effort-tiers-overlays": 21,
+      "total": 23,
+      "unmapped": 0
+    }
+  },
+  "statement_coverage": [
+    {
+      "id": "B3.1",
+      "target": "D1 §8.1–§8.2"
+    },
+    {
+      "id": "B3.2",
+      "target": "D1 §8.2"
+    },
+    {
+      "id": "B4.1",
+      "target": "D1 §1.1, §4; related issue developing-today/code#9018"
+    },
+    {
+      "id": "B4.2",
+      "target": "D1 §3.1"
+    },
+    {
+      "id": "B4.3",
+      "target": "D1 §4; related issue developing-today/code#9381"
+    },
+    {
+      "id": "B4.4",
+      "target": "D1 §3.1, §4"
+    },
+    {
+      "id": "B4.5",
+      "target": "D1 §7.1–§7.2; related issue developing-today/code#8211"
+    },
+    {
+      "id": "B4.6",
+      "target": "D1 §3.2, §7"
+    },
+    {
+      "id": "B4.7",
+      "target": "D1 §5, replace operation"
+    },
+    {
+      "id": "B4.8",
+      "target": "D1 §5"
+    },
+    {
+      "id": "B4.9",
+      "target": "D1 §3.1; related issue developing-today-forks/opencode#2203"
+    },
+    {
+      "id": "B4.10",
+      "target": "D1 §5, set operation"
+    },
+    {
+      "id": "B4.11",
+      "target": "D1 §5, set operation"
+    },
+    {
+      "id": "B4.12",
+      "target": "D1 §5, remove operation"
+    },
+    {
+      "id": "B4.13",
+      "target": "D1 §5, replace and replace-effort operations"
+    },
+    {
+      "id": "B4.14",
+      "target": "D1 §7.3–§7.4"
+    },
+    {
+      "id": "B4.15",
+      "target": "D1 §4, §10"
+    },
+    {
+      "id": "B4.16",
+      "target": "D1 §6"
+    },
+    {
+      "id": "B4.17",
+      "target": "D1 §6"
+    },
+    {
+      "id": "B4.18",
+      "target": "D1 §6"
+    },
+    {
+      "id": "B4.19",
+      "target": "D1 §6–§7"
+    },
+    {
+      "id": "B4.20",
+      "target": "D1 §6–§7"
+    },
+    {
+      "id": "B4.21",
+      "target": "D1 §1.1, §4, §9.1"
+    }
+  ],
+  "slices": [
+    {
+      "id": "D1-S1",
+      "repo": "developing-today-forks/opencode",
+      "title": "Canonical effort tiers and per-door provider/model rung resolution",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "goal": "Resolve low/medium/high and the four compatibility aliases to an explicit native variant for each provider/door/model leaf; preserve current medium behavior and return unsupported-tier rather than silently remapping.",
+      "owned_paths": [
+        "packages/schema/src/config/model-routes.ts",
+        "packages/core/src/config/plugin/model-routes.ts",
+        "packages/core/src/model-route-expansion.ts",
+        "packages/core/src/model-resolver.ts",
+        "packages/core/test/model-route-effort-tier.test.ts"
+      ],
+      "failing_oracle": "Add fixture-driven tests before the resolver change: two providers for the same model resolve different native variants for one canonical tier; unknown tier and an explicit unsupported rung are rejected/skipped with a typed unsupported-tier record; current-medium fixtures keep the same provider/model/native-variant sequence.",
+      "oracle": "The reference is an explicit per-(door, model, canonical-tier) rung table. Equality is exact for native variant and member identity; the typed result is the expected unsupported-tier outcome.",
+      "done_check": "cd packages/core && bun run test test/model-route-effort-tier.test.ts",
+      "statements": ["B4.2", "B4.3", "B4.4", "B4.6", "B4.9"],
+      "dependencies": [],
+      "publication": {
+        "issue": 20058,
+        "issue_url": "https://github.com/developing-today/code/issues/20058",
+        "queue_task": 27591,
+        "queue_status": "claimed",
+        "implementation_repo": "developing-today-forks/opencode",
+        "blocked_by_issues": [],
+        "blocked_by_tasks": [],
+        "last_checked_at": "2026-12-05T05:32:35Z"
+      }
+    },
+    {
+      "id": "D1-S2",
+      "repo": "developing-today-forks/opencode",
+      "title": "Medium baseline with keyed low/high overlays and cross-pool references",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "goal": "Resolve each selectable pool's current members as medium, apply keyed low/high operations with stable order, support a complete alternate list, and resolve cross-pool tier equivalences with provenance and cycle guards.",
+      "owned_paths": [
+        "packages/schema/src/config/model-routes.ts",
+        "packages/core/src/config/plugin/model-routes.ts",
+        "packages/core/src/model-route-expansion.ts",
+        "packages/core/test/model-route-effort-overlay.test.ts"
+      ],
+      "failing_oracle": "Fixtures assert that an empty overlay preserves the medium set and mappings; keyed set/add/remove/replace/replace-effort operations produce the specified members; equal-priority conflicts and dangling anchors fail validation; an equivalence resolves once and a cycle cannot recurse or attempt a duplicate leaf.",
+      "oracle": "A small canonical pool fixture is the model. The expanded ordered member list, native rung rows, config errors, and cycle-skipped record must match it exactly.",
+      "done_check": "cd packages/core && bun run test test/model-route-effort-overlay.test.ts",
+      "statements": [
+        "B4.1",
+        "B4.7",
+        "B4.8",
+        "B4.10",
+        "B4.11",
+        "B4.12",
+        "B4.13",
+        "B4.15",
+        "B4.16",
+        "B4.17",
+        "B4.18",
+        "B4.19",
+        "B4.20",
+        "B4.21"
+      ],
+      "dependencies": [
+        {
+          "id": "D1-S1",
+          "kind": "hard",
+          "why": "Overlay members and exact native rung values require the canonical tier and member-resolution interface."
+        }
+      ],
+      "publication": {
+        "issue": 20059,
+        "issue_url": "https://github.com/developing-today/code/issues/20059",
+        "queue_task": 27592,
+        "queue_status": "blocked",
+        "implementation_repo": "developing-today-forks/opencode",
+        "blocked_by_issues": [20058],
+        "blocked_by_tasks": []
+      }
+    },
+    {
+      "id": "D1-S3",
+      "repo": "developing-today-forks/opencode",
+      "title": "Strictest per-tier input/output/cache/total limits",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "goal": "Compute independent effective limits per metric from every applicable provider, door, member, referenced tier, and pool-tier cap; skip an over-limit leaf before dispatch.",
+      "owned_paths": [
+        "packages/schema/src/config/model-routes.ts",
+        "packages/core/src/model-route.ts",
+        "packages/core/src/model-route-expansion.ts",
+        "packages/core/test/model-route-tier-limits.test.ts"
+      ],
+      "failing_oracle": "Use a property test: adding or tightening any applicable cap can never increase an effective limit. Include fixed examples for input, output, cache, and total, null/unknown inputs, invalid zero/negative caps, and a request rejected before any provider call.",
+      "oracle": "For each metric the expected result is the minimum of positive known limits; unknown contributes no numeric bound but remains unknown when no known bound exists.",
+      "done_check": "cd packages/core && bun run test test/model-route-tier-limits.test.ts",
+      "statements": ["B3.1", "B3.2"],
+      "dependencies": [
+        {
+          "id": "D1-S2",
+          "kind": "hard",
+          "why": "Limits attach to a resolved pool tier and its keyed member set; the overlay schema must settle first."
+        }
+      ],
+      "publication": {
+        "issue": 20060,
+        "issue_url": "https://github.com/developing-today/code/issues/20060",
+        "queue_task": 27593,
+        "queue_status": "blocked",
+        "implementation_repo": "developing-today-forks/opencode",
+        "blocked_by_issues": [20059],
+        "blocked_by_tasks": []
+      }
+    },
+    {
+      "id": "D1-S4",
+      "repo": "developing-today/code",
+      "title": "Migrate selectable pool configuration with behavior-preserving medium baselines",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "goal": "Migrate each selectable code pool to the D1 schema without changing its current medium provider/model/native-variant sequence; validate low/medium/high availability and keep measurement-only routes out of consumer advertisements.",
+      "owned_paths": [
+        ".opencode/opencode.jsonc",
+        "bin/check-opencode-route-rules.mjs",
+        "bin/check-opencode-route-rules.test.mjs"
+      ],
+      "failing_oracle": "Capture the pre-migration medium expansion for every selectable pool, then make the config checker compare it with the D1 medium expansion and assert all three canonical tiers resolve. The check must fail on an unmarked measurement route advertised as a consumer pool or a changed medium leaf.",
+      "oracle": "The before/after pool expansion is the golden corpus; provider, door, model, order, weight, native variant, and existing applicable caps match for medium.",
+      "done_check": "node bin/check-opencode-route-rules.mjs",
+      "statements": ["B4.1", "B4.3", "B4.21"],
+      "dependencies": [
+        {
+          "id": "D1-S1",
+          "kind": "hard",
+          "why": "The configuration requires the canonical tier and provider rung schema."
+        },
+        {
+          "id": "D1-S2",
+          "kind": "hard",
+          "why": "Pool medium baselines and low/high overlays must use the settled merge semantics."
+        },
+        {
+          "id": "D1-S3",
+          "kind": "hard",
+          "why": "The migration must validate tier-scoped limits against the settled resolver."
+        }
+      ],
+      "publication": {
+        "issue": 20066,
+        "issue_url": "https://github.com/developing-today/code/issues/20066",
+        "queue_task": 27594,
+        "queue_status": "blocked",
+        "implementation_repo": "developing-today/code",
+        "blocked_by_issues": [20058, 20059, 20060],
+        "blocked_by_tasks": [27591, 27592, 27593]
+      },
+      "consumer_pool_rule": "Route IDs directly named by category/agent/task/caller selector fields or explicit pool-key fields; fallback-only internal route nodes excluded unless selector-addressable. Record selector source and route ID in baseline.",
+      "medium_baseline": "Capture immediately pre-change main after S1-S3 merge; immutable D1_MEDIUM_BASELINE in checker module; leaf tuple includes pool ID, order, provider/door, model, weight, canonical tier, native variant or explicit omitted, and normalized input/output/cache/total limits (unknown null, legacy context maps total).",
+      "measurement_routes": "Explicit D1_MEASUREMENT_ONLY_ROUTES checker registry; no name heuristic; no registered route advertised as a consumer pool."
+    },
+    {
+      "id": "D1-S5",
+      "repo": "developing-today/code",
+      "title": "Populate low/high equivalence rows from versioned evidence",
+      "version": "V2 data; V3 refresh",
+      "tier": "contingent",
+      "kind": "implement",
+      "goal": "Add provisional low/high rung and cross-pool equivalence rows for each current provider/model leaf, with evidence provenance and no unsupported or guessed native variants.",
+      "owned_paths": [
+        ".opencode/opencode.jsonc",
+        "bin/check-opencode-route-rules.mjs",
+        "bin/check-opencode-effort-evidence.mjs",
+        "bin/check-opencode-effort-evidence.test.mjs"
+      ],
+      "failing_oracle": "Add a completeness check over the resolved consumer-pool leaves. Every low/high row is either an explicit provider mapping with a current catalog/probe source, an evidence-backed equivalence, or a documented inherited-medium decision; every non-identity remap has a reason and every measured label links a D4 trial result.",
+      "oracle": "A provider/model/door inventory derived from the current route config is compared to the evidence table; missing mappings and unsupported claims are counted and must be zero for rows declared measured.",
+      "done_check": "node --test bin/check-opencode-effort-evidence.test.mjs",
+      "statements": ["B4.5", "B4.6", "B4.14", "B4.15", "B4.16", "B4.17", "B4.18", "B4.19", "B4.20"],
+      "dependencies": [
+        {
+          "id": "D1-S4",
+          "kind": "hard",
+          "why": "Evidence rows apply to the migrated, behavior-preserving consumer-pool identities."
+        },
+        {
+          "id": "D3-data-contract",
+          "kind": "hard",
+          "why": "The versioned AA and real-fleet measurement source must be stable before values are called measured."
+        },
+        {
+          "id": "D4-trial-contract",
+          "kind": "hard",
+          "why": "Cross-pool quality/cost/speed equivalences need the registered trial oracle, margin, and sample size."
+        }
+      ],
+      "status": "contingent; no issue or task until trigger fires",
+      "trigger": "After D1-S4 and D3/D4 evidence contracts produce versioned evidence for provisional low/high rows; do not guess provider mappings.",
+      "publication": {
+        "issue": null,
+        "queue_task": null
+      }
+    }
+  ],
+  "external_consumers": [
+    {
+      "design": "D2",
+      "dependency": "D1-S1",
+      "reason": "Category variant must normalize to a canonical tier accepted by the route resolver.",
+      "issue": "developing-today/code#20058",
+      "issue_url": "https://github.com/developing-today/code/issues/20058"
+    },
+    {
+      "design": "D5",
+      "dependency": "D1-S1",
+      "reason": "Decision effort lean must resolve through the same canonical tier interface.",
+      "issue": "developing-today/code#20058",
+      "issue_url": "https://github.com/developing-today/code/issues/20058"
+    }
+  ],
+  "accepted_interface_decision": "https://github.com/developing-today/code/issues/9399#issuecomment-7432239284",
+  "state_checked_at": "2026-12-05T05:32:35Z"
+}

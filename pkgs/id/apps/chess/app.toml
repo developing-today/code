@@ -11,3 +11,11 @@ source = "program/"
 [interfaces.web]
 mode = "adapter"
 route = "/chess"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/chess-web.wasm"
+purity = "impure"
+permissions = ["players"]

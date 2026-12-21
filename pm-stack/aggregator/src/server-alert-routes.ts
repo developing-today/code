@@ -2,11 +2,12 @@
 // bearer-gated incident intake, and the alerts/notifications pages.
 // Split out of server.ts (#13052).
 import { healthHookAuditEvent } from "./health-hook-audit-event.ts";
-import { raiseNeedsDrew, validateNeedsDrew } from "./needs-drew.ts";
+import { selectNeedsUserExtension } from "./alert-extension-compat.ts";
+import { raiseNeedsUser, validateNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet, raiseDecisionSet, validateDecisionSet } from "./decisions.ts";
 import { setStackHealth, validateStackHealth } from "./stack-health.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
   getAlertsStore,
   requestAlertTick,
@@ -17,6 +18,7 @@ import {
   validateNewSubscription,
 } from "./alerts.ts";
 import { requestNotifyRelaySubscriptionSync } from "./notify-relay.ts";
+import { consoleCandidateStore, validateConsoleCandidateBatch } from "./console-candidates.ts";
 import { onQuestionRaised } from "./needs-user.ts";
 import { VAPID_PUBLIC_KEY } from "./push.ts";
 import { resolveBwsSecret } from "./secrets.ts";
@@ -51,7 +53,34 @@ export async function alertsIntakeAuthorized(req: Request): Promise<boolean> {
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function handleAlertIntakeRoutes(req: Request, path: string): Promise<Response | null> {
+export async function handleAlertIntakeRoutes(
+  req: Request,
+  path: string,
+  storeGetter: typeof getAlertsStore = getAlertsStore,
+): Promise<Response | null> {
+  // #14084 S4: the app compares this shared key and endpoint marks at
+  // startup, then posts an already-authorized subscription if needed.
+  // Return only hashes: the endpoint and its encryption keys stay private.
+  if (path === "/api/push/status") {
+    if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+    try {
+      const store = await storeGetter();
+      if (!store) return json({ error: "alerts store unavailable" }, 503);
+      const subscriptions = await store.listSubscriptions();
+      const response = json({
+        key: VAPID_PUBLIC_KEY,
+        devices: subscriptions.length,
+        known: subscriptions.map((subscription) =>
+          createHash("sha256").update(subscription.endpoint).digest("base64url").slice(0, 16),
+        ),
+      });
+      response.headers.set("cache-control", "no-store");
+      return response;
+    } catch {
+      return json({ error: "alerts store unavailable" }, 503);
+    }
+  }
+
   // --- Alert throat (#3676): subscription API -------------------------
   // #13979: method gating precedes the store check so a removed GET
   // stays a 405 even when the alerts store is unavailable (fixtures /
@@ -112,6 +141,32 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
     return json(summary);
   }
 
+  // --- #14084 S3: console producer intake ------------------------------
+  // The console Notifier submits trouble candidates here instead of
+  // pushing them itself. Same bearer as the incident intake
+  // (pm-aggregator.alerts-intake-token, resolved by name); a 200 means
+  // the batch is on disk and will ride the next alert tick.
+  if (path === "/api/notifications/console-candidates") {
+    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return json({ error: "invalid console candidate body" }, 400);
+    }
+    const parsed = validateConsoleCandidateBatch(body);
+    if (!parsed.ok) return json({ error: parsed.error }, 400);
+    try {
+      const { active } = await consoleCandidateStore(cfg.notificationsFile).apply(parsed.value);
+      requestAlertTick();
+      return json({ accepted: parsed.value.candidates.length, cleared: parsed.value.cleared.length, active });
+    } catch (err) {
+      console.error(`console candidate intake: store failed (${err instanceof Error ? err.message : "error"})`);
+      return json({ error: "console candidate store unavailable" }, 503);
+    }
+  }
+
   // --- Alert throat (#3676): incident intake + ack/close --------------
   if (req.method === "POST" && path === "/api/alerts") {
     if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
@@ -123,7 +178,11 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
       if (!parsed.ok) return json({ error: parsed.error }, 400);
       const ext =
         rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? (rawBody as Record<string, unknown>) : {};
-      const hasNeedsDrew = ext.needsDrew !== undefined;
+      const needsUserExtension = selectNeedsUserExtension(ext);
+      if (needsUserExtension.kind === "ambiguous") {
+        return json({ error: "needsUser and needsDrew are aliases; supply only one" }, 400);
+      }
+      const hasNeedsUserQuestion = needsUserExtension.kind === "selected";
       const hasStackHealth = ext.stackHealth !== undefined;
       const hasDecisionSet = ext.decisionSet !== undefined;
       const hasHealthHook = ext.healthHook !== undefined;
@@ -142,26 +201,49 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
         if (!hv.ok) return json({ error: hv.error }, 400);
         healthHook = hv.value;
       }
-      const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
-      const status = created ? 201 : 200;
-      // #8568/#8766 producer extensions: exactly one of needsDrew /
-      // stackHealth / decisionSet may ride an incident post; #12602 adds
-      // healthHook, which may co-ride with stackHealth (health-hook
-      // source only, gated above) and with nothing else. A VALIDATION
-      // failure of an extension is a 400 (the poster's bug should be
-      // loud at the poster), while a store failure is logged and never
-      // fails the incident post.
-      if ([hasNeedsDrew, hasStackHealth, hasDecisionSet].filter(Boolean).length > 1) {
-        return json({ error: "needsDrew, stackHealth and decisionSet extensions are mutually exclusive" }, 400);
+      // #8568/#8766 producer extensions: exactly one needsUser or
+      // legacy needsDrew / stackHealth / decisionSet may ride an incident
+      // post. #12602 adds healthHook, which may co-ride with stackHealth
+      // (health-hook source only, gated above) and with nothing else. An
+      // extension validation failure is a 400; a store failure is logged
+      // and never fails the incident post.
+      //
+      // #22061: extension compatibility and EVERY extension value are
+      // validated here, BEFORE postIncident persists anything.
+      // postIncident inserts the incident (or increments occurrences)
+      // durably, so a 400 returned after it left the rejected
+      // submission behind in the ledger. Only extension *storage*
+      // below stays post-insert and best-effort.
+      if ([hasNeedsUserQuestion, hasStackHealth, hasDecisionSet].filter(Boolean).length > 1) {
+        return json(
+          { error: "needsUser/needsDrew, stackHealth and decisionSet extensions are mutually exclusive" },
+          400,
+        );
       }
-      if (hasHealthHook && (hasNeedsDrew || hasDecisionSet)) {
+      if (hasHealthHook && (hasNeedsUserQuestion || hasDecisionSet)) {
         return json({ error: "healthHook extension may only co-ride with stackHealth" }, 400);
       }
-      if (hasNeedsDrew) {
-        const v = validateNeedsDrew(ext.needsDrew);
-        if (!v.ok) return json({ error: v.error }, 400);
+      let needsUserCheck: ReturnType<typeof validateNeedsUser> | undefined;
+      if (needsUserExtension.kind === "selected") {
+        needsUserCheck = validateNeedsUser(needsUserExtension.value);
+        if (!needsUserCheck.ok) return json({ error: needsUserCheck.error }, 400);
+      }
+      let stackHealthCheck: ReturnType<typeof validateStackHealth> | undefined;
+      if (hasStackHealth) {
+        stackHealthCheck = validateStackHealth(ext.stackHealth);
+        if (!stackHealthCheck.ok) return json({ error: stackHealthCheck.error }, 400);
+      }
+      let decisionSetCheck: ReturnType<typeof validateDecisionSet> | undefined;
+      if (hasDecisionSet) {
+        decisionSetCheck = validateDecisionSet(ext.decisionSet);
+        if (!decisionSetCheck.ok) return json({ error: decisionSetCheck.error }, 400);
+      }
+      const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
+      const status = created ? 201 : 200;
+      if (needsUserCheck?.ok) {
+        const v = needsUserCheck;
         try {
-          const item = await raiseNeedsDrew(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
+          const item = await raiseNeedsUser(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
           // #14084 S1: the question enters the staged pipeline at
           // needs-user. Best-effort: a store failure never fails the raise.
           try {
@@ -172,17 +254,20 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
           }
           requestAlertTick();
           return json(
-            { incident, created, needsDrew: { ledgerId: item.ledgerId, answerUrl: needsDrewAnswerUrl(item) } },
+            {
+              incident,
+              created,
+              [needsUserExtension.alias]: { ledgerId: item.ledgerId, answerUrl: needsDrewAnswerUrl(item) },
+            },
             status,
           );
         } catch (err) {
-          console.error(`alerts intake: needsDrew raise failed (${err instanceof Error ? err.message : "error"})`);
+          console.error(`alerts intake: needs-user raise failed (${err instanceof Error ? err.message : "error"})`);
           return json({ incident, created }, status);
         }
       }
-      if (hasStackHealth) {
-        const v = validateStackHealth(ext.stackHealth);
-        if (!v.ok) return json({ error: v.error }, 400);
+      if (stackHealthCheck?.ok) {
+        const v = stackHealthCheck;
         try {
           await setStackHealth(cfg.stackHealthFile, v.value);
           const auditEvent = healthHookAuditEvent({
@@ -214,9 +299,8 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
         }
         return json({ incident, created }, status);
       }
-      if (hasDecisionSet) {
-        const v = validateDecisionSet(ext.decisionSet);
-        if (!v.ok) return json({ error: v.error }, 400);
+      if (decisionSetCheck?.ok) {
+        const v = decisionSetCheck;
         try {
           const beforeSet = await getDecisionSet(cfg.decisionsFile, v.value.setId).catch(() => null);
           const set = await raiseDecisionSet(cfg.decisionsFile, v.value, parsed.value.source);
@@ -315,6 +399,12 @@ export async function handleAlertPreferences(
   path: string,
   prov: () => ReturnType<Source["provenance"]>,
 ): Promise<Response> {
+  // #14084 S4: the console owns the app's notification controls. Keep
+  // the aggregator's old bookmark as a direct route to that screen.
+  if (path === "/alerts/preferences") {
+    return Response.redirect("https://pm.security.cab/console/#more/notify", 302);
+  }
+
   // #3318: subscription preferences — per-class toggles, quiet
   // hours, this-browser state, per-class test sends. Writes go
   // through the existing /api/push/subscriptions upsert; this
@@ -346,7 +436,10 @@ export async function handleNotificationsPage(
   path: string,
   prov: () => ReturnType<Source["provenance"]>,
 ): Promise<Response> {
-  // #3319: the weekly sent-vs-acted roll-up over the send ledger.
+  // #14084 S2: the roll-up reads the unified ledger (push_sends) from
+  // cutover. The legacy alerts.notification_sends rows stay as they
+  // are under #14061 (its repair owns them); the rolling window simply
+  // begins at cutover.
   // Same reachability as every dashboard page (the tailnet origin);
   // the only alerts write surface stays the bearer-gated intake.
   const store = await getAlertsStore();
@@ -356,7 +449,7 @@ export async function handleNotificationsPage(
       : json({ error: "alerts store unavailable" }, 503);
   }
   try {
-    const sends = await store.listSends();
+    const sends = await store.listUnifiedSends();
     const rollup = rollupNotificationSends(sends, new Date());
     if (path === "/api/notifications.json") return json(rollup);
     return html(renderNotifications({ available: true, rollup }, prov()));

@@ -30,34 +30,45 @@
 //! session's channel (held in [`SessionBridge`]): key presses in the
 //! window reach the foreground world as the terminal's own `input`
 //! frames, mapped by [`id_native_shell::events::key_input_bytes`]
-//! (in directory mode Esc stays the way back to the list).
-//! Clipboard paste and window resize are later slices on the same
-//! tested [`id_native_shell::events`] mapping.
+//! (in directory mode Esc stays the way back to the list), the
+//! paste chord sends the clipboard as one `paste` frame, and every
+//! live session is sent a `resize` frame for the window's cell grid
+//! when it opens and whenever that grid changes (#15022), sized with
+//! the renderer's pinned cell metrics.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
+use bevy::clipboard::Clipboard;
 use bevy::input::ButtonInput;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::{
-    App, DefaultPlugins, IntoScheduleConfigs, KeyCode, MessageReader, Res, ResMut, Resource,
-    Startup, Update,
+    App, DefaultPlugins, IntoScheduleConfigs, KeyCode, MessageReader, Query, Res, ResMut, Resource,
+    Startup, Update, With,
 };
+use bevy::window::{PrimaryWindow, Window};
 use id_native_shell::audio::AudioRenderPlugin;
 use id_native_shell::directory::{
     DIRECTORY_REFRESH_INTERVAL, DirectoryApp, DirectoryEffect, DirectoryFocus,
-    DirectoryInputSystems, DirectoryMarks, DirectoryPlugin,
+    DirectoryInputSystems, DirectoryMarks, DirectoryPanelLayout, DirectoryPlugin,
 };
-use id_native_shell::events::{KeyModifiers, NativeEvent, key_input_bytes, native_event_frame};
-use id_native_shell::render::{PresentedForm, PresentedView, ShellRenderPlugin};
+use id_native_shell::events::{
+    KeyModifiers, NativeEvent, ResizeTracker, is_paste_chord, key_input_bytes, native_event_frame,
+    paste_event, resize_dimensions_logical,
+};
+use id_native_shell::render::{
+    CELL_HEIGHT_PX, CELL_WIDTH_PX, PresentedForm, PresentedView, ShellRenderPlugin,
+};
 use id_native_shell::scene::SceneRenderPlugin;
+use id_native_shell::tag_suggestions::run_interactive as run_tag_suggestions;
 use id_native_shell::widget::WidgetRenderPlugin;
 use id_native_shell::{
     CONTRACT_NAME, CONTRACT_VERSION, LocalBounds, ProviderAdapter, SessionView,
-    run_session_with_providers,
+    run_session_with_providers_and_module_identity,
 };
 use iroh::endpoint::{RelayMode, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
@@ -74,6 +85,7 @@ struct SessionArgs {
     world: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
+    suggest_tags: Option<PathBuf>,
 }
 
 /// Parse the session arguments; `--help` and unknown flags are errors
@@ -81,7 +93,8 @@ struct SessionArgs {
 /// opening a disconnected window.
 fn parse_args() -> Result<SessionArgs> {
     const USAGE: &str = "usage: id-native-shell [--node <node-id> --capability <cap>] \
-                         [--world <name>] [--addr <ip:port>]... [--no-relay]";
+                         [--world <name>] [--addr <ip:port>]... [--no-relay] \
+                         or: id-native-shell --suggest-tags <one-file>";
     let mut args = SessionArgs::default();
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -101,11 +114,23 @@ fn parse_args() -> Result<SessionArgs> {
                 );
             }
             "--no-relay" => args.no_relay = true,
+            "--suggest-tags" => {
+                args.suggest_tags = Some(PathBuf::from(value("--suggest-tags")?));
+            }
             other => bail!("unknown argument `{other}`\n{USAGE}"),
         }
     }
     if args.node.is_some() != args.capability.is_some() {
         bail!("--node and --capability must be given together\n{USAGE}");
+    }
+    if args.suggest_tags.is_some()
+        && (args.node.is_some()
+            || args.capability.is_some()
+            || args.world.is_some()
+            || !args.addrs.is_empty()
+            || args.no_relay)
+    {
+        bail!("--suggest-tags is a separate interactive mode\n{USAGE}");
     }
     Ok(args)
 }
@@ -118,6 +143,79 @@ fn parse_args() -> Result<SessionArgs> {
 struct SessionBridge {
     views: Mutex<mpsc::UnboundedReceiver<SessionView>>,
     outbound: mpsc::Sender<Value>,
+    /// The grid size this session was last sent.
+    resize: ResizeTracker,
+}
+
+/// The primary window's terminal grid: its logical size divided by
+/// the renderer's pinned cell metrics, clamped into the contract's
+/// `resize` bounds. `None` while there is no primary window.
+fn window_grid(windows: &Query<'_, '_, &Window, With<PrimaryWindow>>) -> Option<(u16, u16)> {
+    let window = windows.single().ok()?;
+    Some(resize_dimensions_logical(
+        window.width(),
+        window.height(),
+        CELL_WIDTH_PX,
+        CELL_HEIGHT_PX,
+    ))
+}
+
+/// Send a session the `resize` frame for `grid` if it does not have
+/// that size yet. A full or closed outbound queue leaves the size
+/// unsent, so it is offered again on the next frame rather than
+/// lost; the frame is never dropped with a size the host lacks.
+fn sync_size(bridge: &mut SessionBridge, grid: (u16, u16)) {
+    let Some(event) = bridge.resize.pending(grid) else {
+        return;
+    };
+    match native_event_frame(&event) {
+        Ok(frame) => {
+            if bridge.outbound.try_send(frame).is_ok() {
+                bridge.resize.mark_sent(grid);
+            }
+        }
+        Err(error) => {
+            // Unreachable for a clamped grid; record it so a bad
+            // size is reported once, not every frame.
+            eprintln!("id-native-shell: resize not sent: {error}");
+            bridge.resize.mark_sent(grid);
+        }
+    }
+}
+
+/// Direct-join mode: keep the one session's grid in step with the
+/// window (including the first size, right after join).
+#[allow(clippy::needless_pass_by_value)]
+fn sync_session_size(
+    windows: Query<'_, '_, &Window, With<PrimaryWindow>>,
+    mut bridge: ResMut<'_, SessionBridge>,
+) {
+    if let Some(grid) = window_grid(&windows) {
+        sync_size(&mut bridge, grid);
+    }
+}
+
+/// Directory mode: every live world session shares the right-hand
+/// panel, so each is kept at that panel's grid — a newly entered world
+/// gets it at once, and a background world already has the right size
+/// when it is brought back to the foreground.
+#[allow(clippy::needless_pass_by_value)]
+fn sync_world_sizes(
+    windows: Query<'_, '_, &Window, With<PrimaryWindow>>,
+    mut sessions: ResMut<'_, WorldSessions>,
+) {
+    let Some(window) = windows.single().ok() else {
+        return;
+    };
+    let grid = resize_dimensions_logical(
+        window.width() * (100.0 - id_native_shell::directory::DIRECTORY_PANEL_PERCENT) / 100.0,
+        window.height(),
+        CELL_WIDTH_PX,
+        CELL_HEIGHT_PX,
+    );
+    for session in sessions.0.values_mut() {
+        sync_size(&mut session.bridge, grid);
+    }
 }
 
 /// The modifier keys held right now, for the terminal key mapping.
@@ -125,7 +223,61 @@ fn held_modifiers(held: Option<&ButtonInput<KeyCode>>) -> KeyModifiers {
     held.map_or_else(KeyModifiers::default, |held| KeyModifiers {
         ctrl: held.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
         alt: held.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]),
+        shift: held.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
     })
+}
+
+/// Queue one outbound frame without blocking the Bevy frame: a full
+/// queue drops it with a notice naming `what`, and an ended session
+/// drops it silently.
+fn try_send_frame(bridge: &SessionBridge, frame: Value, what: &str) {
+    if let Err(mpsc::error::TrySendError::Full(_)) = bridge.outbound.try_send(frame) {
+        eprintln!("id-native-shell: {what} dropped: the session is not keeping up");
+    }
+}
+
+/// Paste the system clipboard into a session as one contract `paste`
+/// frame (#15022). An empty clipboard sends nothing. A clipboard the
+/// platform cannot read, or text over the contract bound, is reported
+/// on stderr and sends nothing: a paste is never split or truncated.
+fn send_paste(bridge: &SessionBridge, clipboard: Option<&mut Clipboard>) {
+    let Some(clipboard) = clipboard else {
+        eprintln!("id-native-shell: paste not sent: no clipboard is available");
+        return;
+    };
+    let text = match clipboard.fetch_text().poll_result() {
+        Some(Ok(text)) => text,
+        Some(Err(error)) => {
+            eprintln!("id-native-shell: paste not sent: clipboard read failed: {error}");
+            return;
+        }
+        None => {
+            eprintln!("id-native-shell: paste not sent: the clipboard read did not complete");
+            return;
+        }
+    };
+    let Some(event) = paste_event(&text) else {
+        return;
+    };
+    match native_event_frame(&event) {
+        Ok(frame) => try_send_frame(bridge, frame, "paste"),
+        Err(error) => eprintln!("id-native-shell: paste not sent: {error}"),
+    }
+}
+
+/// Send one key press to a session: the paste chord pastes the
+/// clipboard, any other key goes as terminal input.
+fn send_key_or_paste(
+    bridge: &SessionBridge,
+    press: &KeyboardInput,
+    modifiers: KeyModifiers,
+    clipboard: Option<&mut Clipboard>,
+) {
+    if is_paste_chord(&press.logical_key, modifiers) {
+        send_paste(bridge, clipboard);
+    } else {
+        send_key(bridge, press, modifiers);
+    }
 }
 
 /// Send one key press to a session as the contract `input` frame,
@@ -143,23 +295,23 @@ fn send_key(bridge: &SessionBridge, press: &KeyboardInput, modifiers: KeyModifie
             return;
         }
     };
-    if let Err(mpsc::error::TrySendError::Full(_)) = bridge.outbound.try_send(frame) {
-        eprintln!("id-native-shell: key dropped: the session is not keeping up");
-    }
+    try_send_frame(bridge, frame, "key");
 }
 
 /// Direct-join mode: every key press in the window goes to the one
-/// session as terminal input.
+/// session as terminal input, and the paste chord pastes the
+/// clipboard into it.
 #[allow(clippy::needless_pass_by_value)]
 fn forward_session_keys(
     mut keys: MessageReader<'_, '_, KeyboardInput>,
     held: Option<Res<'_, ButtonInput<KeyCode>>>,
     bridge: Res<'_, SessionBridge>,
+    mut clipboard: Option<ResMut<'_, Clipboard>>,
 ) {
     let modifiers = held_modifiers(held.as_deref());
     for press in keys.read() {
         if press.state == ButtonState::Pressed {
-            send_key(&bridge, press, modifiers);
+            send_key_or_paste(&bridge, press, modifiers, clipboard.as_deref_mut());
         }
     }
 }
@@ -169,13 +321,15 @@ fn forward_session_keys(
 /// list. Runs before the directory's own key handling, so a key is
 /// judged by the focus it was pressed in: the Enter that opens a
 /// world is not sent to it, and the Esc that leaves one is not
-/// either.
+/// either. The paste chord pastes the clipboard into the foreground
+/// world only, never into the list.
 #[allow(clippy::needless_pass_by_value)]
 fn forward_directory_session_keys(
     mut keys: MessageReader<'_, '_, KeyboardInput>,
     held: Option<Res<'_, ButtonInput<KeyCode>>>,
     directory: Res<'_, DirectoryApp>,
     sessions: Res<'_, WorldSessions>,
+    mut clipboard: Option<ResMut<'_, Clipboard>>,
 ) {
     let modifiers = held_modifiers(held.as_deref());
     for press in keys.read() {
@@ -186,7 +340,7 @@ fn forward_directory_session_keys(
             continue;
         };
         if let Some(session) = sessions.0.get(world) {
-            send_key(&session.bridge, press, modifiers);
+            send_key_or_paste(&session.bridge, press, modifiers, clipboard.as_deref_mut());
         }
     }
 }
@@ -437,6 +591,20 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
             runtime.block_on(async move {
                 match connect(&node, &addrs, no_relay).await {
                     Ok((endpoint, client)) => {
+                        // #20452: a world that runs a module is joined
+                        // only after its signed release verifies, and
+                        // the join names that release so the host
+                        // rechecks it atomically with admission.
+                        let mut client = client.with_world(world.as_deref());
+                        let module = match verified_module(&mut client, &capability).await {
+                            Ok(module) => module,
+                            Err(error) => {
+                                eprintln!("id-native-shell: not joining: {error:#}");
+                                client.close();
+                                endpoint.close().await;
+                                return;
+                            }
+                        };
                         // F13.7 step 4: the local provider adapter. The
                         // shipped shell registers no executor and holds
                         // no grants, so nothing is offered and any
@@ -507,11 +675,17 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
                                 }
                             }
                         });
-                        let result = run_session_with_providers(
+                        let result = run_session_with_providers_and_module_identity(
                             client,
                             world.as_deref(),
                             &capability,
                             None,
+                            module.as_ref().map(|release| {
+                                (
+                                    release.module_hash.as_str(),
+                                    Some(release.release_identity.as_str()),
+                                )
+                            }),
                             outbound_rx,
                             views_tx,
                             provider_tx,
@@ -534,7 +708,35 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
     Ok(SessionBridge {
         views: Mutex::new(views_rx),
         outbound: outbound_tx,
+        resize: ResizeTracker::default(),
     })
+}
+
+/// Ask the host which module the world runs and verify its signed
+/// release, as the browser, terminal and CLI shells do: `None` for a
+/// world with no active module.
+///
+/// # Errors
+///
+/// The query fails, or the active module has no signed release that
+/// verifies against the host's own trust decision.
+async fn verified_module(
+    client: &mut id::world_net::WorldClient,
+    capability: &str,
+) -> Result<Option<id::release_preflight::VerifiedRelease>> {
+    let info = client
+        .info_details(capability)
+        .await
+        .context("ask the host which module the world runs")?;
+    let Some(module_hash) = info.active_module_hash else {
+        return Ok(None);
+    };
+    id::release_preflight::verify_active_release(
+        &module_hash,
+        info.active_module_provenance.as_ref(),
+    )
+    .map(Some)
+    .with_context(|| format!("cannot verify the world's module {module_hash}"))
 }
 
 /// Dial a world host, mirroring the CLI's `world join` connection:
@@ -579,6 +781,16 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some(path) = args.suggest_tags {
+        let result = tokio::runtime::Runtime::new()
+            .context("create tag-suggestion runtime")
+            .and_then(|runtime| runtime.block_on(run_tag_suggestions(&path)));
+        if let Err(error) = result {
+            eprintln!("id-native-shell: tag suggestions refused: {error:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins)
         .add_plugins(ShellRenderPlugin)
@@ -591,8 +803,10 @@ fn main() {
         // the pre-directory behaviour.
         match spawn_session(&args, args.world.clone()) {
             Ok(bridge) => {
-                app.insert_resource(bridge)
-                    .add_systems(Update, (drain_session_views, forward_session_keys));
+                app.insert_resource(bridge).add_systems(
+                    Update,
+                    (drain_session_views, forward_session_keys, sync_session_size),
+                );
             }
             Err(error) => {
                 eprintln!("id-native-shell: cannot start session: {error:#}");
@@ -607,6 +821,7 @@ fn main() {
         match spawn_directory_probe(&args) {
             Ok(probe) => {
                 app.insert_resource(DirectoryApp::with_marks(load_marks()))
+                    .insert_resource(DirectoryPanelLayout)
                     .insert_resource(probe)
                     .insert_resource(WorldSessions::default())
                     .insert_resource(args)
@@ -616,6 +831,7 @@ fn main() {
                         (
                             forward_directory_session_keys.before(DirectoryInputSystems),
                             drive_directory,
+                            sync_world_sizes.after(drive_directory),
                         ),
                     );
             }

@@ -41,6 +41,122 @@ PROJECTOR_ENV="$HOME/.local/state/pm-projector/.env"
 UNIT_SRC="$(dirname "$SRC")/systemd/pm-aggregator.service"
 UNIT_DST="$HOME/.config/systemd/user/pm-aggregator.service"
 TAILNET_IP="${TAILNET_IP:-100.99.113.103}"
+# D1's account ID is a non-secret platform environment value; the
+# fleet-platform database ID has one source of truth in the D1 gateway
+# manifest. Render both into the service env so the local D1 API client
+# does not silently see an unset database ID after the backend flip.
+CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$(systemctl --user show-environment | sed -n 's/^CLOUDFLARE_ACCOUNT_ID=//p' | head -n 1)}"
+D1_GATEWAY_MANIFEST="$HOME/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
+if [ ! -r "$D1_GATEWAY_MANIFEST" ]; then
+  echo "ERROR: cannot read the D1 gateway manifest at $D1_GATEWAY_MANIFEST" >&2
+  exit 1
+fi
+PM_AGG_D1_DATABASE_ID="$(
+  python3 - "$D1_GATEWAY_MANIFEST" <<'PY'
+import json
+import re
+import sys
+
+source = open(sys.argv[1], encoding="utf-8").read()
+out = []
+in_string = escaped = line_comment = block_comment = False
+i = 0
+while i < len(source):
+    char = source[i]
+    following = source[i + 1] if i + 1 < len(source) else ""
+    if line_comment:
+        if char == "\n":
+            line_comment = False
+            out.append(char)
+        i += 1
+        continue
+    if block_comment:
+        if char == "*" and following == "/":
+            block_comment = False
+            i += 2
+        else:
+            i += 1
+        continue
+    if in_string:
+        out.append(char)
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            in_string = False
+        i += 1
+        continue
+    if char == '"':
+        in_string = True
+        out.append(char)
+        i += 1
+    elif char == "/" and following == "/":
+        line_comment = True
+        i += 2
+    elif char == "/" and following == "*":
+        block_comment = True
+        i += 2
+    else:
+        out.append(char)
+        i += 1
+if in_string or block_comment:
+    raise SystemExit("D1 gateway manifest has an unterminated JSONC token")
+
+jsonc = "".join(out)
+# JSONC permits trailing commas. Remove only commas outside strings and
+# only when the next non-whitespace token closes an array/object.
+normalized = []
+in_string = escaped = False
+i = 0
+while i < len(jsonc):
+    char = jsonc[i]
+    if in_string:
+        normalized.append(char)
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            in_string = False
+        i += 1
+        continue
+    if char == '"':
+        in_string = True
+        normalized.append(char)
+        i += 1
+        continue
+    if char == ",":
+        following = i + 1
+        while following < len(jsonc) and jsonc[following].isspace():
+            following += 1
+        if following < len(jsonc) and jsonc[following] in "]}":
+            i += 1
+            continue
+    normalized.append(char)
+    i += 1
+manifest = json.loads("".join(normalized))
+matches = [
+    entry for entry in manifest.get("d1_databases", [])
+    if entry.get("database_name") == "fleet-platform"
+    and entry.get("binding") == "DB_FLEET_PLATFORM"
+]
+if len(matches) != 1:
+    raise SystemExit("D1 gateway manifest must have exactly one DB_FLEET_PLATFORM/fleet-platform binding")
+database_id = matches[0].get("database_id", "")
+if not re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}", database_id):
+    raise SystemExit("fleet-platform D1 database ID is missing or malformed in the D1 gateway manifest")
+print(database_id)
+PY
+)"
+if [[ ! $CLOUDFLARE_ACCOUNT_ID =~ ^[a-fA-F0-9]{32}$ ]]; then
+  echo "ERROR: CLOUDFLARE_ACCOUNT_ID is unavailable from the process or systemd user environment" >&2
+  exit 1
+fi
+if [[ ! $PM_AGG_D1_DATABASE_ID =~ ^[a-fA-F0-9-]{36}$ ]]; then
+  echo "ERROR: fleet-platform D1 database ID is missing or malformed in $D1_GATEWAY_MANIFEST" >&2
+  exit 1
+fi
 
 mkdir -p "$STATE_DIR/snapshots" "$HOME/.config/systemd/user"
 chmod 700 "$STATE_DIR"
@@ -78,6 +194,8 @@ DEPLOYED_TREE_HASH=""
 deploy_inputs_hash() {
   {
     printf 'TAILNET_IP=%s\n' "$TAILNET_IP"
+    printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID"
+    printf 'PM_AGG_D1_DATABASE_ID=%s\n' "$PM_AGG_D1_DATABASE_ID"
     printf 'STATE_DIR=%s\n' "$STATE_DIR"
     if [ -f "$SOPS" ]; then sha256sum "$SOPS"; else echo "sops:absent"; fi
     if [ -f "$PROJECTOR_ENV" ]; then sha256sum "$PROJECTOR_ENV"; else echo "projector-env:absent"; fi
@@ -183,12 +301,25 @@ if [ "$CHANGED" -eq 1 ]; then
     echo "PM_AGG_QUOTA_CURRENT_FILE=${STATE_DIR}/quota-current.json"
     echo "PM_AGG_COVERAGE_SNAPSHOT_FILE=${STATE_DIR}/coverage-snapshot.json"
     echo "PM_AGG_ROADMAP_ANNOTATIONS_FILE=${STATE_DIR}/roadmap-annotations.json"
+    echo "CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}"
+    echo "PM_AGG_D1_DATABASE_ID=${PM_AGG_D1_DATABASE_ID}"
     # #6815: the four stores that used to be laptop-local files
     # (actions, activity-ingestion, usage snapshots, aa-last-good) are
     # canonical in Turso (src/turso-stores.ts); the local files remain a
     # rebuildable cache. PM_AGG_STORE_BACKEND=file is the rollback.
     echo "PM_AGG_STORE_BACKEND=turso"
     echo "PM_AGG_STORE_WRITER=pm-aggregator.service"
+    # CF-5e (#15561): the five push registry tables (push_endpoints,
+    # push_preferences, push_item_stages, push_item_stage_events,
+    # push_registry_meta) are canonical in D1 fleet-platform; with
+    # this rendered the registry and the sender's endpoint lookup run
+    # through the D1 client (src/d1-stores.ts), fail-closed. The
+    # Turso copy is untouched by the D1 path. Rollback: remove this
+    # line (or set it to anything but d1) and re-run install.sh.
+    # Refresh-at-flip: run scripts/copy-push-registry-to-d1.ts --copy
+    # BEFORE the install that first renders this line, so any Turso
+    # writes since the previous copy are in D1 before the restart.
+    echo "PM_PUSH_REGISTRY_BACKEND=d1"
     echo "BWS_BIN=/run/current-system/sw/bin/bws"
     echo "BWS_ACCESS_TOKEN_FILE=${HOME}/.config/bws/access-token"
     echo "PM_PROJECTOR_URL=http://127.0.0.1:7801"
@@ -221,6 +352,18 @@ if [ "$CHANGED" -eq 1 ]; then
   echo "$SRC_HASH" >"$STATE_DIR/.deploy-tree-hash"
   echo "$SRC_INPUTS" >"$STATE_DIR/.deploy-inputs-hash"
 fi
+
+# #8570: pm-core owns quota (15m) and fleet-feed (5m) schedules in-process.
+# Retire any previously enabled user timers before the aggregator (re)starts,
+# so the legacy collector cannot overlap the in-process one.
+for RETIRED_TIMER in quota-gatherer.timer fleet-feed-collector.timer; do
+  if systemctl --user is-active --quiet "$RETIRED_TIMER"; then
+    systemctl --user stop "$RETIRED_TIMER"
+  fi
+  if systemctl --user is-enabled --quiet "$RETIRED_TIMER"; then
+    systemctl --user disable "$RETIRED_TIMER"
+  fi
+done
 
 systemctl --user daemon-reload
 systemctl --user enable pm-aggregator.service
@@ -255,33 +398,22 @@ curl -s "http://${TAILNET_IP}:4870/api/health"
 echo
 systemctl --user is-active pm-aggregator.service
 
-# Quota gatherer (#1151): a user timer on the same 15-minute cadence
-# as the Meta file exporter (#1301), running scripts/gather-quota.ts
-# from this checkout. Units ship with this package (systemd/). Guarded:
-# a checkout without the units skips this block instead of failing the install.
+# Keep the quota oneshot service available for explicit operator runs, but
+# do not install or enable its retired timer.
 GATHERER_SVC_SRC="$SRC/systemd/quota-gatherer.service"
-GATHERER_TMR_SRC="$SRC/systemd/quota-gatherer.timer"
-if [ -f "$GATHERER_SVC_SRC" ] && [ -f "$GATHERER_TMR_SRC" ]; then
+if [ -f "$GATHERER_SVC_SRC" ]; then
   # Home-manager hosts manage these units as symlinks into /nix/store
   # (#9586): a plain cp over the symlink aborts the install on the
   # read-only store. Mirror the pm-aggregator unit guard above: skip
   # the copy for symlink-managed destinations and leave those units
   # to the NixOS/home-manager switch.
   GATHERER_SVC_DST="$HOME/.config/systemd/user/quota-gatherer.service"
-  GATHERER_TMR_DST="$HOME/.config/systemd/user/quota-gatherer.timer"
   if [ -L "$GATHERER_SVC_DST" ]; then
     echo "quota-gatherer.service is symlink-managed at $GATHERER_SVC_DST; skipping unit copy"
   else
     cp "$GATHERER_SVC_SRC" "$GATHERER_SVC_DST"
   fi
-  if [ -L "$GATHERER_TMR_DST" ]; then
-    echo "quota-gatherer.timer is symlink-managed at $GATHERER_TMR_DST; skipping unit copy"
-  else
-    cp "$GATHERER_TMR_SRC" "$GATHERER_TMR_DST"
-  fi
   systemctl --user daemon-reload
-  systemctl --user enable --now quota-gatherer.timer
-  echo "quota-gatherer.timer: $(systemctl --user is-active quota-gatherer.timer)"
 else
-  echo "quota-gatherer units not found — gatherer timer not installed"
+  echo "quota-gatherer service not found — explicit gatherer runs unavailable"
 fi

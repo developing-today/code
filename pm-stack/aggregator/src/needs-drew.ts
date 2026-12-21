@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { requireHome } from "./home.ts";
+import { needsUserStatePath } from "./needs-user-state-path.ts";
 
 export const NEEDS_DREW_LABELS = ["user/review", "user/escalated"] as const;
 export type NeedsDrewLabel = (typeof NEEDS_DREW_LABELS)[number];
@@ -448,8 +449,7 @@ export const NEEDS_DREW_OPEN_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 /** Default question-store path (mirrors src/config.ts needsDrewFile). */
 export function defaultNeedsDrewFile(env: Record<string, string | undefined> = process.env): string {
-  const v = env.PM_AGG_NEEDS_DREW_FILE?.trim();
-  return v ? v : join(requireHome("PM_AGG_NEEDS_DREW_FILE"), ".local", "state", "pm-aggregator", "needs-drew.json");
+  return needsUserStatePath(env, () => join(requireHome("PM_AGG_NEEDS_USER_FILE"), ".local", "state", "pm-aggregator"));
 }
 
 /** Validate the intake `needsDrew` extension object (#8568 wire contract). */
@@ -626,7 +626,9 @@ function actionsExecMapping(source: string, key: string | undefined): NeedsDrewB
   const normalizedKey = key?.trim() ?? "";
   const prefix = "actions-exec-ext:";
   if (source !== "fleet-actions-exec" || !normalizedKey.startsWith(prefix)) return null;
-  const handle = normalizedKey.slice(prefix.length).trim();
+  // The broker's alert key is actions-exec-ext:<handle>:<ordinal>; the
+  // session handle is the middle part, so the trailing ordinal goes.
+  const handle = normalizedKey.slice(prefix.length).replace(/:\d+$/, "").trim();
   if (!handle) return null;
   return { source: "fleet-actions-exec", key: normalizedKey, handle };
 }
@@ -715,10 +717,22 @@ export async function getNeedsDrew(file: string, ledgerId: string): Promise<Need
 }
 
 /**
- * The alert-incident key a needs-drew question's incident is posted under:
- * the raiser (fleet-queue's needs_drew poster) posts the incident with key
- * `needs-drew:<ledgerId>`, and the answer path closes the incident by this
- * key (#8605). Pinned here so the convention has exactly one spelling.
+ * The alert-incident key a needs-user question's incident is posted under:
+ * the raiser (fleet-queue's needs_user poster) posts the incident with key
+ * `needs-user:<ledgerId>` since #13507 slice A3, and the answer path
+ * closes the incident by this key (#8605). Pinned here so the convention
+ * has exactly one current spelling.
+ */
+export function needsUserIncidentKey(ledgerId: string): string {
+  return `needs-user:${ledgerId}`;
+}
+
+/**
+ * The legacy incident-key spelling (`needs-drew:<ledgerId>`), used by
+ * the poster before #13507 slice A3. Incidents posted under it are
+ * still open in the store, so the answer path closes under both
+ * spellings during the alias window; this spelling is never posted
+ * anew.
  */
 export function needsDrewIncidentKey(ledgerId: string): string {
   return `needs-drew:${ledgerId}`;
@@ -762,3 +776,54 @@ export async function listAnswers(file: string): Promise<NeedsDrewQuestion[]> {
   const items = await readNeedsDrewItems(file);
   return items.filter((i) => i.answer);
 }
+
+// ---------------------------------------------------------------------
+// #13507 item 4 (C, TS side): needsUser alias surface.
+//
+// This module is the "needs-drew" ledger/census module; its public
+// identifiers migrate to the needsUser vocabulary here first, as
+// aliases of the existing exports, so consumers can switch
+// incrementally during the alias window (the same dual-accept shape
+// as slices A4/A10/A11). The file itself is NOT renamed to
+// needs-user.ts: that name is already taken by the #14084
+// needs-user list module (src/needs-user.ts), which imports this
+// module — the file rename needs a distinct target name and is a
+// separate slice, recorded on #13507.
+
+export const NEEDS_USER_LABELS = NEEDS_DREW_LABELS;
+export type NeedsUserLabel = NeedsDrewLabel;
+export type NeedsUserItem = NeedsDrewItem;
+export type NeedsUserHands = NeedsDrewHands;
+export type NeedsUserWait = NeedsDrewWait;
+export type NeedsUserSourceStatus = NeedsDrewSourceStatus;
+export type NeedsUserCensus = NeedsDrewCensus;
+export type NeedsUserFetchPage = NeedsDrewFetchPage;
+export const needsUserListUrl = needsDrewListUrl;
+export const extractNeedsUserReason = extractNeedsDrewReason;
+export const extractNeedsUserHands = extractNeedsDrewHands;
+export const needsUserWait = needsDrewWait;
+export const needsUserOwnerItems = needsDrewOwnerItems;
+export const needsUserWaitCounts = needsDrewWaitCounts;
+export const needsUserSweepTtlMs = needsDrewSweepTtlMs;
+export type NeedsUserSweeperOptions = NeedsDrewSweeperOptions;
+export const shouldFetchNeedsUserCensus = shouldFetchNeedsDrewCensus;
+export const createNeedsUserSweeper = createNeedsDrewSweeper;
+export const buildNeedsUserCensus = buildNeedsDrewCensus;
+export type NeedsUserOption = NeedsDrewOption;
+export const NEEDS_USER_ANSWER_TYPES = NEEDS_DREW_ANSWER_TYPES;
+export type NeedsUserAnswerType = NeedsDrewAnswerType;
+export const NEEDS_USER_RESOLUTION_RULES = NEEDS_DREW_RESOLUTION_RULES;
+export type NeedsUserResolutionRule = NeedsDrewResolutionRule;
+export type NeedsUserOptionSetRef = NeedsDrewOptionSetRef;
+export type NeedsUserAnswer = NeedsDrewAnswer;
+export type NeedsUserBrokerMapping = NeedsDrewBrokerMapping;
+export type NeedsUserQuestion = NeedsDrewQuestion;
+export type NeedsUserInput = NeedsDrewInput;
+export const NEEDS_USER_OPEN_MAX_AGE_MS = NEEDS_DREW_OPEN_MAX_AGE_MS;
+export const defaultNeedsUserFile = defaultNeedsDrewFile;
+export const validateNeedsUser = validateNeedsDrew;
+export const raiseNeedsUser = raiseNeedsDrew;
+export const needsUserAnswerHandle = needsDrewAnswerHandle;
+export type NeedsUserBrokerResolution = NeedsDrewBrokerResolution;
+export const getNeedsUser = getNeedsDrew;
+export const listOpenNeedsUser = listOpenNeedsDrew;

@@ -1,12 +1,13 @@
 # The Workers, as one platform
 
-This repository holds eighteen Cloudflare Workers. On 2026-11-23,
-fourteen answered at their addresses. Two of those are deployed from
-GitHub Actions (the PM console and the pkarr door). The other twelve
-were deployed by someone running `wrangler deploy` on a machine, and
-nothing in the repository says which commit each is running.
+This repository holds twenty-four Cloudflare Workers (registry
+re-derived 2026-12-02 at `09ddc2b`, following #17422 + #17455 + #17664).
+The registry records twenty in service and four not deployed. Nineteen
+in-service entries use Actions release workflows; atlas-search
+is the only one that still has a by-hand release path. That path does not
+automatically refresh `lastDeployedCommit` in the registry.
 
-[`workers.json`](workers.json) lists all eighteen: where each lives,
+[`workers.json`](workers.json) lists all twenty-four: where each lives,
 what it does, whether it is in service, how it gets there, and what
 joining the platform means for it. The PM app's Platform screen (More,
 Platform) is drawn from that file, read from the repository by the
@@ -48,10 +49,17 @@ the list being told fails there.
 `state` is not something the repository can know. It was checked from
 outside on the day in `checked` by asking each Worker's address: one
 that is not deployed answers with Cloudflare's own "nothing here"
-(error 1042), and anything else is the Worker's own answer. Checking it
-from the edge itself is part of the work to come (a Worker cannot ask
-another on the same account by its public address without a setting
-the console does not have yet).
+(error 1042), and anything else is the Worker's own answer. The edge
+now checks the Workers it holds a service binding to itself, on a
+schedule (#15793, steps 1–2 of #13494): it asks each by the binding
+for the commit it was deployed from — a Worker cannot ask another on
+the same account by its public address without a setting the console
+does not have — and keeps the answers, shown in its health answer.
+The edge now holds a binding to every Worker this list says is in
+service, so its checks cover the whole in-service list; the
+hand-written `state` still covers the Workers that are not deployed,
+which have nothing to ask. The Platform screen drawing the edge's
+checks in its place is step 3 of #13494.
 
 The Platform screen says "last deploy" only for a Worker whose list
 entry has `"runDeploys": true`: its workflow, when it succeeds, has put
