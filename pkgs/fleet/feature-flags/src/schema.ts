@@ -84,7 +84,7 @@ export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
   'prototype',
 ]);
 
-export const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
+export const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F]/;
 export const FLAG_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
 const VALID_FLAG_TYPES: ReadonlySet<string> = new Set([
@@ -107,7 +107,8 @@ const VALID_OPERATORS: ReadonlySet<string> = new Set([
 const MAX_KEY_LENGTH = 128;
 const MAX_ATTR_LENGTH = 256;
 const MAX_SALT_LENGTH = 128;
-const MAX_JSON_DEPTH = 32;
+export const MAX_JSON_DEPTH = 32;
+export const MAX_IN_VALUES = 1024;
 const PERCENT_EPSILON = 1e-9;
 
 const UTF8_ENCODER = new TextEncoder();
@@ -220,18 +221,28 @@ export function sha256Hex(input: string): string {
   return hex;
 }
 
+function lengthPrefixPart(part: string): string {
+  return `${UTF8_ENCODER.encode(part).byteLength}:${part}`;
+}
+
 /**
  * Deterministic rollout bucket in [0, 100) derived from the top 32 bits of
- * SHA-256(`${flagKey}:${salt}:${subject}`). Stable across all JS runtimes,
- * uniform across sequential IDs (e.g. `user-1`, `user-2`, ...), and never
- * uses Math.random().
+ * SHA-256 over length-prefixed UTF-8 segments
+ * (`"${byteLen(flagKey)}:${flagKey}${byteLen(salt)}:${salt}${byteLen(subject)}:${subject}"`).
+ * Prevents delimiter collisions (e.g. `("demo","a","b:c")` vs `("demo","a:b","c")`),
+ * stays stable across all JS runtimes, distributes sequential IDs uniformly,
+ * and never uses Math.random().
  */
 export function computeBucketPercent(
   flagKey: string,
   salt: string,
   subject: string,
 ): number {
-  const digest = sha256Bytes(`${flagKey}:${salt}:${subject}`);
+  const input =
+    lengthPrefixPart(flagKey) +
+    lengthPrefixPart(salt) +
+    lengthPrefixPart(subject);
+  const digest = sha256Bytes(input);
   const u32 = new DataView(digest.buffer).getUint32(0, false);
   return (u32 / 0x100000000) * 100;
 }
@@ -513,6 +524,13 @@ function validateCondition(
   if (typedOp === 'in') {
     if (!Array.isArray(value) || value.length === 0) {
       errors.push({ path: `${path}.value`, message: '"in" operator requires a non-empty array' });
+      return null;
+    }
+    if (value.length > MAX_IN_VALUES) {
+      errors.push({
+        path: `${path}.value`,
+        message: `"in" operator array length (${value.length}) exceeds maximum (${MAX_IN_VALUES})`,
+      });
       return null;
     }
     const items: JsonPrimitive[] = [];

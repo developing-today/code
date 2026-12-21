@@ -8,7 +8,7 @@
  */
 
 import type { EvaluationResult } from './evaluator.ts';
-import { hasControlChars, sha256Hex } from './schema.ts';
+import { CONTROL_CHAR_PATTERN, hasControlChars, sha256Hex } from './schema.ts';
 
 export type OtelFeatureFlagReason =
   | 'static'
@@ -44,8 +44,9 @@ export interface FormatEvaluationEventOptions {
   providerName?: string;
   contextId?: string;
   /**
-   * When true, hash `contextId` with SHA-256 (truncated 16 hex chars) so raw
-   * identifiers are never written to telemetry pipelines.
+   * When true (default), hash `contextId` with full SHA-256 (prefixed `sha256:`)
+   * so raw identifiers are never written to telemetry pipelines by default.
+   * Pass `false` to explicitly opt out and emit raw `contextId`.
    */
   hashContextId?: boolean;
   /**
@@ -55,6 +56,8 @@ export interface FormatEvaluationEventOptions {
 }
 
 export const DEFAULT_PROVIDER_NAME = 'developing-today-ofrep';
+
+const CONTROL_CHAR_GLOBAL = new RegExp(CONTROL_CHAR_PATTERN.source, 'g');
 
 const REASON_MAP: Readonly<Record<EvaluationResult['reason'], OtelFeatureFlagReason>> = {
   STATIC: 'static',
@@ -83,6 +86,10 @@ function resolveTimestamp(input?: string | Date): string {
   return new Date().toISOString();
 }
 
+function stripControlChars(value: string): string {
+  return value.replace(CONTROL_CHAR_GLOBAL, '');
+}
+
 function sanitizeContextId(
   contextId: string | undefined,
   hashContextId: boolean,
@@ -91,7 +98,7 @@ function sanitizeContextId(
     return undefined;
   }
   if (hashContextId) {
-    return `sha256:${sha256Hex(contextId).slice(0, 16)}`;
+    return `sha256:${sha256Hex(contextId)}`;
   }
   if (hasControlChars(contextId)) {
     return undefined;
@@ -114,8 +121,10 @@ export function formatEvaluationEvent(
       ? options.providerName
       : DEFAULT_PROVIDER_NAME;
 
+  const safeKey = typeof result.key === 'string' ? stripControlChars(result.key) : '';
+
   const attributes: OtelFeatureFlagEvaluationAttributes = {
-    'feature_flag.key': result.key,
+    'feature_flag.key': safeKey,
     'feature_flag.provider.name': providerName,
     'feature_flag.result.reason': REASON_MAP[result.reason] ?? 'error',
   };
@@ -123,12 +132,15 @@ export function formatEvaluationEvent(
   if (result.reason === 'ERROR') {
     attributes['feature_flag.error.type'] = ERROR_TYPE_MAP[result.errorCode] ?? 'general';
   } else if (typeof result.variant === 'string' && result.variant.length > 0) {
-    attributes['feature_flag.variant'] = result.variant;
+    const safeVariant = stripControlChars(result.variant);
+    if (safeVariant.length > 0) {
+      attributes['feature_flag.variant'] = safeVariant;
+    }
   }
 
   const safeContextId = sanitizeContextId(
     options.contextId,
-    options.hashContextId === true,
+    options.hashContextId ?? true,
   );
   if (safeContextId !== undefined) {
     attributes['feature_flag.context.id'] = safeContextId;

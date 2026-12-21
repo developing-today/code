@@ -23,6 +23,7 @@ import {
   type OtelFeatureFlagEvaluationEvent,
 } from './otel.ts';
 import {
+  MAX_JSON_DEPTH,
   hasControlChars,
   isForbiddenKey,
   isPlainObject,
@@ -109,36 +110,80 @@ function decodeAndValidateFlagKey(
   return { ok: true, key: decoded };
 }
 
-function containsForbiddenKeysRecursive(value: unknown, seen = new WeakSet<object>()): string | null {
-  if (value === null || typeof value !== 'object') {
+type BodyScanError = { errorCode: 'PARSE_ERROR' | 'INVALID_CONTEXT'; errorDetails: string };
+
+/**
+ * Iteratively inspect a parsed JSON request body for prototype-pollution keys,
+ * circular references, and excessive nesting depth (`> MAX_JSON_DEPTH`).
+ * Iterative traversal guarantees deeply nested payloads cannot overflow the JS
+ * call stack before the depth limit triggers HTTP 400.
+ */
+function scanRequestBody(root: unknown): BodyScanError | null {
+  if (root === null || typeof root !== 'object') {
     return null;
   }
-  if (seen.has(value)) {
-    return 'circular reference is not allowed';
-  }
-  seen.add(value);
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const err = containsForbiddenKeysRecursive(item, seen);
-      if (err !== null) {
-        seen.delete(value);
-        return err;
+
+  const seen = new WeakSet<object>();
+  const stack: Array<{ node: object; depth: number; exiting: boolean }> = [
+    { node: root, depth: 0, exiting: false },
+  ];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.exiting) {
+      seen.delete(frame.node);
+      continue;
+    }
+    if (frame.depth > MAX_JSON_DEPTH) {
+      return {
+        errorCode: 'PARSE_ERROR',
+        errorDetails: `maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded`,
+      };
+    }
+    if (seen.has(frame.node)) {
+      return { errorCode: 'INVALID_CONTEXT', errorDetails: 'circular reference is not allowed' };
+    }
+
+    seen.add(frame.node);
+    stack.push({ node: frame.node, depth: frame.depth, exiting: true });
+
+    if (Array.isArray(frame.node)) {
+      const nextDepth = frame.depth + 1;
+      for (let i = frame.node.length - 1; i >= 0; i -= 1) {
+        const item = frame.node[i];
+        if (item !== null && typeof item === 'object') {
+          if (nextDepth > MAX_JSON_DEPTH) {
+            return {
+              errorCode: 'PARSE_ERROR',
+              errorDetails: `maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded`,
+            };
+          }
+          stack.push({ node: item, depth: nextDepth, exiting: false });
+        }
+      }
+    } else {
+      const record = frame.node as Record<string, unknown>;
+      const keys = Object.keys(record);
+      const nextDepth = frame.depth + 1;
+      for (let i = keys.length - 1; i >= 0; i -= 1) {
+        const key = keys[i];
+        if (isForbiddenKey(key)) {
+          return { errorCode: 'INVALID_CONTEXT', errorDetails: `forbidden key "${key}"` };
+        }
+        const child = record[key];
+        if (child !== null && typeof child === 'object') {
+          if (nextDepth > MAX_JSON_DEPTH) {
+            return {
+              errorCode: 'PARSE_ERROR',
+              errorDetails: `maximum JSON nesting depth (${MAX_JSON_DEPTH}) exceeded`,
+            };
+          }
+          stack.push({ node: child, depth: nextDepth, exiting: false });
+        }
       }
     }
-  } else {
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-      if (isForbiddenKey(key)) {
-        seen.delete(value);
-        return `forbidden key "${key}"`;
-      }
-      const err = containsForbiddenKeysRecursive((value as Record<string, unknown>)[key], seen);
-      if (err !== null) {
-        seen.delete(value);
-        return err;
-      }
-    }
   }
-  seen.delete(value);
+
   return null;
 }
 
@@ -243,9 +288,9 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
     return { ok: false, errorCode: 'PARSE_ERROR', errorDetails: 'request body must be a JSON object' };
   }
 
-  const forbiddenBodyErr = containsForbiddenKeysRecursive(parsed);
-  if (forbiddenBodyErr !== null) {
-    return { ok: false, errorCode: 'INVALID_CONTEXT', errorDetails: forbiddenBodyErr };
+  const scanError = scanRequestBody(parsed);
+  if (scanError !== null) {
+    return { ok: false, errorCode: scanError.errorCode, errorDetails: scanError.errorDetails };
   }
 
   if (parsed.context === undefined) {
@@ -308,25 +353,40 @@ function parseOfrepRequestBody(bodyText: string): ParseContextResult {
   return { ok: true, context: candidate };
 }
 
-function stripWeakPrefix(etag: string): string {
-  const trimmed = etag.trim();
-  return trimmed.startsWith('W/') || trimmed.startsWith('w/')
-    ? trimmed.slice(2).trim()
-    : trimmed;
+function parseEntityTag(raw: string): string | null {
+  const trimmed = raw.trim();
+  // RFC 9110 §8.8.3: weak prefix is case-sensitive "W/" with no intervening OWS.
+  const value = trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed;
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) {
+    return null;
+  }
+  const inner = value.slice(1, -1);
+  if (inner.includes('"') || hasControlChars(inner)) {
+    return null;
+  }
+  return value;
 }
 
 function matchesIfNoneMatch(ifNoneMatch: string | null, currentEtag: string): boolean {
-  if (ifNoneMatch === null || ifNoneMatch.trim().length === 0) {
+  if (ifNoneMatch === null) {
     return false;
   }
-  const normalizedTarget = stripWeakPrefix(currentEtag);
-  const parts = ifNoneMatch.split(',');
+  const header = ifNoneMatch.trim();
+  if (header.length === 0) {
+    return false;
+  }
+  // RFC 9110 §13.1.2: wildcard "*" is only valid as the sole field value.
+  if (header === '*') {
+    return true;
+  }
+  const normalizedTarget = parseEntityTag(currentEtag);
+  if (normalizedTarget === null) {
+    return false;
+  }
+  const parts = header.split(',');
   for (const part of parts) {
-    const candidate = part.trim();
-    if (candidate === '*') {
-      return true;
-    }
-    if (stripWeakPrefix(candidate) === normalizedTarget) {
+    const candidate = parseEntityTag(part);
+    if (candidate !== null && candidate === normalizedTarget) {
       return true;
     }
   }
@@ -470,13 +530,17 @@ export async function handleOfrepRequest(
 
   const bulkResult = evaluateBulk(store, parsedContext.context);
   if (typeof options.onEvaluate === 'function') {
-    const events = formatBulkEvaluationEvents(bulkResult.flags, {
-      providerName: options.providerName,
-      contextId,
-      hashContextId: options.hashContextId,
-    });
-    for (const event of events) {
-      emitEvent(options, () => event);
+    try {
+      const events = formatBulkEvaluationEvents(bulkResult.flags, {
+        providerName: options.providerName,
+        contextId,
+        hashContextId: options.hashContextId,
+      });
+      for (const event of events) {
+        emitEvent(options, () => event);
+      }
+    } catch {
+      // Observability hooks must never break flag evaluation responses.
     }
   }
 

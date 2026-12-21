@@ -8,6 +8,8 @@ export {
   CONTROL_CHAR_PATTERN,
   FLAG_KEY_PATTERN,
   FORBIDDEN_KEYS,
+  MAX_IN_VALUES,
+  MAX_JSON_DEPTH,
   canonicalJson,
   cloneJsonValue,
   clonePlainObject,

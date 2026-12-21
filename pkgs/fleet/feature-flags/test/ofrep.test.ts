@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import {
   DEFAULT_PROVIDER_NAME,
   FlagSchemaError,
+  MAX_IN_VALUES,
+  MAX_JSON_DEPTH,
   computeBucketPercent,
   createFlagStore,
   createFlagStoreFromJson,
@@ -150,9 +152,10 @@ test('pure SHA-256 matches Node crypto oracle on empty, ASCII, multi-block, and 
   }
 });
 
-test('computeBucketPercent is deterministic and matches independent SHA-256 oracle', () => {
-  // Oracle: (uint32be(sha256(key:salt:subject)[0..4]) / 2^32) * 100.
-  const input = 'new-checkout:2026-q4:user-12345';
+test('computeBucketPercent is deterministic, collision-free, and matches length-prefixed SHA-256 oracle', () => {
+  // Oracle: (uint32be(sha256(len:key + len:salt + len:subject)[0..4]) / 2^32) * 100.
+  const lp = (s: string) => `${Buffer.byteLength(s, 'utf8')}:${s}`;
+  const input = lp('new-checkout') + lp('2026-q4') + lp('user-12345');
   const digest = createHash('sha256').update(input, 'utf8').digest();
   const expected = (digest.readUInt32BE(0) / 0x100000000) * 100;
 
@@ -162,6 +165,16 @@ test('computeBucketPercent is deterministic and matches independent SHA-256 orac
   assert.equal(first, expected);
   assert.equal(second, first);
   assert.ok(first >= 0 && first < 100);
+
+  // Delimiter-collision regression: shifting ":" between salt and subject must hash differently.
+  assert.notEqual(
+    computeBucketPercent('demo', 'a', 'b:c'),
+    computeBucketPercent('demo', 'a:b', 'c'),
+  );
+  // Multi-byte UTF-8 byte length prefixing matches Node Buffer.byteLength oracle.
+  const mbInput = lp('flag-🚀') + lp('salt-é') + lp('u:1');
+  const mbExpected = (createHash('sha256').update(mbInput, 'utf8').digest().readUInt32BE(0) / 0x100000000) * 100;
+  assert.equal(computeBucketPercent('flag-🚀', 'salt-é', 'u:1'), mbExpected);
 });
 
 test('percentage rollout distribution is uniform across 10,000 sequential subjects', () => {
@@ -718,8 +731,8 @@ test('OFREP v1 bulk endpoint supports ETag and If-None-Match 304 (strong and wea
 // OpenTelemetry evaluation event formatter & zero-PII guarantee
 // ---------------------------------------------------------------------------
 
-test('OTel event formatter emits semantic-convention fields with zero PII leakage', async () => {
-  // Oracle: OpenTelemetry feature_flag.evaluation semantic conventions allowlist.
+test('OTel event formatter emits semantic-convention fields with zero PII leakage and hashes context.id by default', async () => {
+  // Oracle: OpenTelemetry feature_flag.evaluation semantic conventions allowlist + default SHA-256 context ID hashing.
   const store = createFlagStore(sampleFlagSet());
   const emitted: OtelFeatureFlagEvaluationEvent[] = [];
 
@@ -758,21 +771,28 @@ test('OTel event formatter emits semantic-convention fields with zero PII leakag
   assert.equal(event.attributes['feature_flag.provider.name'], 'cf-workers-ofrep');
   assert.equal(event.attributes['feature_flag.variant'], 'on');
   assert.equal(event.attributes['feature_flag.result.reason'], 'targeting_match');
-  assert.equal(event.attributes['feature_flag.context.id'], 'user-99');
+  const expectedHash = `sha256:${createHash('sha256').update('user-99', 'utf8').digest('hex')}`;
+  assert.equal(event.attributes['feature_flag.context.id'], expectedHash);
 
   const serialized = JSON.stringify(event);
-  for (const secret of ['secret-alice@developing.today', '123-45-6789', '198.51.100.7', 'bearer-top-secret']) {
+  for (const secret of ['user-99', 'secret-alice@developing.today', '123-45-6789', '198.51.100.7', 'bearer-top-secret']) {
     assert.ok(!serialized.includes(secret), `PII/secret leaked into OTel event: ${secret}`);
   }
+
+  // Explicit opt-out emits raw context.id (still allowlisted, still no other PII).
+  const optedOut = formatEvaluationEvent(
+    evaluateFlag(store, 'welcome-banner', { targetingKey: 'user-99' }),
+    { contextId: 'user-99', hashContextId: false },
+  );
+  assert.equal(optedOut.attributes['feature_flag.context.id'], 'user-99');
 });
 
-test('OTel event formatter handles error results and optional SHA-256 context ID hashing', () => {
-  // Oracle: error events emit feature_flag.error.type without variant; hashContextId hides raw ID.
+test('OTel event formatter handles error results, full SHA-256 context ID hashing, and strips control chars on direct calls', () => {
+  // Oracle: error events emit feature_flag.error.type without variant; hashContextId defaults true with full 64-hex SHA-256.
   const store = createFlagStore(sampleFlagSet());
   const errRes = evaluateFlag(store, 'missing-flag', {});
   const errEvent = formatEvaluationEvent(errRes, {
     contextId: 'alice@example.com',
-    hashContextId: true,
     timestamp: '2026-12-21T00:00:00.000Z',
   });
 
@@ -783,8 +803,224 @@ test('OTel event formatter handles error results and optional SHA-256 context ID
   assert.equal(errEvent.attributes['feature_flag.error.type'], 'flag_not_found');
   assert.equal(errEvent.attributes['feature_flag.variant'], undefined);
   assert.ok(!JSON.stringify(errEvent).includes('alice@example.com'));
-  assert.match(errEvent.attributes['feature_flag.context.id'] ?? '', /^sha256:[0-9a-f]{16}$/);
+  const expectedAliceHash = `sha256:${createHash('sha256').update('alice@example.com', 'utf8').digest('hex')}`;
+  assert.equal(errEvent.attributes['feature_flag.context.id'], expectedAliceHash);
+  assert.match(errEvent.attributes['feature_flag.context.id'] ?? '', /^sha256:[0-9a-f]{64}$/);
+
+  // Direct evaluateFlag bypassing HTTP validation must still have control chars stripped in OTel output.
+  const badDirectRes = evaluateFlag(store, 'bad\r\n\u0085\u009bkey', {});
+  const sanitizedErr = formatEvaluationEvent(badDirectRes);
+  assert.equal(sanitizedErr.attributes['feature_flag.key'], 'badkey');
+  assert.equal(/[\u0000-\u001F\u007F-\u009F]/.test(sanitizedErr.attributes['feature_flag.key']), false);
+
+  const sanitizedVariant = formatEvaluationEvent({
+    key: 'v\r\nflag',
+    value: 'ok',
+    reason: 'STATIC',
+    variant: 'var\u0085\u009biant',
+  });
+  assert.equal(sanitizedVariant.attributes['feature_flag.key'], 'vflag');
+  assert.equal(sanitizedVariant.attributes['feature_flag.variant'], 'variant');
 
   const bulk = formatBulkEvaluationEvents(evaluateBulk(store, {}).flags);
   assert.equal(bulk.length, 5);
+});
+
+// ---------------------------------------------------------------------------
+// Iteration 2 security & hardening regressions
+// ---------------------------------------------------------------------------
+
+test('OFREP v1 rejects deeply nested JSON arrays and objects cleanly with HTTP 400 (no stack overflow)', async () => {
+  // Oracle: JSON nesting deeper than MAX_JSON_DEPTH (32) returns HTTP 400 without throwing RangeError.
+  const store = createFlagStore(sampleFlagSet());
+  const payloads = [
+    { label: 'arr-6500', body: `{"context":{"a":${'['.repeat(6500)}${']'.repeat(6500)}}}` },
+    { label: 'obj-6500', body: `{"context":{"a":${'{"k":'.repeat(6500)}1${'}'.repeat(6500)}}}` },
+    { label: 'unknown-top-6500', body: `{"u":${'{"k":'.repeat(6500)}1${'}'.repeat(6500)}}` },
+    { label: `depth-${MAX_JSON_DEPTH + 1}`, body: `{"a":${'['.repeat(MAX_JSON_DEPTH + 1)}${']'.repeat(MAX_JSON_DEPTH + 1)}}` },
+  ];
+
+  for (const endpoint of [
+    'https://flags.example/ofrep/v1/evaluate/flags',
+    'https://flags.example/ofrep/v1/evaluate/flags/welcome-banner',
+  ]) {
+    // Exact boundary depth === MAX_JSON_DEPTH is accepted (root=0, arrays 1..MAX_JSON_DEPTH).
+    const boundaryRes = await handleOfrepRequest(
+      new Request(endpoint, {
+        method: 'POST',
+        body: `{"a":${'['.repeat(MAX_JSON_DEPTH)}${']'.repeat(MAX_JSON_DEPTH)}}`,
+      }),
+      store,
+    );
+    assert.equal(boundaryRes.status, 200, `${endpoint} exact MAX_JSON_DEPTH should return 200`);
+
+    for (const payload of payloads) {
+      assert.ok(Buffer.byteLength(payload.body, 'utf8') < 64 * 1024, `${payload.label} must fit under 64 KiB`);
+      const res = await handleOfrepRequest(
+        new Request(endpoint, { method: 'POST', body: payload.body }),
+        store,
+      );
+      assert.equal(res.status, 400, `${endpoint} ${payload.label} must return 400`);
+      const json = await res.json();
+      assert.equal(json.reason, 'ERROR');
+      assert.equal(json.errorCode, 'PARSE_ERROR');
+    }
+  }
+});
+
+test('validateFlagSet rejects C1 control characters (\\u0080-\\u009F) across string variants, metadata, and attributes', () => {
+  // Oracle: C1 control chars including NEL (\u0085) and CSI (\u009B) are rejected identically to C0/DEL.
+  const c1Chars = ['\u0080', '\u0085', '\u009b', '\u009f'];
+  for (const ch of c1Chars) {
+    const varRes = validateFlagSet({
+      schemaVersion: '1.0',
+      flags: {
+        f: { type: 'string', state: 'ENABLED', variants: { a: `bad${ch}val` }, defaultVariant: 'a' },
+      },
+    });
+    assert.equal(varRes.ok, false, `variant with U+${ch.charCodeAt(0).toString(16)} must fail`);
+
+    const metaRes = validateFlagSet({
+      schemaVersion: '1.0',
+      metadata: { note: `bad${ch}meta` },
+      flags: {
+        f: { type: 'boolean', state: 'ENABLED', variants: { a: true }, defaultVariant: 'a' },
+      },
+    });
+    assert.equal(metaRes.ok, false, `metadata with U+${ch.charCodeAt(0).toString(16)} must fail`);
+
+    const ctxRes = evaluateFlag(createFlagStore(sampleFlagSet()), 'welcome-banner', {
+      targetingKey: `user${ch}1`,
+    });
+    assert.equal(ctxRes.reason, 'ERROR');
+    if (ctxRes.reason === 'ERROR') {
+      assert.equal(ctxRes.errorCode, 'INVALID_CONTEXT');
+    }
+  }
+});
+
+test('validateFlagSet enforces MAX_IN_VALUES (1024) cap on "in" targeting arrays', () => {
+  // Oracle: "in" arrays of length <= MAX_IN_VALUES pass; MAX_IN_VALUES + 1 and 100,000 fail.
+  const makeFlagSet = (count: number): FlagSet => ({
+    schemaVersion: '1.0',
+    flags: {
+      f: {
+        type: 'boolean',
+        state: 'ENABLED',
+        variants: { on: true, off: false },
+        defaultVariant: 'off',
+        targeting: [
+          {
+            conditions: [
+              { attribute: 'tenant', op: 'in', value: Array.from({ length: count }, (_, i) => `t-${i}`) },
+            ],
+            variant: 'on',
+          },
+        ],
+      },
+    },
+  });
+
+  assert.equal(validateFlagSet(makeFlagSet(MAX_IN_VALUES)).ok, true);
+  assert.equal(validateFlagSet(makeFlagSet(MAX_IN_VALUES + 1)).ok, false);
+  assert.equal(validateFlagSet(makeFlagSet(100_000)).ok, false);
+});
+
+test('matchesIfNoneMatch enforces RFC 9110 case-sensitive W/ prefix and standalone "*"', async () => {
+  // Oracle: RFC 9110 §8.8.3 (case-sensitive W/, no OWS after W/) and §13.1.2 (standalone *).
+  const store = createFlagStore(sampleFlagSet());
+  const etag = store.etag;
+
+  const cases: Array<{ header: string; expectedStatus: number; label: string }> = [
+    { header: '*', expectedStatus: 304, label: 'standalone wildcard' },
+    { header: `W/${etag}`, expectedStatus: 304, label: 'uppercase W/ weak match' },
+    { header: `w/${etag}`, expectedStatus: 200, label: 'lowercase w/ rejected' },
+    { header: `W/ ${etag}`, expectedStatus: 200, label: 'OWS after W/ rejected' },
+    { header: '"deadbeef", *', expectedStatus: 200, label: 'wildcard in list rejected' },
+    { header: '*, "deadbeef"', expectedStatus: 200, label: 'leading wildcard in list rejected' },
+  ];
+
+  for (const tc of cases) {
+    const res = await handleOfrepRequest(
+      new Request('https://flags.example/ofrep/v1/evaluate/flags', {
+        method: 'POST',
+        headers: { 'if-none-match': tc.header },
+        body: '{}',
+      }),
+      store,
+    );
+    assert.equal(res.status, tc.expectedStatus, `${tc.label}: ${tc.header}`);
+  }
+});
+
+test('store.getFlag() returns a defensive copy so external mutations cannot corrupt store state', () => {
+  // Oracle: mutating returned FlagDefinition (variants, targeting, metadata, state) leaves store unchanged.
+  const store = createFlagStore(sampleFlagSet());
+  const flag = store.getFlag('ui-theme');
+  assert.ok(flag);
+  (flag.variants.light as Record<string, unknown>).bg = '#pwned';
+  flag.state = 'DISABLED';
+  flag.targeting.push({ conditions: [], variant: 'dark' });
+
+  const fresh = store.getFlag('ui-theme');
+  assert.ok(fresh);
+  assert.equal((fresh.variants.light as Record<string, unknown>).bg, '#ffffff');
+  assert.equal(fresh.state, 'ENABLED');
+  assert.equal(fresh.targeting.length, 0);
+
+  const checkout = store.getFlag('new-checkout');
+  assert.ok(checkout && checkout.metadata);
+  checkout.metadata.owner = 'evil';
+  assert.equal(store.getFlag('new-checkout')?.metadata?.owner, 'fleet');
+
+  const evaluated = evaluateFlag<Record<string, unknown>>(store, 'ui-theme', {});
+  assert.equal(evaluated.reason, 'STATIC');
+  if (evaluated.reason !== 'ERROR') {
+    assert.equal(evaluated.value.bg, '#ffffff');
+  }
+});
+
+test('bulk OFREP endpoint contains errors thrown during formatBulkEvaluationEvents and onEvaluate', async () => {
+  // Oracle: observability errors must never break HTTP 200 bulk evaluation responses.
+  const store = createFlagStore(sampleFlagSet());
+
+  const throwingOptions = {
+    onEvaluate: () => {
+      throw new Error('sink failed');
+    },
+  };
+  Object.defineProperty(throwingOptions, 'providerName', {
+    enumerable: true,
+    get() {
+      throw new Error('providerName getter boom');
+    },
+  });
+
+  const resFormatThrow = await handleOfrepRequest(
+    new Request('https://flags.example/ofrep/v1/evaluate/flags', {
+      method: 'POST',
+      body: '{}',
+    }),
+    store,
+    throwingOptions,
+  );
+  assert.equal(resFormatThrow.status, 200);
+  assert.equal((await resFormatThrow.json()).flags.length, 5);
+
+  let callCount = 0;
+  const resCallbackThrow = await handleOfrepRequest(
+    new Request('https://flags.example/ofrep/v1/evaluate/flags', {
+      method: 'POST',
+      body: '{}',
+    }),
+    store,
+    {
+      onEvaluate: () => {
+        callCount += 1;
+        throw new Error('onEvaluate boom');
+      },
+    },
+  );
+  assert.equal(resCallbackThrow.status, 200);
+  assert.equal(callCount, 5);
 });

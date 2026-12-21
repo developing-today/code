@@ -102,6 +102,25 @@ export class FlagSchemaError extends Error {
 
 const MAX_CONTEXT_DEPTH = 16;
 
+function cloneFlagDefinition(def: ValidatedFlagDefinition): ValidatedFlagDefinition {
+  const variants: Record<string, FlagValue> = Object.create(null);
+  for (const k of Object.keys(def.variants)) {
+    variants[k] = clonePlainObject(def.variants[k]);
+  }
+  const cloned: ValidatedFlagDefinition = {
+    key: def.key,
+    type: def.type,
+    state: def.state,
+    variants,
+    defaultVariant: def.defaultVariant,
+    targeting: def.targeting.map((rule) => clonePlainObject(rule)),
+  };
+  if (def.description !== undefined) cloned.description = def.description;
+  if (def.disabledVariant !== undefined) cloned.disabledVariant = def.disabledVariant;
+  if (def.metadata !== undefined) cloned.metadata = { ...def.metadata };
+  return cloned;
+}
+
 function buildStore(flagSet: ValidatedFlagSet): FlagStore {
   const flags = new Map<string, ValidatedFlagDefinition>();
   for (const [key, def] of flagSet.flags.entries()) {
@@ -120,7 +139,8 @@ function buildStore(flagSet: ValidatedFlagSet): FlagStore {
       if (typeof key !== 'string' || isForbiddenKey(key)) {
         return undefined;
       }
-      return flags.get(key);
+      const def = flags.get(key);
+      return def !== undefined ? cloneFlagDefinition(def) : undefined;
     },
   });
 }
