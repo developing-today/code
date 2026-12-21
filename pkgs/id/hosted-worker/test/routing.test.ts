@@ -674,3 +674,92 @@ test("buildCapabilitiesReport distinguishes ready, degraded, unentitled, transie
   assert.ok(!JSON.stringify(badAuth).includes("broken-secret-payload"));
 });
 
+test("classifyCloudflareError and buildCapabilitiesReport prioritize 401/403, parse JSON-quoted codes, and guard hostile inputs (oracle: #28660)", () => {
+  // HTTP 403/401 with network/timeout wording must remain non-retryable auth_or_permission.
+  const forbiddenNet = classifyCloudflareError({
+    status: 403,
+    code: 99999,
+    message: "Denied by network access policy",
+  });
+  assert.deepEqual(forbiddenNet, {
+    kind: "auth_or_permission",
+    retryable: false,
+    entitled: false,
+    httpStatus: 403,
+    cfCode: 99999,
+    reason: "forbidden",
+  });
+
+  const unauthTimeout = classifyCloudflareError({
+    status: 401,
+    message: "Token validation timeout",
+  });
+  assert.deepEqual(unauthTimeout, {
+    kind: "auth_or_permission",
+    retryable: false,
+    entitled: false,
+    httpStatus: 401,
+    cfCode: null,
+    reason: "unauthorized",
+  });
+
+  // Fallback regex parses JSON-quoted `"code": 10121` and `"code": "10003"`.
+  const jsonWfp = classifyCloudflareError(new Error('Cloudflare API error: {"errors":[{"code": 10121}]}'));
+  assert.equal(jsonWfp.kind, "wfp_unentitled");
+  assert.equal(jsonWfp.cfCode, 10121);
+  assert.equal(jsonWfp.retryable, false);
+
+  const jsonFedramp = classifyCloudflareError(new Error('Cloudflare API error: {"errors":[{"code": "10003"}]}'));
+  assert.equal(jsonFedramp.kind, "fedramp_unentitled");
+  assert.equal(jsonFedramp.cfCode, 10003);
+  assert.equal(jsonFedramp.retryable, false);
+
+  // Throwing getters on error.cause or other fields must not escape classifyCloudflareError().
+  const hostile: Record<string, unknown> = { status: 403 };
+  Object.defineProperty(hostile, "cause", {
+    get() {
+      throw new Error("getter boom");
+    },
+  });
+  const hostileResult = classifyCloudflareError(hostile);
+  assert.equal(hostileResult.kind, "auth_or_permission");
+  assert.equal(hostileResult.httpStatus, 403);
+  assert.equal(hostileResult.retryable, false);
+
+  // applyObservedError marks non-10121/10003 403/auth_or_permission as fail_closed (never "available").
+  const observedForbidden = buildCapabilitiesReport(
+    {
+      BLOBS_US: fakeBucket(),
+      WORLD_BLOBS_US: { ...fakeBucket(), async list() { return { objects: [], truncated: false }; } },
+      FRONT_DOOR_CALLERS: JSON.stringify([{ token: "tok", bindingId: BINDING, jurisdiction: "us" }]),
+    },
+    {
+      hasPrimaryUserNamespace: true,
+      observedErrors: {
+        blobs_us: { status: 403, code: 99999, message: "Denied by network access policy" },
+      },
+    },
+  );
+  assert.equal(observedForbidden.jurisdictions.us.user_blobs.status, "misconfigured");
+  assert.equal(observedForbidden.jurisdictions.us.user_blobs.fail_closed, true);
+  assert.equal(observedForbidden.jurisdictions.us.user_blobs.retryable, false);
+  assert.equal(observedForbidden.jurisdictions.us.user_blobs.reason, "forbidden");
+  assert.equal(observedForbidden.jurisdictions.us.user_blobs.cf_error_code, 99999);
+  assert.equal(observedForbidden.jurisdictions.us.available, false);
+
+  // Non-string WORLD_CALLER_CONTEXT_* env fields report misconfigured instead of throwing TypeError.
+  for (const field of [
+    "WORLD_CALLER_CONTEXT_SECRET",
+    "WORLD_CALLER_CONTEXT_ISSUER",
+    "WORLD_CALLER_CONTEXT_AUDIENCE",
+  ] as const) {
+    const report = buildCapabilitiesReport(
+      { [field]: 12345 as unknown as string },
+      { hasPrimaryUserNamespace: false },
+    );
+    assert.equal(report.auth.world_caller_context.status, "misconfigured");
+    assert.equal(report.auth.world_caller_context.reason, "world_caller_context_misconfigured");
+  }
+});
+
+
