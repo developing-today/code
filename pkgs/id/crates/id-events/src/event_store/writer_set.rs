@@ -117,7 +117,7 @@ impl EventStore {
                     && !seen.contains(group)
                 {
                     seen.push(*group);
-                    groups.push(self.group_members_snapshot(
+                    groups.push(self.group_members_at_frontier(
                         group,
                         frontier.clone(),
                         resolution,
@@ -144,7 +144,7 @@ impl EventStore {
         }
         let groups = match &rescind.target {
             crate::idset::Entry::Group { id: group, .. } => {
-                vec![self.group_members_snapshot(group, frontier.clone(), resolution)?]
+                vec![self.group_members_at_frontier(group, frontier.clone(), resolution)?]
             }
             _ => Vec::new(),
         };
@@ -284,6 +284,81 @@ impl EventStore {
         Ok(GroupMembers::new(*group, frontier, *resolution, members))
     }
 
+    fn group_members_at_frontier(
+        &self,
+        group: &Hash,
+        frontier: Vec<Hash>,
+        resolution: &Hash,
+    ) -> Result<GroupMembers, StoreError> {
+        use std::collections::{HashMap, HashSet, VecDeque};
+
+        let mut txn = self.db.begin_read()?;
+        let (stored, forks, headers) = resolve::load(&mut txn)?;
+        let residue = super::compaction::load_residue_read(&txn)?;
+        let mut parents: HashMap<Hash, Vec<Hash>> = HashMap::new();
+        for item in &stored {
+            let mut deps = item.event.header.extensions.after.clone();
+            if let Some(backlink) = item.event.header.backlink {
+                deps.push(backlink);
+            }
+            parents.insert(item.event.id, deps);
+        }
+        for header in &headers {
+            let mut deps = header.header.extensions.after.clone();
+            if let Some(backlink) = header.header.backlink {
+                deps.push(backlink);
+            }
+            parents.entry(header.id).or_insert(deps);
+        }
+        for item in &residue {
+            let mut deps = item.after.clone();
+            if let Some(backlink) = item.backlink {
+                deps.push(backlink);
+            }
+            parents.entry(item.id).or_insert(deps);
+        }
+        let mut ancestors: HashSet<Hash> = HashSet::new();
+        let mut queue: VecDeque<Hash> = VecDeque::new();
+        for tip in &frontier {
+            if parents.contains_key(tip) && ancestors.insert(*tip) {
+                queue.push_back(*tip);
+            }
+        }
+        while let Some(id) = queue.pop_front() {
+            if let Some(deps) = parents.get(&id) {
+                for dep in deps {
+                    if parents.contains_key(dep) && ancestors.insert(*dep) {
+                        queue.push_back(*dep);
+                    }
+                }
+            }
+        }
+        let resolved = if ancestors.is_empty() {
+            resolve::resolve(&stored, &forks, &headers, &residue)?
+        } else {
+            let f_stored: Vec<_> = stored
+                .into_iter()
+                .filter(|item| ancestors.contains(&item.event.id))
+                .collect();
+            let f_headers: Vec<_> = headers
+                .into_iter()
+                .filter(|header| ancestors.contains(&header.id))
+                .collect();
+            let f_residue: Vec<_> = residue
+                .into_iter()
+                .filter(|item| ancestors.contains(&item.id))
+                .collect();
+            resolve::resolve(&f_stored, &forks, &f_headers, &f_residue)?
+        };
+        let members: BTreeMap<AuthorKey, Role> = resolved
+            .projection
+            .as_ref()
+            .and_then(|projection| projection.group(group))
+            .map(|view| view.members.clone())
+            .unwrap_or_default();
+        Ok(GroupMembers::new(*group, frontier, *resolution, members))
+    }
+
     /// Expands the stored writer set published by `id` at the set event's
     /// own publishing frontier (its signed `after` dependencies and
     /// backlink), under `resolution`.
@@ -320,7 +395,7 @@ impl EventStore {
                 && !seen.contains(group)
             {
                 seen.push(*group);
-                groups.push(self.group_members_snapshot(group, frontier.clone(), resolution)?);
+                groups.push(self.group_members_at_frontier(group, frontier.clone(), resolution)?);
             }
         }
         Ok(expand_set(&set, &frontier, resolution, &groups, retro)?)
