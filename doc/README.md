@@ -41,6 +41,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [First schema-to-Roc codegen slice (#21986)](2026-12-13T10-03-12Z_feature_roc_schema_codegen/2026-12-13T10-03-12Z_feature_roc_schema_codegen.md) — pure deterministic mapping for required scalar object fields; CLI, references and broader schema forms remain open.
 - [PooledHubV1 turn hibernation primitive (#22004)](2026-12-13T09-03-24Z_feature_pooled_hub_hibernation/2026-12-13T09-03-24Z_feature_pooled_hub_hibernation.md) — explicit snapshot/slot-release/wake API; automatic host lifecycle and density targets remain open; lane oc-code-05.
 - [Deletion request authority and delivery attestation (#26543)](2026-12-16T18-33-41Z_design_delete_request_authorization/2026-12-16T18-33-41Z_design_delete_request_authorization.md) — pin the server delivery key, attest the exact authority set, and require grants/declines to match an authenticated recipient identity.
 - [Worker source preservation — exception Workers from the #25903 census (#25907)](2026-12-15T13-23-21Z_record_worker-source-preservation-25907/README.md) — live Cloudflare downloads of the nine deploy-coverage exception Workers whose only copies were a deployed Worker or a hatch-personal tree (`fleet-gh-cache`, `cold-store-reaper`, `queue-transport-alert`, `webhook-gateway` + sink, `agent-inbox`, `ledger-svc`, two fixtures), plus the hatch-personal source trees landed under `pm-stack/`.
