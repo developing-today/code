@@ -44,30 +44,6 @@ Equipment := {}.{
         }
     }
 
-    Selection := [Equip(Str), Unequip].{}
-    Preview := { slot : Slot, before : Occupant, after : Occupant }.{}
-    PreviewFailure := [Unchanged, MissingAlternative].{}
-
-    ## Show the proposed occupants only. The host revalidates and applies
-    ## any real equipment operation separately.
-    preview : Row, Selection -> Try(Preview, PreviewFailure)
-    preview = |row, selection| match selection {
-        Selection.Unequip => if is_equipped(row) {
-            Ok({ slot: row.slot, before: row.occupant, after: Occupant.Empty })
-        } else { Err(PreviewFailure.Unchanged) }
-        Selection.Equip(gear_id) => {
-            unchanged = match row.occupant {
-                Occupant.Equipped(current) => current.id == gear_id
-                Occupant.Empty => Bool.False
-            }
-            if unchanged { Err(PreviewFailure.Unchanged) }
-            else { match List.find_first(row.alternatives, |gear| gear.id == gear_id and gear.slot == row.slot.id) {
-                Err(_) => Err(PreviewFailure.MissingAlternative)
-                Ok(gear) => Ok({ slot: row.slot, before: row.occupant, after: Occupant.Equipped(gear) })
-            } }
-        }
-    }
-
     ## Return Bool.True iff the projected slot currently has equipped gear.
     is_equipped : Row -> Bool
     is_equipped = |row| match row.occupant {

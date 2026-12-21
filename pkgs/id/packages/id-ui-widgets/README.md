@@ -88,9 +88,3 @@ changes, with zero representing a missing item. Modified and removed
 lines follow the reviewed order, then new lines follow the current
 order. Reordering alone produces no change. This is for display and
 does not authorize or execute an exchange.
-
-`Equipment.preview(row, Selection.Equip(gear_id))` or
-`Selection.Unequip` reports the proposed before/after occupants for
-one projected paper-doll slot. Missing and wrong-slot alternatives
-are refused; selecting the current gear or clearing an empty slot
-is unchanged. This is a display preview, not an equipment operation.
