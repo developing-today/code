@@ -53,3 +53,8 @@ This is civil-date arithmetic, not a time zone or Unix timestamp.
 civil days. It rejects invalid input dates and results outside
 0001-01-01 through 9999-12-31. It does not add elapsed hours or
 account for time zones or daylight-saving transitions.
+
+`CivilDay.days_between(start, finish)` returns the signed civil
+difference `finish - start` or refuses an invalid date. Adding the
+result back to `start` returns `finish`. This is not a measurement
+of elapsed hours across time zones.

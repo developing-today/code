@@ -50,3 +50,30 @@ expect match (
     (Err(Outside), Err(Outside), Err(Outside), Err(Outside), Err(InvalidDate)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    CivilDay.days_between({ year: 2000, month: 2, day: 28 }, { year: 2000, month: 3, day: 1 }),
+    CivilDay.days_between({ year: 1900, month: 3, day: 1 }, { year: 1900, month: 2, day: 28 }),
+    CivilDay.days_between({ year: 2026, month: 1, day: 1 }, { year: 2026, month: 1, day: 1 }),
+    CivilDay.days_between({ year: 1900, month: 2, day: 29 }, { year: 1900, month: 3, day: 1 }),
+) {
+    (Ok(2), Ok(-1), Ok(0), Err(InvalidDate)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    representatives = [
+        { year: 1, month: 1, day: 1 }, { year: 1600, month: 2, day: 29 },
+        { year: 1900, month: 3, day: 1 }, { year: 2000, month: 2, day: 29 },
+        { year: 2100, month: 3, day: 1 }, { year: 9999, month: 12, day: 31 },
+    ]
+    List.all(representatives, |start| List.all(representatives, |finish| {
+        match (CivilDay.days_between(start, finish), CivilDay.days_between(finish, start)) {
+            (Ok(delta), Ok(reverse_delta)) => delta == -reverse_delta and match CivilDay.add_days(start, delta) {
+                Ok(shifted) => shifted.year == finish.year and shifted.month == finish.month and shifted.day == finish.day
+                Err(_) => Bool.False
+            }
+            _ => Bool.False
+        }
+    }))
+}

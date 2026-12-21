@@ -28,4 +28,12 @@ CivilDay := {}.{
         }
     }
 
+    ## End date minus start date, in civil days, not elapsed hours.
+    ## Valid calendar indexes are well below I64 max.
+    days_between : Recurrence.Date, Recurrence.Date -> Try(I64, [InvalidDate])
+    days_between = |start, finish| match (Recurrence.day_index(start), Recurrence.day_index(finish)) {
+        (Ok(first), Ok(last)) => Ok(U64.to_i64_wrap(last) - U64.to_i64_wrap(first))
+        _ => Err(InvalidDate)
+    }
+
 }
