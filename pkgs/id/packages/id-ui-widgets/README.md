@@ -100,3 +100,10 @@ page projection for navigation controls. It clamps a stale page index
 to the last matching page after a filter or list change. An empty result
 has page count, index and offset zero. Its page summary retains visible
 counts across filters. The original offset-based `project` is unchanged.
+
+`Composer.replacement_budget(draft, start, end, insertion, max_bytes)`
+previews the byte count, remaining capacity and overflow for a half-open
+selection. Use UTF-8 byte offsets on codepoint boundaries, not UTF-16
+indices or grapheme counts. It never constructs the edited draft and
+does not imply the draft can be sent; keep using `project` for host
+access and readiness.

@@ -17,8 +17,9 @@ Composer := {}.{
         if max_bytes == 0 or max_bytes > max_limit { Err(Failure.BadLimit) }
         else {
             bytes = List.len(Str.to_utf8(draft))
-            remaining = if bytes > max_bytes { 0 } else { max_bytes - bytes }
-            overflow = if bytes > max_bytes { bytes - max_bytes } else { 0 }
+            budget = byte_budget(bytes, max_bytes)
+            remaining = budget.remaining
+            overflow = budget.overflow
             status = match access {
                 Access.NoConversation => Status.NoConversation
                 Access.ReadOnly => Status.ReadOnly
@@ -27,6 +28,27 @@ Composer := {}.{
                     else if Str.trim(draft) == "" { Status.Empty } else { Status.Ready }
             }
             Ok({ bytes, remaining, overflow, status })
+        }
+    }
+
+    ReplacementBudget := { bytes : U64, remaining : U64, overflow : U64 }.{}
+    ReplacementFailure := [BadLimit, InvalidRange, SplitCodepoint].{}
+
+    ## Preview replacing [start, end) byte offsets without building a draft.
+    ## UTF-8 codepoint boundaries are required; these are not grapheme offsets.
+    replacement_budget : Str, U64, U64, Str, U64 -> Try(ReplacementBudget, ReplacementFailure)
+    replacement_budget = |draft, start, end, insertion, max_bytes| {
+        if max_bytes == 0 or max_bytes > max_limit { Err(ReplacementFailure.BadLimit) }
+        else {
+            encoded = Str.to_utf8(draft)
+            length = List.len(encoded)
+            if start > end or end > length { Err(ReplacementFailure.InvalidRange) }
+            else if !byte_boundary(encoded, start) or !byte_boundary(encoded, end) {
+                Err(ReplacementFailure.SplitCodepoint)
+            } else {
+                bytes = length - (end - start) + List.len(Str.to_utf8(insertion))
+                Ok(byte_budget(bytes, max_bytes))
+            }
         }
     }
 
@@ -47,6 +69,19 @@ Composer := {}.{
     ## Whether the draft exceeds the configured byte limit.
     is_overflowing : Panel -> Bool
     is_overflowing = |panel| panel.overflow > 0
+}
+
+byte_boundary : List(U8), U64 -> Bool
+byte_boundary = |bytes, offset| match List.get(bytes, offset) {
+    Err(_) => Bool.True
+    Ok(byte) => byte < 128 or byte >= 192
+}
+
+byte_budget : U64, U64 -> Composer.ReplacementBudget
+byte_budget = |bytes, maximum| {
+    remaining = if bytes > maximum { 0 } else { maximum - bytes }
+    overflow = if bytes > maximum { bytes - maximum } else { 0 }
+    { bytes, remaining, overflow }
 }
 
 expect {
