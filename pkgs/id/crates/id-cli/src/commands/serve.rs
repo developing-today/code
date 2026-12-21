@@ -2010,7 +2010,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             )
             .await?;
             surface.default_home().set_native_app_executor(Arc::new(
-                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
+                protocols::ServeNativeAppExecutor::load(&apps_root),
             ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(
