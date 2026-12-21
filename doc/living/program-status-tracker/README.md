@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
 last-modified: 2026-12-21
-revision: 3
+revision: 4
 ---
 
 # Programme Status & Tracking Hub
@@ -27,18 +27,18 @@ Central living dashboard for managing status, ownership, branches, PRs, issues, 
 
 | Stream | Status | Owner / Branch / PR | Key Issues / Epics | Blockers | Last Verified SHA | Next Step |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Census Audit (PR #28462)** | `IN_PROGRESS` | `docs/program-status-and-research-catalog` (Wave 1) | #28462, #25896, #27657, #13926, #20785 | Missing Turso CLI/tokens for storage recheck; laptop channel down for laptop goals | `5df45a58` | Merge Wave 1 ledger, then resolve remaining gaps across Waves 2–5 |
+| **Census Audit (PR #28462)** | `IN_PROGRESS` | `docs/program-status-and-research-catalog` (Wave 1) | #28462, #25896, #27657, #13926, #20785 | Laptop channel down for laptop goals (Turso audit unblocked via secrets door) | `5df45a58` | Merge Wave 1 ledger, then resolve remaining gaps across Waves 2–5 |
 | **Unified PM/ID & Fleet (`#25896`)** | `VERIFIED_DONE` (Wave 2 items) | PR `#28651` (`2c695b42`), PR `#28652` (`94319ed2`, closed `#25964`) | #25896, #25900 (closed), #25907 | None | `94319ed2` | Continue remaining `#25897`–`#25914` slices |
 | **Super World & Launchpad (`#27657`)** | `IN_PROGRESS` | `main` (`id-launchpad` live HTTP 200) | #27657, #27658–#27668, #27678, #27681–#27692, #28140, #28142 | Physical phone/gamepad QA for live feel; `roc` absent locally for Roc app builds | `5df45a58` | Re-run/record batched room & 40-byte graph range latency (#27692) in Wave 3 |
 | **Hosted Edition / Cloudflare (`#27686`)** | `IN_PROGRESS` | PR `#28656` (`6d18de6a`), GHA `50694208149`/`50694568454` green | #27686, #28660, #2285, #3403, #9935 | WFP 403 `10121` & R2 FedRAMP 403 `10003` (`#28660`) | `afcec137` | Resolve WFP/FedRAMP entitlement decision & configure `FRONT_DOOR_CALLERS` when ready |
 | **ROC Arcade Catalog & Program (`#28437`, `#28315`)** | `IN_PROGRESS` | Docs PR `#28654` (`cabda43f`); Draft PR `#28655` | #28437, #28438, #28443–#28455, #28315–#28324 | `roc` compiler absent locally (`#28655` CI-gated) | `cabda43f` | Run Roc CI on `#28655` (`#28662`); expand remaining per-game docs from `TEMPLATE.md` |
 | **Drive Patch-Series Exchange (`#20785`)** | `IN_PROGRESS` | PRs `#28657`/`#28681`/`#28684`/`#28685` (**62 landed**); Drafts `#28683`/`#28686` | #20785, #28658, #28662, #28687, #27621–#27623 | 264 `#21513` `b398–b463` held (`1Uze7kiegjxSH7YDRBq9MPvHcFmzaPuvc`); `roc`/`zig`/Gradle absent offline | `a46019c6` | Run CI-gate runner (`#28662`) on Draft PRs `#28655`/`#28683`/`#28686`; Drew reviews 264 held `#21513` |
 | **Atlas Cross-Linking (`#8983`, `#9091`)** | `VERIFIED_DONE` | `doc/living/atlas-v1-design-set-ledger.md` (r10), `doc/atlas-sources-inventory.md` | #8983, #9091, #28661 | None | Wave 5 PR | Implement BM25 + `[[` bridge (`#28661`) |
-| **Turso + Cloudflare (`#6581`)** | `BLOCKED` | `doc/living/turso-cloudflare-integration.md` | #6581 (open), #5690 (open); closed: #8805 (design register), #5468 (storage surge), #5691–#5693 | Missing `turso` CLI and `TURSO_API_TOKEN`/`TURSO_AUTH_TOKEN`/`LIBSQL_AUTH_TOKEN` | `5df45a58` | Track open migration work on #6581 / #5690; live DB checks wait on Turso credentials |
+| **Turso + Cloudflare (`#6581`)** | `IN_PROGRESS` | `doc/living/turso-cloudflare-integration.md` | #6581 (open), #5690 (open), #13844 (open), #22556 (open); closed: #8805, #5468, #5691–#5693 | None (`turso v1.0.34` + secrets door verified live) | `2026-12-21` | `dezren39` `scaler` plan: 48 DBs / `12.334 GB` (`0` blocked); track Turso→D1 migration on `#13844`/`#22556` |
 | **Multi-Transport Reach (`#13926`)** | `GAP` | Design/queue stage | #13926, #13929 | No active lane dispatched | `5df45a58` | Cross-link in research catalog (`protocols-standards/` & `topics-concepts/`) |
 | **Recursive Research Catalog** | `IN_PROGRESS` | `doc/living/research-catalog/` | #18437, #28437 (new root epic queued in Wave 5) | None | `5df45a58` | Execute Passes 1 & 2 over games, tools, protocols, concepts, and crosscutting concerns |
 
-## 3. Live Deployment Snapshot (Verified 2026-12-20)
+## 3. Live Deployment Snapshot (Verified 2026-12-20; Turso 2026-12-21)
 
 | Surface | URL / ID | Observed State | Evidence |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ Central living dashboard for managing status, ownership, branches, PRs, issues, 
 | `id-hosted-worker` | `https://id-hosted-worker.developing-today.workers.dev` | `LIVE` (HTTP 503 fail-closed) | PR `#28656` + Wave 4a `#28657` (`745/745 PASS`); GHA `50694208149` & `50694568454` green; D1 `daf46d3c-3961-4ed7-8318-cf0bec6d2294` (v5), 4 R2 buckets (`us`/`eu`); `/v1/objects/smoke` → 503 `front_door_auth_unconfigured`, `/v1/internal/migrations/status` → 503 `migration_operator_disabled` |
 | Cloudflare Zones | `developing.today` (pending), `developing-today.com` (pending), `security.cab` (active) | `VERIFIED` | Account `234b866b99ce2b142d7963d8d139cbfa` via Cloudflare MCP |
 | Workers for Platforms | `dispatch_namespaces` | `BLOCKED` | HTTP 403 `code 10121` — not enabled on account |
-| Turso CLI / API | `TURSO_AUTH_TOKEN`, `TURSO_API_TOKEN`, `LIBSQL_AUTH_TOKEN` | `BLOCKED` | CLI absent and env vars unset in this VM |
+| Turso CLI / API | `org: dezren39` (`scaler` plan, 48 DBs, `12.334 GB`) | `VERIFIED` | `turso v1.0.34` installed; `FLEET_SECRETS_DOOR_TOKEN` → `fleet-hosted.developing-today.workers.dev/v1/secrets/lookup` resolves `turso.platform-api-token-muse-cli` & `turso.fleet-queue-rw-token` (HTTP `200`, `route: "cloudflare-secrets-door"`) |
 
 ## 4. Recursive Exploration Queue
 
@@ -101,3 +101,4 @@ Items discovered during audits and research passes are queued here and worked th
 - r1 (2026-12-20): Initial living Programme Status & Tracking Hub created in Wave 1 with dashboard, live Cloudflare snapshot, and seeded Recursive Exploration Queue.
 - r2 (2026-12-20): Wave 2–5 update — merged PRs `#28651`, `#28652`, `#28654`, `#28656`, `#28657`, `#28681`, `#28684`, `#28685`; Draft PRs `#28655`, `#28683`, `#28686`; live `id-hosted-worker` proof; Epics `#28658`/`#28659`; issues `#28660`–`#28669`, `#28687`; Pass 1 (+8 starter drafts) & Pass 2 (+5 queued discoveries).
 - r3 (2026-12-21): Corrected Turso + Cloudflare issue citations (`#6581`, `#5690` open; `#8805` design register, `#5468` storage surge, and `#5691`–`#5693` verified closed via `gh issue view`).
+- r4 (2026-12-21): Verified live Turso org `dezren39` (`scaler` plan, 48 DBs, `12.334 GB` org-level / `10.754 GB` per-DB sum, `0` blocked DBs) via `FLEET_SECRETS_DOOR_TOKEN` → secrets door (`turso.platform-api-token-muse-cli`, `turso.fleet-queue-rw-token`), moving `turso-atlas-v2-storage-meter-recheck` to `VERIFIED_DONE` and unblocking `Turso + Cloudflare` (`IN_PROGRESS`). Also merged PR `#28787` (`store.mjs` sync) and PR `#28788` (`fleet-queue` `placement-load` dedup).
