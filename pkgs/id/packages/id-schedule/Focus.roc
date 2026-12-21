@@ -16,6 +16,48 @@ Focus := {}.{
         Ok(_) => Ok(plan.work_seconds * plan.blocks)
     }
 
+    ## Total scheduled break duration across all gaps between blocks of a valid focus plan.
+    break_total_seconds : Plan -> Try(U64, Failure)
+    break_total_seconds = |plan| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(_) => Ok(plan.break_seconds * (plan.blocks - 1))
+    }
+
+    ## Return true when the plan passes work, break, and block-count validation.
+    is_valid : Plan -> Bool
+    is_valid = |plan| match validate_total(plan) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Return true once elapsed reaches or exceeds the total duration of a valid plan.
+    is_finished : Plan, U64 -> Try(Bool, Failure)
+    is_finished = |plan, elapsed| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(total) => Ok(elapsed >= total)
+    }
+
+    ## Whole-percent completion [0, 100] across the total plan duration.
+    elapsed_percent : Plan, U64 -> Try(U64, Failure)
+    elapsed_percent = |plan, elapsed| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(total) => if elapsed >= total { Ok(100) } else { Ok((elapsed * 100) / total) }
+    }
+
+    ## Count of work blocks completely finished at elapsed seconds (0..=plan.blocks).
+    completed_blocks : Plan, U64 -> Try(U64, Failure)
+    completed_blocks = |plan, elapsed| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(total) =>
+            if elapsed >= total { Ok(plan.blocks) }
+            else {
+                cycle = plan.work_seconds + plan.break_seconds
+                full_cycles = elapsed / cycle
+                within = elapsed % cycle
+                if within >= plan.work_seconds { Ok(full_cycles + 1) } else { Ok(full_cycles) }
+            }
+    }
+
     ## Seconds remaining until Finished, or zero once elapsed reaches the end.
     remaining_seconds : Plan, U64 -> Try(U64, Failure)
     remaining_seconds = |plan, elapsed| match validate_total(plan) {
@@ -52,3 +94,37 @@ validate_total = |plan|
         cycle = plan.work_seconds + plan.break_seconds
         Ok(cycle * (plan.blocks - 1) + plan.work_seconds)
     }
+
+expect {
+    valid = { work_seconds: 25, break_seconds: 5, blocks: 3 }
+    invalid = { work_seconds: 0, break_seconds: 5, blocks: 3 }
+    Focus.is_valid(valid) and !Focus.is_valid(invalid)
+}
+
+expect {
+    plan = { work_seconds: 25, break_seconds: 5, blocks: 3 }
+    match (
+        Focus.total_seconds(plan),
+        Focus.work_total_seconds(plan),
+        Focus.break_total_seconds(plan),
+    ) {
+        (Ok(85), Ok(75), Ok(10)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    plan = { work_seconds: 25, break_seconds: 5, blocks: 2 }
+    match (
+        Focus.is_finished(plan, 54),
+        Focus.is_finished(plan, 55),
+        Focus.elapsed_percent(plan, 0),
+        Focus.elapsed_percent(plan, 55),
+        Focus.completed_blocks(plan, 24),
+        Focus.completed_blocks(plan, 25),
+        Focus.completed_blocks(plan, 55),
+    ) {
+        (Ok(Bool.False), Ok(Bool.True), Ok(0), Ok(100), Ok(0), Ok(1), Ok(2)) => Bool.True
+        _ => Bool.False
+    }
+}
