@@ -50,6 +50,34 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         Ok(updated) => Ok(updated.grid)
     }
 
+    ## Apply at most 256 ordered row-major point replacements. Ties and
+    ## reversed order fail. No partial grid is returned on refusal.
+    set_cells : DenseGrid(a), List({ x : U64, y : U64, value : a }), U64 -> Try(DenseGrid(a), [InvalidSource, OverCellBudget, Outside, Unordered])
+    set_cells = |grid, edits, max_changed| {
+        if List.len(edits) > 256 or List.len(edits) > max_changed { Err(OverCellBudget) }
+        else { match count_cells(grid.columns, grid.rows, 65_536) {
+            Err(_) => Err(InvalidSource)
+            Ok(count) => if List.len(grid.cells) != count { Err(InvalidSource) }
+                else {
+                    changed = List.fold_until(edits, Ok((0.U64, grid.cells)), |acc, edit| match acc {
+                        Err(reason) => Break(Err(reason))
+                        Ok((minimum, cells)) => match offset(grid, edit.x, edit.y) {
+                            Err(Outside) => Break(Err(Outside))
+                            Ok(at) => if at < minimum { Break(Err(Unordered)) }
+                                else { match List.replace(cells, at, edit.value) {
+                                    Err(_) => Break(Err(InvalidSource))
+                                    Ok(replaced) => Continue(Ok((at + 1, replaced.list)))
+                                } }
+                        }
+                    })
+                    match changed {
+                        Err(reason) => Err(reason)
+                        Ok((_, cells)) => Ok({ ..grid, cells })
+                    }
+                }
+        } }
+    }
+
     ## Copy a rectangular row-major viewport. The caller must request the
     ## complete window inside the source; nothing wraps or clips at an edge.
     ## Validate both the cell budget and source bounds before copying.

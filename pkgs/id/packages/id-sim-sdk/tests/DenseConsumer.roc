@@ -468,3 +468,31 @@ expect List.all([-3, -1, 0, 2, 3, 4], |x|
         )
     )
 )
+
+expect {
+    sparse_source = DenseGrid.from_cells(3, 2, 6, [1.U64, 2, 3, 4, 5, 6]) ?? crash "valid grid"
+    sparse_edits = [{ x: 2, y: 0, value: 90.U64 }, { x: 1, y: 1, value: 80.U64 }]
+    match (DenseGrid.set_cells(sparse_source, sparse_edits, 2),
+        DenseGrid.set_cells(sparse_source, sparse_edits, 1),
+        DenseGrid.set_cells(sparse_source, [], 0)) {
+        (Ok(patched), Err(OverCellBudget), Ok(untouched)) =>
+            DenseGrid.values(patched) == [1, 2, 90, 4, 80, 6] and DenseGrid.values(untouched) == [1, 2, 3, 4, 5, 6]
+            and DenseGrid.values(sparse_source) == [1, 2, 3, 4, 5, 6]
+        _ => Bool.False
+    }
+}
+
+expect {
+    sparse_base = DenseGrid.filled(2, 2, 4, 0.U64) ?? crash "valid grid"
+    sparse_late = { x: 1, y: 1, value: 1.U64 }
+    sparse_early = { x: 0, y: 0, value: 2.U64 }
+    sparse_out = { x: 2, y: 1, value: 3.U64 }
+    match (DenseGrid.set_cells(sparse_base, [sparse_early, sparse_out], 2),
+        DenseGrid.set_cells(sparse_base, [sparse_late, sparse_early], 2),
+        DenseGrid.set_cells(sparse_base, [sparse_early, sparse_early], 2),
+        DenseGrid.set_cells(sparse_base, List.repeat(sparse_early, 257), 257)) {
+        (Err(Outside), Err(Unordered), Err(Unordered), Err(OverCellBudget)) =>
+            DenseGrid.values(sparse_base) == [0, 0, 0, 0]
+        _ => Bool.False
+    }
+}
