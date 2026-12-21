@@ -6,10 +6,8 @@ app [program] {
 import game.Game
 
 # Line-oriented native `roc-stdio` entrypoint for Connect Four.
-# Accepts column digits 0-6, "records"/"state", "reset", and "quit".
-# Zero ANSI ESC bytes. Mirrors the tic-tac-toe stdio adapter: replies
-# are the game view (board rows + status line), so a terminal player
-# sees exactly what the world/web surfaces render.
+# Accepts column digits 0-6, "ai off|easy|medium|hard", "ai-move", "hint",
+# "undo", "snapshot", "records"/"state", "reset", and "quit". Zero ANSI ESC bytes.
 
 Model : {
     game : Game.State,
@@ -33,11 +31,16 @@ update = |model, raw_line| {
         { game: model.game, reply: "BYE ${(Game.program.view)(model.game)}" }
     } else if line == "records" {
         { game: model.game, reply: (Game.program.records)(model.game) }
+    } else if line == "snapshot" {
+        { game: model.game, reply: (Game.program.snapshot)(model.game) }
     } else if line == "state" or line == "board" {
         { game: model.game, reply: (Game.program.view)(model.game) }
     } else if line == "reset" or line == "RESET" {
         next = (Game.program.update)(model.game, 1, "reset")
         { game: next, reply: "RESET ${(Game.program.view)(next)}" }
+    } else if is_game_command(line) {
+        next = (Game.program.update)(model.game, 1, line)
+        { game: next, reply: (Game.program.view)(next) }
     } else if is_column_digit(line) {
         before = (Game.program.view)(model.game)
         next = (Game.program.update)(model.game, 1, line)
@@ -48,12 +51,22 @@ update = |model, raw_line| {
             { game: next, reply: after }
         }
     } else {
-        { game: model.game, reply: "ERR: invalid command; expected 0-6, reset, state, records, or quit" }
+        { game: model.game, reply: "ERR: invalid command; expected 0-6, ai off|easy|medium|hard, hint, undo, reset, state, records, or quit" }
     }
 }
 
 view : Model -> Str
 view = |model| model.reply
+
+is_game_command : Str -> Bool
+is_game_command = |line|
+    line == "ai off"
+    or line == "ai easy"
+    or line == "ai medium"
+    or line == "ai hard"
+    or line == "ai-move"
+    or line == "hint"
+    or line == "undo"
 
 is_column_digit : Str -> Bool
 is_column_digit = |text| {
@@ -91,8 +104,6 @@ trim_end = |bytes| match List.last(bytes) {
 }
 
 # --- expects: adapter command handling -------------------------------------
-# Oracle: the line protocol answers init banner, a legal move, records,
-# reset and quit, and refuses illegal moves without changing the game.
 
 expect {
     m = init(0)
@@ -123,4 +134,10 @@ expect {
 expect {
     m = update(init(0), "  quit  ")
     Str.starts_with(m.reply, "BYE ")
+}
+
+expect {
+    m1 = update(init(0), "ai medium")
+    m2 = update(m1, "3")
+    m2.game.plays == 2 and Str.contains(m2.reply, "ai=medium")
 }

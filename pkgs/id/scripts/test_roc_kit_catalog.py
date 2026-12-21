@@ -230,7 +230,8 @@ package [Consumer] {
 
         basalt = by_id["basalt-borough"]
         self.assertEqual(basalt["hosts"]["web"]["status"], "supported")
-        self.assertEqual(basalt["hosts"]["world"]["status"], "unsupported")
+        self.assertEqual(basalt["hosts"]["world"]["status"], "supported")
+        self.assertEqual(basalt["hosts"]["stdio"]["status"], "supported")
         self.assertEqual(basalt["hosts"]["android"]["status"], "supported")
 
         atlas = by_id["atlas-notes"]
