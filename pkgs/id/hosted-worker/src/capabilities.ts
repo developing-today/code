@@ -183,6 +183,14 @@ interface ExtractedErrorSignals {
   failClosed: FailClosed | null;
 }
 
+function safeGet(obj: Record<string, unknown>, key: string): unknown {
+  try {
+    return obj[key];
+  } catch {
+    return undefined;
+  }
+}
+
 function extractErrorSignals(error: unknown): ExtractedErrorSignals {
   let httpStatus: number | null = null;
   const cfCodes: number[] = [];
@@ -199,26 +207,30 @@ function extractErrorSignals(error: unknown): ExtractedErrorSignals {
     if (!isRecord(current)) break;
     if (failClosed === null && current instanceof FailClosed) failClosed = current;
     if (httpStatus === null) {
-      httpStatus = asFiniteNumber(current.status) ?? asFiniteNumber(current.statusCode);
+      httpStatus = asFiniteNumber(safeGet(current, "status")) ?? asFiniteNumber(safeGet(current, "statusCode"));
     }
-    const directCode = asFiniteNumber(current.cfCode) ?? asFiniteNumber(current.code);
+    const directCode = asFiniteNumber(safeGet(current, "cfCode")) ?? asFiniteNumber(safeGet(current, "code"));
     if (directCode !== null && !cfCodes.includes(directCode)) cfCodes.push(directCode);
-    if (Array.isArray(current.errors)) {
-      for (const entry of current.errors) {
+    const errorsVal = safeGet(current, "errors");
+    if (Array.isArray(errorsVal)) {
+      for (const entry of errorsVal) {
         if (!isRecord(entry)) continue;
-        const entryCode = asFiniteNumber(entry.code);
+        const entryCode = asFiniteNumber(safeGet(entry, "code"));
         if (entryCode !== null && !cfCodes.includes(entryCode)) cfCodes.push(entryCode);
-        if (typeof entry.message === "string") messages.push(entry.message);
+        const entryMsg = safeGet(entry, "message");
+        if (typeof entryMsg === "string") messages.push(entryMsg);
       }
     }
-    if (typeof current.name === "string") names.push(current.name);
-    if (typeof current.message === "string") messages.push(current.message);
-    current = current.cause;
+    const nameVal = safeGet(current, "name");
+    if (typeof nameVal === "string") names.push(nameVal);
+    const msgVal = safeGet(current, "message");
+    if (typeof msgVal === "string") messages.push(msgVal);
+    current = safeGet(current, "cause");
   }
 
-  // Fallback extraction only for explicit `code <num>` markers in message strings.
+  // Fallback extraction only for explicit `code <num>` or `"code": <num>` markers in message strings.
   for (const msg of messages) {
-    const codeMatch = /\bcode\s*[:=]?\s*(10121|10003)\b/i.exec(msg);
+    const codeMatch = /\bcode["']?\s*[:=]?\s*["']?(10121|10003)\b/i.exec(msg);
     if (codeMatch) {
       const parsed = Number(codeMatch[1]);
       if (!cfCodes.includes(parsed)) cfCodes.push(parsed);
@@ -236,9 +248,9 @@ function extractErrorSignals(error: unknown): ExtractedErrorSignals {
  * - HTTP 429 / 5xx -> transient_http (retryable)
  * - WFP code 10121 (on non-5xx / no-status) -> wfp_unentitled (not retryable)
  * - R2 FedRAMP code 10003 (on non-5xx / no-status) -> fedramp_unentitled (not retryable)
- * - Network/timeout failures -> transient_network (retryable)
  * - FailClosed -> configuration or auth_or_permission
- * - Other 401/403 -> auth_or_permission
+ * - Other HTTP 401/403 -> auth_or_permission (not retryable)
+ * - Network/timeout failures -> transient_network (retryable)
  */
 export function classifyCloudflareError(error: unknown): ClassifiedCloudflareError {
   const { httpStatus, cfCodes, names, messages, failClosed } = extractErrorSignals(error);
@@ -298,6 +310,17 @@ export function classifyCloudflareError(error: unknown): ClassifiedCloudflareErr
     };
   }
 
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      kind: "auth_or_permission",
+      retryable: false,
+      entitled: false,
+      httpStatus,
+      cfCode: primaryCfCode,
+      reason: httpStatus === 401 ? "unauthorized" : "forbidden",
+    };
+  }
+
   if (
     names.some((n) => n === "TypeError" || n === "AbortError" || n === "TimeoutError") ||
     messages.some((m) => NETWORK_ERROR_RE.test(m))
@@ -309,17 +332,6 @@ export function classifyCloudflareError(error: unknown): ClassifiedCloudflareErr
       httpStatus,
       cfCode: primaryCfCode,
       reason: "network_error",
-    };
-  }
-
-  if (httpStatus === 401 || httpStatus === 403) {
-    return {
-      kind: "auth_or_permission",
-      retryable: false,
-      entitled: false,
-      httpStatus,
-      cfCode: primaryCfCode,
-      reason: httpStatus === 401 ? "unauthorized" : "forbidden",
     };
   }
 
@@ -372,6 +384,16 @@ function applyObservedError(
       configured: entry.configured,
       fail_closed: true,
       retryable: true,
+      reason: classified.reason,
+      ...(classified.cfCode !== null ? { cf_error_code: classified.cfCode } : {}),
+    };
+  }
+  if (classified.kind === "auth_or_permission") {
+    return {
+      status: "misconfigured",
+      configured: entry.configured,
+      fail_closed: true,
+      retryable: false,
       reason: classified.reason,
       ...(classified.cfCode !== null ? { cf_error_code: classified.cfCode } : {}),
     };
@@ -455,9 +477,9 @@ function checkWorldCallerContext(env: CapabilitiesEnv): CapabilityEntry {
   const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
   const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
   const allBlank =
-    (secret === undefined || secret.trim() === "") &&
-    (issuer === undefined || issuer.trim() === "") &&
-    (audience === undefined || audience.trim() === "");
+    (secret === undefined || (typeof secret === "string" && secret.trim() === "")) &&
+    (issuer === undefined || (typeof issuer === "string" && issuer.trim() === "")) &&
+    (audience === undefined || (typeof audience === "string" && audience.trim() === ""));
   if (allBlank) return unavailable("unconfigured", "world_session_unavailable");
   if (
     typeof secret === "string" &&
