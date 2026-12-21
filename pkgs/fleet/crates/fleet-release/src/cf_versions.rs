@@ -10,7 +10,7 @@
 //! transitions are fail-closed and atomic (a rejected event leaves state and
 //! audit history completely unchanged).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,12 @@ pub const MAX_VERSION_ID_LEN: usize = 128;
 
 /// Maximum accepted length for an OpenTofu resource or module identifier.
 pub const MAX_TOFU_IDENT_LEN: usize = 64;
+
+/// Maximum accepted segment count in an OpenTofu module path.
+pub const MAX_MODULE_PATH_SEGMENTS: usize = 16;
+
+/// Maximum accepted total byte length of an OpenTofu module path.
+pub const MAX_MODULE_PATH_LEN: usize = 256;
 
 /// Maximum accepted length for a binding name.
 pub const MAX_BINDING_NAME_LEN: usize = 128;
@@ -38,6 +44,9 @@ pub enum CfVersionError {
     InvalidResourceName(String),
     InvalidModulePath(String),
     EmptyReason,
+    ControlCharacter {
+        field: &'static str,
+    },
     EmptyTargetSet,
     NonZeroInitialTraffic {
         got: u8,
@@ -97,6 +106,9 @@ impl fmt::Display for CfVersionError {
             Self::InvalidResourceName(s) => write!(f, "invalid OpenTofu resource name '{s}'"),
             Self::InvalidModulePath(s) => write!(f, "invalid OpenTofu module path '{s}'"),
             Self::EmptyReason => write!(f, "reason must be non-empty"),
+            Self::ControlCharacter { field } => {
+                write!(f, "{field} must not contain control characters")
+            }
             Self::EmptyTargetSet => write!(f, "OpenTofu target set must be non-empty"),
             Self::NonZeroInitialTraffic { got } => {
                 write!(f, "staged candidate traffic must be 0%, got {got}%")
@@ -181,17 +193,28 @@ impl std::error::Error for CfVersionError {}
 
 /// Validated Cloudflare Worker version identifier.
 ///
-/// Accepts non-empty ASCII `[A-Za-z0-9_-]` up to [`MAX_VERSION_ID_LEN`] bytes.
-/// Rejects whitespace, control characters, path separators, and shell
-/// metacharacters.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// Accepts non-empty ASCII `[A-Za-z0-9_-]` up to [`MAX_VERSION_ID_LEN`] bytes
+/// that does not start with `'-'` (preventing CLI flag confusion). Rejects
+/// whitespace, control characters, path separators, and shell metacharacters.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct VersionId(String);
+
+impl<'de> Deserialize<'de> for VersionId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
 
 impl VersionId {
     pub fn parse(raw: &str) -> Result<Self, CfVersionError> {
         if raw.is_empty()
             || raw.len() > MAX_VERSION_ID_LEN
+            || raw.starts_with('-')
             || !raw
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -228,6 +251,9 @@ fn validate_binding_name(raw: &str) -> Result<(), CfVersionError> {
 }
 
 fn validate_reason(raw: &str) -> Result<String, CfVersionError> {
+    if raw.chars().any(char::is_control) {
+        return Err(CfVersionError::ControlCharacter { field: "reason" });
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CfVersionError::EmptyReason);
@@ -284,7 +310,17 @@ pub fn format_version_message(sha: &Sha, note: Option<&str>) -> Result<String, C
     if !sha.is_full() {
         return Err(CfVersionError::InvalidSha(sha.as_str().to_string()));
     }
-    match note.map(str::trim).filter(|s| !s.is_empty()) {
+    let extra = match note {
+        None => None,
+        Some(raw) => {
+            if raw.chars().any(char::is_control) {
+                return Err(CfVersionError::ControlCharacter { field: "note" });
+            }
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+    };
+    match extra {
         Some(extra) => Ok(format!("deploy {} {extra}", sha.as_str())),
         None => Ok(format!("deploy {}", sha.as_str())),
     }
@@ -365,7 +401,8 @@ impl CfDeployPlan {
 /// - Must carry every binding in `required_bindings`.
 /// - Must have a full 40-hex `sha`.
 /// - If duplicate entries exist for the same `version_id`, ALL entries must be
-///   eligible (any ineligible record disqualifies that `version_id`).
+///   eligible AND agree on `generation` and `sha` (any ineligible or conflicting
+///   record disqualifies that `version_id` fail-closed).
 ///
 /// Deterministic precedence (100% permutation-invariant):
 /// 1. If `preferred_previous` is `Some(id)` and appears as an eligible candidate,
@@ -385,11 +422,24 @@ pub fn select_rollback_target(
             && required_bindings.iter().all(|b| c.bindings.contains(b))
     };
 
-    let disqualified: BTreeSet<&VersionId> = candidates
-        .iter()
-        .filter(|c| !is_entry_eligible(c))
-        .map(|c| &c.version_id)
-        .collect();
+    let mut disqualified: BTreeSet<&VersionId> = BTreeSet::new();
+    let mut seen: BTreeMap<&VersionId, (u64, &Sha)> = BTreeMap::new();
+    for c in candidates {
+        if !is_entry_eligible(c) {
+            disqualified.insert(&c.version_id);
+            continue;
+        }
+        match seen.get(&c.version_id) {
+            None => {
+                seen.insert(&c.version_id, (c.generation, &c.sha));
+            }
+            Some(&(prev_gen, prev_sha)) => {
+                if prev_gen != c.generation || prev_sha != &c.sha {
+                    disqualified.insert(&c.version_id);
+                }
+            }
+        }
+    }
 
     let eligible: Vec<&RetainedVersion> = candidates
         .iter()
@@ -920,7 +970,15 @@ impl UnitClass {
     }
 }
 
-/// Supported Cloudflare OpenTofu resource kinds.
+/// Supported standalone Cloudflare OpenTofu resource kinds (`cloudflare/cloudflare ~> 5.0`,
+/// matching `infra/cloudflare/versions.tf` and
+/// `doc/2026-11-24T02-42-57Z_research_cloudflare/docs/research-declarative-infra.md`).
+///
+/// Durable Object namespaces are intentionally excluded because
+/// `cloudflare_workers_durable_object_namespace` is not a standalone resource
+/// type in `cloudflare/cloudflare ~> 5.0`; `durable_object_namespace` is a
+/// Workers API binding type managed via `cloudflare_workers_script` migrations
+/// or Worker `exports` configuration rather than a standalone `-target`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TofuResourceKind {
@@ -928,7 +986,6 @@ pub enum TofuResourceKind {
     R2,
     Kv,
     Worker,
-    DurableObject,
 }
 
 impl TofuResourceKind {
@@ -939,9 +996,6 @@ impl TofuResourceKind {
             "r2" | "cloudflare_r2_bucket" => Ok(Self::R2),
             "kv" | "cloudflare_workers_kv_namespace" => Ok(Self::Kv),
             "worker" | "cloudflare_workers_script" => Ok(Self::Worker),
-            "do" | "durable_object" | "cloudflare_workers_durable_object_namespace" => {
-                Ok(Self::DurableObject)
-            }
             other => Err(CfVersionError::InvalidResourceKind(other.to_string())),
         }
     }
@@ -953,7 +1007,6 @@ impl TofuResourceKind {
             Self::R2 => "cloudflare_r2_bucket",
             Self::Kv => "cloudflare_workers_kv_namespace",
             Self::Worker => "cloudflare_workers_script",
-            Self::DurableObject => "cloudflare_workers_durable_object_namespace",
         }
     }
 
@@ -1047,13 +1100,17 @@ pub fn validate_tofu_ident(raw: &str) -> Result<(), CfVersionError> {
     Ok(())
 }
 
-/// Validate a dot-separated OpenTofu module path (each segment must pass
-/// [`validate_tofu_ident`]).
+/// Validate a dot-separated OpenTofu module path (max
+/// [`MAX_MODULE_PATH_SEGMENTS`] segments and [`MAX_MODULE_PATH_LEN`] bytes; each
+/// segment must pass [`validate_tofu_ident`]).
 pub fn validate_module_path(raw: &str) -> Result<Vec<&str>, CfVersionError> {
-    if raw.is_empty() {
+    if raw.is_empty() || raw.len() > MAX_MODULE_PATH_LEN {
         return Err(CfVersionError::InvalidModulePath(raw.to_string()));
     }
     let segments: Vec<&str> = raw.split('.').collect();
+    if segments.len() > MAX_MODULE_PATH_SEGMENTS {
+        return Err(CfVersionError::InvalidModulePath(raw.to_string()));
+    }
     for seg in &segments {
         if validate_tofu_ident(seg).is_err() {
             return Err(CfVersionError::InvalidModulePath(raw.to_string()));
@@ -1244,6 +1301,48 @@ mod tests {
     }
 
     #[test]
+    fn oracle_cf_versions_control_chars_rejected_in_reason_and_note() {
+        let bad_inputs = [
+            "line1\nline2",
+            "ok\r",
+            "ok\0nul",
+            "\x1b[31mred",
+            "tab\there",
+            "ok\n--force\0",
+            "\x7fdel",
+        ];
+
+        for bad in bad_inputs {
+            assert_eq!(
+                format_version_message(&Sha::full(SHA_A).unwrap(), Some(bad)),
+                Err(CfVersionError::ControlCharacter { field: "note" }),
+                "oracle: cf-versions-control-chars note must reject {bad:?}"
+            );
+
+            let mut m = CfDeployMachine::new(base_plan(DeployMode::VersionsFlow, Some("ver-prev")))
+                .unwrap();
+            let before = m.clone();
+            assert_eq!(
+                m.abort(bad),
+                Err(CfVersionError::ControlCharacter { field: "reason" }),
+                "oracle: cf-versions-control-chars abort reason must reject {bad:?}"
+            );
+            assert_eq!(m, before);
+
+            m.upload("ver-new", 0, true, &bindings(&["DB", "API_TOKEN"]))
+                .unwrap();
+            let before_uploaded = m.clone();
+            let candidates = vec![retained("ver-prev", SHA_B, 1, true, &["DB", "API_TOKEN"])];
+            assert_eq!(
+                m.restore(&candidates, bad),
+                Err(CfVersionError::ControlCharacter { field: "reason" }),
+                "oracle: cf-versions-control-chars restore reason must reject {bad:?}"
+            );
+            assert_eq!(m, before_uploaded);
+        }
+    }
+
+    #[test]
     fn oracle_cf_versions_no_promote_without_verify() {
         let mut m = CfDeployMachine::new(base_plan(DeployMode::VersionsFlow, Some("ver-prev")))
             .expect("valid plan");
@@ -1336,6 +1435,10 @@ mod tests {
         for bad in [
             "",
             " ",
+            "-",
+            "-x",
+            "--help",
+            "--version",
             "ver 1",
             "ver;rm -rf /",
             "ver/1",
@@ -1351,8 +1454,21 @@ mod tests {
                 ),
                 "oracle: cf-versions-invalid-version-id must reject {bad:?}"
             );
+            let encoded = serde_json::to_string(bad).unwrap();
+            assert!(
+                serde_json::from_str::<VersionId>(&encoded).is_err(),
+                "oracle: cf-versions-invalid-version-id serde must reject {bad:?}"
+            );
         }
+        assert!(serde_json::from_str::<VersionId>("\"bad;id\\n\"").is_err());
+        assert!(serde_json::from_str::<VersionId>("\"--help\"").is_err());
         assert!(VersionId::parse("12345678-1234-4321-8765-1234567890ab").is_ok());
+        assert_eq!(
+            serde_json::from_str::<VersionId>("\"12345678-1234-4321-8765-1234567890ab\"")
+                .unwrap()
+                .as_str(),
+            "12345678-1234-4321-8765-1234567890ab"
+        );
     }
 
     #[test]
@@ -1443,6 +1559,60 @@ mod tests {
     }
 
     #[test]
+    fn oracle_cf_versions_rollback_disqualifies_conflicting_duplicates() {
+        let req = bindings(&["DB"]);
+        let prev = VersionId::parse("ver-a").unwrap();
+
+        // Conflicting generation AND sha for ver-a disqualifies ver-a (even when preferred).
+        let mut conflicting_both = vec![
+            retained("ver-a", SHA_B, 10, true, &["DB"]),
+            retained("ver-a", SHA_C, 1, true, &["DB"]),
+            retained("ver-b", SHA_B, 5, true, &["DB"]),
+        ];
+        assert_eq!(
+            select_rollback_target(&conflicting_both, None, Some(&prev), &req),
+            Ok(VersionId::parse("ver-b").unwrap()),
+            "oracle: cf-versions-rollback-conflicting-duplicates forward"
+        );
+        conflicting_both.reverse();
+        assert_eq!(
+            select_rollback_target(&conflicting_both, None, Some(&prev), &req),
+            Ok(VersionId::parse("ver-b").unwrap()),
+            "oracle: cf-versions-rollback-conflicting-duplicates reversed"
+        );
+
+        // Conflicting generation only.
+        let conflicting_gen = vec![
+            retained("ver-a", SHA_B, 10, true, &["DB"]),
+            retained("ver-a", SHA_B, 9, true, &["DB"]),
+        ];
+        assert_eq!(
+            select_rollback_target(&conflicting_gen, None, Some(&prev), &req),
+            Err(CfVersionError::NoRollbackTarget)
+        );
+
+        // Conflicting sha only.
+        let conflicting_sha = vec![
+            retained("ver-a", SHA_B, 10, true, &["DB"]),
+            retained("ver-a", SHA_C, 10, true, &["DB"]),
+        ];
+        assert_eq!(
+            select_rollback_target(&conflicting_sha, None, Some(&prev), &req),
+            Err(CfVersionError::NoRollbackTarget)
+        );
+
+        // Identical duplicate records remain eligible.
+        let identical = vec![
+            retained("ver-a", SHA_B, 10, true, &["DB"]),
+            retained("ver-a", SHA_B, 10, true, &["DB"]),
+        ];
+        assert_eq!(
+            select_rollback_target(&identical, None, None, &req),
+            Ok(VersionId::parse("ver-a").unwrap())
+        );
+    }
+
+    #[test]
     fn oracle_cf_versions_promote_checks_traffic_and_healthz() {
         let mut m = CfDeployMachine::new(base_plan(DeployMode::VersionsFlow, Some("ver-prev")))
             .expect("valid plan");
@@ -1510,7 +1680,22 @@ mod tests {
             );
         }
 
-        for bad_mod in ["", ".a", "a.", "a..b", "a;b", "a[0]", "Upper", "-flag"] {
+        let seg_17 = vec!["a"; MAX_MODULE_PATH_SEGMENTS + 1].join(".");
+        let seg_500 = vec!["a"; 500].join(".");
+        let too_long_few_segs = vec!["a".repeat(60); 5].join(".");
+        for bad_mod in [
+            "",
+            ".a",
+            "a.",
+            "a..b",
+            "a;b",
+            "a[0]",
+            "Upper",
+            "-flag",
+            seg_17.as_str(),
+            seg_500.as_str(),
+            too_long_few_segs.as_str(),
+        ] {
             let desc = TofuResourceDescriptor {
                 kind: TofuResourceKind::R2,
                 name: "bucket".to_string(),
@@ -1521,14 +1706,26 @@ mod tests {
                     select_tofu_targets(UnitClass::Cloudflare, TofuPlanIntent::DryRunPlan, &[desc]),
                     Err(CfVersionError::InvalidModulePath(_))
                 ),
-                "oracle: tofu-target-rejects-injection must reject module path {bad_mod:?}"
+                "oracle: tofu-target-rejects-injection must reject module path len={}",
+                bad_mod.len()
             );
         }
 
-        assert!(matches!(
-            TofuResourceDescriptor::from_raw("s3_bucket", "data", None),
-            Err(CfVersionError::InvalidResourceKind(_))
-        ));
+        // Durable Object namespaces have no standalone resource type in cloudflare ~> 5.0.
+        for bad_kind in [
+            "s3_bucket",
+            "do",
+            "durable_object",
+            "cloudflare_workers_durable_object_namespace",
+        ] {
+            assert!(
+                matches!(
+                    TofuResourceDescriptor::from_raw(bad_kind, "data", None),
+                    Err(CfVersionError::InvalidResourceKind(_))
+                ),
+                "oracle: tofu-target-rejects-unsupported-kind must reject {bad_kind:?}"
+            );
+        }
 
         let d1 = TofuResourceDescriptor::from_raw("d1", "app_db", None).unwrap();
         assert!(matches!(
@@ -1570,7 +1767,6 @@ mod tests {
         assert!(TofuResourceKind::D1.is_data_bearing());
         assert!(TofuResourceKind::R2.is_data_bearing());
         assert!(TofuResourceKind::Kv.is_data_bearing());
-        assert!(TofuResourceKind::DurableObject.is_data_bearing());
         assert!(!TofuResourceKind::Worker.is_data_bearing());
     }
 
@@ -1729,7 +1925,6 @@ mod tests {
             Just(TofuResourceKind::R2),
             Just(TofuResourceKind::Kv),
             Just(TofuResourceKind::Worker),
-            Just(TofuResourceKind::DurableObject),
         ]
     }
 
@@ -1811,15 +2006,16 @@ mod tests {
         #[test]
         fn oracle_cf_versions_rollback_determinism(
             specs in prop::collection::vec(
-                (1u8..=8, 0u64..=10, any::<bool>(), any::<bool>()),
+                (1u8..=8, 0u64..=10, any::<bool>(), any::<bool>(), any::<bool>()),
                 1..=8
             )
         ) {
             let mut candidates: Vec<RetainedVersion> = specs
                 .into_iter()
-                .map(|(id_num, generation, deployable, has_token)| {
+                .map(|(id_num, generation, deployable, has_token, alt_sha)| {
                     let b: &[&str] = if has_token { &["DB", "API_TOKEN"] } else { &["DB"] };
-                    retained(&format!("ver-{id_num}"), SHA_B, generation, deployable, b)
+                    let sha = if alt_sha { SHA_C } else { SHA_B };
+                    retained(&format!("ver-{id_num}"), sha, generation, deployable, b)
                 })
                 .collect();
             let failed = VersionId::parse("ver-1").unwrap();
@@ -1842,6 +2038,33 @@ mod tests {
                         .iter()
                         .all(|c| req.iter().all(|b| c.bindings.contains(b)))
                 );
+                let first_gen = matching[0].generation;
+                let first_sha = &matching[0].sha;
+                prop_assert!(
+                    matching
+                        .iter()
+                        .all(|c| c.generation == first_gen && &c.sha == first_sha),
+                    "oracle: cf-versions-rollback-determinism never selects conflicting duplicate generation/sha"
+                );
+            } else {
+                // Every non-failed candidate must either be ineligible or have conflicting duplicates.
+                let mut grouped: BTreeMap<&VersionId, Vec<&RetainedVersion>> = BTreeMap::new();
+                for c in &candidates {
+                    if c.version_id != failed {
+                        grouped.entry(&c.version_id).or_default().push(c);
+                    }
+                }
+                for group in grouped.values() {
+                    let all_eligible = group.iter().all(|c| {
+                        c.deployable
+                            && c.sha.is_full()
+                            && req.iter().all(|b| c.bindings.contains(b))
+                    });
+                    let consistent = group
+                        .iter()
+                        .all(|c| c.generation == group[0].generation && c.sha == group[0].sha);
+                    prop_assert!(!(all_eligible && consistent));
+                }
             }
 
             // Reversing order must yield identical selection.
