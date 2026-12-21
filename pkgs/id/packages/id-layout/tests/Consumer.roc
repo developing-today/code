@@ -113,3 +113,36 @@ expect {
     active = Layout.active_slots(slots)
     List.len(active) == 1 and Layout.total_active_area(slots) == 500.U64
 }
+
+expect {
+    view_edge = 4294967295.U32
+    match (
+        Layout.intersect_rect({ x: view_edge - 1, y: view_edge, width: 200, height: 2 },
+            { x: view_edge, y: view_edge, width: 2, height: 200 }),
+        Layout.intersect_rect({ x: 0, y: 0, width: 5, height: 5 }, { x: 5, y: 1, width: 2, height: 3 }),
+        Layout.intersect_rect({ x: 1, y: 1, width: 0, height: 5 }, { x: 0, y: 0, width: 8, height: 8 }),
+    ) {
+        (Ok(one_pixel), Err(Empty), Err(Empty)) =>
+            one_pixel.x == view_edge and one_pixel.y == view_edge and one_pixel.width == 1 and one_pixel.height == 1
+        _ => Bool.False
+    }
+}
+
+expect {
+    view_slots = Layout.solve(Layout.preset_quarters, { x: 5, y: 7, width: 40, height: 24 })
+    view_clips = Layout.clip_active_slots(view_slots, { x: 17, y: 11, width: 16, height: 6 })
+    match (view_clips, List.get(view_slots, 0), List.get(view_slots, 1)) {
+        ([clip_left, clip_right], Ok(original_left), Ok(original_right)) =>
+            clip_left.slot_id == original_left.slot_id and clip_right.slot_id == original_right.slot_id
+            and clip_left.app_id == original_left.app_id and clip_right.session_id == original_right.session_id
+            and clip_left.rect == { x: 17, y: 11, width: 8, height: 6 }
+            and clip_right.rect == { x: 25, y: 11, width: 8, height: 6 }
+        _ => Bool.False
+    }
+}
+
+expect {
+    view_tabbed = Layout.solve(Layout.preset_tabbed, { x: 0, y: 0, width: 80, height: 60 })
+    view_active = Layout.clip_active_slots(view_tabbed, { x: 0, y: 0, width: 80, height: 60 })
+    List.len(view_active) == 1 and List.is_empty(Layout.clip_active_slots(view_tabbed, { x: 0, y: 0, width: 0, height: 60 }))
+}

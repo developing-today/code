@@ -696,6 +696,32 @@ Layout := {}.{
         }
     }
 
+    ## Nonempty half-open intersection within the coordinate ceiling.
+    intersect_rect : Rect, Rect -> Try(Rect, [Empty])
+    intersect_rect = |first, second| {
+        x = if first.x > second.x { first.x } else { second.x }
+        y = if first.y > second.y { first.y } else { second.y }
+        first_right = first.x.to_u64() + clip_extent(first.x, first.width).to_u64()
+        second_right = second.x.to_u64() + clip_extent(second.x, second.width).to_u64()
+        first_bottom = first.y.to_u64() + clip_extent(first.y, first.height).to_u64()
+        second_bottom = second.y.to_u64() + clip_extent(second.y, second.height).to_u64()
+        right = if first_right < second_right { first_right } else { second_right }
+        bottom = if first_bottom < second_bottom { first_bottom } else { second_bottom }
+        if right <= x.to_u64() or bottom <= y.to_u64() { Err(Empty) }
+        else { Ok({ x, y, width: (right - x.to_u64()).to_u32_wrap(), height: (bottom - y.to_u64()).to_u32_wrap() }) }
+    }
+
+    ## Clip active slots without changing IDs, metadata, or display order.
+    ## Off-viewport, empty, and inactive slots are omitted.
+    clip_active_slots : List(ResolvedSlot), Rect -> List(ResolvedSlot)
+    clip_active_slots = |slots, viewport| List.fold(slots, [], |clipped, slot| {
+        if !slot.active { clipped }
+        else { match intersect_rect(slot.rect, viewport) {
+            Ok(rect) => List.append(clipped, { ..slot, rect })
+            Err(_) => clipped
+        } }
+    })
+
     ## Return only the active (visible) slots from a solved layout.
     active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
     active_slots = |slots| List.keep_if(slots, |s| s.active)
