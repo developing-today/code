@@ -1575,13 +1575,9 @@ mod tests {
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(body);
         });
-        let transport = HttpTransport::with_limits(
-            &base,
-            "token".to_owned(),
-            HTTP_TIMEOUT,
-            usize::MAX,
-        )
-        .unwrap();
+        let transport =
+            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, usize::MAX)
+                .unwrap();
         let bytes = transport.pipeline(b"{}").unwrap();
         assert_eq!(bytes, b"{}");
         // Ordinary limit, body exactly at the cap: still accepted.

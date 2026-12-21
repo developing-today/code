@@ -4,17 +4,19 @@
 
 mod common;
 
-use std::sync::{Arc};
+use std::sync::Arc;
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
-use id::admission::{AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer};
+use id::admission::{
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
+};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore};
+use id::event_store::EventStore;
 use id::events_admission::{
     BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };
@@ -125,7 +127,13 @@ fn middle_item_gate_refusal_does_not_block_valid_siblings() {
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let outcomes = admission.admit_batch(&mut store, &items, 1_000);
     assert_eq!(outcomes.len(), 3);
-    assert!(matches!(outcomes[0], Ok(EventsAdmissionOutcome::Committed { .. })));
+    assert!(matches!(
+        outcomes[0],
+        Ok(EventsAdmissionOutcome::Committed { .. })
+    ));
     assert_eq!(outcomes[1].as_ref().unwrap_err().stage(), "gate");
-    assert!(matches!(outcomes[2], Ok(EventsAdmissionOutcome::Committed { .. })));
+    assert!(matches!(
+        outcomes[2],
+        Ok(EventsAdmissionOutcome::Committed { .. })
+    ));
 }

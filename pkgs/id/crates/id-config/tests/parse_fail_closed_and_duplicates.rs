@@ -58,6 +58,9 @@ fn unknown_fields_rejected_across_sections() {
         let input = BASE_DOC.replace("\"revision\": 1,", &format!("\"revision\": 1, {snippet},"));
         let err = ConfigDocument::parse(&input).unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)), "{snippet}: {err}");
-        assert!(err.to_string().contains("unknown field"), "{snippet}: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "{snippet}: {err}"
+        );
     }
 }

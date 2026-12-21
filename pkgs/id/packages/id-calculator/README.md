@@ -2,7 +2,7 @@
 
 A shared integer calculator for adapters that need consistent parsing, results, and error messages.
 
-- `Arithmetic`: evaluate typed integer operations; failures include division by zero and out-of-range arithmetic.
+- `Arithmetic`: evaluate typed integer operations; failures include division by zero and out-of-range arithmetic. `Arithmetic.divide_exact` returns a reduced signed fraction without changing integer division.
 - `Input`: parse operation names and integer operands.
 - `Presentation`: describe a submission as a result or a displayable error.
 - `Fields`: turn named form values into a calculator submission and reject malformed field sets.

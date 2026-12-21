@@ -15,8 +15,8 @@ use crate::cap_agreement::{
     evaluate_approval_policy, remediate_shortfall,
 };
 use crate::cap_expr::{
-    CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome, OptionalClause, ParamVal, ShortfallNode,
-    ShortfallReason, evaluate_requirements,
+    CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome, OptionalClause, ParamVal,
+    ShortfallNode, ShortfallReason, evaluate_requirements,
 };
 use crate::ceiling_audit::{CeilingAuditFinding, audit_registry_with_purity_ceiling};
 use crate::composition_purity::{
@@ -112,7 +112,9 @@ impl ConformanceReport {
             return false;
         }
         let expected: BTreeSet<_> = expected.iter().copied().collect();
-        let executed: BTreeSet<_> = self.results.iter()
+        let executed: BTreeSet<_> = self
+            .results
+            .iter()
             .map(|row| (row.suite, row.id.as_str()))
             .collect();
         expected.len() == self.total && executed.len() == self.total && expected == executed
@@ -872,26 +874,28 @@ fn run_c4_preflight_oracle(
     };
     let reduced = evaluate_requirements(&optional_prefs, &screen_only_ctx);
     let complete = evaluate_requirements(&optional_prefs, &synth_ctx);
-    let reduced_ok = reduced.is_degraded() && matches!(
-        &reduced,
-        EvalOutcome::Satisfied { granted, optional_status, .. }
-            if granted.len() == 1 && granted.contains_key("Screen")
-                && matches!(optional_status.as_slice(), [row]
-                    if row.id == "preferences" && !row.granted && row.grants.is_empty()
-                        && row.degrade_note.as_deref() == Some(PREFS_NOTE)
-                        && matches!(row.shortfall.as_ref(), Some(ShortfallNode::Atom {
-                            reason: ShortfallReason::NotOfferedByClient, ..
-                        })))
-    );
-    let complete_ok = !complete.is_degraded() && matches!(
-        &complete,
-        EvalOutcome::Satisfied { granted, optional_status, .. }
-            if granted.len() == 2 && granted.contains_key("Screen")
-                && granted.contains_key("kv.get")
-                && matches!(optional_status.as_slice(), [row]
-                    if row.id == "preferences" && row.granted && row.shortfall.is_none()
-                        && row.grants.len() == 1 && row.grants.contains_key("kv.get"))
-    );
+    let reduced_ok = reduced.is_degraded()
+        && matches!(
+            &reduced,
+            EvalOutcome::Satisfied { granted, optional_status, .. }
+                if granted.len() == 1 && granted.contains_key("Screen")
+                    && matches!(optional_status.as_slice(), [row]
+                        if row.id == "preferences" && !row.granted && row.grants.is_empty()
+                            && row.degrade_note.as_deref() == Some(PREFS_NOTE)
+                            && matches!(row.shortfall.as_ref(), Some(ShortfallNode::Atom {
+                                reason: ShortfallReason::NotOfferedByClient, ..
+                            })))
+        );
+    let complete_ok = !complete.is_degraded()
+        && matches!(
+            &complete,
+            EvalOutcome::Satisfied { granted, optional_status, .. }
+                if granted.len() == 2 && granted.contains_key("Screen")
+                    && granted.contains_key("kv.get")
+                    && matches!(optional_status.as_slice(), [row]
+                        if row.id == "preferences" && row.granted && row.shortfall.is_none()
+                            && row.grants.len() == 1 && row.grants.contains_key("kv.get"))
+        );
     record(
         results,
         "c4.optional_preferences_degrade_without_blocking",
@@ -1170,12 +1174,16 @@ mod tests {
             total: 2,
             passed: 2,
             failed: 0,
-            results: expected.iter().rev().map(|(suite, id)| ConformanceCaseResult {
-                id: (*id).to_owned(),
-                suite: *suite,
-                passed: true,
-                detail: String::new(),
-            }).collect(),
+            results: expected
+                .iter()
+                .rev()
+                .map(|(suite, id)| ConformanceCaseResult {
+                    id: (*id).to_owned(),
+                    suite: *suite,
+                    passed: true,
+                    detail: String::new(),
+                })
+                .collect(),
         };
         assert!(report.passes_exact_cases(&expected));
         assert!(!report.passes_exact_cases(&[expected[0], expected[0]]));

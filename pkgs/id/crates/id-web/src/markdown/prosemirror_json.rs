@@ -885,7 +885,13 @@ fn is_entity_like(rest: &[char]) -> bool {
         };
         let n = digits
             .iter()
-            .take_while(|c| if hex { c.is_ascii_hexdigit() } else { c.is_ascii_digit() })
+            .take_while(|c| {
+                if hex {
+                    c.is_ascii_hexdigit()
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
             .count();
         return n >= 1 && digits.get(n) == Some(&';');
     }
@@ -906,7 +912,10 @@ fn alt_destination(url: &str) -> String {
     let needs_angle = url.contains(' ') || url.contains('\t');
     let angle_ok = !url.contains(['\n', '\r']);
     if needs_angle && angle_ok {
-        let escaped = url.replace('\\', "\\\\").replace('<', "\\<").replace('>', "\\>");
+        let escaped = url
+            .replace('\\', "\\\\")
+            .replace('<', "\\<")
+            .replace('>', "\\>");
         format!("<{escaped}>")
     } else {
         url.to_owned()

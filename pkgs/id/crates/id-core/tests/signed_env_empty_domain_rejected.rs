@@ -37,12 +37,36 @@ fn body_canonical_bytes_rejects_empty_domain_and_context() {
     empty_domain.domain.clear();
     let err_d = empty_domain.canonical_bytes().unwrap_err();
     assert_eq!(err_d.class(), "malformed");
-    assert!(matches!(err_d, EnvelopeError::Field { field: "domain", .. }));
+    assert!(matches!(
+        err_d,
+        EnvelopeError::Field {
+            field: "domain",
+            ..
+        }
+    ));
 
     let mut empty_ctx = make_body(&key, &payload);
     empty_ctx.context.clear();
     let err_c = empty_ctx.canonical_bytes().unwrap_err();
     assert_eq!(err_c.class(), "malformed");
-    assert!(matches!(err_c, EnvelopeError::Field { field: "context", .. }));
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, Envelope::decode, signature_preimage);
+    assert!(matches!(
+        err_c,
+        EnvelopeError::Field {
+            field: "context",
+            ..
+        }
+    ));
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        Envelope::decode,
+        signature_preimage,
+    );
 }

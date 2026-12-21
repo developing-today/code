@@ -8,6 +8,11 @@ const key="id.sky-courier.v1";
 if (globalThis.idSaveStorage) {
   $("save-help").textContent = "Your solo voyage saves locally with private cloud backup on by default. Dock supplies stay separate.";
 }
+if (new URLSearchParams(location.search).get("cabinet")==="1") {
+  document.body.dataset.cabinet="1";
+  const saves=$("id-save-status");
+  if (saves) $("save-help").after(saves);
+}
 const ports=["Fern","Ember","Halo"];
 const names=["Food","Ore","Prism"];
 const pets=["Pip","Mica","Nova"];

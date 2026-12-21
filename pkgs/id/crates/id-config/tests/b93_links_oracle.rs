@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_config::links::{
-    ADVERTISED_LINK_ADAPTERS, DEFAULT_LINK_ADAPTER, DEFAULT_LINK_RETENTION_CLASS, Links,
-    QueryLink, ResolvedLinks, SyncLink,
+    ADVERTISED_LINK_ADAPTERS, DEFAULT_LINK_ADAPTER, DEFAULT_LINK_RETENTION_CLASS, Links, QueryLink,
+    ResolvedLinks, SyncLink,
 };
 use id_config::{CONFIG_SCHEMA_VERSION, ConfigDocument, ConfigError, SyncScope};
 

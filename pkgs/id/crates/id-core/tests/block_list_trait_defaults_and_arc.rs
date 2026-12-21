@@ -54,7 +54,10 @@ fn block_list_helpers_and_arc_delegation_preserve_outcomes() {
     assert_eq!(list.peer_lookup(&other_peer), BlockLookup::Unblocked);
 
     assert!(list.topic_tag_blocked(b"blocked-world"));
-    assert_eq!(list.topic_tag_lookup(b"blocked-world"), BlockLookup::Blocked);
+    assert_eq!(
+        list.topic_tag_lookup(b"blocked-world"),
+        BlockLookup::Blocked
+    );
     assert!(!list.topic_tag_blocked(b"corrupt-world"));
     assert_eq!(
         list.topic_tag_lookup(b"corrupt-world"),

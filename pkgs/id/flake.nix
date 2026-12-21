@@ -773,6 +773,9 @@
               # would be permanently red; what CI must prove is that the
               # module built from current source passes the conformance
               # tests that load it (src/sandbox.rs include_bytes!).
+              # Sandbox unit tests share a process-wide compiled-module
+              # cache; run serially so neighboring tests cannot evict an
+              # entry between the paired profile compiles.
               rust-counter-wasm = mkCheckWith {
                 name = "rust-counter-wasm";
                 installWebDeps = false;
@@ -782,7 +785,7 @@
                   bash examples/rust-counter/build.sh
                 '';
                 checkCommand = ''
-                  cargo test --no-default-features --features sandbox,world --lib sandbox
+                  cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                 '';
               };
               # The shards cover the integration target as well as

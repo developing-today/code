@@ -21,7 +21,10 @@ fn keyset_file_migrates_fresh_path_and_reopens_without_remigrating() {
     let (kf2, migrated2) = KeysetFile::open_or_migrate(&path, &key).expect("reopen");
     assert!(!migrated2);
     assert_eq!(kf2.genesis_hash(), kf1.genesis_hash());
-    assert_eq!(kf2.state().expect("fold state 2").identity_id, state1.identity_id);
+    assert_eq!(
+        kf2.state().expect("fold state 2").identity_id,
+        state1.identity_id
+    );
 }
 
 #[test]

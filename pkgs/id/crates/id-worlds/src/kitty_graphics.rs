@@ -640,8 +640,15 @@ mod tests {
         assert_eq!(cmf & 0x0f, 8, "compression method must be DEFLATE");
         assert!(cmf >> 4 <= 7, "window exceeds the RFC 1950 limit");
         assert_eq!(u16::from_be_bytes([cmf, flg]) % 31, 0, "invalid FCHECK");
-        assert_eq!(flg & 0x20, 0, "Kitty RGBA does not send a preset dictionary");
-        assert_eq!(&payload[payload.len() - 4..], adler.to_be_bytes().as_slice());
+        assert_eq!(
+            flg & 0x20,
+            0,
+            "Kitty RGBA does not send a preset dictionary"
+        );
+        assert_eq!(
+            &payload[payload.len() - 4..],
+            adler.to_be_bytes().as_slice()
+        );
     }
 
     #[test]
@@ -916,7 +923,11 @@ mod tests {
         let still = StillPayload::Png(&png);
         gate.record_answer(PayloadClass::Png, true);
         gate.record_answer(PayloadClass::Rgba, true);
-        assert!(gate.encode_still(id(1), still, Action::Store).unwrap().is_some());
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
 
         assert!(gate.query(PayloadClass::Png).is_some());
         assert!(gate.accepts(PayloadClass::Rgba));
@@ -926,7 +937,11 @@ mod tests {
 
         assert!(gate.query(PayloadClass::Png).is_some());
         assert!(gate.observe_reply(b"Gi=41;OK"));
-        assert!(gate.encode_still(id(1), still, Action::Store).unwrap().is_some());
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
         assert!(gate.accepts(PayloadClass::Rgba));
     }
 
