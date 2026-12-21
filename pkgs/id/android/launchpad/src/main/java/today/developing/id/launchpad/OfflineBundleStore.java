@@ -10,6 +10,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Collections;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -20,6 +21,7 @@ import java.util.regex.Pattern;
 /** App-private, independently removable first-party WebAssembly modules. */
 final class OfflineBundleStore {
     static final long MAX_MODULE_BYTES = 64L * 1024 * 1024;
+    private static final Pattern VALID_ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,79}");
     private static final Pattern MODULE_FILE = Pattern.compile("([a-z0-9][a-z0-9-]{0,79})-web\\.wasm");
     private static final byte[] WASM_V1 = {0, 0x61, 0x73, 0x6d, 1, 0, 0, 0};
 
@@ -29,24 +31,33 @@ final class OfflineBundleStore {
         final long usableBytes;
 
         Inventory(Map<String, Long> appBytes, long usableBytes) {
-            this.appBytes = Collections.unmodifiableMap(new TreeMap<>(appBytes));
+            Map<String, Long> copy = appBytes == null ? Collections.emptyMap() : new TreeMap<>(appBytes);
+            this.appBytes = Collections.unmodifiableMap(copy);
             long total = 0;
-            for (long bytes : appBytes.values()) total += bytes;
+            for (long bytes : this.appBytes.values()) total += bytes;
             this.totalBytes = total;
-            this.usableBytes = usableBytes;
+            this.usableBytes = Math.max(0L, usableBytes);
         }
 
         boolean isEmpty() { return appBytes.isEmpty(); }
+
+        int appCount() { return appBytes.size(); }
+
+        long bytesFor(String id) {
+            if (id == null) return 0L;
+            Long value = appBytes.get(id);
+            return value == null ? 0L : value;
+        }
     }
 
     private final File directory;
 
     OfflineBundleStore(File filesDirectory) {
-        directory = new File(filesDirectory, "offline-modules");
+        directory = new File(Objects.requireNonNull(filesDirectory, "filesDirectory"), "offline-modules");
     }
 
     static boolean validId(String id) {
-        return id != null && id.matches("[a-z0-9][a-z0-9-]{0,79}");
+        return id != null && VALID_ID.matcher(id).matches();
     }
 
     static URL downloadUrl(String id) throws IOException {
@@ -124,10 +135,27 @@ final class OfflineBundleStore {
         }
     }
 
+    synchronized long installedBytes(String id) {
+        if (!isInstalled(id)) return 0L;
+        return module(id).length();
+    }
+
     synchronized boolean remove(String id) {
         if (!validId(id)) return false;
         File file = module(id);
         return !file.exists() || file.delete();
+    }
+
+    synchronized int removeAll() {
+        File[] files = directory.listFiles();
+        if (files == null) return 0;
+        int removed = 0;
+        for (File file : files) {
+            if (file.isFile() && MODULE_FILE.matcher(file.getName()).matches() && file.delete()) {
+                removed++;
+            }
+        }
+        return removed;
     }
 
     synchronized Inventory inventory() {

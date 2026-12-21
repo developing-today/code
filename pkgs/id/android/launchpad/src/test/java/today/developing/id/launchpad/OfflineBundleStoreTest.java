@@ -78,4 +78,26 @@ public final class OfflineBundleStoreTest {
         assertThrows(IllegalArgumentException.class,
                 () -> store.install("../chess", new ByteArrayInputStream(wasm())));
     }
+
+    @Test public void installedBytesInventoryQueriesAndRemoveAllWorkDeterministically() throws Exception {
+        File files = Files.createTempDirectory("offline-bundles-clear").toFile();
+        OfflineBundleStore store = new OfflineBundleStore(files);
+        byte[] a = wasm(1, 2);
+        byte[] b = wasm(3, 4, 5, 6);
+        store.install("alpha", new ByteArrayInputStream(a));
+        store.install("beta", new ByteArrayInputStream(b));
+
+        assertEquals(a.length, store.installedBytes("alpha"));
+        assertEquals(0L, store.installedBytes("missing"));
+        OfflineBundleStore.Inventory inv = store.inventory();
+        assertEquals(2, inv.appCount());
+        assertEquals(b.length, inv.bytesFor("beta"));
+        assertEquals(0L, inv.bytesFor("missing"));
+        assertEquals(0L, inv.bytesFor(null));
+
+        assertEquals(2, store.removeAll());
+        assertTrue(store.inventory().isEmpty());
+        assertEquals(0, store.removeAll());
+        assertThrows(NullPointerException.class, () -> new OfflineBundleStore(null));
+    }
 }
