@@ -73,6 +73,8 @@ echo "=== Starter witness: cross-package consumer behaviors (#26133) ==="
 roc test packages/id-starter-witness/package.roc
 echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
 roc test packages/id-journal/tests/package.roc
+echo "=== id-ui: typed embed-slot kinds and layout modes (#21988) ==="
+roc test packages/id-ui/tests/package.roc
 echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
@@ -224,4 +226,4 @@ if command -v cargo >/dev/null 2>&1; then
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
-echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"
+echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote, id-journal, id-ui package consumers)"

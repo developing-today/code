@@ -15,19 +15,6 @@ Rect : {
     height : U32,
 }
 
-EmbedMode := [Embed, Integrate].{
-    is_eq : EmbedMode, EmbedMode -> Bool
-    is_eq = |a, b| to_str(a) == to_str(b)
-
-    to_str : EmbedMode -> Str
-    to_str = |m| match m {
-        Embed => "embed"
-        Integrate => "integrate"
-    }
-
-    from_str : Str -> EmbedMode
-    from_str = |s| if s == "integrate" { Integrate } else { Embed }
-}
 
 SplitDir := [Vertical, Horizontal].{
     is_eq : SplitDir, SplitDir -> Bool
@@ -99,7 +86,7 @@ LeafData : {
     title : Str,
     min_w : U32,
     min_h : U32,
-    mode : EmbedMode,
+    mode : Layout.EmbedMode,
 }
 
 LayoutNode := [
@@ -154,7 +141,7 @@ ResolvedSlot : {
     app_id : Str,
     session_id : Str,
     title : Str,
-    mode : EmbedMode,
+    mode : Layout.EmbedMode,
     rect : Rect,
     active : Bool,
 }
@@ -175,6 +162,20 @@ JsonVal := [
 ]
 
 Layout := {}.{
+    EmbedMode := [Embed, Integrate].{
+        is_eq : EmbedMode, EmbedMode -> Bool
+        is_eq = |a, b| to_str(a) == to_str(b)
+
+        to_str : EmbedMode -> Str
+        to_str = |m| match m {
+            Embed => "embed"
+            Integrate => "integrate"
+        }
+
+        from_str : Str -> EmbedMode
+        from_str = |s| if s == "integrate" { Integrate } else { Embed }
+    }
+
     max_depth : U64
     max_depth = 64
 
