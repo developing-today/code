@@ -76,3 +76,10 @@ dimensions do not identify the map or authorize sharing.
 currently visible cells as three disjoint buckets. Add the last two to
 get total known cells. It validates the supplied shape and returns no
 coordinates or terrain data.
+
+`GridLine.trace_waypoints(bounds, waypoints, max_cells)` joins the
+sampled lines between 1–64 in-bounds waypoints. Consecutive segments
+share their join cell once, but revisiting a cell later is retained.
+It checks the total before sampling, and accepts at most the supplied
+budget or 65,536 cells, whichever is smaller. This supports previews
+and brushes, not pathfinding or collision detection.
