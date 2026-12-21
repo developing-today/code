@@ -41,8 +41,12 @@ fn revocation_requires_known_challenge_and_paired_signer_and_beats_expiry() {
         Err(LinkError::UnknownChallenge)
     );
 
-    links.admit_statement(&c.sign("a", &k1).unwrap(), &dispatch).unwrap();
-    links.admit_statement(&c.sign("b", &k2).unwrap(), &dispatch).unwrap();
+    links
+        .admit_statement(&c.sign("a", &k1).unwrap(), &dispatch)
+        .unwrap();
+    links
+        .admit_statement(&c.sign("b", &k2).unwrap(), &dispatch)
+        .unwrap();
 
     // Outsider cannot revoke.
     let rev_outsider = sign_link_revocation(id, "stranger", &outsider).unwrap();
@@ -50,11 +54,20 @@ fn revocation_requires_known_challenge_and_paired_signer_and_beats_expiry() {
         links.admit_revocation(&rev_outsider, &dispatch),
         Err(LinkError::WrongSigner)
     );
-    assert_eq!(links.status(&id, 500, &Profile::INITIAL), LinkStatus::Mutual);
+    assert_eq!(
+        links.status(&id, 500, &Profile::INITIAL),
+        LinkStatus::Mutual
+    );
 
     // Second key can revoke, and Revoked takes precedence over Expired.
     let rev_k2 = sign_link_revocation(id, "b", &k2).unwrap();
     assert_eq!(links.admit_revocation(&rev_k2, &dispatch).unwrap(), id);
-    assert_eq!(links.status(&id, 500, &Profile::INITIAL), LinkStatus::Revoked);
-    assert_eq!(links.status(&id, 9_999, &Profile::INITIAL), LinkStatus::Revoked);
+    assert_eq!(
+        links.status(&id, 500, &Profile::INITIAL),
+        LinkStatus::Revoked
+    );
+    assert_eq!(
+        links.status(&id, 9_999, &Profile::INITIAL),
+        LinkStatus::Revoked
+    );
 }

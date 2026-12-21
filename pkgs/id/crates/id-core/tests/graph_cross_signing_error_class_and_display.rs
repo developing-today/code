@@ -26,7 +26,11 @@ fn link_error_classes_display_and_constants_are_pinned() {
     assert!(env_err.to_string().contains("key-link record:"));
 
     let cases = [
-        (LinkError::Malformed("bad"), "malformed", "malformed key-link record: bad"),
+        (
+            LinkError::Malformed("bad"),
+            "malformed",
+            "malformed key-link record: bad",
+        ),
         (
             LinkError::WrongDomain("other".to_owned()),
             "wrong_domain",

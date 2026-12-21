@@ -16,7 +16,9 @@ fn insert_and_frontier_reject_unknown_events_without_mutating() {
     let mut index = CausalIndex::new();
     index.insert(h(10), vec![], Some(g)).unwrap();
 
-    let err = index.insert(h(11), vec![h(10), h(99)], Some(g)).unwrap_err();
+    let err = index
+        .insert(h(11), vec![h(10), h(99)], Some(g))
+        .unwrap_err();
     assert_eq!(err, FrontierError::UnknownEvent(h(99)));
     assert!(!index.contains(&h(11)));
     assert!(err.to_string().contains("not in the causal index"));

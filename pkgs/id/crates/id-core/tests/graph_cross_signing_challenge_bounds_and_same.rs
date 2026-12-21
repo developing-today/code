@@ -3,9 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::graph::cross_signing::{
-    LinkChallenge, LinkError, MAX_NONCE_BYTES, MAX_PURPOSE_BYTES,
-};
+use id_core::graph::cross_signing::{LinkChallenge, LinkError, MAX_NONCE_BYTES, MAX_PURPOSE_BYTES};
 use id_core::graph::delegation::Scope;
 
 fn empty_scope() -> Scope {
@@ -44,8 +42,8 @@ fn same_key_and_empty_or_oversized_fields_are_rejected() {
 fn exact_max_purpose_and_nonce_lengths_are_accepted() {
     let max_purpose = "p".repeat(MAX_PURPOSE_BYTES);
     let max_nonce = vec![0x5a; MAX_NONCE_BYTES];
-    let c = LinkChallenge::new([1; 32], [2; 32], &max_purpose, empty_scope(), max_nonce, 42)
-        .unwrap();
+    let c =
+        LinkChallenge::new([1; 32], [2; 32], &max_purpose, empty_scope(), max_nonce, 42).unwrap();
     assert_eq!(c.purpose.len(), MAX_PURPOSE_BYTES);
     assert_eq!(c.nonce.len(), MAX_NONCE_BYTES);
 }

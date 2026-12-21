@@ -21,8 +21,8 @@ fn both_keys_signing_same_challenge_reaches_mutual_while_mismatched_stays_pendin
     let scope = Scope::new(vec![vec![]]).unwrap();
     let dispatch = ProfileDispatch::default();
 
-    let c1 = LinkChallenge::new(p1, p2, "same-owner", scope.clone(), b"n1".to_vec(), 2_000)
-        .unwrap();
+    let c1 =
+        LinkChallenge::new(p1, p2, "same-owner", scope.clone(), b"n1".to_vec(), 2_000).unwrap();
     let c2 = LinkChallenge::new(p1, p2, "same-owner", scope, b"n2".to_vec(), 2_000).unwrap();
 
     let id1 = c1.id().unwrap();
@@ -30,7 +30,10 @@ fn both_keys_signing_same_challenge_reaches_mutual_while_mismatched_stays_pendin
     assert_ne!(id1, id2);
 
     let mut links = KeyLinks::new();
-    assert_eq!(links.status(&id1, 1_000, &Profile::INITIAL), LinkStatus::Unknown);
+    assert_eq!(
+        links.status(&id1, 1_000, &Profile::INITIAL),
+        LinkStatus::Unknown
+    );
     assert!(links.challenge(&id1).is_none());
 
     let env1 = c1.sign("alice", &k1).unwrap();
@@ -57,5 +60,8 @@ fn both_keys_signing_same_challenge_reaches_mutual_while_mismatched_stays_pendin
     // Key 2 signing c1 completes the mutual link.
     let env2 = c1.sign("bob", &k2).unwrap();
     links.admit_statement(&env2, &dispatch).unwrap();
-    assert_eq!(links.status(&id1, 1_000, &Profile::INITIAL), LinkStatus::Mutual);
+    assert_eq!(
+        links.status(&id1, 1_000, &Profile::INITIAL),
+        LinkStatus::Mutual
+    );
 }

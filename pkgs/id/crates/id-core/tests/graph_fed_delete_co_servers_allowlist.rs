@@ -53,20 +53,48 @@ fn co_servers_mode_checks_origin_allowlist_and_signer_authority() {
     // Co-server itself (3), author (1), and admin (2) are honored from co-server 3.
     for signer in [3u8, 1u8, 2u8] {
         let mut local = DeletionStateMachine::new(OBJ);
-        let out = apply_foreign_delete(&mut local, "srv", &mode, &authorities, &foreign(3, signer), &sk(5));
+        let out = apply_foreign_delete(
+            &mut local,
+            "srv",
+            &mode,
+            &authorities,
+            &foreign(3, signer),
+            &sk(5),
+        );
         assert_eq!(out, Ok(TransitionOutcome::Applied));
-        assert!(local.evidence().last().unwrap().rationale.contains("mode=co-servers"));
+        assert!(
+            local
+                .evidence()
+                .last()
+                .unwrap()
+                .rationale
+                .contains("mode=co-servers")
+        );
     }
 
     // Unlisted origin (4) is rejected even if author signed.
     let mut local = DeletionStateMachine::new(OBJ);
-    let out = apply_foreign_delete(&mut local, "srv", &mode, &authorities, &foreign(4, 1), &sk(5));
+    let out = apply_foreign_delete(
+        &mut local,
+        "srv",
+        &mode,
+        &authorities,
+        &foreign(4, 1),
+        &sk(5),
+    );
     assert_eq!(out, Err(FederatedDeleteRefusal::NotACoServer));
     assert_eq!(local.state(), &DeletionState::Available);
 
     // Listed co-server (3) relaying a stranger's (6) signature is rejected.
     let mut local = DeletionStateMachine::new(OBJ);
-    let out = apply_foreign_delete(&mut local, "srv", &mode, &authorities, &foreign(3, 6), &sk(5));
+    let out = apply_foreign_delete(
+        &mut local,
+        "srv",
+        &mode,
+        &authorities,
+        &foreign(3, 6),
+        &sk(5),
+    );
     assert_eq!(out, Err(FederatedDeleteRefusal::UnauthorizedSigner));
     assert_eq!(local.state(), &DeletionState::Available);
 }

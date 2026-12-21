@@ -44,11 +44,18 @@ fn same_distance_comments_sort_by_ref_order_key_independently_of_input_order() {
     let forward = vec![comment(30, 1), comment(10, 1), comment(20, 1)];
     let reversed = vec![comment(20, 1), comment(10, 1), comment(30, 1)];
 
-    let out_fwd = carried_comments(&dag, &forward, &oid(1), &CommentFilters::default(), |_| true);
-    let out_rev = carried_comments(&dag, &reversed, &oid(1), &CommentFilters::default(), |_| true);
+    let out_fwd = carried_comments(&dag, &forward, &oid(1), &CommentFilters::default(), |_| {
+        true
+    });
+    let out_rev = carried_comments(&dag, &reversed, &oid(1), &CommentFilters::default(), |_| {
+        true
+    });
 
     assert_eq!(out_fwd, out_rev);
-    let keys: Vec<_> = out_fwd.iter().map(|c| ref_order_key(&c.comment_id)).collect();
+    let keys: Vec<_> = out_fwd
+        .iter()
+        .map(|c| ref_order_key(&c.comment_id))
+        .collect();
     let mut sorted = keys.clone();
     sorted.sort();
     assert_eq!(keys, sorted);

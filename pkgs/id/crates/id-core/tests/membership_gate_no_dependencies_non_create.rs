@@ -58,6 +58,9 @@ fn all_non_create_actions_without_dependencies_are_rejected() {
             group_id: group(10),
             action,
         };
-        assert_eq!(admit(&state, &op), Admission::Reject(Rejection::NoDependencies));
+        assert_eq!(
+            admit(&state, &op),
+            Admission::Reject(Rejection::NoDependencies)
+        );
     }
 }

@@ -21,11 +21,15 @@ fn expiry_respects_exact_clock_skew_boundary_and_saturates_near_max() {
     let scope = Scope::new(vec![vec![]]).unwrap();
     let dispatch = ProfileDispatch::default();
 
-    let c = LinkChallenge::new(p1, p2, "same-owner", scope.clone(), b"exp".to_vec(), 1_000)
-        .unwrap();
+    let c =
+        LinkChallenge::new(p1, p2, "same-owner", scope.clone(), b"exp".to_vec(), 1_000).unwrap();
     let mut links = KeyLinks::new();
-    let id = links.admit_statement(&c.sign("a", &k1).unwrap(), &dispatch).unwrap();
-    links.admit_statement(&c.sign("b", &k2).unwrap(), &dispatch).unwrap();
+    let id = links
+        .admit_statement(&c.sign("a", &k1).unwrap(), &dispatch)
+        .unwrap();
+    links
+        .admit_statement(&c.sign("b", &k2).unwrap(), &dispatch)
+        .unwrap();
 
     let profile = Profile {
         clock_skew_secs: 60,
@@ -35,8 +39,7 @@ fn expiry_respects_exact_clock_skew_boundary_and_saturates_near_max() {
     assert_eq!(links.status(&id, 1_060, &profile), LinkStatus::Mutual);
     assert_eq!(links.status(&id, 1_061, &profile), LinkStatus::Expired);
 
-    let max_c =
-        LinkChallenge::new(p1, p2, "same-owner", scope, b"max".to_vec(), u64::MAX).unwrap();
+    let max_c = LinkChallenge::new(p1, p2, "same-owner", scope, b"max".to_vec(), u64::MAX).unwrap();
     let max_id = links
         .admit_statement(&max_c.sign("a", &k1).unwrap(), &dispatch)
         .unwrap();
