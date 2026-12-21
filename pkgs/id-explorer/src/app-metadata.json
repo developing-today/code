@@ -5090,6 +5090,39 @@
     ],
     "title": "Loan & Debt Snowball-vs-Avalanche Amortizer"
   },
+  "loom-loop": {
+    "cabinetIcon": "/try/store/cabinet-icons/loom-loop.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "loom-loop",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/loom-loop.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Loom Loop"
+  },
   "loomdeep": {
     "cabinetIcon": "/try/store/cabinet-icons/loomdeep.svg",
     "category": "game",

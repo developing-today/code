@@ -7093,6 +7093,50 @@
     "screenshot": "/try/store/screenshots/loan-debt-amortizer.png"
   },
   {
+    "id": "loom-loop",
+    "title": "Loom Loop",
+    "version": "0.1.0",
+    "description": "An accessible over-under weaving puzzle with three distinct strand crossings.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/loom-loop.svg",
+    "screenshot": "/try/store/screenshots/loom-loop.png"
+  },
+  {
     "id": "loomdeep",
     "title": "Loomdeep",
     "version": "0.1.0",

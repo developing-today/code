@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `2747e13420a1e0ce2bedd6ef21093da1962064aa4599ad3b11a5ffa4ce9d80e6` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `74066457f97da5c26f6bdb4366bb8e6b7b6abc6b849da4fceeac3519894a3633` (sorted paths and manifest contents).
 
-Tracked app manifests: **297**.
+Tracked app manifests: **298**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -156,6 +156,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `liars-dice` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `light-trails` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `loan-debt-amortizer` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `loom-loop` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `loomdeep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lumber-boardfoot` | `program/` | roc-world, roc-web-wasm, roc-stdio |
