@@ -286,7 +286,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
 
   if (path === "/webhooks/github") return metadataWebhookHandler(req);
 
-  if (req.method === "GET" && (path === "/reports" || path === "/api/reports.json")) {
+  if (req.method === "GET" && (path === "/reports" || path === "/api/reports.json" || path === "/api/v1/reports")) {
     return handleReportsRead(req, path);
   }
 

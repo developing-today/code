@@ -5,6 +5,50 @@ Kinematics := {}.{
     Vec2 := { x : Fixed, y : Fixed }.{}
     Body := { position : Vec2, velocity : Vec2 }.{}
 
+    ## Additive identity vector (0, 0) in Q16.16.
+    zero : Vec2
+    zero = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
+
+    ## Checked component-wise vector addition in Q16.16.
+    add : Vec2, Vec2 -> Try(Vec2, [Overflow])
+    add = |left, right| match Fixed.add(left.x, right.x) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.add(left.y, right.y) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
+    ## Checked component-wise vector subtraction in Q16.16.
+    sub : Vec2, Vec2 -> Try(Vec2, [Overflow])
+    sub = |left, right| match Fixed.sub(left.x, right.x) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.sub(left.y, right.y) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
+    ## Checked component-wise vector negation in Q16.16.
+    negate : Vec2 -> Try(Vec2, [Overflow])
+    negate = |vector| match Fixed.negate(vector.x) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.negate(vector.y) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
+    ## Checked scalar multiplication in Q16.16, truncating each axis toward zero.
+    scale : Vec2, Fixed -> Try(Vec2, [Overflow])
+    scale = |vector, factor| match Fixed.mul(vector.x, factor) {
+        Err(Overflow) => Err(Overflow)
+        Ok(x) => match Fixed.mul(vector.y, factor) {
+            Err(Overflow) => Err(Overflow)
+            Ok(y) => Ok({ x, y })
+        }
+    }
+
     ## Euclidean vector magnitude in Q16.16; checked without narrowing the squares.
     magnitude : Vec2 -> Try(Fixed, [Overflow])
     magnitude = |vector| Fixed.hypot(vector.x, vector.y)

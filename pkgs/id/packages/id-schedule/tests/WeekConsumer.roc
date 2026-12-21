@@ -105,3 +105,27 @@ expect {
         }
     }))
 }
+
+expect match WeekWindow.covered_minutes([when(2, 100, 2), when(0, 25, 15),
+    when(6, 1430, 30), when(0, 20, 10), when(0, 20, 10)]) {
+    Ok(52) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    separated = List.map_with_index(List.repeat(Bool.True, 64), |_, i| when(0, 1 + i * 2, 1))
+    match (WeekWindow.covered_minutes(separated),
+        WeekWindow.covered_minutes([when(0, 0, 5040), when(3, 720, 5040)]),
+        WeekWindow.covered_minutes([when(6, 1439, 1)])) {
+        (Ok(64), Ok(10080), Ok(1)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (WeekWindow.covered_minutes([]), WeekWindow.covered_minutes([when(0, 0, 0)]),
+    WeekWindow.covered_minutes([when(7, 0, 1)])) {
+    (Err(WeekWindow.ManyFailure.InvalidCount),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidLength)),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart))) => Bool.True
+    _ => Bool.False
+}

@@ -1,0 +1,21 @@
+[app]
+id = "paycheck-estimator"
+name = "Paycheck & Withholding Estimator"
+version = "0.1.0"
+description = "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline on web, stdio and roc-world."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/paycheck-estimator"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/paycheck-estimator-web.wasm"
+purity = "pure"
+permissions = []

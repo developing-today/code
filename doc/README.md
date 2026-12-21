@@ -39,6 +39,10 @@ This page says where each kind of document lives in this repository and how it c
 
 - [Durable writer presence recovery (#24393)](2026-12-12T21-27-22Z_design_writer_presence_recovery/2026-12-12T21-27-22Z_design_writer_presence_recovery.md) — journal process-restart leaves before exposing writer replication; lane oc-code-08.
 
+## Recent audit records
+
+- [AUDIT-7 Lane 4 slice 16 bounded continuation (#13879)](2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16/2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16.md) — eight exact PRs disposed and labelled; #1589/#1596 retain concrete unfiled findings, and the reported prior prefix requires reconciliation before cumulative completion.
+
 ## Recent implementation records
 
 - [First schema-to-Roc codegen slice (#21986)](2026-12-13T10-03-12Z_feature_roc_schema_codegen/2026-12-13T10-03-12Z_feature_roc_schema_codegen.md) — pure deterministic mapping for required scalar object fields; CLI, references and broader schema forms remain open.

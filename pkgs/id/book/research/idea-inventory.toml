@@ -8408,9 +8408,10 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "pkgs/id/packages/id-ui/EmbedSlot.roc", "pkgs/id/packages/id-ui/tests/Consumer.roc"]
 depends_on = "IDEA-0357, IDEA-0606"
+evidence = "PR #24833 added a typed anchored-selection transition. This slice adds the initial id-ui pure package with a closed App/Wasm embed kind, the existing id-layout EmbedMode reused directly, and a consumer test that pins the embed wire labels and payload shape. The broader Ui.Node(msg) DSL, #5849 attribute checks, typed action messages, sprite-slot AssetSlot contracts, and app migration remain open."
 unblocks = "—"
 
 [[idea]]

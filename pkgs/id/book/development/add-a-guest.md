@@ -82,7 +82,7 @@ The protocol shells lower the same `Ui` document through `id-render` (`lower_sem
 
 ## The Plaza ABI v1 contract
 
-The compiled module is import-free WebAssembly: no WASI, no filesystem, network, clock or randomness imports. The module exports `memory` plus the `plaza_*` exports defined in `ABI.md`. The required exports are `memory`, `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view` and `plaza_out_len`. The optional exports are `plaza_abi_version` (returns `1`), `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot` and `plaza_restore` — the last two are a pair, both present or both absent — and `plaza_error_ptr` / `plaza_error_len` for diagnostics, at most 4096 bytes.
+The compiled module is import-free WebAssembly: no WASI, no filesystem, network, clock or randomness imports. The module exports `memory` plus the `plaza_*` exports defined in `ABI.md`. The required exports are `memory`, `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view` and `plaza_out_len`. Optional exports are `plaza_abi_version` (returns `1`), the paired profile getters `plaza_compiler_dialect_version` and `plaza_state_codec_version`, `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot` and `plaza_restore` (the last two are a pair, both present or both absent), and `plaza_error_ptr` / `plaza_error_len` for diagnostics, at most 4096 bytes.
 
 The host runner is `id_worlds::sandbox::{Sandbox, WorldInstance}` on wasmtime. Fuel and memory are bounded by the world's runtime limits; the limits and their defaults are stated in [World commands: administering and verifying](../reference/cli-worlds-admin.md).
 

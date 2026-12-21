@@ -2477,7 +2477,7 @@ mod tests {
         );
         let id = crate::turso_queue::hrana_double::seed_claimable(
             &fixture,
-            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:136020001",
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602001",
         );
         let (base, _state) = start_test_broker(&fixture);
         let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
@@ -2492,7 +2492,8 @@ mod tests {
                 continue;
             }
             assert_eq!(
-                body["row"]["worker_id"], caller,
+                body["row"]["worker_id"],
+                caller.as_str(),
                 "grant holder matches caller"
             );
             let lease_until = body["row"]["lease_until"]
@@ -2523,7 +2524,7 @@ mod tests {
             .map(|suffix| {
                 crate::turso_queue::hrana_double::seed_claimable(
                     &fixture,
-                    &format!("repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602{suffix:04}"),
+                    &format!("repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602{suffix:03}"),
                 )
             })
             .collect();
@@ -2535,7 +2536,8 @@ mod tests {
                 assert_eq!(*status, 200, "claim response: {body}");
                 assert_eq!(body["ok"], true, "claim envelope: {body}");
                 assert_eq!(
-                    body["row"]["worker_id"], caller,
+                    body["row"]["worker_id"],
+                    caller.as_str(),
                     "grant holder matches caller"
                 );
                 let id = body["row"]["id"].as_i64().expect("one granted row");
@@ -2565,7 +2567,7 @@ mod tests {
         );
         let id = crate::turso_queue::hrana_double::seed_claimable(
             &fixture,
-            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:136020099",
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602099",
         );
         let (base, _state) = start_test_broker(&fixture);
         let before = crate::turso_queue::hrana_double::direct(&fixture);

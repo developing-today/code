@@ -53,7 +53,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "decision-events",
@@ -92,7 +92,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "6dbf9fb887cccea2152fb40f0baedcc84a2b1aa0"
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "github-ci",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "9081c0c4ce55714b20575adbd5239bf9598dc02b"
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "voice-line",
@@ -144,7 +144,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "6dbf9fb887cccea2152fb40f0baedcc84a2b1aa0"
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "fleet-hosted",
@@ -157,7 +157,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "cccd2e12acb42ff9cd6eb25bef1db99d872d3757"
+      "lastDeployedCommit": "bca501866bcbc2a250558e82b3f1349963f23622"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
+      "lastDeployedCommit": "3105e1b0e720d670ecfa30c4bf79a46c28adfb3b"
     },
     {
       "name": "agent-inbox",
@@ -247,7 +247,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "1851c3049b12604233e007f4b3d69b286c92f49f"
+      "lastDeployedCommit": "af73fd4f686e0f1eb853bc9ec021efbf2bab7cd1"
     },
     {
       "name": "d1-gateway",
@@ -273,7 +273,7 @@
       "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "38b1341b0202d9067ec5ac929c1055ee5440b4ed"
+      "lastDeployedCommit": "3105e1b0e720d670ecfa30c4bf79a46c28adfb3b"
     },
     {
       "name": "developing-today-backup",
@@ -286,7 +286,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "fleet-git-rehost",
@@ -312,7 +312,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "bcacc54f28d0060d13fe9826c258a22881754496"
+      "lastDeployedCommit": "af73fd4f686e0f1eb853bc9ec021efbf2bab7cd1"
     },
     {
       "name": "id-hosted-worker",
@@ -387,7 +387,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "895fc6692d755ccccd2730bb3ee5c41701f685a4"
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "cf-container-hello",
@@ -397,10 +397,10 @@
       "does": "A clean-room test Worker that runs Cloudflare's hello-world container, built to debug the lab hub's container starts.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "306408f8e367764ea1897babcc5b60dade08d132"
+      "lastDeployedCommit": "3105e1b0e720d670ecfa30c4bf79a46c28adfb3b"
     },
     {
       "name": "bedside-and-away-backend",
