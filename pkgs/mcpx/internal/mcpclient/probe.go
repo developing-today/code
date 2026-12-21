@@ -201,14 +201,14 @@ func (c *Client) judge(resp *rpcResponse, tried map[string]int) (verdict, string
 		}
 		return isModernError, "", err
 	}
-	c.metaVersion = chosen
-	c.Negotiated = chosen
-	c.negotiated.Store(chosen)
-	c.ServerInfo = dr.Meta.ServerInfo
-	c.Capabilities = dr.Capabilities
-	c.Instructions = dr.Instructions
-	c.Era = EraModern
-	c.modern.Store(true)
+	c.publishMetadata(ClientMetadata{
+		Era:          EraModern,
+		Negotiated:   chosen,
+		ServerInfo:   dr.Meta.ServerInfo,
+		Capabilities: dr.Capabilities,
+		Instructions: dr.Instructions,
+		MetaVersion:  chosen,
+	})
 	return isModern, "", nil
 }
 

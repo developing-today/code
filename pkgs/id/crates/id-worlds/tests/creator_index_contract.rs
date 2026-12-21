@@ -11,7 +11,11 @@ use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION, Records};
 use id_worlds::world_session::encode_hex;
 
 fn author_hex(seed: u8) -> String {
-    encode_hex(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    encode_hex(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn minimal_journal(world_id: &str) -> Vec<u8> {
@@ -26,12 +30,17 @@ fn minimal_journal(world_id: &str) -> Vec<u8> {
 
 #[test]
 fn author_index_tracks_staleness_and_rebuilds_when_missing_or_stale() {
-    assert!(matches!(AuthorIndexBuilder::new("bad", 0), Err(IndexError::Author)));
+    assert!(matches!(
+        AuthorIndexBuilder::new("bad", 0),
+        Err(IndexError::Author)
+    ));
 
     let author = author_hex(21);
     let j = minimal_journal("w-index");
     let mut builder = AuthorIndexBuilder::new(&author, 50_000).unwrap();
-    builder.add_world("w-index", j.as_slice(), &Records::new()).unwrap();
+    builder
+        .add_world("w-index", j.as_slice(), &Records::new())
+        .unwrap();
     let index = builder.finish();
     assert_eq!(index.schema_version, AUTHOR_INDEX_SCHEMA_VERSION);
     assert!(index.search(&IndexQuery::default()).is_empty());
@@ -49,10 +58,14 @@ fn author_index_tracks_staleness_and_rebuilds_when_missing_or_stale() {
     current.insert("w-added".to_owned(), 64);
     let (_, stale_status) =
         fresh_or_rebuild::<()>(Some(&json), &author, &current, || Ok(index.clone())).unwrap();
-    assert!(matches!(stale_status, IndexStatus::Rebuilt(RebuildReason::Stale(_))));
+    assert!(matches!(
+        stale_status,
+        IndexStatus::Rebuilt(RebuildReason::Stale(_))
+    ));
 
-    let (_, missing_status) =
-        fresh_or_rebuild::<()>(None, &author, &current, || Ok(AuthorIndex::from_json(&json).unwrap()))
-            .unwrap();
+    let (_, missing_status) = fresh_or_rebuild::<()>(None, &author, &current, || {
+        Ok(AuthorIndex::from_json(&json).unwrap())
+    })
+    .unwrap();
     assert_eq!(missing_status, IndexStatus::Rebuilt(RebuildReason::Missing));
 }

@@ -904,7 +904,9 @@ fn decompress_body(
         match body.read(&mut trailing) {
             Ok(0) => return Ok(DecodedSegmentBody { frames, state }),
             Ok(_) if body.limit() == 0 => {
-                return Err(CaptureError::Mismatch("segment body exceeds its declared bound"));
+                return Err(CaptureError::Mismatch(
+                    "segment body exceeds its declared bound",
+                ));
             }
             Ok(_) => return Err(CaptureError::Mismatch("segment body has trailing bytes")),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -1028,7 +1030,8 @@ impl ReplayCursor {
         blob: &OpenedBlobObject,
         bytes: &[u8],
     ) -> Result<SegmentCommit, CaptureError> {
-        self.apply_inner(entry, blob, bytes, false).map(|segment| segment.commit)
+        self.apply_inner(entry, blob, bytes, false)
+            .map(|segment| segment.commit)
     }
 
     /// Verify a bounded batch without retaining frames. Commit cursor state
@@ -1048,13 +1051,18 @@ impl ReplayCursor {
         }
         let mut remaining = compressed_byte_budget;
         for segment in segments {
-            remaining = remaining.checked_sub(segment.bytes.len()).ok_or(ReplayBatchError::ByteBudget)?;
+            remaining = remaining
+                .checked_sub(segment.bytes.len())
+                .ok_or(ReplayBatchError::ByteBudget)?;
         }
         let mut candidate = *self;
         let mut commits = Vec::with_capacity(segments.len());
         for (index, segment) in segments.iter().enumerate() {
-            commits.push(candidate.verify(segment.entry, segment.blob, segment.bytes)
-                .map_err(|error| ReplayBatchError::Segment { index, error })?);
+            commits.push(
+                candidate
+                    .verify(segment.entry, segment.blob, segment.bytes)
+                    .map_err(|error| ReplayBatchError::Segment { index, error })?,
+            );
         }
         *self = candidate;
         Ok(commits)
@@ -1135,6 +1143,65 @@ mod tests {
         }
         .sign(graph(), "ctx", "writer", &writer())
         .unwrap()
+    }
+
+    fn zlib_header_with_fcheck(cmf: u8, flg: u8) -> [u8; 2] {
+        let flags = flg & 0xe0;
+        let header = (u16::from(cmf) << 8) | u16::from(flags);
+        let fcheck = ((31 - header % 31) % 31) as u8;
+        [cmf, flags | fcheck]
+    }
+
+    #[test]
+    fn zlib_decoder_rejects_invalid_rfc1950_framing() {
+        let first_seq = 7;
+        let frames = vec![b"capture frame".to_vec()];
+        let valid = compress_body(first_seq, 1, &frames).unwrap();
+        let commit = SegmentCommit {
+            first_seq,
+            frame_count: 1,
+            blob_id: EnvelopeId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [0; 32],
+            )),
+            prev_state: [0; 32],
+            state: [0; 32],
+        };
+        assert_eq!(decompress_body(&valid, &commit, true).unwrap().frames, frames);
+
+        let mut bad_fcheck = valid.clone();
+        bad_fcheck[1] ^= 1;
+        assert_ne!(u16::from_be_bytes([bad_fcheck[0], bad_fcheck[1]]) % 31, 0);
+
+        let bad_cinfo_cmf = (valid[0] & 0x0f) | 0x80;
+        let bad_cinfo_header = zlib_header_with_fcheck(bad_cinfo_cmf, valid[1]);
+        assert_eq!(u16::from_be_bytes(bad_cinfo_header) % 31, 0);
+        assert!(bad_cinfo_header[0] >> 4 > 7);
+        let mut bad_cinfo = valid.clone();
+        bad_cinfo[..2].copy_from_slice(&bad_cinfo_header);
+
+        let fdict_header = zlib_header_with_fcheck(valid[0], valid[1] | 0x20);
+        assert_ne!(fdict_header[1] & 0x20, 0);
+        assert_eq!(u16::from_be_bytes(fdict_header) % 31, 0);
+        let mut fdict = Vec::with_capacity(valid.len() + 4);
+        fdict.extend_from_slice(&fdict_header);
+        fdict.extend_from_slice(&0x1234_5678_u32.to_be_bytes());
+        fdict.extend_from_slice(&valid[2..]);
+
+        let mut bad_adler = valid.clone();
+        *bad_adler.last_mut().expect("zlib stream has an Adler-32 trailer") ^= 1;
+
+        for (name, bytes) in [
+            ("bad FCHECK", bad_fcheck),
+            ("CINFO above seven with valid FCHECK", bad_cinfo),
+            ("FDICT with a big-endian DICTID", fdict),
+            ("Adler-32 mismatch", bad_adler),
+        ] {
+            assert!(
+                matches!(decompress_body(&bytes, &commit, true), Err(CaptureError::Mismatch(_))),
+                "decoder accepted invalid zlib framing: {name}"
+            );
+        }
     }
 
     #[test]

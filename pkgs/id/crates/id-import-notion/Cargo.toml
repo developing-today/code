@@ -19,4 +19,4 @@ proptest = "1"
 [lints.clippy]
 # Correctness lints indicate likely bugs: they stay at deny even
 # though the broader groups warn (workspace audit, #25105).
-correctness = { level = "deny", priority = 0 }
+correctness = { level = "deny", priority = -1 }

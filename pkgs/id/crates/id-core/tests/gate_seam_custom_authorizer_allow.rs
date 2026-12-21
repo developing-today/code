@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -54,7 +60,9 @@ struct DelegatingAuthorizer;
 
 impl AdmissionAuthorizer for DelegatingAuthorizer {
     fn authorize(&self, context: &AdmissionContext, body: &Body) -> Result<(), AdmissionRejection> {
-        if context.authorization_scope() == "delegated:all" || body.context == context.tenant_scope() {
+        if context.authorization_scope() == "delegated:all"
+            || body.context == context.tenant_scope()
+        {
             Ok(())
         } else {
             Err(AdmissionRejection::Unauthorized {

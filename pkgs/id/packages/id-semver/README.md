@@ -4,7 +4,15 @@ Pure Roc parsing and precedence for exact [Semantic Versioning 2.0.0](https://se
 
 - `Semver.parse("1.2.3-rc.1+build.7")` validates the complete string and returns its precedence fields. Build metadata is not retained.
 - `Semver.compare("1.2.3-rc.1", "1.2.3")` returns `Ok(Older)`. The result distinguishes malformed left and right operands.
+- `Semver.format(version)` renders a parsed `Version` back to its canonical core and prerelease string (without build metadata).
+- `Semver.is_prerelease(version)` and `Semver.is_stable(version)` classify parsed versions (`is_stable` requires `major != "0"` and no prerelease identifiers).
 - Numeric components are compared without integer conversion, including components larger than a machine integer. Each operand is limited to 512 UTF-8 bytes.
+
+`Semver.change(left, right)` reports the highest changed component and
+the left version's precedence relative to the right. Build-only changes
+are equivalent. A move from a prerelease to its matching final version
+changes prerelease precedence, not the core numbers. This describes two
+exact versions; it does not recommend a release bump or change any tags.
 
 The exact parser does not permit loose prefixes, partial versions, or whitespace.
 The consumer pins exact ordering and malformed cases.
@@ -43,6 +51,26 @@ selects 3.1.7. Every branch must validate even when the first would match.
 Each branch, including a comparator set, admits prereleases independently.
 A matching branch cannot lend its prerelease eligibility to another branch.
 Loose spacing remains unsupported.
+
+`VersionRange.matching_any` returns all qualifying input versions in input order,
+preserving build metadata and repeated inputs. A version matching multiple
+branches appears once per input. A malformed range or candidate produces an
+error rather than a partial list.
+
+Use `VersionRange.partition_any` to obtain both `matching` and `excluded`
+in input order, retaining duplicates and original build metadata in each list.
+A rejected prerelease belongs in `excluded`; malformed input refuses both
+lists. Each alternative still applies its own prerelease eligibility, and
+an empty candidate list still validates the entire range.
+
+For large version lists, `VersionRange.partition_bounded` takes a maximum
+candidate count. It validates the range first, then refuses an oversized
+list before parsing its candidates. It returns no partial results.
+
+Use `VersionRange.lowest_any` to test the oldest compatible candidate in an
+existing list. Like `highest_any`, it retains the first input at equal
+precedence and rejects invalid input even after finding a match. It does not
+synthesize versions that are absent from the list.
 
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc

@@ -13,6 +13,13 @@ final class HostedLinks {
     private static final Pattern PAGE = Pattern.compile(
             "/try/(?:[a-z0-9][a-z0-9_-]*+/)*+(?:[a-z0-9][a-z0-9_-]*+\\.html)?");
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
+    private static final Pattern DIR_ALIAS = Pattern.compile(
+            "/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
+            + "community|graph|player|tables|realms|platforms))?");
+    private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
+    private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
+    private static final Pattern PACIFISM_SEED = Pattern.compile("[0-9]{1,20}");
 
     static final String PAGES = Catalog.ORIGIN + "/try/pages/";
     static final String PROFILE = Catalog.ORIGIN + "/try/community/";
@@ -64,19 +71,27 @@ final class HostedLinks {
         return null;
     }
 
-    static boolean resource(String value) {
-        URI uri = https(value);
+    private static boolean resourceUri(URI uri) {
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return false;
         String path = uri.getRawPath();
+        if (path == null) return false;
         return path.equals("/version") || path.equals("/.well-known/id-graph")
                 || (path.startsWith("/try/") && !path.contains("%")
                 && !path.contains("//") && !path.contains("/.") && !path.equals("/try/store/google.mjs"));
     }
 
-    static boolean page(String value) {
-        if (!resource(value)) return false;
-        String path = URI.create(value).getRawPath();
+    private static boolean pageUri(URI uri) {
+        if (!resourceUri(uri)) return false;
+        String path = uri.getRawPath();
         return PAGE.matcher(path).matches() || path.equals("/try/realms/hollow") || path.equals("/try/realms/expedition");
+    }
+
+    static boolean resource(String value) {
+        return resourceUri(https(value));
+    }
+
+    static boolean page(String value) {
+        return pageUri(https(value));
     }
 
     // Mirror starterResponse's directory redirects. Never guess a directory for an
@@ -85,12 +100,13 @@ final class HostedLinks {
         URI uri = https(value);
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return null;
         String path = uri.getRawPath();
+        if (path == null) return null;
         String route = path;
         if (path.isEmpty() || path.equals("/")) route = "/try/store/";
         else if (path.endsWith("/index.html")) route = path.substring(0, path.length() - "index.html".length());
-        else if (path.matches("/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
-                + "community|graph|player|tables|realms|platforms))?")) route += "/";
-        String result = route.equals(path) ? value : Catalog.ORIGIN + route
+        else if (DIR_ALIAS.matcher(path).matches()) route += "/";
+        if (route.equals(path)) return pageUri(uri) ? value : null;
+        String result = Catalog.ORIGIN + route
                 + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
                 + (uri.getRawFragment() == null ? "" : "#" + uri.getRawFragment());
         return page(result) ? result : null;
@@ -118,9 +134,8 @@ final class HostedLinks {
     private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]++");
 
     static boolean player(String url) {
-        if (!page(url)) return false;
-        URI uri = URI.create(url);
-        if (!"/try/player/".equals(uri.getRawPath())) return false;
+        URI uri = https(url);
+        if (!pageUri(uri) || !"/try/player/".equals(uri.getRawPath())) return false;
         try {
             Map<String, String> query = Catalog.parameters(uri);
             return query != null && Catalog.validId(query.get("app"));
@@ -130,7 +145,8 @@ final class HostedLinks {
     }
 
     static boolean accountPage(String url) {
-        return page(url) && "/try/store/".equals(URI.create(url).getRawPath()) && !handoff(url);
+        URI uri = https(url);
+        return pageUri(uri) && "/try/store/".equals(uri.getRawPath()) && !handoff(url);
     }
 
     static boolean google(String from, String to, boolean tap) {
@@ -139,7 +155,7 @@ final class HostedLinks {
 
     static boolean handoff(String url) {
         String prefix = Catalog.STORE + "?android=";
-        return url != null && url.startsWith(prefix) && url.substring(prefix.length()).matches("[0-9a-f]{64}");
+        return url != null && url.startsWith(prefix) && HEX_64.matcher(url.substring(prefix.length())).matches();
     }
 
     // A caller can launch an exported activity explicitly, bypassing its manifest filter.
@@ -210,7 +226,7 @@ final class HostedLinks {
                     out.append('?').append(key).append('=').append(id);
                     if (player && "pacifism".equals(id)) {
                         String seed = query.get("seed"), walls = query.get("walls");
-                        if (seed != null && seed.matches("[0-9]{1,20}")
+                        if (seed != null && PACIFISM_SEED.matcher(seed).matches()
                                 && (seed.length() < 20 || seed.compareTo("18446744073709551615") <= 0)
                                 && ("safe".equals(walls) || "classic".equals(walls))) {
                             out.append("&seed=").append(seed).append("&walls=").append(walls);
@@ -234,7 +250,7 @@ final class HostedLinks {
                 }
             } else if (base.equals(PAGES) || base.equals(PROFILE)) {
                 String id = query.get("id");
-                if (id != null && id.matches(base.equals(PAGES) ? "[0-9a-f]{32}" : "u-[0-9a-f]{64}")) {
+                if (id != null && (base.equals(PAGES) ? HEX_32 : USER_ID).matcher(id).matches()) {
                     out.append("?id=").append(id);
                 }
             } else if (path.equals("/try/graph/")) {
@@ -247,5 +263,45 @@ final class HostedLinks {
         } catch (IOException | IllegalArgumentException invalid) {
             return base;
         }
+    }
+
+    // Canonical source: pkgs/id/contract/iroh-relay-ping-hosts.v1.json
+    // Keep JDK-only with no org.json dependency; parity is verified by
+    // pkgs/id/android/check-android-shell.sh.
+    private static final String[] IROH_RELAY_PING_HOSTS = {
+        "use1-1.relay.n0.iroh.link",
+        "usw1-1.relay.n0.iroh.link",
+        "euc1-1.relay.n0.iroh.link",
+        "aps1-1.relay.n0.iroh.link",
+    };
+
+    /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
+    static boolean irohRelayPing(String currentUrl, String requestUrl) {
+        if (!page(currentUrl) || handoff(currentUrl) || requestUrl == null) return false;
+        URI uri;
+        try {
+            uri = URI.create(requestUrl);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+        if (!"https".equals(uri.getScheme())
+                || uri.getRawUserInfo() != null
+                || uri.getPort() != -1
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null) {
+            return false;
+        }
+        String authority = uri.getRawAuthority();
+        String host = uri.getHost();
+        if (authority == null || host == null || !host.equals(authority)) return false;
+        boolean allowed = false;
+        for (String relayHost : IROH_RELAY_PING_HOSTS) {
+            if (relayHost.equals(host)) {
+                allowed = true;
+                break;
+            }
+        }
+        if (!allowed) return false;
+        return "/ping".equals(uri.getRawPath());
     }
 }

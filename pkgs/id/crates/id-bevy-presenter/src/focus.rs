@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use bevy::input::ButtonInput;
 use bevy::prelude::{
-    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Local, Plugin, Query, Res,
-    ResMut, Resource, Sprite, Startup, Text2d, TextColor, TextFont, Transform, Update, Vec2,
-    Window,
+    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Local, Message,
+    MessageWriter, Plugin, Query, Res, ResMut, Resource, Sprite, Startup, Text2d, TextColor,
+    TextFont, Transform, Update, Vec2, Window,
 };
 
 /// One control in the public projection's focus grid.
@@ -48,6 +48,17 @@ impl FocusTarget {
             Self::Results => 3,
         }
     }
+}
+
+/// An observable focus transition in the synthetic Bevy focus tour.
+///
+/// This is local presenter instrumentation, not a version-1 shell wire frame.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusChanged {
+    /// Previously focused control.
+    pub from: FocusTarget,
+    /// Newly focused control.
+    pub to: FocusTarget,
 }
 
 /// A non-pointer action accepted by the focus tour.
@@ -216,6 +227,7 @@ pub struct FocusTourPlugin;
 impl Plugin for FocusTourPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FocusTour>()
+            .add_message::<FocusChanged>()
             .add_systems(Update, read_focus_input)
             .add_systems(Update, sync_window_title);
     }
@@ -240,6 +252,7 @@ fn read_focus_input(
     keys: Option<Res<'_, ButtonInput<KeyCode>>>,
     gamepads: Query<'_, '_, &Gamepad>,
     mut tour: ResMut<'_, FocusTour>,
+    mut changes: MessageWriter<'_, FocusChanged>,
 ) {
     let key_input = keys.and_then(|keys| {
         [
@@ -272,7 +285,12 @@ fn read_focus_input(
         .find_map(|(button, input)| gamepad.just_pressed(button).then_some(input))
     });
     if let Some(input) = key_input.or(pad_input) {
+        let from = tour.focused();
         tour.input(input);
+        let to = tour.focused();
+        if from != to {
+            changes.write(FocusChanged { from, to });
+        }
     }
 }
 

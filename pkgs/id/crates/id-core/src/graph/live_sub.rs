@@ -38,6 +38,9 @@ use thiserror::Error;
 /// Domain prefix of a delta batch digest.
 pub const BATCH_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/batch\0";
 
+/// Domain prefix for advancing a view's head digest when clearing it.
+pub const CLEAR_VIEW_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/clear-view\0";
+
 /// The hash of a visibility scope (capability scope, writer set and
 /// policy). Subscribers share a view only under the identical key.
 pub type VisKey = [u8; 32];
@@ -305,7 +308,7 @@ struct ViewRow {
     support: BTreeSet<Support>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct View {
     rows: BTreeMap<Vec<u8>, ViewRow>,
     head_seq: u64,
@@ -391,6 +394,33 @@ impl View {
                 })
             }
         }
+    }
+
+    fn apply_batch(
+        &mut self,
+        store_epoch: u64,
+        retention: usize,
+        changes: Vec<Change>,
+    ) -> Result<Option<(Arc<DeltaBatch>, [u8; 32])>, SubError> {
+        let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| self.apply(c)).collect();
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        let batch = Arc::new(DeltaBatch {
+            seq: self.head_seq + 1,
+            prev_batch_digest: self.head_digest,
+            store_epoch,
+            policy_epoch: self.policy_epoch,
+            ops,
+        });
+        let digest = batch.digest()?;
+        self.head_seq = batch.seq;
+        self.head_digest = digest;
+        self.history.push_back((Arc::clone(&batch), digest));
+        while self.history.len() > retention {
+            self.history.pop_front();
+        }
+        Ok(Some((batch, digest)))
     }
 }
 
@@ -508,6 +538,46 @@ impl LiveSubHost {
         Ok(id)
     }
 
+    /// Validates `request` against the view state that would exist after
+    /// syncing `request.vis_key` to `policy_epoch` and applying `changes`,
+    /// without mutating `self`.
+    ///
+    /// # Errors
+    ///
+    /// Same errors as [`Self::register`] (and [`SubError::Encode`] if a
+    /// candidate batch cannot be hashed).
+    pub fn preview_register(
+        &self,
+        request: &Registration,
+        policy_epoch: u64,
+        changes: &[Change],
+        initial_seed: bool,
+        policy_reset: bool,
+    ) -> Result<(), SubError> {
+        if request.page_rows == 0 {
+            return Err(SubError::EmptyPage);
+        }
+        let Some(cursor) = request.resume else {
+            return Ok(());
+        };
+        let mut view = self.views.get(&request.vis_key).cloned().unwrap_or_default();
+        if initial_seed && view.policy_epoch != policy_epoch {
+            view.policy_epoch = policy_epoch;
+            view.history.clear();
+        }
+        let _ = view.apply_batch(
+            self.config.store_epoch,
+            self.config.retention,
+            changes.to_vec(),
+        )?;
+        if policy_reset && view.policy_epoch != policy_epoch {
+            view.policy_epoch = policy_epoch;
+            view.history.clear();
+        }
+        let _ = resume_from(&view, self.config.store_epoch, &cursor)?;
+        Ok(())
+    }
+
     /// Applies one commit to a view and queues the resulting batch for
     /// that view's subscribers only. Returns the new head, or `None`
     /// when the commit changed nothing visible.
@@ -522,24 +592,9 @@ impl LiveSubHost {
     ) -> Result<Option<CausalWatermark>, SubError> {
         let store_epoch = self.config.store_epoch;
         let view = self.views.entry(vis_key).or_default();
-        let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| view.apply(c)).collect();
-        if ops.is_empty() {
+        let Some((batch, _)) = view.apply_batch(store_epoch, self.config.retention, changes)? else {
             return Ok(None);
-        }
-        let batch = Arc::new(DeltaBatch {
-            seq: view.head_seq + 1,
-            prev_batch_digest: view.head_digest,
-            store_epoch,
-            policy_epoch: view.policy_epoch,
-            ops,
-        });
-        let digest = batch.digest()?;
-        view.head_seq = batch.seq;
-        view.head_digest = digest;
-        view.history.push_back((batch.clone(), digest));
-        while view.history.len() > self.config.retention {
-            view.history.pop_front();
-        }
+        };
         for id in &view.subscribers {
             if let Some(sub) = self.subs.get_mut(id) {
                 enqueue(sub, &batch, self.config.ring_cap);
@@ -561,6 +616,80 @@ impl LiveSubHost {
                 && !matches!(sub.phase, Phase::Ended(_))
             {
                 sub.ring.clear();
+                sub.resumed = None;
+                sub.phase = Phase::Gap(GapReason::PolicyEpoch);
+            }
+        }
+    }
+
+    /// Synchronizes a view's policy epoch to `epoch`.
+    ///
+    /// When the view does not yet exist or is empty with zero subscribers and
+    /// zero committed sequence, sets `view.policy_epoch = epoch` cleanly without
+    /// emitting a gap reset. When `view.policy_epoch != epoch` on an existing
+    /// view, updates `view.policy_epoch = epoch`, clears retained history and
+    /// subscriber rings, and puts non-ended subscribers into
+    /// [`GapReason::PolicyEpoch`].
+    pub fn sync_policy_epoch(&mut self, vis_key: &VisKey, epoch: u64) {
+        let Some(view) = self.views.get_mut(vis_key) else {
+            self.views.insert(
+                *vis_key,
+                View {
+                    policy_epoch: epoch,
+                    ..View::default()
+                },
+            );
+            return;
+        };
+        if view.policy_epoch == epoch {
+            return;
+        }
+        view.policy_epoch = epoch;
+        if view.head_seq == 0 && view.rows.is_empty() && view.subscribers.is_empty() {
+            return;
+        }
+        view.history.clear();
+        for id in &view.subscribers {
+            if let Some(sub) = self.subs.get_mut(id)
+                && !matches!(sub.phase, Phase::Ended(_))
+            {
+                sub.ring.clear();
+                sub.resumed = None;
+                sub.phase = Phase::Gap(GapReason::PolicyEpoch);
+            }
+        }
+    }
+
+    /// Clears a view's materialized rows and retained history while keeping its
+    /// sequence counter monotonic.
+    ///
+    /// Called when a visibility key's feed is revoked or unregistered so later
+    /// re-registration starts from empty view state (preventing stale rows from
+    /// leaking across revocations or epochs) and pre-revocation resume cursors
+    /// cannot silently resume across the clear boundary, even if the next seed
+    /// is empty at the same policy epoch. Any non-ended subscribers still
+    /// attached to the view are put into [`GapReason::PolicyEpoch`].
+    pub fn clear_view(&mut self, vis_key: &VisKey) {
+        let Some(view) = self.views.get_mut(vis_key) else {
+            return;
+        };
+        view.rows.clear();
+        view.history.clear();
+        view.policy_epoch = view.policy_epoch.saturating_add(1);
+        view.head_seq = view.head_seq.saturating_add(1);
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(CLEAR_VIEW_DIGEST_DOMAIN);
+        hasher.update(vis_key);
+        hasher.update(&view.head_seq.to_le_bytes());
+        hasher.update(&view.head_digest);
+        hasher.update(&view.policy_epoch.to_le_bytes());
+        view.head_digest = *hasher.finalize().as_bytes();
+        for id in &view.subscribers {
+            if let Some(sub) = self.subs.get_mut(id)
+                && !matches!(sub.phase, Phase::Ended(_))
+            {
+                sub.ring.clear();
+                sub.resumed = None;
                 sub.phase = Phase::Gap(GapReason::PolicyEpoch);
             }
         }
@@ -1304,5 +1433,48 @@ mod tests {
         assert_eq!(batch.digest().unwrap(), batch.digest().unwrap());
         let decoded: DeltaBatch = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(decoded, batch);
+    }
+
+    #[test]
+    fn clear_view_wipes_rows_and_history_and_advances_watermark() {
+        let mut host = LiveSubHost::new(config());
+        let id = host.register(reg(KEY_A, 10)).unwrap();
+        snapshot(&mut host, id);
+        host.commit(KEY_A, vec![assert_row("secret", "1", 1)]).unwrap();
+        let before = host.head(&KEY_A);
+
+        host.clear_view(&KEY_A);
+        let after = host.head(&KEY_A);
+        assert!(after.log_seq > before.log_seq);
+        assert_ne!(after.prev_delta_digest, before.prev_delta_digest);
+        assert_eq!(after.policy_epoch, before.policy_epoch + 1);
+        assert_eq!(
+            host.poll(id).unwrap(),
+            SubEvent::GapReset {
+                reason: GapReason::PolicyEpoch
+            }
+        );
+
+        // Pre-clear cursor at same policy epoch with empty view must reset, never resume.
+        host.sync_policy_epoch(&KEY_A, before.policy_epoch);
+        let reopened = host
+            .register(Registration {
+                resume: Some(before),
+                ..reg(KEY_A, 10)
+            })
+            .unwrap();
+        let (rows, watermark, reset) = snapshot(&mut host, reopened);
+        assert!(rows.is_empty());
+        assert!(reset);
+        assert_eq!(watermark.log_seq, after.log_seq);
+        assert_eq!(watermark.prev_delta_digest, after.prev_delta_digest);
+        assert_eq!(watermark.policy_epoch, before.policy_epoch);
+
+        // Subsequent commit chains cleanly from the cleared watermark.
+        let mut tracker = CursorTracker::new(watermark);
+        host.commit(KEY_A, vec![assert_row("fresh", "2", 2)]).unwrap();
+        let delta = next_delta(&mut host, reopened);
+        assert_eq!(delta.seq, after.log_seq + 1);
+        tracker.accept(&delta).unwrap();
     }
 }

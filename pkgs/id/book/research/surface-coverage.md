@@ -64,6 +64,32 @@ The checked-in Wrangler configuration identifies itself as a local scaffold. A G
 
 An app/feature count from issue labels, a complete inventory of Rust public types, all argument flags and environmental combinations, non-Clap REPL-only commands, web UI routes outside hosted-worker, dynamic mounts, runtime availability and a physical-device test matrix are outside this ledger's extraction domain. Record each one as its own inventory before claiming platform-wide completeness.
 
+### Ordered-range failure semantics
+
+The [shared ordered-range fixture](../../crates/id-store/tests/ordered_range_port.rs)
+uses actual redb and SQLite WAL databases in separate scratch directories.
+It exercises these storage boundaries, not the public shell or a production
+storage port:
+
+| Boundary | Observed result |
+| --- | --- |
+| Half-open binary range | Keys appear in byte order; the upper endpoint is excluded even when it exists. |
+| Reader open before commit | The held snapshot keeps its original rows. A fresh reader sees the complete committed change. |
+| Explicit abort then clean reopen | Neither the aborted update nor the aborted insertion survives. |
+| Abrupt writer stop before or after commit returns | Before commit, the earlier rows survive unchanged. After commit returns, all changed rows survive reopen on both backends. |
+
+The [abort and snapshot run](https://github.com/developing-today/fleet/actions/runs/50465695487/job/155715272554)
+and [writer interruption run](https://github.com/developing-today/fleet/actions/runs/50468307134/job/155723387465)
+pin each receipt to its tested commit. The
+[mixed-delete follow-up](https://github.com/developing-today/fleet/actions/runs/50531254091/job/155918164149)
+adds a deletion of binary key `a\0` to the same transaction as an update
+and an insert. If the fixture stops its writer before commit, the old
+rows still include that key. After commit returns, reopen shows the
+deletion, update and insertion together on both backends. The fixture
+stops only its own scratch writer process. These receipts do not prove
+power-loss durability, torn-write behavior, hosted backup recovery, or
+parity with other backends or deployed stores.
+
 ## Reproducing the ledger
 
 Use a checkout or archive at the commit above as the first argument to `python3 extract-surface-coverage.py REPOSITORY_ROOT OUTPUT_DIRECTORY`. The extraction script uses Python's standard library. It identifies Clap `Subcommand` enums, checks the known parent mapping against the set of declarations, checks that every nested group has its canonical parent, and extracts explicit names/aliases and local feature gates. It reads workspace and frame schemas as TOML/JSON, scans the normal/declared client manifests, identifies both literal and patterned Worker routes, and explicitly expands the PoC gateway's two union branches. Each pair of surface type and name must be unique. This parser is specific to the reviewed source conventions; a renamed enum, changed attribute form, generated command or router change requires reviewing its extraction coverage. For a release proof, compare the static names with deployed feature-specific help and handler tests through Fleet and require each row to link to a stable chapter anchor before release. [Generator](evidence/extract-surface-coverage.py)

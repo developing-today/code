@@ -23,7 +23,7 @@ export function validProgress(app, text) {
   return (player === undefined || seat(player)) &&
     (seats === undefined || (Array.isArray(seats) && seats.length <= limit &&
       seats.every(seat) && new Set(seats).size === seats.length)) &&
-    (opponent === undefined || ["shared", "easy", "tactical"].includes(opponent)) &&
+    (opponent === undefined || ["shared", "easy", "tactical", "club", "master"].includes(opponent)) &&
     (seed === undefined || (typeof seed === "string" && /^\d{1,16}$/.test(seed))) &&
     (order === undefined || (Array.isArray(order) && order.length === 4 &&
       order.every(n => Number.isInteger(n) && n >= 0 && n < 4) && new Set(order).size === 4));

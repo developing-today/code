@@ -11,8 +11,8 @@ fn enrol_offer_and_accept_qr_payload_roundtrip_and_verify() {
     let admin_hex = hex_encode(&admin.verifying_key().to_bytes());
     let prev = "a".repeat(64);
 
-    let offer = EnrolOffer::mint(&admin_hex, &admin_hex, &prev, 1, "work-laptop")
-        .expect("mint offer");
+    let offer =
+        EnrolOffer::mint(&admin_hex, &admin_hex, &prev, 1, "work-laptop").expect("mint offer");
     let offer_qr = offer.qr_payload().expect("offer qr");
     let offer_back = EnrolOffer::parse(&offer_qr).expect("parse offer qr");
     assert_eq!(offer_back, offer);

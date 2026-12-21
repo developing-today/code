@@ -3,9 +3,7 @@
 //! Refs #10192
 
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{
-    ASSERTION_VERIFIED_PRESENT, AckContext, Responder, verify,
-};
+use id_core::existence_receipt::{ASSERTION_VERIFIED_PRESENT, AckContext, Responder, verify};
 
 #[test]
 fn verified_ack_exposes_bound_responder_scope_and_epoch() {

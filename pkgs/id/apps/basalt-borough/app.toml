@@ -5,15 +5,15 @@ version = "0.2.0"
 description = "Lead an expedition through twelve districts. Mine basalt, build stairs and light beacons on a route to the deep chamber."
 
 [program]
-kind = "roc-web-wasm"
-source = "web/"
+kind = "roc-world"
+source = "program/"
 
 [interfaces.web]
 mode = "adapter"
 route = "/basalt-borough"
 
 [platforms]
-supported = ["roc-web-wasm"]
+supported = ["roc-web-wasm", "roc-world", "roc-stdio"]
 default_surface = "text"
 line_mode = false
 wasm_bundle = "web/basalt-borough-web.wasm"

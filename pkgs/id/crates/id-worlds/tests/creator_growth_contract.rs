@@ -8,7 +8,11 @@ use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION};
 use id_worlds::world_session::encode_hex;
 
 fn author_hex(seed: u8) -> String {
-    encode_hex(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    encode_hex(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn minimal_journal(world_id: &str) -> Vec<u8> {
@@ -23,7 +27,10 @@ fn minimal_journal(world_id: &str) -> Vec<u8> {
 
 #[test]
 fn growth_builder_rejects_invalid_author_and_roundtrips_json() {
-    assert!(matches!(GrowthBuilder::new("bad", 1_000), Err(GrowthError::Author)));
+    assert!(matches!(
+        GrowthBuilder::new("bad", 1_000),
+        Err(GrowthError::Author)
+    ));
     assert_eq!(RETENTION_MIN_BUCKET, 5);
 
     let author = author_hex(11);
