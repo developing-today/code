@@ -43,3 +43,10 @@ covers_thirds = |vertical, width, height| {
     folded.valid and folded.next == end and List.len(slots) == 3
 }
 ```
+
+`Layout.intersect_rect` intersects two half-open rectangles and
+reports `Empty` for zero overlap, including edge-only contact. It
+clips extents at the coordinate ceiling. Use `Layout.clip_active_slots`
+to crop a solved layout to a local viewport without changing slot IDs
+or display order. Inactive and off-viewport slots are omitted. The
+result does not mutate the layout tree or adjust host focus.
