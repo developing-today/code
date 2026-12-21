@@ -151,6 +151,8 @@ echo "=== Diff & Patch Hunk Viewer (#26070) ==="
 roc test apps/diff-patch-view/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
+echo "=== Mirror Lasers deterministic optics core and replay (#26000) ==="
+roc test apps/mirror-lasers/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="

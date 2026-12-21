@@ -8160,6 +8160,50 @@
     "screenshot": "/try/store/screenshots/mini-crossword.png"
   },
   {
+    "id": "mirror-lasers",
+    "title": "Mirror Lasers",
+    "version": "0.1.0",
+    "description": "A deterministic optics puzzle: route beams through mirrors and splitters to light every crystal.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-lasers.svg",
+    "screenshot": "/try/store/screenshots/mirror-lasers.png"
+  },
+  {
     "id": "moon-wheel",
     "title": "Moon Wheel",
     "version": "0.1.0",

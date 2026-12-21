@@ -7723,6 +7723,29 @@
         26003
       ],
       "notes": "First core slice: oracles pin seeded obstacle generation, equal-input replay, collision avoidance by jumping, and identical continuation after snapshot restore. App metadata and host adapters remain later slices."
+    },
+    {
+      "id": "id.roc.mirror-lasers",
+      "paths": [
+        "pkgs/id/apps/mirror-lasers/app.toml",
+        "pkgs/id/apps/mirror-lasers/game/Game.roc",
+        "pkgs/id/apps/mirror-lasers/game/main.roc",
+        "pkgs/id/apps/mirror-lasers/program/main.roc",
+        "pkgs/id/apps/mirror-lasers/web/main.roc",
+        "pkgs/id/apps/mirror-lasers/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Mirror Lasers deterministic model tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        26000
+      ],
+      "notes": "Inline Roc oracles check seeded beam traces, mirror rotation, splitter routing, cycle bounds, canonical replay and restore continuation. The named test_roc_kit_web.mjs suite covers static tool HTML rather than a Roc game record; a game-specific browser record check remains a follow-up."
     }
   ],
   "waivers": []
