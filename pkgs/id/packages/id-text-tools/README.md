@@ -25,3 +25,9 @@ Camel, Pascal, Title and Constant. All styles share the same tokenizer
 and byte budget. HTTPServer2Mode becomes httpServer2Mode in Camel and
 HTTP_SERVER2_MODE in Constant. Empty input yields empty output. Digits
 remain in their existing words without adding identifier prefixes.
+
+`EditSpan.prefix_boundary(text, budget)` returns the exclusive UTF-8 byte
+offset of the longest prefix that fits the budget without splitting a
+Unicode scalar. It clips budgets above the input length, accepts zero,
+and rejects inputs bigger than 4,096 bytes. Combining marks and joined
+emoji can still span several scalars; this is not grapheme-aware.
