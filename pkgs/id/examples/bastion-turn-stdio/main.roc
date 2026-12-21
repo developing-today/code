@@ -53,8 +53,9 @@ update = |model, input| match Str.trim(input) {
     "tidegate" => start(Bastion.Mission.Tidegate)
     "restart" => start(model.state.mission)
     "orders" => { ..model, reply: legal_orders(model.state) }
+    "undo" => undo(model)
     "checkpoint" => { ..model, reply: checkpoint(model) }
-    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; orders previews safe choices; checkpoint and load resume a run." }
+    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; orders previews safe choices; undo reverts the last turn; checkpoint and load resume a run." }
     "quit" => { ..model, reply: "BYE bastion-turn" }
     "look" | "" => model
     command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
@@ -101,6 +102,18 @@ checkpoint : Model -> Str
 checkpoint = |model| {
     history = if List.len(model.orders) == 0 { "-" } else { Str.join_with(model.orders, ",") }
     Str.join_with(["BT1", mission_name(model.state.mission), history], "|")
+}
+
+undo : Model -> Model
+undo = |model| {
+    length = List.len(model.orders)
+    if length == 0 { { ..model, reply: "Nothing to undo." } }
+    else {
+        earlier = { ..model, orders: List.take_first(model.orders, length - 1) }
+        restored = restore(model, Str.join_with(["load|", checkpoint(earlier)], ""))
+        if restored.reply == "CHECKPOINT restored" { { ..restored, reply: "UNDONE" } }
+        else { { ..model, reply: "Undo unavailable. Current rescue unchanged." } }
+    }
 }
 
 restore : Model, Str -> Model
