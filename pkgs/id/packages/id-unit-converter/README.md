@@ -28,3 +28,10 @@ Inputs beyond ±1,000,000 thousandths are rejected before multiplication.
 The text form accepts case-sensitive `m/s`, `km/h`, `mph`, `ft/s`, and
 `kn`. For example, `3.6 km/h -> m/s` returns `1 m/s`; `1 kn -> km/h`
 returns `463/250 km/h`. Speed cannot be mixed with length or temperature.
+
+The text form also accepts the fixed-duration units `us`, `ms`,
+`s`, `min`, `h`, `d`, and `wk`. For example,
+`1.5 h -> min` returns `90 min`, and `-1 ms -> s` returns
+`-1/1000 s`. The unit `m` remains meters. Days are fixed at
+24 hours and weeks at seven days; this does not convert civil time or
+account for daylight savings.

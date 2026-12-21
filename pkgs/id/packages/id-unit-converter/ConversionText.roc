@@ -3,7 +3,7 @@ import Conversion
 ## Bounded offline grammar: NUMBER UNIT -> UNIT (one ASCII space between tokens).
 ## NUMBER is [+-]?[0-9]+ with an optional dot and one to three following digits.
 ## Exact case-sensitive units: mm cm m km in ft mi mg g kg oz lb C F K,
-## and m/s km/h mph ft/s kn for speed.
+## m/s km/h mph ft/s kn for speed, and us ms s min h d wk for duration.
 ## Result is a reduced fraction or integer followed by the target unit.
 ConversionText := {}.{
     Failure := [TooLong, BadStructure, BadNumber, UnknownUnit, DifferentDimensions, OutOfRange, BelowAbsoluteZero].{}
@@ -26,7 +26,7 @@ ConversionText := {}.{
     }
 }
 
-TextUnit := [Physical(Conversion.Unit), Temperature(Conversion.TemperatureUnit), Speed(Conversion.SpeedUnit)].{}
+TextUnit := [Physical(Conversion.Unit), Temperature(Conversion.TemperatureUnit), Speed(Conversion.SpeedUnit), Duration(Conversion.DurationUnit)].{}
 
 field : List(Str), U64 -> Str
 field = |fields, index| List.get(fields, index) ?? ""
@@ -50,6 +50,13 @@ parse_unit = |raw| match raw {
     "mph" => Ok(TextUnit.Speed(Conversion.SpeedUnit.MilesPerHour))
     "ft/s" => Ok(TextUnit.Speed(Conversion.SpeedUnit.FeetPerSecond))
     "kn" => Ok(TextUnit.Speed(Conversion.SpeedUnit.Knot))
+    "us" => Ok(TextUnit.Duration(Conversion.DurationUnit.Microsecond))
+    "ms" => Ok(TextUnit.Duration(Conversion.DurationUnit.Millisecond))
+    "s" => Ok(TextUnit.Duration(Conversion.DurationUnit.Second))
+    "min" => Ok(TextUnit.Duration(Conversion.DurationUnit.Minute))
+    "h" => Ok(TextUnit.Duration(Conversion.DurationUnit.Hour))
+    "d" => Ok(TextUnit.Duration(Conversion.DurationUnit.Day))
+    "wk" => Ok(TextUnit.Duration(Conversion.DurationUnit.Week))
     "C" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Celsius))
     "F" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Fahrenheit))
     "K" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Kelvin))
@@ -68,6 +75,11 @@ convert_units = |amount, source, destination| match parse_unit(source) {
                 Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
             }
             (TextUnit.Speed(from_speed), TextUnit.Speed(to_speed)) => match Conversion.convert_speed(amount, from_speed, to_speed) {
+                Ok(value) => Ok(render(value, destination))
+                Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
+                Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
+            }
+            (TextUnit.Duration(from_time), TextUnit.Duration(to_time)) => match Conversion.convert_duration(amount, from_time, to_time) {
                 Ok(value) => Ok(render(value, destination))
                 Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
                 Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
