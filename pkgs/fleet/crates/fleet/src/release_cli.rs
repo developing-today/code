@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fleet_release::{
-    AttemptRequest, ChangeClass, ClassEvidence, Clock, DEFAULT_LEDGER_REF, DeployKind,
+    AttemptRequest, ChangeClass, ClassEvidence, Clock, Core, DEFAULT_LEDGER_REF, DeployKind,
     DeriveBranch, Digest, Engine, EngineConfig, EngineError, Enrollment, Evidence, GhCli, GitCli,
     RefKind, ReleaseRequest, ReleaseResult, Sha, Slug, Stage, SystemClock, TagState, TagStore,
-    UnitName, UnitRequest, default_grandfathered, derive_version,
+    UnitName, UnitRequest, default_grandfathered, derive_version, parse_core,
 };
 use serde_json::{Value, json};
 
@@ -84,10 +84,10 @@ With no arguments, prints the legacy version, build, derived version,
 source revision, and enabled capabilities.";
 
 const BUILD_USAGE: &str = "\
-usage: fleet build --unit <id> [--commit|--dirty] [--repo-dir <dir>] [--format text|json]
+usage: fleet build --unit <id> [--commit|--dirty] [--repo-dir <dir>] [--deploy-dir <dir>] [--enrollment <path>] [--format text|json]
 
 Computes the derived local build version (R-PRE-5). Never compiles locally.
-Exits 3 if the working tree is dirty unless --commit or --dirty is passed.";
+Exits 3 if the working tree or unit deploy directory is dirty unless --commit or --dirty is passed.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OutputFormat {
@@ -362,6 +362,8 @@ pub fn run_build(args: &[String]) -> i32 {
     let mut allow_dirty = false;
     let mut require_commit = false;
     let mut repo_dir = PathBuf::from(".");
+    let mut deploy_dir: Option<PathBuf> = None;
+    let mut enrollment: Option<PathBuf> = None;
     let mut format = OutputFormat::Text;
 
     let mut i = 0;
@@ -400,6 +402,20 @@ pub fn run_build(args: &[String]) -> i32 {
                 }
                 Err(code) => return code,
             },
+            "--deploy-dir" => match take_value("--deploy-dir", val_opt, args, i) {
+                Ok((v, s)) => {
+                    deploy_dir = Some(PathBuf::from(v));
+                    i += s;
+                }
+                Err(code) => return code,
+            },
+            "--enrollment" => match take_value("--enrollment", val_opt, args, i) {
+                Ok((v, s)) => {
+                    enrollment = Some(PathBuf::from(v));
+                    i += s;
+                }
+                Err(code) => return code,
+            },
             "--format" => match parse_format_flag(val_opt, args, i, &mut format) {
                 Ok(s) => i += s,
                 Err(code) => return code,
@@ -419,35 +435,40 @@ pub fn run_build(args: &[String]) -> i32 {
         Err(e) => return usage_err(&format!("invalid --unit '{unit_raw}': {e}")),
     };
 
-    let dirty = git_is_dirty(&repo_dir).unwrap_or(false);
-    if dirty && !allow_dirty && !require_commit {
-        return refusal_err(
-            format,
-            "dirty-tree",
-            "working tree is dirty; pass --dirty or --commit (R-PRE-5)",
-        );
-    }
-    let short = git_short_head(&repo_dir);
-    let version = derive_version(
-        None,
-        0,
-        short.as_deref(),
-        &DeriveBranch::Main,
-        dirty && allow_dirty,
-    );
+    let enrollment_path = enrollment.unwrap_or_else(|| repo_dir.join("deploy/units.json"));
+    let report = match compute_build_report(
+        &repo_dir,
+        unit.as_str(),
+        allow_dirty,
+        require_commit,
+        deploy_dir.as_deref(),
+        &enrollment_path,
+    ) {
+        Ok(r) => r,
+        Err(dirty_state) => return build_dirty_refusal(format, unit.as_str(), &dirty_state),
+    };
+
     if format == OutputFormat::Json {
         println!(
             "{}",
             json!({
-                "unit": unit.to_string(),
-                "version": version,
-                "sha": short,
-                "dirty": dirty && allow_dirty,
+                "unit": report.unit,
+                "version": report.version,
+                "sha": report.sha,
+                "base_version": report.base_version,
+                "distance": report.distance,
+                "branch": report.branch,
+                "dirty": report.dirty,
+                "tree_dirty": report.dirty_state.tree_dirty,
+                "deploy_dir_dirty": report.dirty_state.deploy_dir_dirty,
+                "deploy_dir_checked": report.dirty_state.deploy_dir_checked,
+                "dirty_deploy_paths": report.dirty_state.dirty_deploy_paths,
+                "unrelated_dirty_paths": report.dirty_state.unrelated_dirty_paths,
                 "note": "local build version stamp only; remote compilation runs via fleet queue dispatch",
             })
         );
     } else {
-        println!("{version}");
+        println!("{}", report.version);
     }
     EXIT_OK
 }
@@ -1337,17 +1358,21 @@ fn read_ci_run() -> Option<(u64, u32)> {
     Some((id, attempt))
 }
 
-fn git_short_head(repo_dir: &Path) -> Option<String> {
+fn git_stdout(repo_dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo_dir)
-        .args(["rev-parse", "--short=7", "HEAD"])
+        .args(args)
         .output()
         .ok()?;
     if !out.status.success() {
         return None;
     }
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn git_short_head(repo_dir: &Path) -> Option<String> {
+    git_stdout(repo_dir, &["rev-parse", "--short=7", "HEAD"]).filter(|s| !s.is_empty())
 }
 
 fn git_is_dirty(repo_dir: &Path) -> Option<bool> {
@@ -1361,4 +1386,921 @@ fn git_is_dirty(repo_dir: &Path) -> Option<bool> {
         return None;
     }
     Some(!out.stdout.is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnitPaths {
+    paths: Vec<String>,
+    excludes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DirtyState {
+    tree_dirty: bool,
+    deploy_dir_dirty: bool,
+    deploy_dir_checked: bool,
+    dirty_deploy_paths: Vec<String>,
+    unrelated_dirty_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildGitInfo {
+    last_clean: Option<Core>,
+    distance: u64,
+    short_sha: Option<String>,
+    branch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildReport {
+    unit: String,
+    version: String,
+    sha: Option<String>,
+    base_version: Option<String>,
+    distance: u64,
+    branch: Option<String>,
+    dirty: bool,
+    dirty_state: DirtyState,
+}
+
+fn compute_build_report(
+    repo_dir: &Path,
+    unit: &str,
+    allow_dirty: bool,
+    require_commit: bool,
+    explicit_deploy_dir: Option<&Path>,
+    enrollment_path: &Path,
+) -> Result<BuildReport, DirtyState> {
+    let dirty_state = inspect_dirty_state(repo_dir, unit, explicit_deploy_dir, enrollment_path);
+    let any_dirty = dirty_state.tree_dirty || dirty_state.deploy_dir_dirty;
+    if any_dirty && !allow_dirty && !require_commit {
+        return Err(dirty_state);
+    }
+
+    let git_info = resolve_build_git_info(repo_dir, unit);
+    let effective_dirty = any_dirty && allow_dirty;
+    let on_clean_tag = git_info.last_clean.is_some() && git_info.distance == 0 && !effective_dirty;
+    let derive_branch = classify_build_branch(git_info.branch.as_deref(), on_clean_tag);
+    let version = derive_version(
+        git_info.last_clean,
+        git_info.distance,
+        git_info.short_sha.as_deref(),
+        &derive_branch,
+        effective_dirty,
+    );
+
+    Ok(BuildReport {
+        unit: unit.to_string(),
+        version,
+        sha: git_info.short_sha,
+        base_version: git_info.last_clean.map(|c| c.bare_string()),
+        distance: git_info.distance,
+        branch: git_info.branch,
+        dirty: effective_dirty,
+        dirty_state,
+    })
+}
+
+fn build_dirty_refusal(format: OutputFormat, unit: &str, state: &DirtyState) -> i32 {
+    let (code, detail) = if state.deploy_dir_dirty {
+        let sample = format_path_sample(&state.dirty_deploy_paths);
+        (
+            "dirty-deploy-dir",
+            format!(
+                "deploy directory for unit '{unit}' is dirty ({sample}); pass --dirty or --commit (R-PRE-5)"
+            ),
+        )
+    } else if state.deploy_dir_checked {
+        let sample = format_path_sample(&state.unrelated_dirty_paths);
+        (
+            "dirty-tree",
+            format!(
+                "working tree is dirty (deploy dir for unit '{unit}' is clean; unrelated: {sample}); pass --dirty or --commit (R-PRE-5)"
+            ),
+        )
+    } else {
+        let sample = format_path_sample(&state.unrelated_dirty_paths);
+        (
+            "dirty-tree",
+            format!("working tree is dirty ({sample}); pass --dirty or --commit (R-PRE-5)"),
+        )
+    };
+
+    if format == OutputFormat::Json {
+        println!(
+            "{}",
+            json!({
+                "schema": "fleet-release-error/v1",
+                "exit_code": EXIT_REFUSED,
+                "codes": [code],
+                "detail": detail,
+                "tags_landed": false,
+                "tree_dirty": state.tree_dirty,
+                "deploy_dir_dirty": state.deploy_dir_dirty,
+                "deploy_dir_checked": state.deploy_dir_checked,
+                "dirty_deploy_paths": state.dirty_deploy_paths,
+                "unrelated_dirty_paths": state.unrelated_dirty_paths,
+            })
+        );
+    } else {
+        eprintln!("refused ({code}): {detail}");
+    }
+    EXIT_REFUSED
+}
+
+fn format_path_sample(paths: &[String]) -> String {
+    const MAX: usize = 5;
+    if paths.is_empty() {
+        return "uncommitted changes".to_string();
+    }
+    if paths.len() <= MAX {
+        paths.join(", ")
+    } else {
+        format!("{}, (+{} more)", paths[..MAX].join(", "), paths.len() - MAX)
+    }
+}
+
+/// Parse a clean `<unit>/v0.<minor>.<patch>` tag scoped strictly to `unit`.
+fn parse_unit_tag(unit: &str, tag: &str) -> Option<Core> {
+    let ver = tag.strip_prefix(unit)?.strip_prefix("/v")?;
+    parse_core(ver).ok()
+}
+
+/// Parse `git describe` output for `unit`, accepting both `--long`
+/// (`<unit>/v0.4.2-7-g1a2b3c4`) and exact (`<unit>/v0.4.2`) forms.
+fn parse_unit_describe(unit: &str, output: &str) -> Option<(Core, u64, Option<String>)> {
+    let text = output.trim();
+    if let Some(core) = parse_unit_tag(unit, text) {
+        return Some((core, 0, None));
+    }
+    let (head, hash) = text.rsplit_once("-g")?;
+    if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let (tag_text, dist_text) = head.rsplit_once('-')?;
+    let core = parse_unit_tag(unit, tag_text)?;
+    let distance = dist_text.parse::<u64>().ok()?;
+    Some((core, distance, Some(hash.to_string())))
+}
+
+/// Classify the branch for `derive_version`.
+/// Exact clean tag wins; detached HEAD / empty / `main` / `master` map to `Main`.
+/// Feature branch names use spec §7.3.1 slugification (max 39 chars).
+fn classify_build_branch(branch: Option<&str>, on_clean_tag: bool) -> DeriveBranch {
+    if on_clean_tag {
+        return DeriveBranch::Tag;
+    }
+    match branch {
+        None | Some("") | Some("main") | Some("master") => DeriveBranch::Main,
+        Some(other) => {
+            let slug = Slug::from_raw(other)
+                .unwrap_or_else(|_| Slug::from_raw("feature").expect("feature slug"));
+            DeriveBranch::Feature(slug)
+        }
+    }
+}
+
+/// Resolve nearest valid `<unit>/v*` clean tag, commit distance, short SHA, and branch.
+/// Never panics on detached HEAD, unborn repos, missing tags, or missing git.
+fn resolve_build_git_info(repo_dir: &Path, unit: &str) -> BuildGitInfo {
+    let branch = git_stdout(repo_dir, &["branch", "--show-current"]).filter(|s| !s.is_empty());
+    let pattern = format!("{unit}/v*");
+
+    if let Some((core, distance, desc_hash)) = git_stdout(
+        repo_dir,
+        &[
+            "describe",
+            "--tags",
+            "--long",
+            "--abbrev=7",
+            "--match",
+            &pattern,
+        ],
+    )
+    .and_then(|out| parse_unit_describe(unit, &out))
+    {
+        let short_sha = desc_hash.or_else(|| git_short_head(repo_dir));
+        return BuildGitInfo {
+            last_clean: Some(core),
+            distance,
+            short_sha,
+            branch,
+        };
+    }
+
+    // Fallback when a nearer malformed/prerelease tag matching `<unit>/v*`
+    // caused `parse_unit_describe` to reject `git describe`'s selection.
+    if let Some((core, distance)) = find_nearest_valid_unit_tag(repo_dir, unit) {
+        return BuildGitInfo {
+            last_clean: Some(core),
+            distance,
+            short_sha: git_short_head(repo_dir),
+            branch,
+        };
+    }
+
+    // Pre-first-tag fallback: monotonic repo commit count + HEAD short SHA.
+    let distance = git_stdout(repo_dir, &["rev-list", "--count", "HEAD"])
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let short_sha = git_short_head(repo_dir);
+    BuildGitInfo {
+        last_clean: None,
+        distance,
+        short_sha,
+        branch,
+    }
+}
+
+fn find_nearest_valid_unit_tag(repo_dir: &Path, unit: &str) -> Option<(Core, u64)> {
+    let pattern = format!("{unit}/v*");
+    let tags = git_stdout(repo_dir, &["tag", "--list", &pattern, "--merged", "HEAD"])?;
+    let mut best: Option<(u64, Core)> = None;
+    for line in tags.lines() {
+        let tag = line.trim();
+        let Some(core) = parse_unit_tag(unit, tag) else {
+            continue;
+        };
+        let range = format!("{tag}..HEAD");
+        let Some(distance) = git_stdout(repo_dir, &["rev-list", "--count", &range])
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let wins = match best {
+            None => true,
+            Some((bd, bc)) => distance < bd || (distance == bd && core > bc),
+        };
+        if wins {
+            best = Some((distance, core));
+        }
+    }
+    best.map(|(distance, core)| (core, distance))
+}
+
+fn git_status_paths(dir: &Path) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["status", "--porcelain=v1", "-z", "-uall"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(parse_porcelain_z(&out.stdout))
+}
+
+/// Parse NUL-delimited `git status --porcelain=v1 -z` output into unique sorted paths.
+/// For renames/copies (`R`/`C`), records both destination and original paths.
+fn parse_porcelain_z(bytes: &[u8]) -> Vec<String> {
+    let tokens: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
+    let mut paths = BTreeSet::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if tok.len() >= 4 && tok[2] == b' ' {
+            let x = tok[0];
+            let y = tok[1];
+            let path = String::from_utf8_lossy(&tok[3..]).into_owned();
+            if !path.is_empty() {
+                paths.insert(path);
+            }
+            if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+                if let Some(orig) = tokens.get(i + 1) {
+                    if !orig.is_empty() {
+                        paths.insert(String::from_utf8_lossy(orig).into_owned());
+                    }
+                    i += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    paths.into_iter().collect()
+}
+
+fn load_unit_paths(enrollment_path: &Path, unit: &str) -> Option<UnitPaths> {
+    let raw = fs::read_to_string(enrollment_path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let units = val.get("units")?.as_array()?;
+    let entry = units
+        .iter()
+        .find(|item| item.get("id").and_then(Value::as_str) == Some(unit))?;
+    let paths = entry
+        .get("paths")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let excludes = entry
+        .get("excludes")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return None;
+    }
+    Some(UnitPaths { paths, excludes })
+}
+
+fn resolve_explicit_deploy_dir(repo_dir: &Path, raw: &Path) -> PathBuf {
+    if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        let joined = repo_dir.join(raw);
+        if joined.exists() {
+            joined
+        } else {
+            raw.to_path_buf()
+        }
+    }
+}
+
+fn inspect_dirty_state(
+    repo_dir: &Path,
+    unit: &str,
+    explicit_deploy_dir: Option<&Path>,
+    enrollment_path: &Path,
+) -> DirtyState {
+    let repo_dirty_paths = git_status_paths(repo_dir).unwrap_or_default();
+    let tree_dirty = !repo_dirty_paths.is_empty();
+
+    if let Some(raw_deploy) = explicit_deploy_dir {
+        let resolved = resolve_explicit_deploy_dir(repo_dir, raw_deploy);
+        if let (Ok(canon_repo), Ok(canon_deploy)) =
+            (fs::canonicalize(repo_dir), fs::canonicalize(&resolved))
+        {
+            if let Ok(rel) = canon_deploy.strip_prefix(&canon_repo) {
+                let rel_str = path_to_slash(rel);
+                let unit_paths = if rel_str.is_empty() {
+                    UnitPaths {
+                        paths: vec!["**".to_string()],
+                        excludes: Vec::new(),
+                    }
+                } else if canon_deploy.is_file() {
+                    UnitPaths {
+                        paths: vec![rel_str],
+                        excludes: Vec::new(),
+                    }
+                } else {
+                    UnitPaths {
+                        paths: vec![format!("{rel_str}/**")],
+                        excludes: Vec::new(),
+                    }
+                };
+                return classify_repo_dirty_paths(tree_dirty, &repo_dirty_paths, &unit_paths);
+            }
+        }
+
+        // External deploy dir outside `repo_dir`: inspect its own git status if available.
+        return match git_status_paths(&resolved) {
+            Some(ext_dirty) => DirtyState {
+                tree_dirty,
+                deploy_dir_dirty: !ext_dirty.is_empty(),
+                deploy_dir_checked: true,
+                dirty_deploy_paths: ext_dirty,
+                unrelated_dirty_paths: repo_dirty_paths,
+            },
+            None => DirtyState {
+                tree_dirty,
+                deploy_dir_dirty: false,
+                deploy_dir_checked: false,
+                dirty_deploy_paths: Vec::new(),
+                unrelated_dirty_paths: repo_dirty_paths,
+            },
+        };
+    }
+
+    if let Some(unit_paths) = load_unit_paths(enrollment_path, unit) {
+        return classify_repo_dirty_paths(tree_dirty, &repo_dirty_paths, &unit_paths);
+    }
+
+    DirtyState {
+        tree_dirty,
+        deploy_dir_dirty: false,
+        deploy_dir_checked: false,
+        dirty_deploy_paths: Vec::new(),
+        unrelated_dirty_paths: repo_dirty_paths,
+    }
+}
+
+fn classify_repo_dirty_paths(
+    tree_dirty: bool,
+    repo_dirty_paths: &[String],
+    unit_paths: &UnitPaths,
+) -> DirtyState {
+    let mut dirty_deploy_paths = Vec::new();
+    let mut unrelated_dirty_paths = Vec::new();
+    for p in repo_dirty_paths {
+        let included = unit_paths.paths.iter().any(|pat| glob_matches(pat, p));
+        let excluded = unit_paths.excludes.iter().any(|pat| glob_matches(pat, p));
+        if included && !excluded {
+            dirty_deploy_paths.push(p.clone());
+        } else {
+            unrelated_dirty_paths.push(p.clone());
+        }
+    }
+    DirtyState {
+        tree_dirty,
+        deploy_dir_dirty: !dirty_deploy_paths.is_empty(),
+        deploy_dir_checked: true,
+        dirty_deploy_paths,
+        unrelated_dirty_paths,
+    }
+}
+
+fn path_to_slash(path: &Path) -> String {
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Match a slash-separated repo-relative path against a unit glob pattern
+/// (`**` matches zero or more path segments; `*` and `?` operate within one segment).
+fn glob_matches(pattern: &str, path: &str) -> bool {
+    let norm_path = path.trim_end_matches('/');
+    let pat_segs: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let path_segs: Vec<&str> = norm_path.split('/').filter(|s| !s.is_empty()).collect();
+    if pat_segs.is_empty() || path_segs.is_empty() {
+        return false;
+    }
+    glob_match_segments(&pat_segs, &path_segs)
+}
+
+fn glob_match_segments(pat: &[&str], path: &[&str]) -> bool {
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star_pi, mut star_si) = (None, 0usize);
+    while si < path.len() {
+        if pi < pat.len() && pat[pi] == "**" {
+            star_pi = Some(pi);
+            star_si = si;
+            pi += 1;
+        } else if pi < pat.len() && segment_matches(pat[pi], path[si]) {
+            pi += 1;
+            si += 1;
+        } else if let Some(sp) = star_pi {
+            star_si += 1;
+            si = star_si;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    // Match fleet-units/src/glob.rs: trailing `dir/**` must match at least one
+    // segment beneath `dir/` (so `pkgs/fleet/**` rejects `pkgs/fleet`), while
+    // bare `**` (pi == 0) matches every non-empty path.
+    if pi < pat.len() && pat[pi] == "**" {
+        return pi == 0;
+    }
+    pi == pat.len()
+}
+
+fn segment_matches(pat: &str, seg: &str) -> bool {
+    let pb = pat.as_bytes();
+    let sb = seg.as_bytes();
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star_pi, mut star_si) = (None, 0usize);
+    while si < sb.len() {
+        if pi < pb.len() && (pb[pi] == b'?' || pb[pi] == sb[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < pb.len() && pb[pi] == b'*' {
+            star_pi = Some(pi);
+            star_si = si;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            star_si += 1;
+            si = star_si;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < pb.len() && pb[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pb.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fleet_release::is_dirty_version_string;
+    use proptest::prelude::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "fleet-build-test-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn init_repo(dir: &Path) {
+        git(dir, &["init", "-b", "main"]);
+        git(dir, &["config", "user.email", "test@example.com"]);
+        git(dir, &["config", "user.name", "Fleet Test"]);
+    }
+
+    fn write_and_commit(dir: &Path, rel: &str, content: &str, msg: &str) -> String {
+        let full = dir.join(rel);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).expect("create parent");
+        }
+        fs::write(&full, content).expect("write file");
+        git(dir, &["add", rel]);
+        git(dir, &["commit", "-m", msg]);
+        git(dir, &["rev-parse", "--short=7", "HEAD"])
+    }
+
+    fn write_units_json(dir: &Path) -> PathBuf {
+        let path = dir.join("deploy/units.json");
+        fs::create_dir_all(path.parent().unwrap()).expect("create deploy dir");
+        fs::write(
+            &path,
+            serde_json::to_string_pretty(&json!({
+                "schema": "deploy-units/v1",
+                "units": [
+                    {
+                        "id": "fleet",
+                        "paths": ["pkgs/fleet/**"],
+                        "excludes": ["pkgs/fleet/hosted-worker/**"]
+                    },
+                    {
+                        "id": "other",
+                        "paths": ["pkgs/other/**"],
+                        "excludes": []
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .expect("write units.json");
+        path
+    }
+
+    #[test]
+    fn exact_tag_distance_zero_is_clean_version() {
+        // Oracle: R-PRE-4 / R-PRE-5 / #5790 §1 — exact <unit>/v0.Y.Z tag, clean -> 0.Y.Z.
+        let tmp = TempDir::new("exact-tag");
+        init_repo(tmp.path());
+        write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "fn a() {}\n", "init");
+        git(tmp.path(), &["tag", "fleet/v0.4.2"]);
+        let units = tmp.path().join("deploy/units.json");
+
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(report.version, "0.4.2");
+        assert_eq!(report.base_version.as_deref(), Some("0.4.2"));
+        assert_eq!(report.distance, 0);
+        assert_eq!(report.branch.as_deref(), Some("main"));
+        assert!(!report.dirty);
+    }
+
+    #[test]
+    fn tag_plus_commits_derives_next_patch_dev_distance() {
+        // Oracle: R-PRE-4 / #5790 §1 — N commits after <unit>/v0.Y.Z on main
+        // produces 0.Y.(Z+1)-dev.N+g<short>.
+        let tmp = TempDir::new("tag-dist");
+        init_repo(tmp.path());
+        write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "1\n", "c1");
+        git(tmp.path(), &["tag", "fleet/v0.4.2"]);
+        write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "2\n", "c2");
+        let head = write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "3\n", "c3");
+        let units = tmp.path().join("deploy/units.json");
+
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(report.version, format!("0.4.3-dev.2+g{head}"));
+        assert_eq!(report.base_version.as_deref(), Some("0.4.2"));
+        assert_eq!(report.distance, 2);
+        assert!(!is_dirty_version_string(&report.version));
+    }
+
+    #[test]
+    fn unit_tag_scoping_ignores_other_units_and_malformed_nearer_tags() {
+        // Oracle: #5790 scoping & PR #8630 fallback — another unit's tag never versions
+        // this unit, and a nearer prerelease/malformed tag does not hide an older valid tag.
+        let tmp = TempDir::new("tag-scope");
+        init_repo(tmp.path());
+        write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "1\n", "c1");
+        git(tmp.path(), &["tag", "fleet/v0.2.0"]);
+        write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "2\n", "c2");
+        git(tmp.path(), &["tag", "fleet/v0.2.1-dev.1+main.g0000000"]);
+        git(tmp.path(), &["tag", "other/v0.9.9"]);
+        let head = write_and_commit(tmp.path(), "pkgs/fleet/a.rs", "3\n", "c3");
+        let units = tmp.path().join("deploy/units.json");
+
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(report.version, format!("0.2.1-dev.2+g{head}"));
+        assert_eq!(report.base_version.as_deref(), Some("0.2.0"));
+        assert_eq!(report.distance, 2);
+    }
+
+    #[test]
+    fn no_tags_falls_back_to_0_1_0_dev_with_commit_count() {
+        // Oracle: #8566 pre-first-tag fallback — 0.1.0-dev.<count>+g<short>.
+        let tmp = TempDir::new("no-tags");
+        init_repo(tmp.path());
+        write_and_commit(tmp.path(), "a.txt", "1\n", "c1");
+        write_and_commit(tmp.path(), "a.txt", "2\n", "c2");
+        let head = write_and_commit(tmp.path(), "a.txt", "3\n", "c3");
+        let units = tmp.path().join("deploy/units.json");
+
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(report.version, format!("0.1.0-dev.3+g{head}"));
+        assert_eq!(report.base_version, None);
+        assert_eq!(report.distance, 3);
+    }
+
+    #[test]
+    fn detached_head_defaults_to_main_class_without_branch_slug() {
+        // Oracle: #5790 §1 / derived_version.rs — detached HEAD off a tag is Main class.
+        let tmp = TempDir::new("detached");
+        init_repo(tmp.path());
+        write_and_commit(tmp.path(), "a.txt", "1\n", "c1");
+        git(tmp.path(), &["tag", "fleet/v0.1.0"]);
+        let head = write_and_commit(tmp.path(), "a.txt", "2\n", "c2");
+        git(tmp.path(), &["checkout", "--detach", "HEAD"]);
+        let units = tmp.path().join("deploy/units.json");
+
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(report.version, format!("0.1.1-dev.1+g{head}"));
+        assert_eq!(report.branch, None);
+    }
+
+    #[test]
+    fn feature_branch_slug_is_sanitized_per_spec_7_3_1() {
+        // Oracle: spec §7.3.1 — lowercase, maximal non-[a-z0-9-] runs -> '-',
+        // trim edges, cap 39 chars, re-trim trailing '-'.
+        let tmp = TempDir::new("branch-slug");
+        init_repo(tmp.path());
+        write_and_commit(tmp.path(), "a.txt", "1\n", "c1");
+        git(tmp.path(), &["tag", "fleet/v0.3.0"]);
+        git(tmp.path(), &["checkout", "-b", "Feature/My_Branch!!-25901"]);
+        let head = write_and_commit(tmp.path(), "a.txt", "2\n", "c2");
+        let units = tmp.path().join("deploy/units.json");
+
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(
+            report.version,
+            format!("0.3.1-dev.1+g{head}.feature-my-branch-25901")
+        );
+        assert_eq!(report.branch.as_deref(), Some("Feature/My_Branch!!-25901"));
+    }
+
+    #[test]
+    fn non_git_directory_falls_back_gracefully_without_panicking() {
+        // Oracle: R-PRE-4 history-less fallback — 0.1.0-dev, no panic.
+        let tmp = TempDir::new("no-git");
+        let units = tmp.path().join("deploy/units.json");
+        let report =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("ok");
+        assert_eq!(report.version, "0.1.0-dev");
+        assert_eq!(report.sha, None);
+        assert_eq!(report.base_version, None);
+        assert_eq!(report.distance, 0);
+        assert!(!report.dirty);
+    }
+
+    #[test]
+    fn dirty_deploy_dir_vs_unrelated_dirty_file_vs_excluded_path() {
+        // Oracle: #25901 & R-PRE-5 — distinguish dirty target unit deploy dir,
+        // excluded sub-unit path, unrelated dirty file, and clean repo.
+        let tmp = TempDir::new("dirty-scope");
+        init_repo(tmp.path());
+        let units = write_units_json(tmp.path());
+        write_and_commit(tmp.path(), "pkgs/fleet/lib.rs", "pub fn f() {}\n", "c1");
+        write_and_commit(
+            tmp.path(),
+            "pkgs/fleet/hosted-worker/index.js",
+            "export default {};\n",
+            "c2",
+        );
+        write_and_commit(tmp.path(), "pkgs/other/main.rs", "fn main() {}\n", "c3");
+        write_and_commit(
+            tmp.path(),
+            "deploy/units.json",
+            &fs::read_to_string(&units).unwrap(),
+            "c4",
+        );
+        git(tmp.path(), &["tag", "fleet/v0.5.0"]);
+
+        // 1. Clean repo succeeds with clean metadata.
+        let clean =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).expect("clean");
+        assert_eq!(clean.version, "0.5.0");
+        assert!(clean.dirty_state.deploy_dir_checked);
+        assert!(!clean.dirty_state.deploy_dir_dirty);
+        assert!(!clean.dirty_state.tree_dirty);
+
+        // 2. Unrelated dirty file fails with tree_dirty=true, deploy_dir_dirty=false.
+        fs::write(
+            tmp.path().join("pkgs/other/main.rs"),
+            "fn main() { /* dirty */ }\n",
+        )
+        .unwrap();
+        let err =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).unwrap_err();
+        assert!(err.tree_dirty);
+        assert!(err.deploy_dir_checked);
+        assert!(!err.deploy_dir_dirty);
+        assert_eq!(err.unrelated_dirty_paths, vec!["pkgs/other/main.rs"]);
+        assert!(err.dirty_deploy_paths.is_empty());
+
+        // Restore other, dirty an excluded path under pkgs/fleet/hosted-worker/.
+        git(tmp.path(), &["checkout", "--", "pkgs/other/main.rs"]);
+        fs::write(
+            tmp.path().join("pkgs/fleet/hosted-worker/index.js"),
+            "// dirty\n",
+        )
+        .unwrap();
+        let err_excl =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).unwrap_err();
+        assert!(err_excl.tree_dirty);
+        assert!(!err_excl.deploy_dir_dirty);
+        assert_eq!(
+            err_excl.unrelated_dirty_paths,
+            vec!["pkgs/fleet/hosted-worker/index.js"]
+        );
+
+        // 3. Dirty file inside fleet's deploy path sets deploy_dir_dirty=true.
+        git(
+            tmp.path(),
+            &["checkout", "--", "pkgs/fleet/hosted-worker/index.js"],
+        );
+        fs::write(tmp.path().join("pkgs/fleet/untracked.rs"), "// new\n").unwrap();
+        let err_unit =
+            compute_build_report(tmp.path(), "fleet", false, false, None, &units).unwrap_err();
+        assert!(err_unit.tree_dirty);
+        assert!(err_unit.deploy_dir_dirty);
+        assert_eq!(err_unit.dirty_deploy_paths, vec!["pkgs/fleet/untracked.rs"]);
+
+        // 4. --dirty marks .dirty on exact tag (0.5.1-dev.0+g<sha>.dirty).
+        let dirty_ok =
+            compute_build_report(tmp.path(), "fleet", true, false, None, &units).expect("dirty ok");
+        assert!(dirty_ok.dirty);
+        assert!(dirty_ok.dirty_state.deploy_dir_dirty);
+        assert!(dirty_ok.version.starts_with("0.5.1-dev.0+g"));
+        assert!(dirty_ok.version.ends_with(".dirty"));
+        assert!(is_dirty_version_string(&dirty_ok.version));
+
+        // 5. --commit permits build without .dirty marker per BUILD_USAGE contract.
+        let commit_ok = compute_build_report(tmp.path(), "fleet", false, true, None, &units)
+            .expect("commit ok");
+        assert!(!commit_ok.dirty);
+        assert!(!is_dirty_version_string(&commit_ok.version));
+    }
+
+    #[test]
+    fn external_dirty_deploy_dir_fails_even_when_repo_dir_is_clean() {
+        // Oracle: R-PRE-5 / #25901 — dirty deploy dir fails even if repo_dir itself is clean.
+        let repo = TempDir::new("ext-repo");
+        init_repo(repo.path());
+        write_and_commit(repo.path(), "README.md", "ok\n", "init");
+        git(repo.path(), &["tag", "fleet/v0.1.0"]);
+
+        let deploy = TempDir::new("ext-deploy");
+        init_repo(deploy.path());
+        write_and_commit(deploy.path(), "app.toml", "v = 1\n", "init");
+        fs::write(deploy.path().join("app.toml"), "v = 2\n").unwrap();
+
+        let units = repo.path().join("deploy/units.json");
+        let err = compute_build_report(
+            repo.path(),
+            "fleet",
+            false,
+            false,
+            Some(deploy.path()),
+            &units,
+        )
+        .unwrap_err();
+        assert!(!err.tree_dirty);
+        assert!(err.deploy_dir_checked);
+        assert!(err.deploy_dir_dirty);
+        assert_eq!(err.dirty_deploy_paths, vec!["app.toml"]);
+    }
+
+    #[test]
+    fn porcelain_z_records_both_sides_of_rename() {
+        // Oracle: git-status-z — a rename across a unit boundary marks both paths dirty.
+        let raw = b"R  other/new.rs\0pkgs/fleet/old.rs\0?? pkgs/other/a file.txt\0";
+        let got = parse_porcelain_z(raw);
+        assert_eq!(
+            got,
+            vec![
+                "other/new.rs".to_string(),
+                "pkgs/fleet/old.rs".to_string(),
+                "pkgs/other/a file.txt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn glob_matches_respects_directory_boundaries() {
+        // Oracle: deploy-units path matching — `pkgs/fleet/**` must not match `pkgs/fleet-other/**`.
+        assert!(glob_matches("pkgs/fleet/**", "pkgs/fleet/a.rs"));
+        assert!(glob_matches("pkgs/fleet/**", "pkgs/fleet/sub/b.rs"));
+        assert!(glob_matches("pkgs/fleet/**", "pkgs/fleet/nested/"));
+        assert!(!glob_matches("pkgs/fleet/**", "pkgs/fleet-other/a.rs"));
+        assert!(!glob_matches("pkgs/fleet/**", "pkgs/fleet"));
+        assert!(glob_matches("scripts/a.sh", "scripts/a.sh"));
+        assert!(!glob_matches("scripts/a.sh", "scripts/a.sh.bak"));
+        assert!(glob_matches("pkgs/*/src/**", "pkgs/id/src/lib.rs"));
+        assert!(!glob_matches("pkgs/*/src/**", "pkgs/id/sub/src/lib.rs"));
+    }
+
+    proptest! {
+        #[test]
+        fn oracle_parse_unit_describe_round_trip(
+            unit in "[a-z][a-z0-9-]{0,12}",
+            minor in 0u64..50,
+            patch in 0u64..50,
+            distance in 0u64..200,
+            hash in "[0-9a-f]{7,12}",
+        ) {
+            // Oracle: derivation-shape / unit tag scoping — formatted describe output
+            // round-trips identically for the owning unit and is rejected for another unit.
+            let line = format!("{unit}/v0.{minor}.{patch}-{distance}-g{hash}\n");
+            let parsed = parse_unit_describe(&unit, &line);
+            prop_assert_eq!(
+                parsed,
+                Some((Core::new(minor, patch), distance, Some(hash.clone())))
+            );
+            let other = format!("{unit}x");
+            prop_assert_eq!(parse_unit_describe(&other, &line), None);
+        }
+
+        #[test]
+        fn oracle_build_branch_slug_is_bounded_and_semver_safe(
+            raw in "[A-Za-z0-9/_!@#\\-\\.]{1,80}",
+        ) {
+            // Oracle: spec §7.3.1 — feature branch classification yields either Main or
+            // a lowercase [a-z0-9-] slug <= 39 chars with no leading/trailing '-'.
+            match classify_build_branch(Some(&raw), false) {
+                DeriveBranch::Main => {
+                    prop_assert!(matches!(raw.as_str(), "main" | "master"));
+                }
+                DeriveBranch::Feature(slug) => {
+                    let s = slug.as_str();
+                    prop_assert!(!s.is_empty());
+                    prop_assert!(s.len() <= fleet_release::SLUG_MAX_LEN);
+                    prop_assert!(!s.starts_with('-') && !s.ends_with('-'));
+                    prop_assert!(s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+                }
+                DeriveBranch::Tag => prop_assert!(false, "on_clean_tag=false never yields Tag"),
+            }
+        }
+    }
 }
