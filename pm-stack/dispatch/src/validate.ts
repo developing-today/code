@@ -8,14 +8,11 @@ export class ValidationError extends Error {
   status = 400;
 }
 
-/** The queue's design priority scale (repo-queue.py PRIORITY_SCALE).
- * Lower claims sooner: 10 critical, 20 high, 30-50 normal, 70-90 low.
- * Ratified band values expedite=15 and next-up=25 are preserved losslessly
- * (DST-02, #9452) alongside the standard scale. */
+/** Named queue-priority anchors; every integer 1..=999 is valid and
+ * passes through unchanged. Lower values claim sooner. */
 export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
 
-/** Ratified priority band values preserved exactly and never aliased to
- * another scale value by snapping (#9452 DST-02). */
+/** Ratified anchors are preserved exactly and never aliased by snapping. */
 export const RATIFIED_BAND_VALUES = [15, 25] as const;
 
 export const PRIORITY_NAMES: Record<string, number> = {
@@ -27,18 +24,10 @@ export const PRIORITY_NAMES: Record<string, number> = {
 
 const DEFAULT_PRIORITY = 40;
 
-function isRatifiedBandValue(input: number): boolean {
-  return (RATIFIED_BAND_VALUES as readonly number[]).includes(input);
-}
-
 /**
- * Resolve a request priority (integer 10-90, its decimal string, a scale name, or absent) to a
- * queue priority value. Scale values and the ratified band values (expedite=15, next-up=25)
- * pass through exactly (lossless, never aliased). Other off-profile integers are REJECTED
- * with a 400, never snapped: the shared fleet.queue v1 profile contract (#16859, #9199) is
- * identical at every producer boundary — the Rust profile rejects with
- * PriorityError::OffProfile and the packet validator rejects off-scale values, so this
- * dispatch adapter rejects too. Anything else is a 400.
+ * Resolve a request priority (integer 1..=999, its decimal string, a
+ * scale name, or absent) to a queue priority value. Numeric values pass
+ * through exactly; names project onto anchors and never renumber rows.
  */
 export function resolvePriority(input: unknown): number {
   if (input === undefined || input === null) return DEFAULT_PRIORITY;
@@ -56,21 +45,15 @@ export function resolvePriority(input: unknown): number {
     if (/^[+-]?\d+$/.test(key)) return resolvePriority(Number(key));
     if (!Object.hasOwn(PRIORITY_NAMES, key)) {
       throw new ValidationError(
-        `priority: unknown name ${JSON.stringify(input)} (use critical|high|normal|low or a number 10-90)`,
+        `priority: unknown name ${JSON.stringify(input)} (use critical|high|normal|low or an integer 1-999)`,
       );
     }
     return PRIORITY_NAMES[key];
   }
   if (typeof input === "number" && Number.isInteger(input)) {
-    if (isRatifiedBandValue(input)) return input;
-    if ((PRIORITY_SCALE as readonly number[]).includes(input)) return input;
-    if (input >= 10 && input <= 90) {
-      throw new ValidationError(
-        `priority: ${input} is not on the fleet.queue v1 profile scale (${PRIORITY_SCALE.join(", ")}); off-profile values are rejected, never snapped`,
-      );
-    }
+    if (input >= 1 && input <= 999) return input;
   }
-  throw new ValidationError(`priority: must be a name (critical|high|normal|low) or an integer 10-90`);
+  throw new ValidationError(`priority: must be a name (critical|high|normal|low) or an integer 1-999`);
 }
 
 export interface ModelRef {
@@ -157,6 +140,11 @@ export interface SessionRequest {
   priority: number;
   issue: boolean;
   wait: boolean;
+  /** Optional originating-context identity (#16909 R2b, option (a)
+   * of the design recorded on the issue): when the caller supplies
+   * one, pm-dispatch records the OpenClaw origination mapping for
+   * the launched session; when absent, nothing is recorded. */
+  originContextId?: string;
 }
 
 /** Minimum spec floor for a session prompt with no explicit title (#4925):
@@ -178,6 +166,7 @@ export function parseSessionRequest(body: unknown): SessionRequest {
     priority: resolvePriority(b.priority),
     issue: optBool(b, "issue", true),
     wait: optBool(b, "wait", true),
+    originContextId: optNonBlankString(b, "origin_context_id"),
   };
   // Minimum-spec gate (#4925). It runs after every field validation above so
   // existing per-field errors keep precedence; an explicit title is the
@@ -355,6 +344,9 @@ export function parseTaskRequest(body: unknown): TaskRequest {
 interface AgentWakeRequest {
   agent: string;
   messageIds: number[];
+  /** Optional originating-context identity (#16909 R2b): recorded
+   * as the wake session's origination mapping when supplied. */
+  originContextId?: string;
 }
 
 /** Parse the Message Bridge's generic webhook for one Fleet agent address. */
@@ -378,7 +370,7 @@ export function parseAgentWakeRequest(body: unknown): AgentWakeRequest {
     }
     messageIds.push(id);
   }
-  return { agent: match[1]!, messageIds };
+  return { agent: match[1]!, messageIds, originContextId: optNonBlankString(b, "origin_context_id") };
 }
 
 /** First line of a prompt, trimmed and length-capped — the fallback title. */

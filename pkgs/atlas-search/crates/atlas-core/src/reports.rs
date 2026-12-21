@@ -40,6 +40,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::Tier;
 use crate::stage::{check_stage_schema, chunk_artifact_text, open, sha256_hex};
 use crate::trace::rfc3339_utc;
@@ -226,7 +230,7 @@ fn stage_research_report_in_transaction(
     check_stage_schema(conn)?;
     let chunks = chunk_artifact_text(&report.text);
     let source = report.source_ref();
-    let meta = serde_json::json!({
+    let legacy_metadata = serde_json::json!({
         "corpus": RESEARCH_REPORTS_UNIT,
         "agent": serde_json::Value::Null,
         "source_ref": source,
@@ -235,8 +239,21 @@ fn stage_research_report_in_transaction(
         "zone": "fleet",
         "staged_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &report.text,
+            kind: "prose",
+            sensitivity: canonical_sensitivity_for_tier(report.sensitivity),
+            chunking_strategy: "boundary-safe",
+            chunk_count: chunks.len(),
+            producer: "reports",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     let existing = conn
         .query_row(
             "SELECT id, text, sensitivity, meta FROM items \
@@ -265,12 +282,10 @@ fn stage_research_report_in_transaction(
                 && sensitivity == report.sensitivity.name()
                 && old_meta
                     .as_deref()
-                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|raw| compatibility_extras(raw.as_bytes()))
                     .is_some_and(|old| {
-                        let new: serde_json::Value =
-                            serde_json::from_str(&meta).unwrap_or_default();
-                        old.get("updated_at") == new.get("updated_at")
-                            && old.get("sensitivity") == new.get("sensitivity")
+                        old.get("updated_at") == legacy_metadata.get("updated_at")
+                            && old.get("sensitivity") == legacy_metadata.get("sensitivity")
                     });
             if unchanged {
                 return Ok((id, false));

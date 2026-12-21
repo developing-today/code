@@ -21,6 +21,7 @@
 //! source fails.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fleet_queue::work::activity::{ActivityRecord, ActivityState, dedupe_replay, refresh_activity};
@@ -264,8 +265,11 @@ fn policy_from(value: &Value) -> AuthorizationPolicy {
 
 /// The Rust mapping of the projector's forwarded envelope onto
 /// `operations::Command`. The actor is authenticated because the
-/// projector only forwards from the HMAC-verified payload. `args` has
-/// no slot on the Fleet side today (mismatch C1).
+/// projector only forwards from the HMAC-verified payload. The raw
+/// `args` text is the single typed `value` argument (`/fleet priority
+/// high` carries `value = "high"`), empty for argument-free verbs; the
+/// key-only ledger refuses any non-empty value until REL-03's digest
+/// lands (§3.2 staged step, mismatches C1 and C2).
 fn to_operation(envelope: &Value) -> OpCommand {
     OpCommand {
         idempotency_key: str_of(envelope, "idempotencyKey").to_string(),
@@ -276,16 +280,19 @@ fn to_operation(envelope: &Value) -> OpCommand {
             number: envelope["issue"].as_u64().expect("issue is a number"),
         },
         delivery_id: str_of(envelope, "deliveryId").to_string(),
+        arguments: {
+            let args = str_of(envelope, "args");
+            if args.is_empty() {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from([("value".to_string(), args.to_string())])
+            }
+        },
     }
 }
 
 fn authorization_code(err: AuthorizationError) -> &'static str {
-    match err {
-        AuthorizationError::Unauthenticated => "unauthenticated",
-        AuthorizationError::NoGrant => "no_grant",
-        AuthorizationError::VerbDenied => "verb_denied",
-        AuthorizationError::ResourceDenied => "resource_denied",
-    }
+    err.code()
 }
 
 /// Render the projector's key template with one forwarded envelope's
@@ -1172,10 +1179,23 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
 
     // The same key under another principal is a second operation:
     // keying by the bare key was the defect this ledger replaced.
+    // The second operation carries its own operation_id — §3.4
+    // makes the id unique across all scopes, so re-presenting the
+    // golden envelope verbatim would be an operation-id collision,
+    // not a scope probe. (The digest excludes the id, so the patch
+    // changes nothing else about the intent.)
     let other = principal_from(&cases["other_principal"]);
+    let other_command = Command::from_json(
+        &patched(
+            &cases["envelope"],
+            &serde_json::json!({"patch": {"operation_id": "op_conformance_2"}}),
+        )
+        .to_string(),
+    )
+    .unwrap();
     let second = present(
         &mut ledger,
-        &command,
+        &other_command,
         &other,
         cap,
         KeySource::WebhookForwarder,
@@ -1189,11 +1209,13 @@ fn test_adapter_conformance_receipt_scope_is_the_tuple_not_the_key() {
     );
     assert_eq!(ledger.len(), 2);
 
-    // The same principal under another key is a third.
+    // The same principal under another key is a third (again with
+    // its own operation_id, per §3.4).
     let principal = principal_from(&cases["principal"]);
+    let mut third_patch = cases["other_key_patch"].clone();
+    third_patch["patch"]["operation_id"] = Value::String("op_conformance_3".to_string());
     let other_key =
-        Command::from_json(&patched(&cases["envelope"], &cases["other_key_patch"]).to_string())
-            .unwrap();
+        Command::from_json(&patched(&cases["envelope"], &third_patch).to_string()).unwrap();
     let third = present(
         &mut ledger,
         &other_key,

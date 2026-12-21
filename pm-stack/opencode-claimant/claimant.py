@@ -485,33 +485,11 @@ def _poll_last_phase(stderr):
     )
 
 
-def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
-    """Read a snapshot within one deadline; never log child output on error."""
-    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
-    if timeout <= 0:
-        raise PollFailure("deadline", "poll_start")
-    if not poll_script.exists():
-        raise PollFailure("entrypoint_missing", "poll_start")
-    try:
-        result = subprocess.run(
-            ["python3", str(poll_script)],
-            cwd=str(PRIMARY_CLONE),
-            env={**os.environ, "OPENCODE_CLAIMANT_POLL_SECONDS": str(timeout)},
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
-    except OSError:
-        raise PollFailure("spawn_error", "poll_start") from None
-    phase = _poll_last_phase(result.stderr)
-    if result.returncode != 0:
-        raise PollFailure("child_exit", phase)
-    try:
-        data = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        raise PollFailure("invalid_snapshot", phase) from None
+POLL_INCOMPLETE_RETRIES = 1
+POLL_RETRY_DELAY_SECONDS = 0.1
+
+
+def _validate_poll_snapshot(data, phase):
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise PollFailure("invalid_snapshot", phase)
     if type(data.get("cap_room")) is not int or data["cap_room"] < 0:
@@ -525,6 +503,55 @@ def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
     if data.get("ledger_readable") is not True:
         raise PollFailure("incomplete_snapshot", "ledger_read")
     return data
+
+
+def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
+    """Read a complete snapshot within one deadline; never log child output."""
+    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
+    if timeout <= 0:
+        raise PollFailure("deadline", "poll_start")
+    if not poll_script.exists():
+        raise PollFailure("entrypoint_missing", "poll_start")
+    deadline = time.monotonic() + timeout
+    for attempt in range(POLL_INCOMPLETE_RETRIES + 1):
+        remaining = timeout if attempt == 0 else deadline - time.monotonic()
+        if remaining <= 0:
+            raise PollFailure("deadline", "poll_start")
+        try:
+            result = subprocess.run(
+                ["python3", str(poll_script)],
+                cwd=str(PRIMARY_CLONE),
+                env={
+                    **os.environ,
+                    "OPENCODE_CLAIMANT_POLL_SECONDS": str(remaining),
+                },
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
+        except OSError:
+            raise PollFailure("spawn_error", "poll_start") from None
+        phase = _poll_last_phase(result.stderr)
+        if result.returncode != 0:
+            raise PollFailure("child_exit", phase)
+        try:
+            data = json.loads(result.stdout)
+        except (TypeError, ValueError):
+            raise PollFailure("invalid_snapshot", phase) from None
+        try:
+            return _validate_poll_snapshot(data, phase)
+        except PollFailure as failure:
+            if (
+                failure.category != "incomplete_snapshot"
+                or attempt >= POLL_INCOMPLETE_RETRIES
+            ):
+                raise
+            time.sleep(
+                min(POLL_RETRY_DELAY_SECONDS, max(0, deadline - time.monotonic()))
+            )
+    raise PollFailure("incomplete_snapshot", "snapshot")
 
 
 _poll_module = None
@@ -1158,23 +1185,46 @@ def _get_messages(session_id: str) -> Optional[List]:
     return data if isinstance(data, list) else None
 
 
-def _send_prompt(session_id: str, prompt: str) -> bool:
-    """Deliver the execution prompt to a bound session. Returns True
-    iff the prompt is confirmed delivered. A failed POST is
-    reconciled before any resend (prompt.md step 4): if a message
-    already landed, the worker may be executing and must never be
-    double-prompted; only a successful reconcile that proves the
-    message list is EMPTY earns one resend to the same session. An
-    inconclusive reconcile (unreadable session) never resends — the
-    binding stands and the caller flags the launch instead."""
-    if _post_prompt(session_id, prompt):
-        return True
+def _prompt_landed(session_id: str) -> "bool | None":
+    """Tri-state delivery read-back: True when the session's message
+    list is non-empty (a prompt landed), False when a successful
+    read PROVES the list is empty, None when the session cannot be
+    read — an unknown delivery state, never an empty one (the
+    _get_messages contract)."""
     messages = _get_messages(session_id)
     if messages is None:
-        return False
-    if len(messages) > 0:
-        return True
-    return _post_prompt(session_id, prompt)
+        return None
+    return len(messages) > 0
+
+
+def _send_prompt(session_id: str, prompt: str) -> bool:
+    """Deliver the execution prompt to a bound session. Returns True
+    iff the prompt is confirmed delivered — and confirmation means a
+    server read-back showing the prompt in the session's messages,
+    on every path. A 2xx POST alone confirms nothing: #16939's live
+    evidence was a prompt POST that reported ok over a session whose
+    read-backs stayed empty (the same fix PR #16989 applied to
+    launch_one's prompt_ok, here at the shared transport).
+
+    The send is reconciled before any resend (prompt.md step 4): if
+    a message already landed, the worker may be executing and must
+    never be double-prompted; only a read-back that proves the
+    message list is EMPTY earns one resend to the same session, and
+    the resend's delivery is verified the same way. An inconclusive
+    reconcile (unreadable session) never resends and never claims
+    delivery — the binding stands and the caller flags the launch
+    instead."""
+    _post_prompt(session_id, prompt)
+    landed = _prompt_landed(session_id)
+    if landed is not False:
+        # True: confirmed by read-back. None: unknown state — the
+        # prompt may have landed; never resend, never claim.
+        return landed is True
+    # The read-back proves nothing landed, whatever the POST
+    # answered: one resend is safe (an empty session cannot
+    # double-execute), verified by a final read-back.
+    _post_prompt(session_id, prompt)
+    return _prompt_landed(session_id) is True
 
 
 CLAIMANT_WORKER = "opencode-claimant"
@@ -2281,6 +2331,26 @@ def acquire_fire_lock():
 
 def main():
     """Main entry point for the claimant/executor."""
+    # The primary clone is shared with pm-git-sync and can contain stale,
+    # conflicted, or lane-owned state. Refuse before importing poll.py or
+    # any other task module; scheduled callers must start from a clean
+    # task worktree instead (#8170).
+    try:
+        working_directory = Path.cwd().resolve()
+        primary_clone = PRIMARY_CLONE.resolve()
+    except OSError as exc:
+        print(
+            f"CLAIMANT-STARTUP-REFUSED (#8170): cannot resolve working directory: {exc}",
+            file=sys.stderr,
+        )
+        return 2
+    if working_directory == primary_clone:
+        print(
+            f"CLAIMANT-STARTUP-REFUSED (#8170): claimant cannot start from the primary clone {primary_clone}; "
+            "start it from a clean task worktree.",
+            file=sys.stderr,
+        )
+        return 2
     dropped_lane = _drop_inherited_lane()
     if dropped_lane:
         print(

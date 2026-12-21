@@ -182,8 +182,12 @@ func TestInlineDaemonPollIntervalChangesRetryCount(t *testing.T) {
 		t.Helper()
 		orig := inlineDaemonPing
 		count := 0
+		var pollStart time.Time
 		inlineDaemonPing = func(*Client, context.Context) bool {
 			count++
+			if count == 1 {
+				pollStart = time.Now()
+			}
 			return false
 		}
 		t.Cleanup(func() { inlineDaemonPing = orig })
@@ -194,12 +198,14 @@ func TestInlineDaemonPollIntervalChangesRetryCount(t *testing.T) {
 		if err := a.Settings().SetRuntime("daemon.inlineStartPoll", poll); err != nil {
 			t.Fatal(err)
 		}
-		start := time.Now()
 		c, err := a.inlineDaemon(context.Background())
 		if c != nil {
 			t.Fatalf("inlineDaemon(poll=%s) returned a client %v, want none", poll, c)
 		}
-		return count, time.Since(start), err
+		if pollStart.IsZero() {
+			t.Fatalf("inlineDaemon(poll=%s) never invoked inlineDaemonPing (err=%v)", poll, err)
+		}
+		return count, time.Since(pollStart), err
 	}
 
 	shortAttempts, shortElapsed, shortErr := run("100ms")

@@ -83,6 +83,24 @@ gap and design a narrow hook-to-client bridge before writing a Claude-specific
 adapter. The probe should also exercise an MCP elicitation form if question
 routing is part of the first user-facing slice.
 
+## Probe result (2026-11-29, #1861)
+
+The harness-free form of this probe is landed as an automated test,
+`TestStdioProbeTwoSessionsDoNotShareScopedInstances` in
+`internal/e2e/stdio_probe_test.go`: two concurrent `mcpx serve` stdio
+processes (one per harness session, both alive at once) against one daemon
+and a `session`-scoped fakemcp, using the same `open`/`state` oracle as the
+HTTP identity probe. The expected baseline held: each process discovered
+`mcpx_call`, each session saw only its own written value, the two sessions
+reached distinct upstream pids, and the daemon's status keyed one instance
+to each serve process's `session:mcp-<pid>`. No process reuse and no shared
+scope were observed, so no hook-to-client bridge is justified by this
+probe. Still unprobed: a real Claude Code host's process-per-session
+behaviour (the host could in principle reuse a server process — the probe
+covers mcpx's side of the contract, not the host's launcher), and the
+elicitation form, which remains part of the first user-facing slice if
+question routing is.
+
 ## Evidence and sources
 
 Claude Code primary sources:

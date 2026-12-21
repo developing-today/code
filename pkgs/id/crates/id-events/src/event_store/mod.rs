@@ -10,6 +10,8 @@
 //! - `hashes`: an event's ID to its position.
 //! - `bodies`: an event's ID to its body bytes, for the events whose headers commit to a
 //!   body (see [`EventStore::event_body`]). A header-only event has no row.
+//! - `talk_body_material`: opaque salt/body material keyed by content commitment,
+//!   independent of event payload bodies. Added on open without a format change.
 //! - `chains`: an author to the applied prefix of their chain: the next sequence
 //!   number, the hash of the last applied event, and the frozen flag.
 //! - `forks`: a fork proof, keyed by its fork point's position: the two headers that conflict at
@@ -56,6 +58,42 @@
 //! [`EventStore::open`] takes a directory. [`Storage`] is the seam between the
 //! store and its files: [`FileStorage`] is the disk, and the crash model in tests
 //! implements the same trait over a simulated directory.
+//!
+//! # Memo caches under concurrent readers
+//!
+//! Runtime callers share the store through `SharedEventStore`, an
+//! `RwLock`: reads run together under the read lock, and every `&mut self`
+//! method runs alone under the write lock. Two memos, `roster_cache` and
+//! `stored_event_cache`, are filled through `&self`, so concurrent readers
+//! write them. They stay linearizable, so a read answers as an uncached read
+//! at the same instant would, for these reasons (#26883):
+//!
+//! - `generation` changes only through `&mut self`, so it is fixed for the
+//!   whole of any `&self` call. A reader that resolves and inserts an entry
+//!   tags it with the generation the store had for the whole read, and no
+//!   writer can commit between its read and its insert.
+//! - Every committed change to a table either memo reads moves the
+//!   generation. The roster reads `events`, `forks`, `proof_headers`,
+//!   `actions`, `device_ops` and `compacted`. Outside the test-only `write`
+//!   seam, those tables are written only by ingest (`transact_shared`, `attempt`) and `prune_behind_cut`, which bump
+//!   the generation when they commit a change, and by
+//!   [`EventStore::compact`]. Compaction leaves the generation alone, because it
+//!   keeps membership actions, device operations and every applied event's
+//!   residue, so no roster changes (see the `compaction` module). The
+//!   test `test_roster_memo_survives_compaction` checks this.
+//! - The writes that do go through `&self` (the block list,
+//!   `talk_body_material`, `claims`, `writer_set_bodies`) touch none of
+//!   those tables.
+//! - The stored-event memo is keyed by the digest of the bytes actually read,
+//!   so a hit is the verified decode of exactly those bytes whatever the
+//!   generation. The generation only bounds how long entries are kept.
+//! - Two readers that miss together both resolve and the second insert is a
+//!   no-op, so a race costs a duplicate fold, never a wrong answer.
+//! - A poisoned memo lock is recovered, because its entries are the store's
+//!   own answers and the next generation drops them.
+//!
+//! The test `test_concurrent_roster_readers_see_a_later_write` exercises this
+//! with readers on several threads around a membership write.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -76,10 +114,12 @@ use id_store::turso::PipelineTransport;
 mod anchors;
 mod author_events;
 mod backend;
+mod body_material;
 mod chat;
 mod claims;
 mod compaction;
 mod documents;
+mod first_receipts;
 mod ingest;
 pub mod range;
 mod resolve;
@@ -92,9 +132,13 @@ mod writer_set;
 #[cfg(test)]
 mod persistence_tests;
 
+#[cfg(test)]
+mod ingest_model;
+
 pub use author_events::{AuthorEvent, CandidateQuery, Candidates};
 pub use backend::{EventStoreStorage, TenantBackend};
 pub use compaction::CompactionPolicy;
+pub use first_receipts::FirstReceipts;
 use id_core::waiting::{AuthorKey, WaitRefusal, WaitingLimits, WaitingPool};
 
 /// Maximum number of group rosters retained by the per-generation memo.
@@ -353,6 +397,17 @@ const TAG_FOLD: TableDefinition<'static, &'static [u8], &'static [u8]> =
 const COMPACTED: TableDefinition<'static, &'static [u8], &'static [u8]> =
     TableDefinition::new("compacted");
 
+/// The first durable receipt time of each event, by event ID (#7612
+/// slice 2): the `now_ms` of the ingest that first stored, held, or
+/// forked on the event, as eight big-endian bytes. Written only from the
+/// ingest path, in the deciding transaction, and only when no row exists
+/// yet, so duplicates and replays never move it. A store created before
+/// the table existed gains rows only for events ingested afterwards; its
+/// older events are the legacy cohort and have no row, so no format
+/// change is needed.
+const FIRST_RECEIPTS: TableDefinition<'static, &'static [u8], &'static [u8]> =
+    TableDefinition::new("first_receipts");
+
 /// Bytes in a position key: the author, then the sequence number.
 const POSITION_LEN: usize = 40;
 
@@ -494,9 +549,12 @@ pub struct EventStore<B = Database> {
     /// or a prune). Memoized reads key their entries on it, so any
     /// committed change invalidates them (#13043).
     generation: u64,
-    /// Group rosters memoized at a store generation (#13043).
+    /// Group rosters memoized at a store generation (#13043). Filled by
+    /// concurrent readers; see "Memo caches under concurrent readers" in the
+    /// module docs for why that is safe (#26883).
     roster_cache: Mutex<RosterCache>,
     /// Full verified stored-event decodes memoized by byte digest and generation (#15328).
+    /// Filled by concurrent readers; see the same module-docs section (#26883).
     stored_event_cache: Mutex<StoredEventCache>,
 }
 
@@ -545,6 +603,13 @@ impl<B: EventStoreStorage> EventStore<B> {
     /// are already initialized. Both native and tenant stores use this path
     /// for device-operation recovery and waiting-pool reconstruction.
     pub fn from_backend(db: B, limits: WaitingLimits, now_ms: u64) -> Result<Self, StoreError> {
+        // A write-side get opens additive native tables; commit that schema
+        // change even when no material exists. Tenant tables are logical names
+        // in the shared row table, so this needs no tenant DDL or sentinel row.
+        db.with_write(|rows| {
+            rows.get(body_material::TABLE, &[])?;
+            Ok(((), true))
+        })?;
         let (recovered, recovery_incomplete) = db.with_write(|rows| {
             let mut txn = &mut *rows;
             let needs_recovery = txn.get("meta", DEVICE_OPS_RECOVERED_KEY)?.is_none();
@@ -734,7 +799,9 @@ impl EventStore<Database> {
             let txn = db.begin_write()?;
             txn.open_table(BLOCKS)?;
             txn.open_table(WRITER_SET_BODIES)?;
+            txn.open_table(TableDefinition::<&[u8], &[u8]>::new(body_material::TABLE))?;
             txn.open_table(DEVICE_OPS)?;
+            txn.open_table(FIRST_RECEIPTS)?;
             let recovery = Self::recover_device_ops(&txn)?;
             txn.commit()?;
             recovery
@@ -1883,6 +1950,8 @@ fn initialize(db: &Database) -> Result<(), StoreError> {
     txn.open_table(BODIES)?;
     txn.open_table(TAG_FOLD)?;
     txn.open_table(COMPACTED)?;
+    txn.open_table(FIRST_RECEIPTS)?;
+    txn.open_table(TableDefinition::<&[u8], &[u8]>::new(body_material::TABLE))?;
     txn.open_table(BLOCKS)?;
     let mut meta = txn.open_table(META)?;
     meta.insert(FORMAT_KEY, FORMAT)?;

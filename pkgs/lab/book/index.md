@@ -82,7 +82,10 @@ is a deliverable, not an embarrassment.
   the ESP32-S3 reference part, the ESP32-P4 tier, and the Tanmatsu.
 - **Roadmap and plans** — the
   [High-level roadmap](roadmap/high-level-roadmap.md) carries this
-  book's share of the project's merged priority list, and
+  book's share of the project's merged priority list,
+  [Issue map and dependency graph](roadmap/issue-map.md) holds the
+  live open issue inventory, native dependency DAG, and
+  `#6073 ↔ #6067/#6068` cycle-inversion warning, and
   [Gaps and open questions](plans/gaps-and-open-questions.md) is the
   census's honest to-do record.
 - **Keeping the book honest** —
@@ -106,6 +109,8 @@ thin, planned, or absent, which its short chapters say plainly.
   [https://developing-today.github.io/code/fleet/](https://developing-today.github.io/code/fleet/)
 - Programme tracker:
   [#13905 — Code Book + Lab Book programme](https://github.com/developing-today/code/issues/13905)
+  (closed `2026-11-26` after all four initial deliverables landed;
+  follow-ups continue on their owning issues)
 - The priced hardware inventory this book lacks is the job of
   [#13910 — aggregate AliExpress purchase history into a hardware inventory](https://github.com/developing-today/code/issues/13910).
 

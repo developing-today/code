@@ -20,13 +20,17 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 ///
 /// XTGETTCAP's special `Co` color-count capability is queried alongside an
 /// ANSI cursor-position report. The remaining
-/// sequences are Kitty's keyboard and graphics queries, DEC mode 2026 via
-/// DECRQM, and primary device attributes for Sixel detection. The burst
+/// sequences are Kitty's keyboard and graphics queries, DEC modes 2026
+/// (synchronized output), 1006 (SGR mouse), 1003 (any-event mouse) and 1016
+/// (SGR pixel mouse) via DECRQM, the text-area cell size in pixels
+/// (`CSI 16 t`, XTWINOPS), and primary device attributes for Sixel
+/// detection. The mouse modes and cell size are the pointer facts D5
+/// slice 3 reads (#14037); they do not gate a presentation tier. The burst
 /// ends with the kitty graphics payload-class queries of
 /// [`crate::kitty_graphics`] (IDs 41 to 43: PNG, raw RGBA, zlib RGBA), so
 /// the same round trip learns which stills formats this terminal accepts
 /// (#13623): detection alone is not support.
-pub(crate) const PROBE_QUERIES: &[u8] = b"\x1bP+q436F\x1b\\\x1b[6n\x1b[?u\x1b[?2026$p\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,t=d,f=100,i=41;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,i=42;AAAAAA==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,o=z,i=43;eJxjYGBgAAAABAAB\x1b\\";
+pub(crate) const PROBE_QUERIES: &[u8] = b"\x1bP+q436F\x1b\\\x1b[6n\x1b[?u\x1b[?2026$p\x1b[?1006$p\x1b[?1003$p\x1b[?1016$p\x1b[16t\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,t=d,f=100,i=41;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,i=42;AAAAAA==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,o=z,i=43;eJxjYGBgAAAABAAB\x1b\\";
 
 /// Injectable byte I/O used by the SSH PTY and interactive iroh TTY adapters.
 ///
@@ -64,6 +68,14 @@ pub struct TerminalProfile {
     pub kitty_rgba: bool,
     /// The kitty graphics zlib RGBA (`f=32,o=z`) payload query answered OK.
     pub kitty_rgba_zlib: bool,
+    /// DEC private mode 1006 (SGR mouse encoding) was recognized.
+    pub mouse_sgr: bool,
+    /// DEC private mode 1003 (report every pointer motion) was recognized.
+    pub mouse_any_event: bool,
+    /// DEC private mode 1016 (SGR mouse in pixels) was recognized.
+    pub mouse_pixels: bool,
+    /// One text cell's size in pixels as `(width, height)`, from `CSI 16 t`.
+    pub cell_pixels: Option<(u16, u16)>,
 }
 
 impl TerminalProfile {
@@ -1018,6 +1030,10 @@ struct Evidence {
     kitty_png: Option<bool>,
     kitty_rgba: Option<bool>,
     kitty_rgba_zlib: Option<bool>,
+    mouse_sgr: Option<bool>,
+    mouse_any_event: Option<bool>,
+    mouse_pixels: Option<bool>,
+    cell_pixels: Option<(u16, u16)>,
     conflicted: bool,
 }
 
@@ -1027,6 +1043,13 @@ impl Evidence {
             *conflicted = true;
         }
         *slot = Some(value);
+    }
+
+    fn record_cell(&mut self, value: (u16, u16)) {
+        if self.cell_pixels.is_some_and(|previous| previous != value) {
+            self.conflicted = true;
+        }
+        self.cell_pixels = Some(value);
     }
 
     fn profile(self) -> TerminalProfile {
@@ -1043,6 +1066,10 @@ impl Evidence {
             kitty_png: self.kitty_png.unwrap_or(false),
             kitty_rgba: self.kitty_rgba.unwrap_or(false),
             kitty_rgba_zlib: self.kitty_rgba_zlib.unwrap_or(false),
+            mouse_sgr: self.mouse_sgr.unwrap_or(false),
+            mouse_any_event: self.mouse_any_event.unwrap_or(false),
+            mouse_pixels: self.mouse_pixels.unwrap_or(false),
+            cell_pixels: self.cell_pixels,
         }
     }
 }
@@ -1231,8 +1258,8 @@ fn parse_csi(body: &[u8], final_byte: u8, evidence: &mut Evidence) -> bool {
             true
         }
         (Some(b'?'), b'y') => {
-            // DECRPM: CSI ? 2026 ; Pm $ y. Pm 1/2 means mode recognized;
-            // 0, 3, and 4 do not establish a safely toggleable sync mode.
+            // DECRPM: CSI ? mode ; Pm $ y. Pm 1/2 means mode recognized;
+            // 0, 3, and 4 do not establish a safely toggleable mode.
             let Some(parameters) = body.strip_suffix(b"$") else {
                 return false;
             };
@@ -1243,14 +1270,34 @@ fn parse_csi(body: &[u8], final_byte: u8, evidence: &mut Evidence) -> bool {
             let Some(state) = parts.next().and_then(parse_decimal) else {
                 return false;
             };
-            if parts.next().is_some() || mode != 2026 || state > 4 {
+            if parts.next().is_some() || state > 4 {
                 return false;
             }
-            Evidence::record(
-                &mut evidence.synchronized_output,
-                matches!(state, 1 | 2),
-                &mut evidence.conflicted,
-            );
+            let slot = match mode {
+                2026 => &mut evidence.synchronized_output,
+                1006 => &mut evidence.mouse_sgr,
+                1003 => &mut evidence.mouse_any_event,
+                1016 => &mut evidence.mouse_pixels,
+                _ => return false,
+            };
+            Evidence::record(slot, matches!(state, 1 | 2), &mut evidence.conflicted);
+            true
+        }
+        (Some(b'6'), b't') => {
+            // XTWINOPS 16 reply: CSI 6 ; height ; width t, in pixels.
+            let Some(parameters) = parse_parameter_list(body) else {
+                return false;
+            };
+            let [6, height, width] = parameters[..] else {
+                return false;
+            };
+            let (Ok(width), Ok(height)) = (u16::try_from(width), u16::try_from(height)) else {
+                return false;
+            };
+            if width == 0 || height == 0 {
+                return false;
+            }
+            evidence.record_cell((width, height));
             true
         }
         (Some(b'?'), b'c') => {
@@ -1391,6 +1438,10 @@ mod tests {
                 kitty_png: true,
                 kitty_rgba: false,
                 kitty_rgba_zlib: false,
+                mouse_sgr: false,
+                mouse_any_event: false,
+                mouse_pixels: false,
+                cell_pixels: None,
             }
         );
         assert_eq!(outcome.replay, b"jk");
@@ -1462,6 +1513,79 @@ mod tests {
             .concat(),
         );
         assert_eq!(conflicted.profile, TerminalProfile::default());
+    }
+
+    #[test]
+    fn pointer_facts_are_probed_and_parsed() {
+        for query in [
+            b"\x1b[?1006$p".as_slice(),
+            b"\x1b[?1003$p",
+            b"\x1b[?1016$p",
+            b"\x1b[16t",
+        ] {
+            assert!(
+                PROBE_QUERIES
+                    .windows(query.len())
+                    .any(|window| window == query),
+                "probe burst is missing {query:?}"
+            );
+        }
+
+        let outcome = parse_transcript(
+            &[
+                b"\x1b[?1006;2$y".as_slice(),
+                b"\x1b[?1003;1$y",
+                b"\x1b[?1016;0$y",
+                b"\x1b[6;18;9t",
+                SYNC_OUTPUT_REPLY,
+            ]
+            .concat(),
+        );
+        assert!(outcome.profile.mouse_sgr);
+        assert!(outcome.profile.mouse_any_event);
+        assert!(!outcome.profile.mouse_pixels);
+        assert_eq!(outcome.profile.cell_pixels, Some((9, 18)));
+        assert!(outcome.profile.synchronized_output);
+        assert!(outcome.replay.is_empty());
+
+        // Pointer facts never change the presentation tier on their own.
+        assert_eq!(outcome.tier(), PresentationTier::Tier3);
+    }
+
+    #[test]
+    fn malformed_pointer_replies_are_user_input() {
+        for reply in [
+            b"\x1b[?1007;2$y".as_slice(), // a mode we did not ask about
+            b"\x1b[?1006;5$y",            // DECRPM state out of range
+            b"\x1b[6;0;9t",               // zero height
+            b"\x1b[6;18t",                // missing width
+            b"\x1b[6;18;70000t",          // does not fit a cell
+            b"\x1b[4;600;800t",           // a window-size report, not cells
+        ] {
+            let outcome = parse_transcript(reply);
+            assert_eq!(outcome.profile, TerminalProfile::default(), "{reply:?}");
+            assert_eq!(outcome.replay, reply, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn conflicting_cell_sizes_void_the_profile() {
+        let outcome = parse_transcript(
+            &[
+                KITTY_GRAPHICS_REPLY,
+                SYNC_OUTPUT_REPLY,
+                b"\x1b[6;18;9t".as_slice(),
+                b"\x1b[6;20;10t",
+            ]
+            .concat(),
+        );
+        assert_eq!(outcome.profile, TerminalProfile::default());
+        assert_eq!(outcome.tier(), PresentationTier::Tier3);
+
+        let mut demux = ProbeDemux::new();
+        assert!(demux.push(b"\x1b[6;1").is_empty());
+        assert!(demux.push(b"8;9tq").as_slice() == b"q");
+        assert_eq!(demux.outcome().profile.cell_pixels, Some((9, 18)));
     }
 
     #[test]

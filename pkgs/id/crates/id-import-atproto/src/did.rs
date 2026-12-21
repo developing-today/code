@@ -61,7 +61,9 @@ impl AtprotoKey {
     /// multicodec, or a wrong key length.
     pub fn from_public_key_multibase(multibase: &str) -> Result<Self> {
         let body = multibase.strip_prefix('z').ok_or_else(|| {
-            Error::InvalidDid(format!("public key multibase is not base58btc: {multibase:?}"))
+            Error::InvalidDid(format!(
+                "public key multibase is not base58btc: {multibase:?}"
+            ))
         })?;
         let bytes = base58_decode(body)?;
         Self::from_multicodec_bytes(&bytes)
@@ -379,7 +381,10 @@ impl DidDocument {
                 Error::Missing(format!("DID document {} has no #atproto key", self.id))
             })?;
         let multibase = vm.public_key_multibase.as_deref().ok_or_else(|| {
-            Error::Missing(format!("#atproto method {} has no publicKeyMultibase", vm.id))
+            Error::Missing(format!(
+                "#atproto method {} has no publicKeyMultibase",
+                vm.id
+            ))
         })?;
         AtprotoKey::from_public_key_multibase(multibase)
     }
@@ -413,7 +418,7 @@ mod tests {
     fn p256_keypair() -> (p256::ecdsa::SigningKey, AtprotoKey) {
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
         let vk = sk.verifying_key();
-        let compressed = vk.to_encoded_point(true);
+        let compressed = vk.to_sec1_point(true);
         let mut bytes = [0u8; 33];
         bytes.copy_from_slice(compressed.as_bytes());
         (sk, AtprotoKey::P256(bytes))
@@ -422,7 +427,7 @@ mod tests {
     fn secp_keypair() -> (k256::ecdsa::SigningKey, AtprotoKey) {
         let sk = k256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap();
         let vk = sk.verifying_key();
-        let compressed = vk.to_encoded_point(true);
+        let compressed = vk.to_sec1_point(true);
         let mut bytes = [0u8; 33];
         bytes.copy_from_slice(compressed.as_bytes());
         (sk, AtprotoKey::Secp256k1(bytes))
@@ -502,7 +507,10 @@ mod tests {
     fn base58_matches_known_vector() {
         assert_eq!(base58_encode(b"hello world"), "StV1DL6CwTryKyV");
         assert_eq!(base58_decode("StV1DL6CwTryKyV").unwrap(), b"hello world");
-        assert_eq!(base58_decode(&base58_encode(&[0, 0, 1, 2])).unwrap(), vec![0, 0, 1, 2]);
+        assert_eq!(
+            base58_decode(&base58_encode(&[0, 0, 1, 2])).unwrap(),
+            vec![0, 0, 1, 2]
+        );
     }
 
     /// Oracle: a DID document JSON of the plc.directory shape yields its

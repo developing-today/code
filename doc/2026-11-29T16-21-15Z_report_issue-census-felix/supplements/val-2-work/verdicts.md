@@ -1,4 +1,5 @@
 # VAL-2 verdicts (running)
+
 - 13973 KEEP priority/high (Drew policy workstream, blocks #13974, in flight) | +effort/l (3-slice WebAuthn feature, multi-day)
 - 13962 KEEP priority/normal (live doc-conflict register for active PM book programme) | effort skip (ongoing register, ambiguous)
 - 13952 KEEP priority/low (explicit future-work to-do, deferred by design) | +effort/l (command+worker+audit system)

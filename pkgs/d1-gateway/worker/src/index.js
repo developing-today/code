@@ -19,11 +19,20 @@
 // entrypoint: env.D1GW.pipeline("<name>", body), no token needed.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { handle, runPipeline } from "./http.js";
+import { runVoiceLinePipeline } from "./rpc.js";
 
 // Service-binding entrypoint for other Workers in the account.
 export class Gateway extends WorkerEntrypoint {
   async pipeline(db, body) {
     return runPipeline(this.env, db, body);
+  }
+}
+
+// Narrow service-binding capability for the voice-line ledger only. The
+// existing Gateway remains a broader, unrestricted internal entrypoint.
+export class VoiceLineGateway extends WorkerEntrypoint {
+  async pipeline(db, body) {
+    return runVoiceLinePipeline(this.env, db, body);
   }
 }
 

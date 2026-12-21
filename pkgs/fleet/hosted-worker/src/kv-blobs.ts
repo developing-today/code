@@ -469,11 +469,15 @@ export async function handleKvBlobPurge(req: Request, ctx: CallerContext, deps: 
 // --- reads: capability mint and capability-only read (design §9) ----------
 //
 //   POST /v1/kv/blobs/capability   {registry?, namespace, scope, key}
+//   POST /v1/kv/blobs/capability   {archive: true, registry?, namespace, scope, key}
 //
 // A hash grants nothing. The reader first proves it may read the row:
 // the same scope rule as a write (the namespace's shared scope, or its
 // own private scope), then the key's live head must hold a published
-// KvBlobRefV1 whose object is in the bucket. Only then is a five-minute
+// KvBlobRefV1 whose object is in the bucket. In archive mode (#18773)
+// the reference comes instead from the survival-archive row under
+// that scope — the row a checkpoint wrote for this (owner, context),
+// found by its blob_scope_id — under the same scope proof. Only then is a five-minute
 // capability minted, scoped to that one object and the read operation:
 // an HMAC-SHA256 under the Worker's KV_BLOB_CAPABILITY_KEY over every
 // field it names. Then
@@ -587,6 +591,50 @@ async function liveHeadText(
   return null;
 }
 
+/** The archive row's blob reference under an address, or null when
+ * the scope's archive holds no blob row for the key (#18773). The
+ * reference comes from the row itself — its jurisdiction, tier,
+ * content id, length and locator — never from the caller: holding a
+ * digest grants nothing. */
+async function archiveReference(
+  primary: NonNullable<AuthDeps["kvPrimary"]>,
+  address: { scope: string; registry: string; namespace: string; key: string },
+): Promise<{ digest: string; bytesLen: number; jurisdiction: string; tier: string; locator: string } | null> {
+  const read = KV_CATALOG.statements.find((s) => s.name === "archive.blob_reference");
+  if (!read) throw new FailClosed(500, "kv_catalog_incomplete", "the catalogue has no archive.blob_reference");
+  const [rows] = await runKvTransaction(primary, [
+    {
+      sql: read.sql,
+      args: [
+        { type: "text", value: address.scope },
+        { type: "text", value: address.registry },
+        { type: "text", value: address.namespace },
+        { type: "text", value: address.key },
+      ],
+    },
+  ]);
+  const row = rows?.[0];
+  if (!row) return null;
+  const text = (cell: unknown): string | null => {
+    const value = cell as { type?: string; value?: string } | undefined;
+    return value?.type === "text" && typeof value.value === "string" ? value.value : null;
+  };
+  const integer = (cell: unknown): number | null => {
+    const value = cell as { type?: string; value?: string } | undefined;
+    if (value?.type !== "integer" || typeof value.value !== "string") return null;
+    const parsed = Number(value.value);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  };
+  const jurisdiction = text(row[0]);
+  const tier = text(row[1]);
+  const digest = text(row[2]);
+  const bytesLen = integer(row[3]);
+  const locator = text(row[4]);
+  if (!jurisdiction || !tier || !digest || bytesLen === null || !locator) return null;
+  if (!DIGEST.test(digest) || !LABEL.test(jurisdiction) || !LABEL.test(tier)) return null;
+  return { digest, bytesLen, jurisdiction, tier, locator };
+}
+
 /** The capability mint's handler. */
 export async function handleKvBlobCapability(req: Request, ctx: CallerContext, deps: AuthDeps): Promise<Response> {
   const secret = deps.kvBlobCapabilityKey;
@@ -621,10 +669,23 @@ export async function handleKvBlobCapability(req: Request, ctx: CallerContext, d
   }
   await ensureKvMigrated(primary);
   await checkKvScopes(primary, [{ scope, registry, namespace }]);
-  const head = await liveHeadText(primary, { scope, registry, namespace, key });
-  const reference = head === null ? null : decodeKvBlobRef(head);
-  if (!reference) {
-    throw new FailClosed(404, "no_live_reference", "the key's live value is not a blob reference");
+  // Two sources for the reference, both derived by the door, never
+  // supplied by the caller: the key's live head (the default), or —
+  // with `archive: true` (#18773) — the survival-archive row under
+  // this scope, whose owner the scope check above has already
+  // vouched for (a private scope is its owner's alone).
+  let reference: { digest: string; bytesLen: number; jurisdiction: string; tier: string; locator: string } | null;
+  if (body.archive === true) {
+    reference = await archiveReference(primary, { scope, registry, namespace, key });
+    if (!reference) {
+      throw new FailClosed(404, "no_archive_reference", "the scope's archive holds no blob reference for the key");
+    }
+  } else {
+    const head = await liveHeadText(primary, { scope, registry, namespace, key });
+    reference = head === null ? null : decodeKvBlobRef(head);
+    if (!reference) {
+      throw new FailClosed(404, "no_live_reference", "the key's live value is not a blob reference");
+    }
   }
   if (!(await bucket.head(publishedKey(reference.jurisdiction, reference.tier, reference.digest)))) {
     throw new FailClosed(404, "kv_blob_not_found", "the referenced blob is not published");

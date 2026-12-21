@@ -15,6 +15,7 @@ import {
   CEILING,
   CONTEXT,
   normalizeCorpora,
+  reportsCeiling,
   validateEmbed,
   type Ceiling,
   type DisclosureContext,
@@ -193,7 +194,7 @@ export async function searchService(
     throw new ServiceError(502, `search service returned a non-object response (${shape})`);
   }
   const result = raw as Record<string, unknown>;
-  if (result.effective_ceiling !== ceiling) {
+  if (!reportsCeiling(result.effective_ceiling, ceiling)) {
     throw new ServiceError(
       502,
       `search service reported effective_ceiling ${JSON.stringify(result.effective_ceiling)}, expected ${ceiling}`,

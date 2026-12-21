@@ -1,0 +1,39 @@
+{
+  "description": "Synthetic offline relation property pagination, requested with page_size=1; conversion must refuse the incomplete inline value until property acquisition exists.",
+  "page_id": "row-a1",
+  "property_id": "linked",
+  "inline_value": {
+    "id": "linked",
+    "type": "relation",
+    "relation": [{ "id": "row-b1" }],
+    "has_more": true
+  },
+  "pages": [
+    {
+      "request": "/v1/pages/row-a1/properties/linked?page_size=1",
+      "response": {
+        "object": "list",
+        "type": "property_item",
+        "results": [
+          { "object": "property_item", "id": "linked", "type": "relation", "relation": { "id": "row-b1" } }
+        ],
+        "has_more": true,
+        "next_cursor": "relation-next",
+        "property_item": { "id": "linked", "type": "relation", "relation": {} }
+      }
+    },
+    {
+      "request": "/v1/pages/row-a1/properties/linked?page_size=1&start_cursor=relation-next",
+      "response": {
+        "object": "list",
+        "type": "property_item",
+        "results": [
+          { "object": "property_item", "id": "linked", "type": "relation", "relation": { "id": "row-b2" } }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "property_item": { "id": "linked", "type": "relation", "relation": {} }
+      }
+    }
+  ]
+}

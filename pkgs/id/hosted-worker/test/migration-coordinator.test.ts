@@ -123,7 +123,7 @@ function world(faults: Faults = { loseTransition: 0 }) {
   const ports: MigrationPorts = {
     ...base,
     // Each jurisdiction has its own bucket here, so the copy is real.
-    async copyBlob(bindingId, hash, cse, from, to) {
+    async copyBlob(bindingId, hash, _size, cse, from, to) {
       const key = blobObjectKey(bindingId, hash, cse);
       const bytes = objects[from].bucket.objects.get(key);
       if (!bytes) throw new Error(`missing ${hash}`);
@@ -394,5 +394,49 @@ test("a coordinator for another migration does not trample a running one", async
   await assert.rejects(
     driveMigration(w.ports, { ...RUN, migrationId: "m-other" }),
     (e: unknown) => e instanceof FailClosed && e.code === "migration_in_progress",
+  );
+});
+
+test("production copyBlob verifies bytes on both sides, not just the key (#5523)", async () => {
+  const bytes = new TextEncoder().encode("blob bytes");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const us = fakeBucket();
+  const eu = fakeBucket();
+  const ports = workerMigrationPorts({} as never, { BLOBS_US: us, BLOBS_EU: eu } as never, {} as never);
+  const key = blobObjectKey(A, hash, false);
+  us.objects.set(key, bytes);
+
+  // A wrong object already under the target key is replaced.
+  eu.objects.set(key, new TextEncoder().encode("wrong bytes"));
+  await ports.copyBlob(A, hash, bytes.byteLength, false, "us", "eu");
+  assert.deepEqual(eu.objects.get(key), bytes);
+
+  // A verified target object is left alone: the source is not read.
+  us.objects.delete(key);
+  await ports.copyBlob(A, hash, bytes.byteLength, false, "us", "eu");
+
+  // A source object that does not match its hash fails closed and
+  // writes nothing.
+  const other = blobObjectKey(A, "0".repeat(64), false);
+  us.objects.set(other, bytes);
+  await assert.rejects(
+    ports.copyBlob(A, "0".repeat(64), bytes.byteLength, false, "us", "eu"),
+    (e: unknown) => e instanceof FailClosed && /does not match/.test(e.message),
+  );
+  assert.equal(eu.objects.has(other), false);
+
+  // A size that differs from the reference row fails closed too.
+  eu.objects.delete(key);
+  us.objects.set(key, bytes);
+  await assert.rejects(
+    ports.copyBlob(A, hash, bytes.byteLength + 1, false, "us", "eu"),
+    (e: unknown) => e instanceof FailClosed && /does not match/.test(e.message),
+  );
+
+  // A missing source keeps its own message.
+  await assert.rejects(
+    ports.copyBlob(A, "f".repeat(64), 1, false, "us", "eu"),
+    (e: unknown) => e instanceof FailClosed && /missing from the source bucket/.test(e.message),
   );
 });

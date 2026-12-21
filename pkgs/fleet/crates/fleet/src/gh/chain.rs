@@ -3,8 +3,8 @@
 //! and the client-side negative cache.
 //!
 //! The chain, walked in list order per rotation candidate:
-//! T1 local cache daemon (TCP) → T2 laptop cache daemon (TCP) →
-//! T3 Cloudflare token endpoint (HTTPS) → T4 in-process direct
+//! T1 local cache daemon (TCP) → T2 Cloudflare token endpoint
+//! (HTTPS) → T3 laptop cache daemon (TCP) → T4 in-process direct
 //! resolution (the provider's local leg, in `gh.rs`). A tier that
 //! fails — connect, timeout, protocol or HTTP error — is left
 //! immediately for the next tier: no sleeps, no retries inside a
@@ -510,12 +510,29 @@ mod tests {
     /// known epoch vector (2026-01-01T00:00:00Z = 1767225600,
     /// pinned in gh_cache's tests).
     fn rfc3339(unix: u64) -> String {
-        // Only used with offsets from the 2026-01-01 vector, so
-        // a fixed date + hh:mm:ss arithmetic is exact here.
-        let base = 1_767_225_600u64;
-        let delta = unix - base;
-        let (hh, mm, ss) = (delta / 3600, (delta % 3600) / 60, delta % 60);
-        format!("2026-01-01T{hh:02}:{mm:02}:{ss:02}Z")
+        // Full civil-date conversion (Hinnant's civil_from_days,
+        // the inverse of the parser's days_from_civil). Callers
+        // pass both the fixed 2026-01-01 vectors below and real
+        // now_unix() values; a formatter pinned to 2026-01-01
+        // with an ever-growing hour field produces strings the
+        // parser rightly rejects (code#16826: the loopback
+        // contract test fed it now+3600 and got BadBody).
+        let days = (unix / 86400) as i64;
+        let secs = unix % 86400;
+        let (hh, mm, ss) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+        let z = days + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let mut y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        if m <= 2 {
+            y += 1;
+        }
+        format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
     }
 
     // Oracle: the tier-3 contract (design §3) — a 200 body with

@@ -91,6 +91,29 @@ onto outbound MCP calls at all; if it cannot, record that gap instead of
 designing the bridge. The probe should also exercise an MCP elicitation
 form if question routing is part of the first user-facing slice.
 
+## Probe result — mcpx-side half (2026-11-29, #1861)
+
+Half of this probe is host-independent, and that half is now proven.
+Pi launches a stdio MCP server the same way the other stdio harnesses
+do — one server process per session, per the minimal configuration
+above — so the mcpx-side contract (discover and call a tool, verify a
+`session`-scoped upstream, capture the identity mcpx sees, two
+concurrent sessions) is the contract exercised by
+`TestStdioProbeTwoSessionsDoNotShareScopedInstances` in
+`internal/e2e/stdio_probe_test.go`, landed for the Claude Code
+record's probe. Its result applies here unchanged: separate
+per-process `mcp-<pid>` scopes, distinct upstream instances, no
+cross-session state. What mcpx sees from a Pi-launched server is a
+per-process identity, exactly the baseline this record predicted.
+
+What remains is only what needs the Pi host itself, and it stays
+open: discovery and calls under `codemode` versus `direct` exposure
+from Pi's own client, and the extension question — whether a Pi
+extension can stamp a stable Pi session ID onto outbound MCP calls.
+Until that second probe runs, the attribution no-go above stands:
+the extension bridge is a possibility the host-side probe must
+prove, not a design this record assumes.
+
 ## Evidence and sources
 
 Pi primary and reference sources (checked 2026-11-28):

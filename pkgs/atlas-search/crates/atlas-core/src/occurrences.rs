@@ -144,10 +144,10 @@ pub fn lookup_by_hash(
                     shard.name
                 )));
             };
-            // Fail-closed: unrecognized sensitivity -> SecretBearing (excluded by caller_ceiling)
+            // Fail-closed: unrecognized sensitivity -> Sensitive (excluded by caller_ceiling)
             // Published occurrence labels dual-read canonical spellings (#13506 stage 2).
             let chunk_sensitivity =
-                Sensitivity::from_published_name(chunk_sens).unwrap_or(Sensitivity::SecretBearing);
+                Sensitivity::from_published_name(chunk_sens).unwrap_or(Sensitivity::Sensitive);
             if chunk_sensitivity > caller_ceiling {
                 // This occurrence references a chunk above the caller's ceiling — withhold.
                 continue;

@@ -152,7 +152,8 @@ queue claim.
    `rejected`, distinct from `down`.
 3. **Shortlist** — the top of this host's local shortlist. Entries are
    re-checked against GitHub before hand-out (an issue closed, assigned, or
-   owner-parked since listing is dropped with a named reason), then handed
+   owner-parked since listing — or one that is a standing hard-stop issue
+   or an epic/tracker container — is dropped with a named reason), then handed
    out in rank order. **Refill switch:** if the list is at or below
    low-water with nobody refilling, `next` does not hand out a stale
    remnant — it returns rung **`refill`** instead, a purpose-switch task
@@ -164,7 +165,10 @@ queue claim.
    Label queries run soonest-first over the priority label family
    (`priority/critical`, then `priority/high`, … — the same ordering as the
    shortlist ranks below); candidates are filtered (true holds — `held`,
-   `user/owned`, `do-not-auto-edit` — are kept out; `user/escalated` and
+   `user/owned`, `do-not-auto-edit` — are kept out, as are the standing
+   hard-stop issues (#20592) and containers that index other work —
+   `kind/tracker`, `meta/epic`, any `epic/*` label (#20600);
+   `user/escalated` and
    `status/blocked` candidates are handed out with decide-and-proceed
    instructions, and `user/review` is intake, not a stop),
    and the winner is **reserved into the shortlist file** as it is handed

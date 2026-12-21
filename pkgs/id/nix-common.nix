@@ -130,6 +130,8 @@ let
       cmake # libsql-ffi builds its bundled SQLite via cmake
       zig # builds the roc-world wasm host (buildWasmHost)
       rocCompiler # compiles roc worlds in the tests (world_compile)
+      binaryen # wasm-opt: every apps/*/web/build.sh optimizes its .wasm with it (#18150)
+      wasm-tools # every apps/*/web/build.sh strips/validates its .wasm with it (#18150)
 
       # Cargo plugins
       cargo-watch
@@ -181,7 +183,11 @@ let
   # swapped in for the nixpkgs bun. Shells run on fleet hosts, where
   # the system loader exists and the repacked bun segfaults vitest;
   # sandbox derivations must never see bunPinned (#13751).
-  shellNativeBuildInputs = map (p: if p == pkgs.bun then bunPinned else p) nativeBuildInputs;
+  shellNativeBuildInputs = map (p: if p == pkgs.bun then bunPinned else p) nativeBuildInputs ++ [
+    # Playwright's TypeScript config loader uses Node ESM hooks; Bun installs
+    # the package but does not load that config path yet.
+    pkgs.nodejs
+  ];
 in
 {
   inherit
@@ -263,6 +269,8 @@ in
     # Playwright E2E testing: use Nix-provided browsers
     export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
     export PLAYWRIGHT_BROWSERS_PATH="${pkgs.playwright-driver.browsers}"
+    export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
+    export FONTCONFIG_PATH="${pkgs.fontconfig}/etc/fonts"
 
     # nix develop reconstructs PATH, losing HM session paths.
     # Restore them: devshell → HM → system

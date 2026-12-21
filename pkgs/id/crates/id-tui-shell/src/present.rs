@@ -19,7 +19,8 @@
 //!   understands shows that surface's own text projection (a form shows
 //!   its fields and actions); otherwise the view's `data` text, the same
 //!   fallback rule the terminal shell follows. While the view presents a
-//!   form, the host's last `form_result_status` for that form follows it.
+//!   form, the host's last `form_result_status` for that form follows it,
+//!   and while the form is in force, how to answer it.
 //! - **Chat:** the durable events since the last snapshot, oldest first,
 //!   each named by sequence and by the participant's display name from
 //!   the snapshot.
@@ -27,6 +28,7 @@
 use id::world_presentation::WorldSurface;
 use serde_json::Value;
 
+use crate::form;
 use crate::session::Session;
 
 /// Shown in the selector before any `records` reply has arrived.
@@ -51,6 +53,8 @@ pub struct Panels {
     pub document: Vec<String>,
     /// Chatroom: the folded events.
     pub chat: Vec<String>,
+    /// Number of interactive fields in the document's active form.
+    pub form_field_count: usize,
 }
 
 /// Project a folded session onto the three panels.
@@ -60,14 +64,16 @@ pub fn project(session: &Session) -> Panels {
         selector: selector_lines(session),
         document: document_lines(session),
         chat: chat_lines(session),
+        form_field_count: form::active(session).map_or(0, |form| form.fields.len()),
     }
 }
 
-/// Replace every control character with U+FFFD so a line carries no
-/// terminal escape and no line break.
+/// Replace terminal control characters with U+FFFD and omit explicit
+/// directional formatting controls. Ordinary RTL script is preserved.
 #[must_use]
 pub fn escape_free(text: &str) -> String {
     text.chars()
+        .filter(|c| !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
         .collect()
 }
@@ -162,6 +168,10 @@ pub fn document_lines(session: &Session) -> Vec<String> {
         lines.push(String::new());
         lines.push(escape_free(&line));
     }
+    if form::active(session).is_some() {
+        lines.push(String::new());
+        lines.push(form::ANSWER_HINT.to_owned());
+    }
     lines
 }
 
@@ -180,7 +190,7 @@ fn participant_name(session: &Session, id: Option<u64>) -> String {
 }
 
 /// One folded event as one chat line.
-fn event_line(session: &Session, event: &Value) -> String {
+pub(crate) fn event_line(session: &Session, event: &Value) -> String {
     let sequence = event["sequence"].as_u64().unwrap_or_default();
     let who = participant_name(session, event["participant_id"].as_u64());
     let kind = &event["kind"];

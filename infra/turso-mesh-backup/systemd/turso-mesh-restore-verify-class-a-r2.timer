@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly class-A/R2 Turso mesh restore verification
+
+[Timer]
+OnCalendar=Tue *-*-* 08:10:00
+Persistent=true
+RandomizedDelaySec=30m
+Unit=turso-mesh-restore-verify-class-a-r2.service
+
+[Install]
+WantedBy=timers.target

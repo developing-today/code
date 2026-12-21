@@ -122,6 +122,32 @@ pub enum ControlRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         world: Option<String>,
     },
+    /// Set a world's disk limit in bytes, or lift it with no `bytes`
+    /// (#13748).
+    SetDiskLimit {
+        /// The world.
+        world: String,
+        /// The limit; absent lifts it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+    },
+    /// Bind a world to a jurisdiction, once and for good (#3898).
+    BindJurisdiction {
+        /// The world.
+        world: String,
+        /// The jurisdiction label.
+        jurisdiction: String,
+    },
+    /// Bind a region of a coordinator world to a shard world in the same
+    /// jurisdiction, once and for good (#3898).
+    BindRegion {
+        /// The coordinator world.
+        world: String,
+        /// The region name.
+        region: String,
+        /// The shard world.
+        shard: String,
+    },
     /// Export a live world to a new file, signed by the host key (#10695).
     Export {
         /// The world.
@@ -135,6 +161,24 @@ pub enum ControlRequest {
         path: PathBuf,
         /// Lowercase hex of the key the export must be signed by.
         source: String,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Hand a world to another host (#20627): stop it, fence it
+    /// archived, export it signed to a new file and record the handoff.
+    MigrateOut {
+        /// The world.
+        world: String,
+        /// Absolute path of the export file to write.
+        path: PathBuf,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Take back a migration (#20627): clear the marker and restore the
+    /// world asleep on this host.
+    AbortMigration {
+        /// The world.
+        world: String,
         /// Who asked, recorded in the host file.
         actor: String,
     },
@@ -189,6 +233,16 @@ pub(crate) fn export_body(manifest: &ExportManifest, path: &Path) -> Result<serd
     Ok(body)
 }
 
+pub(crate) fn migration_body(
+    world: &str,
+    migration: &crate::host::MigrationOut,
+) -> Result<serde_json::Value> {
+    let mut body = serde_json::to_value(migration)?;
+    body["world"] = serde_json::json!(world);
+    body["state"] = serde_json::json!(LifecycleState::Archived);
+    Ok(body)
+}
+
 pub(crate) fn state_body(world: &str, state: LifecycleState) -> serde_json::Value {
     serde_json::json!({ "world": world, "state": state })
 }
@@ -240,6 +294,22 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
         ControlRequest::Snapshots { world } => {
             snapshot_settings_body(supervisor.root(), supervisor.file(), world.as_deref())
         }
+        ControlRequest::SetDiskLimit { world, bytes } => supervisor
+            .set_disk_limit(&world, bytes)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
+        ControlRequest::BindJurisdiction {
+            world,
+            jurisdiction,
+        } => supervisor
+            .bind_jurisdiction(&world, &jurisdiction)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
+        ControlRequest::BindRegion {
+            world,
+            region,
+            shard,
+        } => supervisor
+            .bind_region(&world, &region, &shard)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
         ControlRequest::Export { world, path } => supervisor
             .export(&world, &path)
             .await
@@ -255,6 +325,13 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
                 .and_then(|manifest| export_body(&manifest, &path)),
             Err(error) => Err(error),
         },
+        ControlRequest::MigrateOut { world, path, actor } => supervisor
+            .migrate_out(&world, &path, &actor)
+            .await
+            .and_then(|migration| migration_body(&world, &migration)),
+        ControlRequest::AbortMigration { world, actor } => supervisor
+            .abort_migration(&world, &actor)
+            .map(|()| state_body(&world, LifecycleState::Asleep)),
     };
     match result {
         Ok(body) => ControlResponse::done(body),
@@ -579,6 +656,51 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(woke.body.unwrap()["wake"], "operator");
+            let limited = request(
+                &path,
+                &ControlRequest::SetDiskLimit {
+                    world: "gamma".to_owned(),
+                    bytes: Some(4096),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(limited.body.unwrap()["disk_limit_bytes"], 4096);
+            let lifted = request(
+                &path,
+                &ControlRequest::SetDiskLimit {
+                    world: "gamma".to_owned(),
+                    bytes: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(lifted.body.unwrap()["disk_limit_bytes"].is_null());
+
+            // Partition bindings (#3898) save through the host and are
+            // permanent: another label or shard is refused.
+            let bind = |world: &str, label: &str| ControlRequest::BindJurisdiction {
+                world: world.to_owned(),
+                jurisdiction: label.to_owned(),
+            };
+            for world in ["gamma", "alpha"] {
+                let bound = request(&path, &bind(world, "eu")).await.unwrap();
+                assert!(bound.ok, "{bound:?}");
+                assert_eq!(bound.body.unwrap()["jurisdiction"], "eu");
+            }
+            assert!(!request(&path, &bind("gamma", "us")).await.unwrap().ok);
+            let region = |shard: &str| ControlRequest::BindRegion {
+                world: "gamma".to_owned(),
+                region: "north".to_owned(),
+                shard: shard.to_owned(),
+            };
+            let bound = request(&path, &region("alpha")).await.unwrap();
+            assert!(bound.ok, "{bound:?}");
+            assert_eq!(bound.body.unwrap()["regions"]["north"], "alpha");
+            assert!(!request(&path, &region("beta")).await.unwrap().ok);
+            let saved = HostFile::load(&path).unwrap();
+            assert_eq!(saved.owner_jurisdiction("gamma", "north").unwrap(), "eu");
+
             let unknown = ControlRequest::SetPinned {
                 world: "nobody".to_owned(),
                 pinned: true,
@@ -695,6 +817,38 @@ mod tests {
                 world: "w".to_owned(),
                 wake: WakeMode::Operator
             }
+        );
+        let unlimited = ControlRequest::SetDiskLimit {
+            world: "w".to_owned(),
+            bytes: None,
+        };
+        let line = serde_json::to_string(&unlimited).unwrap();
+        assert_eq!(line, r#"{"op":"set_disk_limit","world":"w"}"#);
+        let region = ControlRequest::BindRegion {
+            world: "w".to_owned(),
+            region: "north".to_owned(),
+            shard: "s".to_owned(),
+        };
+        let region_line = serde_json::to_string(&region).unwrap();
+        assert_eq!(
+            region_line,
+            r#"{"op":"bind_region","world":"w","region":"north","shard":"s"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&region_line).unwrap(),
+            region
+        );
+        let jurisdiction = ControlRequest::BindJurisdiction {
+            world: "w".to_owned(),
+            jurisdiction: "eu".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_string(&jurisdiction).unwrap(),
+            r#"{"op":"bind_jurisdiction","world":"w","jurisdiction":"eu"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&line).unwrap(),
+            unlimited
         );
     }
 }

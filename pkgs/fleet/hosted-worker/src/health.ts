@@ -36,9 +36,11 @@ export function buildHealthDocument(config: HostedConfig): Record<string, unknow
       service_auth_configured: config.serviceAuthConfigured,
     },
     // The kv door's readiness (#13316): whether a central primary is
-    // configured at all. A boolean, never the URL or its token.
+    // configured at all, and how many group databases the group door
+    // can reach. A boolean and a count, never a URL or a token.
     kv: {
       primary_configured: config.kvLibsqlUrl !== null,
+      groups_configured: Object.keys(config.kvGroupLibsql).length,
     },
     // Metadata durability (#16096): whether QUEUE_D1 is bound, which
     // is exactly when buildDeps resolves D1MetadataStore over the
@@ -46,6 +48,10 @@ export function buildHealthDocument(config: HostedConfig): Record<string, unknow
     storage: {
       d1_bound: config.d1Bound,
       metadata_durable: config.d1Bound,
+      // The feed door's durability (#18229): whether FEED_KV is
+      // bound, which is exactly when buildDeps resolves
+      // KvFeedStore over the fixture.
+      feed_kv_bound: config.feedKvBound,
     },
   };
 }

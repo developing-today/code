@@ -1,0 +1,2 @@
+## Platform-agnostic CHIP-8 VM package.
+package [Game] { lib: "../../../examples/roc-world/package.roc" }

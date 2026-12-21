@@ -104,9 +104,13 @@ describe("health view", () => {
     ).state;
     expect(healthRoutes(state)).toEqual({
       board: { tier: "hosted", degraded: true, fellAt: AT, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
       pages: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
     });
-    expect(Object.keys(healthRoutes(state))).toEqual(["board", "pages"]);
-    expect(healthRoutes({})).toEqual({});
+    expect(Object.keys(healthRoutes(state))).toEqual(["board", "health", "pages"]);
+    expect(healthRoutes({})).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
+    expect(() => flipRoute({}, "health", "tunnel")).toThrow("fixed at the hosted front door");
   });
 });

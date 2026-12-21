@@ -821,7 +821,13 @@ let
       pmDocs = pkgs.callPackage ../pm-stack/docs.nix { };
       codeDocs = pkgs.callPackage ../pkgs/code-book/docs.nix { };
       labDocs = pkgs.callPackage ../pkgs/lab/docs.nix { };
-      mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix { };
+      serverEverything = pkgs.callPackage ../pkgs/server-everything { };
+      mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix {
+        mcp-server-everything = serverEverything;
+      };
+      # Separate browser closure (#1990): nixpkgs' playwright-mcp wrapper
+      # pins its Playwright runtime and matching Chromium together.
+      mcpxPlaywrightServers = pkgs.callPackage ../pkgs/mcpx/real-browser-servers.nix { };
       idMailDeploy = pkgs.callPackage ../nixos/services/id-mail/worker/deploy.nix { };
       pkarrDeploy = pkgs.callPackage ../pkgs/pkarr-worker/deploy.nix {
         cf = pkgs.callPackage ../pkgs/cf { };
@@ -890,6 +896,8 @@ let
         code-docs = codeDocs;
         lab-docs = labDocs;
         mcpx-real-servers = mcpxRealServers;
+        mcpx-playwright-servers = mcpxPlaywrightServers;
+        mcp-server-everything = serverEverything;
         mcpx-container = mcpxContainer;
         identity-image = identityImage;
         identity-provider-image = identityProviderImage;
@@ -936,6 +944,7 @@ let
                 pkgs.bash
                 pkgs.jq
                 pkgs.just
+                pkgs.python3
               ];
             }
             ''
@@ -947,9 +956,11 @@ let
               cp ${../pkgs/id/justfile} $tree/pkgs/id/justfile
               cp ${../scripts/just-recipes-root-check.sh} $tree/scripts/just-recipes-root-check.sh
               cp ${../scripts/just-recipes-root-check-test.sh} $tree/scripts/just-recipes-root-check-test.sh
+              cp ${../scripts/test-root-generated-app-dispatch.sh} $tree/scripts/test-root-generated-app-dispatch.sh
               cd $tree
               bash scripts/just-recipes-root-check.sh
               bash scripts/just-recipes-root-check-test.sh
+              bash scripts/test-root-generated-app-dispatch.sh
               touch $out
             '';
       }
@@ -964,7 +975,7 @@ let
         id-mail-deploy = mkApp idMailDeploy "Deploy the mail Worker from this checkout (needs Bitwarden and sops access)";
         pkarr-deploy = mkApp pkarrDeploy "Deploy the pkarr Worker via the cf versions flow (needs Bitwarden and sops access)";
         developing-today-backup-deploy = mkApp developingTodayBackupDeploy "Deploy the developing-today-backup Worker (github-backup webhook receiver) via the wrangler versions flow (needs Bitwarden and sops access)";
-        cold-store-rehydrator-deploy = mkApp coldStoreRehydratorDeploy "Deploy the cold-store-rehydrator Worker from its flake bundle via the wrangler versions flow (needs Bitwarden and sops access)";
+        cold-store-rehydrator-deploy = mkApp coldStoreRehydratorDeploy "Upload and stage the cold-store-rehydrator Worker via cf; explicit version promotion requires staged parity";
         lab-ops-hub-deploy = mkApp labOpsHubDeploy "Deploy the lab-ops-hub Worker and push its crawler container image as one command (needs Bitwarden and sops access)";
         cf-container-hello-deploy = mkApp cfContainerHelloDeploy "Deploy the cf-container-hello Worker from its flake package (needs Bitwarden and sops access)";
         message-bridge-deploy = mkApp messageBridgeDeploy "Deploy the message-bridge Worker (Claude custom connector that sends and receives messages, plus history page) through the cf versions flow (tagged version, then deployment) and set its access token; --code-only uploads code with Cloudflare env vars (CI), --deploy-version <id> rolls back, --print-urls prints the connector URL (needs Bitwarden and sops access)";
@@ -1435,17 +1446,21 @@ let
         "laptop-autocommit-merge-abort"
         "laptop-autocommit-oversized"
         "laptop-autocommit-marker-guard"
+        "laptop-autocommit-deletion-guard"
         "laptop-backups-watchdog"
         "laptop-state-backup"
         "laptop-repo-keeper"
+        "laptop-scratch-sweep"
         "stable-entrypoints"
         "laptop-untracked-review"
         "openclaw-backup"
         "oc-password-sync"
+        "opencode-db-backup"
         "pm-dashboard-backup"
         "pm-dashboard-backup-copy"
         "pm-dashboard-backup-date"
         "pm-dashboard-backup-manifest"
+        "pm-dashboard-backup-monthly"
         "pm-dashboard-backup-pmp-links"
         "pm-dashboard-backup-prune"
         "pm-dashboard-backup-record"
@@ -1504,6 +1519,8 @@ let
         sourceRev = inputs.self.rev or "dirty";
         inherit craneLib;
       };
+      machinePlacement = pkgs.callPackage ../pkgs/fleet/machine-placement/package.nix { };
+      placementRecord = pkgs.callPackage ../pkgs/fleet/placement/package.nix { };
     in
     {
       packages = {
@@ -1513,10 +1530,29 @@ let
           fleet-connect
           fleet-brokers
           ;
+        fleet-machine-placement = machinePlacement;
+      }
+      // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
+        fleet-placement-record = placementRecord;
       }
       // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
         inherit (fleetPkgs) fleet-connect-static fleet-static;
       };
+      checks.fleet-machine-placement-package-tests =
+        pkgs.runCommandLocal "check-fleet-machine-placement-package"
+          {
+            nativeBuildInputs = [
+              pkgs.python3
+              machinePlacement
+            ];
+          }
+          ''
+            python3 ${../pkgs/fleet/machine-placement/test_package.py} ${../pkgs/fleet/machine-placement/package.nix}
+            fleet-machine-placement ${../doc/fleet-machine-registry.yaml} \
+              --select --json --require queue_worker --now 2026-12-02T09:00:00Z > selection.json
+            python3 -c 'import json; x=json.load(open("selection.json")); s=x["selected"]; assert s["id"] == "amd-6" and s["tier"] == 2, s'
+            mkdir -p $out
+          '';
     }
   );
 
@@ -1554,6 +1590,7 @@ let
         pm-aggregator = mkApp pmPackages.pm-aggregator "pm-aggregator";
         pm-aggregator-gather-quota = mkApp pmPackages.pm-aggregator "pm-aggregator-gather-quota";
         pm-aggregator-generate-digest = mkApp pmPackages.pm-aggregator "pm-aggregator-generate-digest";
+        pm-aggregator-refresh-standing-decision-sets = mkApp pmPackages.pm-aggregator "pm-aggregator-refresh-standing-decision-sets";
         pm-dispatch = mkApp pmPackages.pm-dispatch "pm-dispatch";
         pm-git-sync = mkApp pmPackages.pm-git-sync "pm-git-sync";
         ready-for-agent = mkApp pmPackages.ready-for-agent "ready-for-agent";
@@ -1750,6 +1787,7 @@ let
                     fi''
               }
               grep -q "quota-recorder" list.txt
+              grep -q "sandbox-drift-census" list.txt
               grep -q "session-proxy" list.txt
               grep -q "mcpx" list.txt
               grep -q "laptop" list.txt
@@ -1861,6 +1899,49 @@ let
             }
             ''
               python3 ${../pkgs/deploy/test_argv_property.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-cloudflare-tests =
+          pkgs.runCommandLocal "check-deploy-cloudflare-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_cloudflare.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-release-tests =
+          pkgs.runCommandLocal "check-deploy-release-tests"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+              ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_release.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-iroh-dns-server-tests =
+          pkgs.runCommandLocal "check-deploy-iroh-dns-server-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              mkdir -p repo/pkgs repo/lib
+              cp -r ${../pkgs/deploy} repo/pkgs/deploy
+              cp ${../lib/default.nix} repo/lib/default.nix
+              python3 repo/pkgs/deploy/test_iroh_dns_server.py
+              python3 repo/pkgs/deploy/test_pm_aggregator_target.py
+              mkdir -p $out
+            '';
+        deploy-quota-recorder-tests =
+          pkgs.runCommandLocal "check-deploy-quota-recorder-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy}/test_quota_recorder.py
               mkdir -p $out
             '';
         deploy-list-malformed = pkgs.runCommandLocal "check-deploy-list-malformed" { } ''

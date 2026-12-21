@@ -1693,6 +1693,7 @@ export function installGlobals(): void {
   g.tools ??= tools;
   g.call ??= call;
   g.batch ??= batch;
+  g.generate ??= generate;
   g.readResource ??= readResource;
   g.artifact ??= artifact;
   g.ToolError ??= ToolError;
@@ -1752,6 +1753,76 @@ export async function batch(
   const body = await resp.json();
   if (!resp.ok || body.error) throw new Error(body.error ?? ("http " + resp.status));
   return body.results ?? [];
+}
+
+/** Options for one script-side generate() call (#1925, docs/script-generate.md). */
+export interface GenerateOptions {
+  prompt: string;
+  system?: string;
+  /** A profile name or a provider/model id; empty means model.default. */
+  model?: string;
+  /** The per-call token ask; nonpositive means unset. */
+  maxTokens?: number;
+  stop?: string[];
+  /** A positive Go duration string, e.g. "20s". */
+  timeout?: string;
+  /** A JSON Schema hint, passed to backends that support structured output. */
+  schema?: Record<string, unknown>;
+}
+
+/** The discriminated result of generate(): what answered, or why nothing did. */
+export type GenerateResult =
+  | { ok: true; text: string; model: string; provider: string }
+  | { ok: false; error: string; errorKind: "unavailable" | "timeout" | "rejected" | "provider" };
+
+/**
+ * Ask the daemon's configured model for text, in the middle of a script.
+ *
+ *     const res = await generate({ prompt: "summarise these rows", model: "summaries" });
+ *     if (res.ok) emit({ summary: res.text }); else log.info("generate unavailable: {error}", res);
+ *
+ * A model-side outcome is a value, never a throw -- the result says
+ * unavailable (nothing configured, or a path this surface does not
+ * install), timeout, rejected (the request itself was invalid) or
+ * provider (reached but failed). Only a missing or non-object options
+ * argument throws, because there is no request to describe. The call
+ * goes to the daemon like every other global: local launchers make no
+ * direct provider calls.
+ */
+export async function generate(options: GenerateOptions): Promise<GenerateResult> {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw new TypeError("generate: an options object is required");
+  }
+  let resp: any;
+  try {
+    resp = await TRANSPORT.fetch(base() + "/v1/generate", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-mcpx-session": SESSION,
+        "x-mcpx-call": SESSION,
+        "x-mcpx-cwd": env("MCPX_CWD"),
+        "x-mcpx-pid": env("MCPX_PID"),
+        "x-mcpx-parent-session": env("MCPX_PARENT_SESSION_ID"),
+        "x-mcpx-run": env("MCPX_RUN"),
+        "x-mcpx-settings": asciiHeader(env("MCPX_SETTINGS")),
+      },
+      body: JSON.stringify(options),
+    });
+  } catch (e) {
+    return {
+      ok: false,
+      error: "generate: the daemon could not be reached: " + (e instanceof Error ? e.message : String(e)),
+      errorKind: "provider",
+    };
+  }
+  const body = await resp.json().catch(() => null);
+  if (body && typeof body.ok === "boolean") return body as GenerateResult;
+  return {
+    ok: false,
+    error: "generate: the daemon answered http " + resp.status + " without a result",
+    errorKind: "provider",
+  };
 }
 
 /** Read an MCP resource URI. */
@@ -1963,6 +2034,8 @@ func GlobalDeclarations(nss []Namespace) string {
 	b.WriteString("  const call: typeof __mcpx.call;\n")
 	b.WriteString("  /** Execute multiple tool calls in a single turn. */\n")
 	b.WriteString("  const batch: typeof __mcpx.batch;\n")
+	b.WriteString("  /** Ask the configured model for text, mid-script (#1925). */\n")
+	b.WriteString("  const generate: typeof __mcpx.generate;\n")
 	b.WriteString("  const readResource: typeof __mcpx.readResource;\n")
 	b.WriteString("  /** Hand a file back to whoever asked for this run. */\n")
 	b.WriteString("  const artifact: typeof __mcpx.artifact;\n")

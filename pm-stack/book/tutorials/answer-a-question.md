@@ -101,7 +101,7 @@ One correction to older design text, recorded as D4: the aggregator service neve
 
 When the laptop is unreachable, the console edge holds the action instead of dropping it. The edge replays the held action through the same action table when the host returns. The console's `#more/away` view shows what the edge holds: held actions and kept answers. Do not re-submit a held action from a second surface; the replay delivers the first one.
 
-The edge answer-intake route in the notify relay is a separate path, and it is not routed. See [Tutorial: trace a push notification from event to answer](trace-a-push.md) and D5.
+The edge answer-intake route in the notify relay is a separate path, routed in its code; it is not the live answering path until the laptop-side relay wiring lands. See [Tutorial: trace a push notification from event to answer](trace-a-push.md) and D5.
 
 ## You are done when
 

@@ -66,6 +66,12 @@ CANDIDATES=(
   "$HOME/.claude.json"
   "$HOME/.codex/config.toml"
   "$HOME/.codex/auth.json"
+  # The fleet closure record (#9221): every `fleet gh` close/reopen appends
+  # one fleet-closure/v1 line here, in the fleet state directory
+  # (fleet-config Config::state_dir()). It is the audit trail for closures,
+  # small and irreplaceable — exactly this script's scope — so the backup
+  # set carries it with the rest of the fleet transaction record.
+  "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/closure-records.jsonl"
 )
 
 copied=0

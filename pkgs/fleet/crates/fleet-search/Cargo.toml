@@ -36,6 +36,7 @@ atlas-embed = { path = "../../../atlas-search/crates/atlas-embed", optional = tr
 atlas-proto = { path = "../../../atlas-search/crates/atlas-proto", optional = true }
 
 [dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
 proptest = "1.12"
 # The serve contract tests drive the role over real loopback HTTP with a
 # stub backend, so they name atlas-core's backend trait and types.

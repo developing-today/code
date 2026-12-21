@@ -136,6 +136,11 @@ type leaseState struct {
 	// owned maps server name to the scope key that caller resolved to, for
 	// keys this caller alone can be using.
 	owned map[string]string
+	// owner is the per-user daemon key whose call created this lease, ""
+	// for the daemon owner. Only that key, or the daemon owner, may release
+	// or kill the lease (#21056). It is fixed at creation: a later call from
+	// another key under the same handle joins the lease but does not take it.
+	owner string
 }
 
 // cacheFile is the persisted schema cache.
@@ -278,6 +283,7 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 		p, shared := byPoolID[id]
 		if !shared {
 			p = pool.New(s)
+			p.StateDir = paths.State
 			byPoolID[id] = p
 		}
 		r.pools[s.Name] = p
@@ -291,6 +297,17 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 	}
 	r.warnDeadArgumentRules()
 	return r, nil
+}
+
+// supervisorStateDir returns the state directory supervisor sockets live under:
+// the registry's configured paths.State when set, falling back to
+// mcpclient.StateDir() so paths.state overrides propagate to supervised
+// transports, takeover orphan termination, and startup reaping.
+func (r *Registry) supervisorStateDir() string {
+	if r.paths.State != "" {
+		return r.paths.State
+	}
+	return mcpclient.StateDir()
 }
 
 // warnDeadArgumentRules logs each argument rule (#1986) that matches
@@ -1989,6 +2006,87 @@ func (r *Registry) Tools(namespaces []string) []ToolInfo {
 	return out
 }
 
+// NamespacesFor is Namespaces narrowed to the caller's ceiling: a
+// keyed caller sees only the namespaces its ceiling permits at least
+// one tool in, with the tool count narrowed to the permitted tools, so
+// a denied namespace is absent from the listing rather than merely
+// uncallable. Anonymous callers get the unfiltered listing; a keyed
+// caller whose ceiling cannot be resolved gets the resolution error.
+func (r *Registry) NamespacesFor(ctx context.Context, prof config.Profile) ([]NamespaceInfo, error) {
+	if err := r.refreshExpiredCatalogues(ctx); err != nil {
+		return nil, err
+	}
+	infos := r.Namespaces(prof)
+	ceiling, keyed, err := r.ceilingFor(ctx)
+	if err != nil || !keyed || ceiling.allowsAll() {
+		return infos, err
+	}
+	counts := make(map[string]int)
+	for _, t := range r.Tools(nil) {
+		if ceiling.allowsTool(t.Namespace, t.Tool) {
+			counts[t.Namespace]++
+		}
+	}
+	out := make([]NamespaceInfo, 0, len(infos))
+	for _, info := range infos {
+		n, ok := counts[info.Namespace]
+		if !ok {
+			continue
+		}
+		info.Tools = n
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// ToolsFor is Tools narrowed to the caller's ceiling: a keyed caller
+// sees only the tools its ceiling permits. Anonymous callers get the
+// unfiltered listing; a keyed caller whose ceiling cannot be resolved
+// gets the resolution error.
+func (r *Registry) ToolsFor(ctx context.Context, namespaces []string) ([]ToolInfo, error) {
+	if err := r.refreshExpiredCatalogues(ctx); err != nil {
+		return nil, err
+	}
+	return r.filterToolsForCeiling(ctx, r.Tools(namespaces))
+}
+
+// refreshExpiredCatalogues ensures normal listing paths do not keep serving a
+// modern catalogue after its upstream freshness deadline. The pool retains
+// its existing stale-on-refetch-error behavior and retries on the next read.
+func (r *Registry) refreshExpiredCatalogues(ctx context.Context) error {
+	r.mu.RLock()
+	pools := make([]*pool.Pool, 0, len(r.order))
+	for _, name := range r.order {
+		if p := r.pools[name]; p != nil && p.SchemaExpired() {
+			pools = append(pools, p)
+		}
+	}
+	r.mu.RUnlock()
+	for _, p := range pools {
+		if _, _, err := p.Schemas(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// filterToolsForCeiling drops every tool the context's ceiling does not
+// permit. It is the listing half of authorizeToolCall: what a keyed
+// caller cannot call, it cannot discover either.
+func (r *Registry) filterToolsForCeiling(ctx context.Context, tools []ToolInfo) ([]ToolInfo, error) {
+	ceiling, keyed, err := r.ceilingFor(ctx)
+	if err != nil || !keyed || ceiling.allowsAll() {
+		return tools, err
+	}
+	out := make([]ToolInfo, 0, len(tools))
+	for _, t := range tools {
+		if ceiling.allowsTool(t.Namespace, t.Tool) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
 // Search ranks tools against a free-text query. Exact and prefix matches on
 // the tool name outrank description hits, which is enough to let an agent find
 // the right tool without loading every schema.
@@ -3062,7 +3160,7 @@ func (r *Registry) resolvedFor(p *pool.Pool, cc config.CallContext) config.Resol
 		r.sessMu.Lock()
 		st, ok := r.leases[cc.CallID]
 		if !ok {
-			st = &leaseState{owned: map[string]string{}}
+			st = &leaseState{owned: map[string]string{}, owner: cc.Owner}
 			r.leases[cc.CallID] = st
 		}
 		st.lastSeen = time.Now()
@@ -3086,6 +3184,18 @@ func (r *Registry) warnDegraded(server string, scope config.Scope, key, reason s
 		return
 	}
 	r.logf("server %q: scope %q degraded to %s: %s", server, scope, key, reason)
+}
+
+// LeaseOwner reports the per-user key that created a caller lease ("" for
+// the daemon owner) and whether the handle is a live lease at all (#21056).
+func (r *Registry) LeaseOwner(callID string) (string, bool) {
+	r.sessMu.Lock()
+	defer r.sessMu.Unlock()
+	st, ok := r.leases[callID]
+	if !ok || st == nil {
+		return "", false
+	}
+	return st.owner, true
 }
 
 // ReleaseCaller stops instances created for a caller whose scope made them

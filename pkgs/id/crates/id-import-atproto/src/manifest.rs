@@ -175,8 +175,15 @@ mod tests {
         assert!(!by_rkey("b").deleted);
         assert_eq!(by_rkey("b").cid, Cid::for_bytes(b"b2"));
         assert!(!by_rkey("d").deleted);
-        assert!(by_rkey("c").deleted, "vanished record must be a deletion mark");
-        assert_eq!(by_rkey("c").cid, Cid::for_bytes(b"c1"), "mark keeps the last known CID");
+        assert!(
+            by_rkey("c").deleted,
+            "vanished record must be a deletion mark"
+        );
+        assert_eq!(
+            by_rkey("c").cid,
+            Cid::for_bytes(b"c1"),
+            "mark keeps the last known CID"
+        );
     }
 
     /// Oracle: identical manifests diff to nothing, and a manifest

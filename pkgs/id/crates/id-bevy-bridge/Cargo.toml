@@ -19,7 +19,7 @@ license = "MIT OR Apache-2.0"
 # `bevy_bump_gate_*`) compares projections against recorded golden
 # states; a changed outcome is a mapping bug or a named migration in the
 # corpus, never a silent diff.
-bevy_ecs = "=0.20.1"
+bevy_ecs = "=0.19.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -40,11 +40,14 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]

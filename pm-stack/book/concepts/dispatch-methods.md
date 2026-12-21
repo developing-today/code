@@ -22,7 +22,7 @@ From the PM side, "the queue" is four concrete surfaces:
 
 ## Dispatch method 1: pm-dispatch, launch-or-enqueue
 
-The PM stack's own dispatch service is pm-dispatch (`pm-stack/dispatch/`, `pkgs/pm-dispatch/`): a Bun intake service on port 4879, public as `dispatch.security.cab`. Its single entry point is `POST /v1/sessions`, and the service is API-only; no web UI exists in `dispatch/src/`.
+The PM stack's own dispatch service is pm-dispatch (`pm-stack/dispatch/`, `pkgs/pm-dispatch/`): a Bun intake service on port 4879, public as `dispatch.security.cab`. Its entry points are `POST /v1/sessions` (launch now), `POST /v1/tasks` (enqueue only), and `POST /v1/agent-wake`, with `GET /v1/sessions/<id>` and `GET /v1/tasks/<id>` for status and `GET /health` (alias `GET /api/health`) for health; the service is API-only, and no web UI exists in `dispatch/src/`. This section treats the launch path, `POST /v1/sessions`.
 
 One call performs the launch-or-enqueue sequence:
 

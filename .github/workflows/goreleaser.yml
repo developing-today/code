@@ -28,7 +28,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout the release SHA
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Require a green main-gate for this SHA
@@ -90,11 +90,11 @@ jobs:
           MATRIX_CONTEXT: ${{ toJson(matrix) }}
         run: echo "$MATRIX_CONTEXT"
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           # The release builds pkgs/graph (.goreleaser.yaml: dir
           # sources/graph, and sources is a symlink to pkgs/), so its
@@ -106,7 +106,7 @@ jobs:
           check-latest: true
           cache-dependency-path: pkgs/graph/go.sum
       - name: Run GoReleaser ${{ matrix.working-directory }}
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
           version: v2.18.3

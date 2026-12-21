@@ -48,10 +48,10 @@ Startup prints a warning when a web listener is bound without `--web-token`. On 
 
 | Flag                           | Default | Effect                                                                                                                                                              |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--world`                      | off     | Host a multiplayer world. Requires `--world-admin-token <TOKEN>`.                                                                                                   |
+| `--world`                      | off     | Host a multiplayer world. Requires the `world-state` capability and `--world-admin-token <TOKEN>`.                                                                  |
 | `--world-admin-token <TOKEN>`  | unset   | The admin token for the hosted world. The environment variable `ID_WORLD_ADMIN_TOKEN` sets the same value. The value is never printed in this book.                 |
 | `--world-name <NAME>`          | `lobby` | Name of the default world. Its files live in `.id-worlds/<NAME>/` inside the data directory. The name uses the characters `a-z`, `0-9`, `-` and `_`.                |
-| `--world-module <FILE>`        | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world` and a build with the `sandbox` feature.                                              |
+| `--world-module <FILE>`        | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world`, `world-state` and `sandbox-exec`.                                                   |
 | `--world-checkpoint-every <N>` | `1000`  | Journal events between checkpoints. `0` never trims the journal.                                                                                                    |
 | `--world-max-open <N>`         | `256`   | Maximum open worlds.                                                                                                                                                |
 | `--world-max-sessions <N>`     | `1024`  | Maximum world sessions.                                                                                                                                             |
@@ -99,12 +99,20 @@ id host list    /var/lib/id-primary/.id-worlds
 id host stop    /var/lib/id-primary/.id-worlds lobby --actor alice
 id host start   /var/lib/id-primary/.id-worlds lobby --actor alice
 id host pin     /var/lib/id-primary/.id-worlds lobby
+id host disk-limit /var/lib/id-primary/.id-worlds lobby 10737418240
+id host jurisdiction /var/lib/id-primary/.id-worlds lobby eu
+id host region  /var/lib/id-primary/.id-worlds lobby north lobby-north
 id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.idworld
 ```
 
 - **Start:** opens an asleep world whatever its wake mode is.
 - **Stop:** records the world asleep and drains it. Sessions still attached see the world close.
 - **Archive and restore:** follow the lifecycle. A live world is stopped before it is archived, and an archived world is restored before it starts.
+- **Disk limit:** caps the bytes a world may hold on disk (journal, modules and other files, as `id host inspect` counts them). A world over its limit is not woken, by a client or by `id host start`, until the limit is raised or lifted with `off`. A live world is never paused for it.
+- **Jurisdiction and regions:** `id host jurisdiction` binds a world to a jurisdiction label, and `id host region` binds a region of a coordinator world to a shard world with the same jurisdiction. Both bindings are permanent: repeating one changes nothing, and a different label or shard is refused without changing the host file. Owner registration, handoffs and their recovery read owner jurisdictions from these bindings, never from the caller.
+- **CPU and memory limits:** come from the world's own execution profile, resolved beneath the host's ceilings; a request can only lower a bound. `id host inspect` prints them on its `run-limits` line, marked `(world request)` when the world asked for any. A guest call over its fuel or memory bound is refused and the world stays live.
+- **Egress:** a world's only outbound path is `http.fetch`, bounded by the host's fetch allowlist. A host-mode data root lists no hosts, so `id host inspect` prints `egress none` and a hosted world makes no outbound fetch. Where hosts are listed, each world gets at most 10 fetches a minute, with 2 KiB URLs and 32 KiB responses.
+- **Storage pressure:** `id host propose-archive <root> <asleep-bytes>` lists the asleep worlds whose archiving would bring asleep storage within that budget, least recently changed first. Pinned worlds are never proposed. It only proposes: automation never archives, so nothing changes until you run `id host archive`.
 - **Export:** the node writes the file itself, with the host key at `.id-worlds/host.key`. The path must be one the service may write, such as its state directory.
 - **Restart:** worlds recorded live are reopened after a restart, and a world that fails replay fails the start loudly.
 
@@ -169,10 +177,10 @@ Without a gallery directory, the gallery routes answer 404. Operating the galler
 
 ## Server config and ephemeral mode
 
-| Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--server-config <FILE>` | none    | Load an operator server-config TOML file: provisioned users and groups, create policy, pull policy, budgets, residency and boundaries. A malformed file fails startup and names the parse error. Loading requires a build with the `world` feature. The key list is in [Configuration and environment](../reference/configuration.md). |
-| `--ephemeral`            | off     | Use an in-memory store. All content is lost when the process exits. No `.iroh-store` on disk is the record for an ephemeral node.                                                                                                                                                                                                      |
+| Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--server-config <FILE>` | none    | Load an operator server-config TOML file: provisioned users and groups, create policy, pull policy, budgets, residency and boundaries. A malformed file fails startup and names the parse error. Loading requires `world-state` (legacy alias `world`). The key list is in [Configuration and environment](../reference/configuration.md). |
+| `--ephemeral`            | off     | Use an in-memory store. All content is lost when the process exits. No `.iroh-store` on disk is the record for an ephemeral node.                                                                                                                                                                                                          |
 
 An ephemeral node is the right shape for a throwaway test peer and the wrong shape for anything whose files must survive the terminal closing. Nothing about `--ephemeral` is written to the data directory's store, because there is no store.
 
@@ -188,6 +196,22 @@ Serve reads three environment variables outside the flag parser:
 
 For `--world-mail-command`, serve sets `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` in the child process environment. Those are outputs of serve, not settings an operator provides.
 
+## File-descriptor headroom (Unix)
+
+Before opening stores or listeners, `id serve` checks the inherited soft
+`RLIMIT_NOFILE`. It warns to stderr if a finite limit is below the planning
+estimate: **128 baseline FDs plus two per `--world-max-open` when `--world` is
+on** (journal and journal lock). For example, 256 open worlds estimate 640
+FDs. QUIC sessions share sockets and do not add one FD per session here.
+This estimate is not an exact census or a guarantee against exhaustion.
+
+The warning does not prevent startup or change limits. Raise the shell's
+`ulimit -n` within its hard limit, or configure the service's systemd
+`LimitNOFILE`; reducing `--world-max-open` also reduces the estimate. Infinite
+soft limits do not warn; a failed limit probe warns but permits startup.
+Non-Unix platforms do not run this check. Idle journal FD pooling is not
+implemented by this warning. See the [slice decision and verification oracle](../../../../doc/2026-12-11T11-42-00Z_feature_serve_nofile_warning/2026-12-11T11-42-00Z_feature_serve_nofile_warning.md).
+
 ## The serve lock
 
 While serve runs, the data directory holds `.iroh-serve.lock`. Two readers depend on it:
@@ -195,7 +219,7 @@ While serve runs, the data directory holds `.iroh-serve.lock`. Two readers depen
 - a second `id serve` in the same data directory cannot take the store while the first holds it;
 - the REPL detects the lock at startup and switches to its Remote mode, proxying operations to the running serve instead of opening the store directly. See [The interactive REPL](../reference/repl.md).
 
-The lock file name is `.iroh-serve.lock`, from the constant `SERVE_LOCK` in `id-core`. A module comment in `serve.rs` spells a different name, `.id-serve-lock`; that spelling is wrong and no file with that name is created. This is disagreement CLI-5 in the survey record. Deleting a lock file by hand is not a procedure this book documents: stop the serve process that owns the directory. What to do when a lock outlives its process is in [Troubleshooting](troubleshooting.md), marked there as unverified because the surveys record no stale-lock recovery path in the code.
+The lock file name is `.iroh-serve.lock`, from the constant `SERVE_LOCK` in `id-core`. A module comment in `serve.rs` spells a different name, `.id-serve-lock`; that spelling is wrong and no file with that name is created. This is disagreement CLI-5 in the survey record. Deleting a lock file by hand is not normally needed on Unix: the next serve start and the REPL's lock read both probe the recorded PID (and, on Linux when both start times are available, the process start time) and remove a lock whose owner is dead, so an ordinary crash does not require operator cleanup. Non-Unix platforms do not reclaim automatically, and a malformed or copied lock can need manual removal. What to do when a lock outlives its process, including the manual-removal fallback, is in [Troubleshooting](troubleshooting.md).
 
 ## Publications on a running serve
 
@@ -208,8 +232,8 @@ The hosted edition is a Cloudflare Worker package, `pkgs/id/hosted-worker`, with
 - The package is a **local-only scaffold**. Its `wrangler.toml` header states that the config is for `wrangler dev` and tests, and that no account-level deployment, production binding or billable resource is authorised by the package. Deployment and the real-account jurisdiction canary are gated on issues #2285 and #3403.
 - An operator today can run it locally under `wrangler dev` and run its test harness (`wrangler.test.toml`). An operator today cannot deploy it as a production service from this package, point real users at it, or treat it as a running hosted node. There is no hosted URL in the source.
 - Locally, the Worker **fails closed**: local workerd does not implement jurisdiction restrictions, so the application Worker returns 503 with the error `jurisdiction_unavailable` for every fully valid request, by design. That response locally is the correct behaviour, not an outage. See [Troubleshooting](troubleshooting.md).
-- The Worker's front door does not authenticate end users itself. It consumes context headers (`X-Binding-Id`, `X-Jurisdiction`, and `X-Iroh-Id`) set by an authenticated internal caller; the binding ceremony that produces them is native code, in `pkgs/id/src/hosted_binding.rs`. The Worker strips every client-supplied internal header and re-sets them internally before forwarding to the `UserDO` through the jurisdiction-restricted namespace only.
-- Its bindings, in the local config, are the Durable Object namespace `USERS` (class `UserDO`), the R2 bucket binding `BLOBS` (bucket name `id-hosted-blobs`, local emulation only), and the optional string variables `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL` and `BRIDGE_WAITING_MAX_AGE_MS`.
+- The Worker's front door authenticates callers itself (#15479): the bearer credential is resolved through the `FRONT_DOOR_CALLERS` directory to the caller's binding and jurisdiction, and the central tenancy registry (`TENANCY_DB`) must show that binding and its account active; client-supplied context headers (`X-Binding-Id`, `X-Jurisdiction`, and `X-Iroh-Id`) grant nothing on their own. The binding ceremony is native code, in `pkgs/id/src/hosted_binding.rs`. The Worker strips every client-supplied internal header and re-sets them internally from the resolved record before forwarding to the `UserDO` through the jurisdiction-restricted namespace only.
+- Its bindings, in the local config, are the Durable Object namespaces `USERS` (class `UserDO`), `TENANT_OPS` (class `TenantOpsDO`) and `PUBLIC_PLANE` (class `PublicPlaneDO`), the D1 registry binding `TENANCY_DB`, the R2 bucket bindings `BLOBS_US`, `BLOBS_EU` and `BLOBS_FEDRAMP` (bucket names `id-hosted-blobs-us`, `id-hosted-blobs-eu` and `id-hosted-blobs-fedramp`, local emulation only), and the optional string variables `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`, `FRONT_DOOR_CALLERS` and `MIGRATION_OPERATOR_TOKEN`.
 
 What the hosted edition would hold for a bound user, once deployed, is one `UserDO` per binding ID holding that user's key-value data, blob references and a signed-object bridge store. The routes are in [The hosted Worker API](../reference/hosted-worker.md) and the design is in [The hosted edition](../concepts/hosted.md). Neither chapter changes the status above: scaffold, local only.
 

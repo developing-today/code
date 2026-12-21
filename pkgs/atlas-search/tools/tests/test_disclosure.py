@@ -199,6 +199,31 @@ class DisclosureOutputTests(unittest.TestCase):
             ["shareable", "public", "personal", "internal"],
         )
 
+    def test_filter_description_emits_canonical_max_sensitivity(self):
+        # Golden oracle: the public rung contract is
+        # public < internal < private < sensitive; input aliases stay legacy.
+        for legacy, canonical in (
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+        ):
+            args = SimpleNamespace(
+                kind=None,
+                topic=None,
+                project=None,
+                client=None,
+                since=None,
+                until=None,
+                max_sensitivity=legacy,
+                context="local-owner",
+            )
+            with self.subTest(legacy=legacy):
+                self.assertEqual(
+                    atlas_search.Filters(args).describe()["max_sensitivity"],
+                    canonical,
+                )
+
     def test_canonical_published_labels_are_read_at_their_own_boundary(self):
         # Oracle: the ladder order; canonical aliases must admit exactly
         # their own rung and every less-restricted rung.

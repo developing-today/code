@@ -74,6 +74,7 @@ func (r *Registry) Reload(cfg *config.Config) (added, removed []string, err erro
 		}
 		if !kept {
 			p = pool.New(s)
+			p.StateDir = r.paths.State
 			p.Hooks = r.hooks
 			fresh[id] = p
 			added = append(added, s.Name)

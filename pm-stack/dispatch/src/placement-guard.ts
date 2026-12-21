@@ -10,6 +10,12 @@ export interface PlacementGuardConfig {
    * placement-record exactly as the claim path consumes it (#15851):
    * a stopped pool refuses the launch before any session is created. */
   hardStopsFile?: string;
+  /** The dispatcher's own default route (PM_DISPATCH_PLACEMENT_DEFAULT_
+   * MODEL), resolved BEFORE the guard for launches whose request names
+   * no model (#16612 remainder): the guard records the resolved route
+   * and the caller pins the session to it, so the record is truthful.
+   * Null leaves no-model launches skipped, exactly as before. */
+  defaultModel?: ModelRef | null;
   logError?: (line: string) => void;
 }
 
@@ -108,9 +114,13 @@ export function placementForModel(model: ModelRef | null, activeGoAccountLabel?:
  * resolved to its active account, ClinePass hints, the unambiguous
  * serviceIdFor ports (Meta, OpenDesign, CommandCode), and the per-model
  * Antigravity split (antigravityPoolId). Credential-split
- * (_openai) providers, plus unknown/default routes, stay skipped (their seatings carry the
+ * (_openai) providers and unknown routes stay skipped (their seatings carry the
  * countable skipped trace below, because placement-record truthfully
- * cannot record a pool-drawn option without naming its pool).
+ * cannot record a pool-drawn option without naming its pool). A launch
+ * with no model in its request resolves the dispatcher's configured
+ * default route (config.defaultModel) before the guard runs, so it is
+ * recorded — and seated on — that route; with no default configured it
+ * stays skipped like an unknown route.
  *
  * Every record the helper emits is written to the dispatcher log as a
  * single `placement-record: {json}` line carrying the #4986 record
@@ -130,16 +140,27 @@ export function enforcePlacementGuard(
   // Unguarded seatings leave a countable trace so the steward can score
   // guard coverage from the dispatcher log instead of reconstructing it
   // from quota archaeology (issue #2732, acceptance 2).
-  if (!request.model) {
+  // Resolve the dispatcher's default route BEFORE the guard (#16612):
+  // a no-model launch otherwise picks its route downstream, where no
+  // record can name its pool. The resolved model is what the caller
+  // seats the session on (via the returned placement), so the record
+  // below describes the launch that actually happens.
+  const model = request.model ?? config.defaultModel ?? null;
+  if (!model) {
     log(
       `placement-guard: skipped: no model in request (default route unresolved) for queue task ${request.taskId} / ${request.repo}`,
     );
     return null;
   }
-  const placement = placementForModel(request.model, request.activeGoAccountLabel);
+  if (!request.model) {
+    log(
+      `placement-guard: default route resolved to ${model.providerID}/${model.id} for queue task ${request.taskId} / ${request.repo}`,
+    );
+  }
+  const placement = placementForModel(model, request.activeGoAccountLabel);
   if (!placement) {
     log(
-      `placement-guard: skipped: provider ${request.model.providerID} has no pool mapping for queue task ${request.taskId} / ${request.repo}`,
+      `placement-guard: skipped: provider ${model.providerID} has no pool mapping for queue task ${request.taskId} / ${request.repo}`,
     );
     return null;
   }

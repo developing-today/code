@@ -41,13 +41,13 @@ Service configuration lives in **`~/.local/state/atlas-search/service.json`**, m
 
 The clamp is the security property: the server computes `effective = min(requested, token ceiling cap)`, records the effective ceiling on the job, and reports it in the result envelope. Raising a cap is a local edit by the user in that file — never something a request can do. The v1 client set and caps, as designed and configured:
 
-| Client                                                             | Ceiling cap      |
-| ------------------------------------------------------------------ | ---------------- |
-| The user's CLI on the laptop (`drew-cli`)                          | `secret-bearing` |
-| OpenChamber sessions                                               | `personal`       |
-| Fork / OpenCode agents                                             | `personal`       |
-| Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`) | `personal`       |
-| The Worker (`cf-worker`)                                           | `personal`       |
+| Client                                                              | Ceiling cap      |
+| ------------------------------------------------------------------- | ---------------- |
+| The user's CLI on the laptop (`owner-cli`; legacy alias `drew-cli`) | `secret-bearing` |
+| OpenChamber sessions                                                | `personal`       |
+| Fork / OpenCode agents                                              | `personal`       |
+| Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`)  | `personal`       |
+| The Worker (`cf-worker`)                                            | `personal`       |
 
 Aster is explicitly not a v1 client. The sensitivity ladder and the context intersection that further narrows a request are in [Sensitivity tiers and client ceilings](../concepts/sensitivity.md); the full variable and file inventory is in [Configuration and environment](../reference/configuration.md).
 
@@ -73,24 +73,24 @@ A service that answers `/health` with `embedder_state` not yet ready will still 
 
 ## The Worker in production
 
-The Worker is the package in `pkgs/atlas-search/worker/`: name `atlas-search`, deployed to the fleet Cloudflare account's workers.dev subdomain, reached at `https://atlas-search.developing-today.workers.dev`. Its deploy source of truth is **`cloudflare.config.ts`**; `wrangler.toml` drives local development and tests only, and the two files must be kept in step (bindings were verified field-for-field, including the shared D1 placeholder id below).
+The Worker is the package in `pkgs/atlas-search/worker/`: name `atlas-search`, deployed to the fleet Cloudflare account's workers.dev subdomain, reached at `https://atlas-search.developing-today.workers.dev`. Its deploy source of truth is **`cloudflare.config.ts`**; `wrangler.toml` drives local development, tests, and D1 migrations, and the two files must be kept in step (including the provisioned D1 id below).
 
 ### Routes and the gate
 
-Five public routes: `GET /health` (open, liveness only, returns `{ "status": "ok", "service": "atlas-search-worker" }`), `POST /v1/search`, `GET /v1/cache/inspect`, `POST /v1/cache/purge`, and `POST /mcp` — the one-tool MCP surface in [The Atlas MCP server](../reference/mcp.md). Everything else is a 404.
+Ten public routes: `GET /health` (open, liveness only, returns `{ "status": "ok", "service": "atlas-search-worker" }`), `GET /version` (open, the version answer), `POST /v1/search`, `GET /v1/cache/inspect`, `POST /v1/cache/purge`, the four gate-checked retained-object admin routes (`POST /v1/admin/retained/audit`, `GET /v1/admin/retained/compare`, `POST /v1/admin/retained/report`, `POST /v1/admin/retained/promote` — see [Retained objects](../reference/retained-objects.md)), and `POST /mcp` — the one-tool MCP surface in [The Atlas MCP server](../reference/mcp.md). Everything else is a 404.
 
-Every route except `/health` is gated. REST routes use the shared `GATE_TOKEN`. `/mcp` uses the optional `AGENT_TOKENS` secret when configured: a JSON object maps stable agent ids to distinct bearer tokens, and the Worker derives `agent_id` from the matching credential (never from a request field or header). With that map configured, the shared token is not accepted on `/mcp`; without it, the legacy `GATE_TOKEN` resolves to `hosted-per-user`. Token comparisons hash both values and XOR-fold the digests. Valid MCP searches emit a structured Worker log event with the authenticated agent id, query SHA-256, k, status, and cache outcome; raw query text is not logged. Per-agent backend ceilings and corpus scoping are not implemented by this slice.
+Every route except `/health` and `/version` is gated. REST routes use the shared `GATE_TOKEN`. `/mcp` uses the optional `AGENT_TOKENS` secret when configured: a JSON object maps stable agent ids to distinct bearer tokens, and the Worker derives `agent_id` from the matching credential (never from a request field or header). With that map configured, the shared token is not accepted on `/mcp`; without it, the legacy `GATE_TOKEN` resolves to `hosted-per-user`. Token comparisons hash both values and XOR-fold the digests. Valid MCP searches emit a structured Worker log event with the authenticated agent id, query SHA-256, k, status, and cache outcome; raw query text is not logged. Per-agent backend ceilings and corpus scoping are not implemented by this slice.
 
 ### Bindings, variables, and secrets (names only)
 
 | Binding / variable  | Kind           | Target / value                                                                                                                                                                                                                 |
 | ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `QUERY_CACHE`       | Durable Object | Class `QueryCache` in this Worker, SQLite-backed (`new_sqlite_classes`, migration tag `v1`) — the per-query cache; see [The service and the Worker](../concepts/service-and-worker.md)                                         |
-| `HOT_CACHE`         | D1 database    | Database `atlas-hot-cache`. The committed `database_id` in both config files is a local placeholder (`00000000-0000-0000-0000-000000000001`), replaced with the real id when the database is created at deploy time            |
+| `HOT_CACHE`         | D1 database    | Database `atlas-hot-cache`, id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; its migrations also hold the Atlas Worker version registry                                                                                              |
 | `SERVICE_BASE`      | Plain variable | `https://atlas-search.security.cab` — the tunnel hostname of the laptop service. Every service call is `fetch` against this base                                                                                               |
 | `HOT_CACHE_ENABLED` | Plain variable | `"false"` as committed. Only the literal string `"true"` enables the D1 store — and today that still changes nothing, because the store is not wired into the request path (#13105); see [Troubleshooting](troubleshooting.md) |
 
-Secrets are set with `wrangler secret put` or uploaded with the new version at deploy time; values are never in either config file:
+Secrets are uploaded with each new version by the Atlas programme workflow; values are never in either config file:
 
 | Secret name                                 | Purpose                                                                                                                                                               |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -99,20 +99,23 @@ Secrets are set with `wrangler secret put` or uploaded with the new version at d
 | `SERVICE_TOKEN`                             | The service's `cf-worker` client token (service-side cap `personal`), presented as a bearer on every service call                                                     |
 | `ACCESS_CLIENT_ID` / `ACCESS_CLIENT_SECRET` | The Cloudflare Access service token for `atlas-search.security.cab`, presented as the `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers on every service call |
 
-At deploy time these are assembled from fleet secrets under the names `atlas.search-worker-gate-token`, `atlas.search-cf-worker-token`, `cloudflare.access-atlas-search-client-id`, and `cloudflare.access-atlas-search-client-secret`, plus `cloudflare.api-token-account-wide` for the `cf` CLI itself. The Worker holds **no Turso credentials and no shard list**: fan-out, shard discovery, manifest reads, and merging all live in the laptop service.
+The main-only `atlas-search-production` GitHub environment holds these runtime secrets, sourced by name from Fleet: `atlas.search-worker-gate-token`, `atlas.search-cf-worker-token`, `cloudflare.access-atlas-search-client-id`, and `cloudflare.access-atlas-search-client-secret`. The `cf` CLI uses the existing `CLOUDFLARE_API_TOKEN` and account ID. The Worker holds **no Turso credentials and no shard list**: fan-out, shard discovery, manifest reads, and merging all live in the laptop service.
 
-Outbound, the Worker pins its identity at compile time: ceiling `personal`, disclosure context `hosted-per-user`, model `Snowflake/snowflake-arctic-embed-m-v2.0` at 768 dimensions. No request field, header, or environment variable can change any of them, and the Worker verifies the service's reported `effective_ceiling` is `personal` before anything is cached. There are no application-level timeouts in the Worker — outbound calls run unbounded, subject only to Cloudflare platform limits.
+Outbound, the Worker pins its identity at compile time: ceiling `personal`, disclosure context `hosted-per-user`, model `Snowflake/snowflake-arctic-embed-m-v2.0` at 768 dimensions. No request field, header, or environment variable can change any of them. The service reports the clamped ceiling as its canonical rung name (`internal` for this pinned `personal` ceiling); the Worker accepts either spelling and verifies the exact rung before anything is cached. There are no application-level timeouts in the Worker — outbound calls run unbounded, subject only to Cloudflare platform limits.
 
 ### Deploying and rolling back the Worker
 
-Deploys go through the sanctioned `cf` binary's versions flow, not a bare `wrangler deploy`:
+Routine releases use `.github/workflows/atlas-search-worker-deploy.yml`, through the sanctioned `cf` binary's versions flow, not a bare `wrangler deploy`:
 
-1. Assemble a throwaway secrets file from the fleet secrets, by name.
-2. Create the new version with that secrets file (`cf workers versions create --secrets-file …`; the package's `deploy` script is `cf workers versions create`), so no version ever deploys without its gate and service tokens.
-3. Verify the bindings on the new version.
-4. Create a deployment at 100%.
+1. Test the source and apply pending `atlas-hot-cache` D1 migrations.
+2. Assemble a mode-0600 throwaway secrets file from the environment secrets.
+3. Create the new version with that file (`cf workers versions create --secrets-file …`), then verify its bindings.
+4. Keep the serving version at 100%, stage the candidate at 0%, and require its `/version` endpoint to answer the merge SHA through a version override before promotion.
+5. Promote to 100% and verify `/health`, normal `/version`, the `atlas_versions` rows, and `workers.json`.
 
-Rollback is a new deployment at the previous version id — no upload needed. Local development is `wrangler dev`; the test suite is `vitest run` (the package's `test` script), and `tsc --noEmit` is its `typecheck` script.
+Every deploy is recorded in that registry (G4, #18610): the deploy step runs the Worker's `record-deploy` script (`bun run record-deploy -- --version-id <id> --commit <sha> --event upload --tag git-<sha12>` after the upload, and again with `--event promotion` after the promotion) once per upload, promotion and rollback, appending one `worker` row per event — kind `worker`, name `atlas-search`, version the Cloudflare version id, digest the SHA-256 of `worker<TAB>atlas-search<TAB><version-id><TAB><commit>`, and the commit, tag, event and rollback-of detail as JSON in `source`. The script inserts through `wrangler d1 execute` against `atlas-hot-cache`; the row it appends is the one `VersionRegistry.recordWorkerDeploy` builds in `src/version_registry.ts`.
+
+Rollback is a new deployment at the previous version id — no upload needed — and the rollback itself is recorded the same way, with `--event rollback --rollback-of <version rolled back from>` (the script rejects a rollback recording without `--rollback-of`). Manual `cf workers versions` commands remain for operator recovery. Local development is `wrangler dev`; the test suite is `vitest run` (the package's `test` script), and `tsc --noEmit` is its `typecheck` script.
 
 ## Restarts: what is lost, what survives
 

@@ -40,10 +40,10 @@ impl<'a> PdsClient<'a> {
 
     fn get_json(&mut self, path_and_query: &str) -> Result<Json> {
         let url = format!("{}{path_and_query}", self.endpoint);
-        let body = self
-            .fetcher
-            .get(&url)
-            .map_err(|message| Error::Fetch { url: url.clone(), message })?;
+        let body = self.fetcher.get(&url).map_err(|message| Error::Fetch {
+            url: url.clone(),
+            message,
+        })?;
         Ok(serde_json::from_slice(&body)?)
     }
 
@@ -109,6 +109,23 @@ impl<'a> PdsClient<'a> {
             "{}/xrpc/com.atproto.sync.getRepo?did={}",
             self.endpoint,
             url_encode(did)
+        );
+        self.fetcher
+            .get(&url)
+            .map_err(|message| Error::Fetch { url, message })
+    }
+
+    /// Fetch one blob's bytes (`com.atproto.sync.getBlob`). The bytes
+    /// are **not** verified by this call — a PDS can serve anything —
+    /// verification is the caller's step: the bytes must hash to `cid`
+    /// (see [`crate::blobs::fetch_missing_blobs`], which checks before
+    /// storing).
+    pub fn get_blob(&mut self, did: &str, cid: &crate::cid::Cid) -> Result<Vec<u8>> {
+        let url = format!(
+            "{}/xrpc/com.atproto.sync.getBlob?did={}&cid={}",
+            self.endpoint,
+            url_encode(did),
+            url_encode(&cid.to_string())
         );
         self.fetcher
             .get(&url)

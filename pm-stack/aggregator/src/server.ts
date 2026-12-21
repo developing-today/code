@@ -12,13 +12,12 @@
 // server-pages.ts, the Response constructors in server-respond.ts,
 // and the write / alert / decision route families in
 // server-write-routes.ts, server-alert-routes.ts and
-// server-decision-routes.ts. This file keeps the read routes, the
-// dispatch order, and the bootstrap.
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+// server-decision-routes.ts; the metadata webhook wiring lives in
+// server-metadata-webhook.ts (#23798). This file keeps the read
+// routes, the dispatch order, and the bootstrap.
+import { readFile, stat } from "node:fs/promises";
+import { quotaResearchResponse } from "./quota-research.ts";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
 import { buildQuotaAnalytics, primeAttemptAggregates, type QuotaAnalytics } from "./analytics-store.ts";
 import { readRouteApiTarget } from "./route-rollup.ts";
 import { decodePathSegment } from "./path-segment.ts";
@@ -33,37 +32,30 @@ import { freshnessDeliveryResponse } from "./freshness-delivery.ts";
 import { activityCoverageHtml, gapsHtml, ACTIVITY_SOURCE_COVERAGE } from "./activity.ts";
 import { unconfiguredGithubStatus } from "./github-hot-list.ts";
 import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "./outcome-view.ts";
+import { renderOutcomesPage } from "./outcome-page.ts";
 import { OutcomeFactStore } from "./outcome-attribution.ts";
+import { FileOutcomeQualityLinkSource } from "./outcome-quality-links.ts";
 import { itemServiceLinks } from "./service-links.ts";
 import { sectionPoolIdsFromConfig } from "./aa.ts";
-import { listOpenNeedsDrew } from "./needs-drew.ts";
+import { listOpenNeedsUser } from "./needs-drew.ts";
 import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./decisions.ts";
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
-import { resolveBwsSecret } from "./secrets.ts";
-import {
-  buildEpicSlugMap,
-  isConfirmedParentAbsent,
-  openMetadataStore,
-  parseNativeParentResponse,
-  type EpicSlugMap,
-  type IngestionItem,
-  type NativeParentLookup,
-} from "./metadata-ingestion.ts";
-import { fleetMetadataDbPath } from "./metadata-db.ts";
-import { createMetadataWebhookHandler } from "./webhook-listener.ts";
+import { metadataWebhookHandler } from "./server-metadata-webhook.ts";
 import { requireHome } from "./home.ts";
 import { createPromptWsSession, type PromptWsSession } from "./prompt-ws.ts";
 import { readHostHealthSnapshot } from "./host-health.ts";
 import { startPmCoreSchedulers } from "./pm-core-wiring.ts";
+import { startPmCoreProjectorListener } from "./pm-core-projector-listener.ts";
 import { startNotifyRelay } from "./notify-relay.ts";
+import { defaultReportSchedulerLocation, startDailyReportScheduler } from "./report-scheduler.ts";
 import { applyEdgeAnswer } from "./needs-drew-answer.ts";
 import { alertsIntakeAuthorized } from "./server-alert-routes.ts";
 import { computeEditionDrift, type EditionDrift } from "./edition-drift.ts";
 import { manifestRouteFor } from "./pages.ts";
 import { allRefs, filterAttentionViewByRefs, projectPace, type RoadmapGrain } from "./derive.ts";
 import { roadmapDriftReport } from "./roadmap-reconcile.ts";
-import type { DashComment, ProjectPoolItem } from "./model.ts";
+import type { DashComment, GhItem, ProjectPoolItem, RefKey } from "./model.ts";
 import { buildEpicRollups } from "./epics.ts";
 import { buildProgramData } from "./program.ts";
 import { buildReleaseSnapshots } from "./releases.ts";
@@ -111,6 +103,7 @@ import {
   renderRoadmap,
   renderSearch,
   renderServiceDetail,
+  layout,
   renderSessions,
   renderToday,
   renderTodayBody,
@@ -120,23 +113,26 @@ import {
 import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
-import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { getAlertsStore, startAlertEngine } from "./alerts.ts";
+import { consoleCandidateStore } from "./console-candidates.ts";
+import { startSpendRollupIngestion } from "./spend-ingestion.ts";
 import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
-import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
+import { recordSwProbe, swProbeSummary } from "./push.ts";
 import { renderDigest, esc } from "./render.ts";
 import type { QueueSnapshot } from "./queue.ts";
+import { projectQueuePanelData } from "./project-queue-panel.ts";
+export { buildProjectWorkViews, projectQueuePanelData } from "./project-queue-panel.ts";
+export type { ProjectQueuePanelData } from "./project-queue-panel.ts";
+import { readPushCensusForHealth } from "./push-census-health.ts";
 import { deriveSoleDoorPoolIds, type NotificationSnapshot } from "./notifications.ts";
 import { readJsonBody } from "./request-body.ts";
 import { parseRegistryQuery, queryRegistry } from "./registry-view.ts";
 import { addConsoleShortcut } from "./console-gate.ts";
 import type { Source } from "./source.ts";
 import { boardJsonBody, boardJsonViewBody } from "./board-json.ts";
-import { sampleSloFacets } from "./slo-sampler.ts";
-import type { EscalationSink } from "./escalation.ts";
-import { createEscalationTicker, escalationDelivery, escalationJournalLine } from "./escalation-tick.ts";
-import { emptyState } from "./remediation.ts";
 import { computeFlowAnalytics } from "./flow-analytics.ts";
+import { buildEscalationTicker, startSnapshotIngestion, startSloSampler } from "./server-schedulers.ts";
 import { FORECAST_CONTRACT_VERSION } from "./forecast-contract.ts";
 import {
   cfg,
@@ -146,6 +142,8 @@ import {
   sloJournal,
   promptsStore,
   loadSpendCards,
+  costAnomalyEvidence,
+  spendRollupIngestion,
   readyAgentDispatchStates,
   coverageSnapshot,
   actionsStore,
@@ -172,6 +170,8 @@ import {
 } from "./server-wiring.ts";
 import { json, jsonCompact, html, serviceWorkerResponse } from "./server-respond.ts";
 import { paginateSearchResults, parseSearchPagination, SEARCH_DEFAULT_LIMIT } from "./search-view.ts";
+import { AskService, renderAsk, type AskSource } from "./ask.ts";
+import { renderProposal, validateAskProposal } from "./ask-proposals.ts";
 import { questionsHtml, PWA_MANIFEST } from "./server-pages.ts";
 import {
   boardContext,
@@ -206,6 +206,7 @@ import {
   handleSpacesTimelineRead,
   handleReportWriteRoutes,
   handleIdentityRoutes,
+  handleAskWriteRoutes,
   handleWriteRoutes,
 } from "./server-write-routes.ts";
 import {
@@ -224,185 +225,64 @@ import {
   handleDecisionTailRoutes,
 } from "./server-decision-routes.ts";
 
-function runMetadataFleet(args: string[], input?: string): Promise<string> {
-  const fleetBin = process.env.FLEET_BIN ?? "fleet";
-  return new Promise((resolve, reject) => {
-    const child = execFile(fleetBin, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }, (error, stdout) =>
-      error ? reject(new Error(`fleet ${args[0]} failed: ${(error as Error).message}`)) : resolve(stdout),
-    );
-    if (input !== undefined && child.stdin) {
-      child.stdin.write(input);
-      child.stdin.end();
-    }
-  });
-}
-
-async function withMetadataTempFile<T>(prefix: string, content: string, run: (path: string) => Promise<T>): Promise<T> {
-  const directory = await mkdtemp(join(tmpdir(), prefix));
-  const path = join(directory, "payload.json");
-  try {
-    await writeFile(path, content, { mode: 0o600 });
-    return await run(path);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
-
-const metadataDbPath = fleetMetadataDbPath();
-const metadataDb = openMetadataStore(metadataDbPath, (path) => new Database(path));
-const metadataWebhookHandler = createMetadataWebhookHandler({
-  secret: () => resolveBwsSecret("pm-aggregator.github-webhook-secret"),
-  db: metadataDb,
-  epicSlugs: async (item: IngestionItem): Promise<EpicSlugMap> => {
-    // #16011: server-side kind/epic filtering, so the catalog covers all
-    // matching epics instead of filtering after an unfiltered 1000-item
-    // scan window.
-    const output = await runMetadataFleet([
-      "gh",
-      "issue",
-      "list",
-      "--repo",
-      item.repo,
-      "--state",
-      "all",
-      "--label",
-      "kind/epic",
-      "--limit",
-      "1000",
-      "--json",
-      "number,labels",
-    ]);
-    const rows: unknown = JSON.parse(output);
-    if (!Array.isArray(rows)) throw new Error(`unexpected epic list shape for ${item.repo}`);
-    return buildEpicSlugMap(rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[], item.repo);
-  },
-  resolveNativeParent: async (item: { repo: string; number: number }): Promise<NativeParentLookup> => {
-    // #16011: same authoritative contract as the sweeper — a confirmed
-    // 404 means no native parent (null); anything else is retryable
-    // (undefined) and the handler answers non-2xx without writes.
-    let stdout: string;
-    try {
-      stdout = await runMetadataFleet([
-        "gh",
-        "api",
-        `repos/${item.repo}/issues/${item.number}/parent`,
-        "--jq",
-        "{number: .number, repo_url: .repository_url}",
-      ]);
-    } catch (error) {
-      return isConfirmedParentAbsent(error) ? null : undefined;
-    }
-    return parseNativeParentResponse(stdout);
-  },
-  writeBack: async (item, body) => {
-    await withMetadataTempFile("pm-metadata-webhook-", body, async (path) => {
-      await runMetadataFleet([
-        "gh",
-        item.kind === "issue" ? "issue" : "pr",
-        "edit",
-        String(item.number),
-        "--repo",
-        item.repo,
-        "--body-file",
-        path,
-      ]);
-    });
-  },
-  readCurrent: async (item) => {
-    // Stale-snapshot protection (issue #16012): re-read the live item
-    // the snapshot check ran on, mapped like the sweeper's fetchOne so
-    // the recompute sees the same shape. Null (fetch failure or
-    // unparseable shape) skips the write-back; the stored row stands
-    // and the sweeper converges on its next pass. The native parent is
-    // carried over: the webhook path never resolves it (the sweeper's
-    // native-parent lookup covers that on its pass).
-    const command = item.kind === "issue" ? "issue" : "pr";
-    const fields =
-      item.kind === "issue"
-        ? "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt"
-        : "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt,mergedAt";
-    let raw: unknown;
-    try {
-      const output = await runMetadataFleet([
-        "gh",
-        command,
-        "view",
-        String(item.number),
-        "--repo",
-        item.repo,
-        "--json",
-        fields,
-      ]);
-      raw = JSON.parse(output) as unknown;
-    } catch {
-      return null;
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const viewed = raw as {
-      number?: unknown;
-      title?: unknown;
-      body?: unknown;
-      labels?: (string | { name?: unknown })[];
-      milestone?: { title?: unknown; dueOn?: unknown } | null;
-      state?: unknown;
-      author?: { login?: unknown } | null;
-      createdAt?: unknown;
-      updatedAt?: unknown;
-      closedAt?: unknown;
-      mergedAt?: unknown;
-    };
-    if (!Number.isSafeInteger(viewed.number) || (viewed.number as number) !== item.number) return null;
-    if (
-      typeof viewed.title !== "string" ||
-      typeof viewed.createdAt !== "string" ||
-      typeof viewed.updatedAt !== "string"
-    ) {
-      return null;
-    }
-    return {
-      repo: item.repo,
-      number: item.number,
-      kind: item.kind,
-      title: viewed.title,
-      body: typeof viewed.body === "string" ? viewed.body : null,
-      labels: (viewed.labels ?? [])
-        .map((label) => (typeof label === "string" ? label : String(label.name ?? "")))
-        .filter(Boolean),
-      milestoneTitle: typeof viewed.milestone?.title === "string" ? viewed.milestone.title : null,
-      milestoneDueOn: typeof viewed.milestone?.dueOn === "string" ? viewed.milestone.dueOn : null,
-      state: String(viewed.state ?? "OPEN").toUpperCase(),
-      author: typeof viewed.author?.login === "string" ? viewed.author.login : "unknown",
-      createdAt: viewed.createdAt,
-      updatedAt: viewed.updatedAt,
-      closedAt:
-        typeof viewed.closedAt === "string"
-          ? viewed.closedAt
-          : typeof viewed.mergedAt === "string"
-            ? viewed.mergedAt
-            : null,
-      nativeParent: item.nativeParent ?? null,
-    };
-  },
-  enqueueTriage: async (packet) => {
-    await withMetadataTempFile("pm-metadata-triage-", JSON.stringify(packet, null, 2), async (path) => {
-      await runMetadataFleet(["queue", "enqueue", path, "--queue", "repo-health-code-pilot"]);
-    });
-  },
-});
-
-/** #14084 S2: the census read behind /api/push-census.json and the
- * /api/health pushCensus field. Null store reads as unavailable. */
-async function readPushCensusForHealth(): Promise<unknown> {
-  const store = await getAlertsStore();
-  if (!store) return { available: false };
-  return readPushCensus(store.registryClient(), store.itemStages());
-}
-
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const prov = () => source.provenance();
   const provDetail = () => source.provenanceDetail?.();
+
+  // #18557 (#1255 v1 slice 1): grounded, read-only /ask. The readers are
+  // the aggregator's named read models only; observedAt is the newest
+  // record stamp the read carried, and fixture provenance is passed
+  // through so fixture-backed answers are named as such. The service is
+  // constructed per request from readers alone — no action store, no
+  // fetch — so this surface cannot write.
+  const askService = () =>
+    new AskService([
+      {
+        name: "projects",
+        label: "Project pool",
+        read: async () => {
+          const pool = await source.projects();
+          return {
+            observedAt: pool.reduce<string | null>(
+              (max, p) => (p.updatedAt && (max === null || p.updatedAt > max) ? p.updatedAt : max),
+              null,
+            ),
+            fixture: prov().items.includes("fixture"),
+            rows: pool.map((p) => ({
+              ref: p.ref,
+              title: p.title,
+              url: p.issueUrl,
+              text: `${p.ref} “${p.title}” is ${p.state}${p.status ? `, project status ${p.status}` : ""}.`,
+              updatedAt: p.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+      {
+        name: "board",
+        label: "Board",
+        read: async () => {
+          const board = await source.board();
+          return {
+            observedAt: board.reduce<string | null>(
+              (max, b) => (b.updatedAt && (max === null || b.updatedAt > max) ? b.updatedAt : max),
+              null,
+            ),
+            fixture: prov().board.includes("fixture"),
+            rows: board.map((b) => ({
+              ref: b.links[0]?.ref ?? b.id,
+              title: b.title,
+              url:
+                b.kaneoUrl ?? (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
+              text: `${b.title} is ${b.status} on the board (${b.repo}).`,
+              updatedAt: b.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+    ]);
 
   if (path === "/webhooks/github") return metadataWebhookHandler(req);
 
@@ -410,12 +290,19 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return handleReportsRead(req, path);
   }
 
-  // C7 leaf 4 (#12351): the four project-space landings and the
-  // quarter-first reports timeline over the stored C7 records.
+  // C7 leaf 4 (#12351): the four project-space landings over the cached
+  // Project pool and the quarter-first timeline over stored C7 records.
   if (
     req.method === "GET" &&
     (path === "/spaces" || path === "/api/spaces.json" || path === "/timeline" || path === "/api/timeline.json")
   ) {
+    if (path === "/spaces" || path === "/api/spaces.json") {
+      const projectPool = await source.projects().catch(() => [] as ProjectPoolItem[]);
+      const projectPoolAvailable = source.projectsAvailable
+        ? await source.projectsAvailable().catch(() => false)
+        : projectPool.length > 0;
+      return handleSpacesTimelineRead(req, path, projectPool, projectPoolAvailable);
+    }
     return handleSpacesTimelineRead(req, path);
   }
 
@@ -478,6 +365,13 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   // action route families — server-write-routes.ts (#13052).
   const writeResponse = await handleWriteRoutes(req, url, path, remoteAddress);
   if (writeResponse) return writeResponse;
+
+  // #18559: the /ask proposal confirm route — same write gates as the
+  // action routes, with target resolution through the ask readers.
+  const askWriteResponse = await handleAskWriteRoutes(req, path, remoteAddress, {
+    findRow: (sourceName, ref) => askService().findRow(sourceName, ref),
+  });
+  if (askWriteResponse) return askWriteResponse;
 
   if (path === "/api/events.json") {
     // #1739/#3323: the same source-native stream and filters as /events.
@@ -657,6 +551,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
       return html(
         renderBoard(board, items, prov(), counts, provDetail(), act, {
           showAllDone: url.searchParams.get("done") === "all",
+          viewParams: url.searchParams,
         }),
       );
     }
@@ -664,6 +559,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return html(
       renderBoard(keptBoard, keptItems, prov(), counts, provDetail(), act, {
         showAllDone: url.searchParams.get("done") === "all",
+        viewParams: url.searchParams,
       }),
     );
   }
@@ -678,7 +574,16 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const fragUrl = fragBoardUrl(url.searchParams);
     const resolved = await resolveView(url);
     const view = resolved ? filterBoardForView(board, items, act.poolByRef, resolved.filters) : { board, items };
-    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(view.board, view.items, counts, act, { showAllDone: url.searchParams.get("done") === "all" })}</div>`;
+    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(
+      view.board,
+      view.items,
+      counts,
+      act,
+      {
+        showAllDone: url.searchParams.get("done") === "all",
+        viewParams: url.searchParams,
+      },
+    )}</div>`;
     return sseResponse(ssePatch("#board-main", wrapped));
   }
 
@@ -848,7 +753,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     });
   }
 
-  if (path === "/api/outcomes.json") {
+  if (path === "/api/outcomes.json" || path === "/outcomes") {
     // #10910: the outcome/rollup view over the append-only outcome-fact
     // ledger (outcome-view.ts) — totals plus per-job/model/session
     // groups, with drill-through (?drill=job&key=..., ?drill=session&key=...,
@@ -858,15 +763,29 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // ledger is an explicit error, never an empty view: a gap in the
     // evidence must not render as zero activity.
     let outcomeFacts: Awaited<ReturnType<OutcomeFactStore["readFacts"]>>;
+    let qualityLinks: Awaited<ReturnType<FileOutcomeQualityLinkSource["read"]>>;
     try {
       outcomeFacts = await new OutcomeFactStore(cfg.outcomeFile).readFacts();
     } catch {
       return json({ error: "outcome_fact_store_corrupt" }, 500);
     }
+    try {
+      qualityLinks = await new FileOutcomeQualityLinkSource(cfg.outcomeQualityLinksFile).read();
+    } catch {
+      return json({ error: "outcome_quality_link_source_corrupt" }, 500);
+    }
     const drill = url.searchParams.get("drill");
     if (drill === null) {
-      return json({ generatedAt: new Date().toISOString(), ...buildOutcomeView(outcomeFacts) });
+      const generatedAt = new Date().toISOString();
+      const view = buildOutcomeView(outcomeFacts, qualityLinks);
+      // #2072 slice 3: /outcomes is the HTML twin of this payload —
+      // the same view object through outcome-page.ts, quality links
+      // included. The corrupt-source errors above are shared, so a
+      // malformed sidecar fails the page closed exactly like the API.
+      if (path === "/outcomes") return html(renderOutcomesPage(view, generatedAt));
+      return json({ generatedAt, ...view });
     }
+    if (path === "/outcomes") return json({ error: "invalid_outcome_drill" }, 400);
     let selector: OutcomeDrillSelector | null = null;
     if (drill === "job" || drill === "session") {
       const key = url.searchParams.get("key")?.trim();
@@ -931,6 +850,10 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     }
   }
 
+  // Uses the same listener/read boundary as /quota; no independent exposure.
+  const researchResponse = await quotaResearchResponse(req, path, cfg);
+  if (researchResponse) return researchResponse;
+
   if (path === "/quota") {
     const [quota, usage] = await Promise.all([
       source.quota().catch(() => emptyQuotaView()),
@@ -968,8 +891,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const usage = await source.usage().catch(() => emptyUsageView());
     const svc = usage.services.find((s) => s.id === serviceMatch[1]);
     if (svc) return html(renderServiceDetail(svc, usage.history[svc.id] ?? [], prov(), provDetail()));
+    // #23518: render through the page layout (stylesheet/nav) like a
+    // known service page, not as a bare fragment (cf. #23455).
     return html(
-      `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+        prov(),
+        "/quota",
+      ),
       404,
     );
   }
@@ -987,6 +917,17 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
           .map((ref) => ref.trim())
           .filter(Boolean)
       : [];
+    // #23795: prime the registry facet before any provDetail() read on
+    // this path. The attention assembly reads attention, orchestration,
+    // coverage and quota but never registry(), so on a cold process the
+    // facet's provenance string was still its initial "fixtures" and
+    // the header chip said so even with live registry rows in the feed
+    // — visiting /sessions first changed the chip without any source
+    // data changing. registry() shares one in-flight computation and
+    // keeps its merged snapshot while its inputs are unchanged, so
+    // this costs later requests nothing; a failed read is swallowed
+    // here and the chips render the facet's real state either way.
+    await source.registry().catch(() => []);
     if (url.searchParams.get("full") !== "1") {
       // #9354: Questions section in the shell, below the sessions
       // fragment; the /frag/attention/* fragments do not carry it.
@@ -1282,8 +1223,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   if (programProjectMatch) {
     const config = projectConfigById(programProjectMatch[1]);
     if (!config) {
+      // #23455: render through the page layout (stylesheet/nav) like a
+      // known project page, not as a bare fragment.
       return html(
-        `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+        layout(
+          "Not found",
+          `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+          prov(),
+          "/program",
+        ),
         404,
       );
     }
@@ -1324,6 +1272,11 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     if (config.id === "id" && source.queue) {
       queueSnap = await source.queue().catch(() => null);
     }
+    // #20424: MOB-02 lifecycle views projected at this boundary and
+    // attached to the queue-panel data as the additive workViews
+    // field; absent when the snapshot is unavailable or no broker
+    // task carries a verified GitHub join.
+    const queuePanelSnap = projectQueuePanelData(queueSnap, items, pool, new Date().toISOString());
     // #9926: the id page's Phase 12 readiness panel — #534's body
     // (design checklist) and the F-item issues' timeline PR
     // cross-references, when the source carries them; the F-item
@@ -1375,7 +1328,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
         phase12,
         buildHealth,
         f12,
-        queueSnap,
+        queuePanelSnap,
         phaseMapping,
         {
           orchestration,
@@ -1419,6 +1372,51 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // render hides archived unless ?archived=1 asks for them.
     const showArchived = url.searchParams.get("archived") === "1";
     return html(renderChat(await promptsStore.list({ includeArchived: true }), prov(), { showArchived }));
+  }
+
+  if (path === "/ask") {
+    // #18557: the grounded read-only ask page. Same dashboard handler
+    // and authenticated read path as every other page; a turn runs only
+    // when ?q is present, and nothing is persisted server-side.
+    const svc = askService();
+    const q = url.searchParams.get("q");
+    const sourceName = url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "";
+    const response = q === null ? null : await svc.answer(q, sourceName);
+    return html(renderAsk(response, svc.sourceNames(), q ?? "", sourceName));
+  }
+
+  if (path === "/api/ask.json") {
+    // #18557: the ask query API — stateless, read-only, registered
+    // sources only (see src/ask.ts). No DashAction can be submitted or
+    // applied through this route; it has no store handle at all.
+    const svc = askService();
+    const response = await svc.answer(
+      url.searchParams.get("q") ?? "",
+      url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "",
+    );
+    return json(response, response.kind === "refusal" ? 400 : 200);
+  }
+
+  if (req.method === "POST" && path === "/api/ask/proposals") {
+    // #18559 (#1255 v1 slice 2): validate one typed action proposal
+    // against a fresh read of its cited source and render its
+    // confirmation section. This route submits NOTHING — no action
+    // store handle is used here; only the proposal's explicit confirm
+    // (POST /api/ask/confirm, server-write-routes.ts) can send the
+    // single DashAction, through the same gates as POST /api/actions.
+    try {
+      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const svc = askService();
+      const citations = Array.isArray(body?.citations) ? body.citations : [];
+      const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+      const row = citedRef ? await svc.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+      const validated = validateAskProposal(body, row);
+      if (!validated.ok) return json({ error: validated.error }, 400);
+      if (!row) return json({ error: "the cited target could not be resolved" }, 400);
+      return json({ proposal: validated.proposal, html: renderProposal(validated.proposal, row) });
+    } catch (err) {
+      return json({ error: `invalid proposal: ${err instanceof Error ? err.message : err}` }, 400);
+    }
   }
 
   if (path === "/api/comments/queue.json") {
@@ -1837,7 +1835,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // surface. Fail-soft: a store failure reports unavailable, never a
     // 500 for the whole health read.
     try {
-      body.pushCensus = await readPushCensusForHealth();
+      body.pushCensus = await readPushCensusForHealth(getAlertsStore, readPushCensus);
     } catch {
       body.pushCensus = { available: false };
     }
@@ -1849,7 +1847,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #14084 S2: the one census read — endpoints by transport/client,
     // last successful send, needs-user backlog with blocked-by totals.
     try {
-      return json(await readPushCensusForHealth());
+      return json(await readPushCensusForHealth(getAlertsStore, readPushCensus));
     } catch {
       return json({ available: false, error: "push registry unavailable" }, 503);
     }
@@ -1950,13 +1948,20 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #4969 (Codex on PR #5283): an unresolved /api/item/<id>.json id
     // gets the structured JSON 404, not the HTML page response.
     if (itemJsonMatch) return notFoundResponse(path);
+    // #23518: same layout treatment as the unknown-project 404
+    // (#23455); the JSON twin above stays structured.
     return html(
-      `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+        prov(),
+        "/board",
+      ),
       404,
     );
   }
 
-  return notFoundResponse(path);
+  return notFoundResponse(path, prov());
 }
 
 /**
@@ -1978,7 +1983,13 @@ async function fetchHandler(req: Request, remoteAddress?: string): Promise<Respo
     res = await dashboardResponseWithinDeadline(req, () => handler(req, remoteAddress));
   } catch (err) {
     console.error(`aggregator: handler failed for ${req.method} ${req.url}:`, err);
-    res = errorBoundaryResponse(new URL(req.url).pathname, err);
+    let boundaryProv: ReturnType<typeof source.provenance> | undefined;
+    try {
+      boundaryProv = source.provenance();
+    } catch {
+      boundaryProv = undefined;
+    }
+    res = errorBoundaryResponse(new URL(req.url).pathname, err, boundaryProv);
   }
   if (req.method === "GET") {
     const route = manifestRouteFor(new URL(req.url).pathname);
@@ -1994,6 +2005,14 @@ async function fetchHandler(req: Request, remoteAddress?: string): Promise<Respo
 interface PromptWsData {
   promptId: string;
   session?: PromptWsSession;
+}
+
+// #8570: optionally host the Projector listener in pm-aggregator. It has a
+// distinct loopback port and shares the configured projector store; the
+// standalone service remains the deployment default until the next slice.
+const pmCoreProjectorServer = await startPmCoreProjectorListener(process.env, [cfg.port, cfg.freshnessPort]);
+if (pmCoreProjectorServer) {
+  console.log(`pm-core projector listening on http://${pmCoreProjectorServer.hostname}:${pmCoreProjectorServer.port}`);
 }
 
 /**
@@ -2100,6 +2119,16 @@ setTimeout(() => {
         todayContext(),
         programSources(),
         commentIdentities(),
+        // #14060 remaining slice: precompute the registry projection in
+        // the boot warm-up so the first /sessions or /api/registry.json
+        // request does not pay the cold merge on the request path (feed
+        // parse + laptop map + store merge; 36 s cold first hit in the
+        // #14060 filing, ~0.09 s warm). registry() shares one in-flight
+        // computation with request-path callers and keeps the merged
+        // snapshot while its inputs are unchanged, so this call costs
+        // later requests nothing, and a request landing mid-warm waits
+        // only for the remainder of the merge, never a second one.
+        source.registry(),
       ]);
       // #9781: warm the briefs' latest comments for the program pool
       // too — the board briefs read a subset of the same refs, so one
@@ -2151,26 +2180,10 @@ if (cfg.source === "live") {
   });
 }
 
-// Collector feeds are replaced on a ~5-minute cadence. Land their
-// snapshot records from a server-owned writer tick rather than from
-// usage() so GET /quota and /quota/service/* never require store writes.
-const SNAPSHOT_INGEST_INTERVAL_MS = 5 * 60_000;
-if (source.ingestSnapshots) {
-  let snapshotIngestRunning = false;
-  const ingestSnapshots = async (): Promise<void> => {
-    if (snapshotIngestRunning) return;
-    snapshotIngestRunning = true;
-    try {
-      await source.ingestSnapshots?.();
-    } catch {
-      // Feed and store failures are retried on the next tick; reads stay up.
-    } finally {
-      snapshotIngestRunning = false;
-    }
-  };
-  void ingestSnapshots(); // recover the latest feed immediately on startup
-  setInterval(() => void ingestSnapshots(), SNAPSHOT_INGEST_INTERVAL_MS);
-}
+// Boot schedulers (snapshot ingestion, SLO sampler, escalation
+// wiring) live in ./server-schedulers.ts (#19013 S3); server.ts
+// starts each of them once here, in boot order.
+startSnapshotIngestion(source.ingestSnapshots);
 
 // The hot-list consumer is a server-owned writer just like snapshot
 // ingestion: it runs immediately on startup and then periodically, never
@@ -2210,92 +2223,13 @@ if (githubHotListConsumer) {
   });
 }
 
-// SLO sampler (#9988): one sample per facet per minute, appended to the
-// journal from the same health view /health renders. Live mode only.
-const SLO_SAMPLE_INTERVAL_MS = 60_000;
-if (cfg.source !== "fixtures") {
-  let sloSampling = false;
-  const sampleSlo = async (): Promise<void> => {
-    if (sloSampling) return;
-    sloSampling = true;
-    try {
-      const view = await healthContext(false);
-      await sloJournal.append(sampleSloFacets(view, Date.now()));
-    } catch (error) {
-      console.error(`[slo] WARNING: SLO sample failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      sloSampling = false;
-    }
-  };
-  void sampleSlo();
-  const timer = setInterval(() => void sampleSlo(), SLO_SAMPLE_INTERVAL_MS);
-  timer.unref?.();
-}
+startSloSampler({ enabled: cfg.source !== "fixtures", healthContext, sloJournal });
 
-// #9991: the §4 escalation sinks — the real journal/feed/push surfaces
-// escalation.ts's delivery step was built against. Journal: the
-// aggregator's append-only watchdog journal (the SLO journal file,
-// where the watchdog heartbeat already rides). Feed: the activity
-// stream #1148's watchdog reports into. Push: the page-health-push
-// path — sendPush fanned out over the alerts store's subscriptions
-// with the incident class enabled, sends logged like the test-push
-// path (design §6 question 1 is unanswered, so the interim channel is
-// the existing one, per #9991's acceptance). The push sink receives
-// only the page payload, so its sends-ledger rows carry the stable
-// objectRef below; the journal and feed entries carry the facet.
-const ESCALATION_PAGE_OBJECT_REF = "watchdog-escalation";
-const escalationSink: EscalationSink = {
-  journal: async (entry) => {
-    await sloJournal.append([escalationJournalLine(entry)]);
-  },
-  feedEvent: async (entry) => {
-    const result = await recordActivity([escalationDelivery(entry)]);
-    if (result.failed > 0) {
-      throw new Error(`activity ingestion failed for ${result.failedIds.join(", ")}`);
-    }
-  },
-  push: async (page) => {
-    const store = await getAlertsStore();
-    if (!store) return { ok: false, gone: false, error: "alerts store unavailable" };
-    const subs = (await store.listSubscriptions()).filter((sub) => classEnabled(sub, "incident"));
-    if (subs.length === 0) {
-      return { ok: false, gone: false, error: "no push subscription has the incident class enabled" };
-    }
-    const payload: PushPayload = {
-      class: "incident",
-      objectRef: ESCALATION_PAGE_OBJECT_REF,
-      url: `${cfg.publicOrigin}/alerts`,
-      title: page.title,
-      body: page.body,
-    };
-    let sent = 0;
-    let lastError = "push was not delivered";
-    for (const sub of subs) {
-      const outcome = await sendPush({ endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth }, payload);
-      if (outcome.ok) {
-        sent += 1;
-        await store.logSend({ class: "incident", objectRef: ESCALATION_PAGE_OBJECT_REF, outcome: "sent" });
-        await store.noteSubscriptionAlive(sub.endpoint);
-      } else if (outcome.gone) {
-        await store.logSend({ class: "incident", objectRef: ESCALATION_PAGE_OBJECT_REF, outcome: "gone" });
-        await store.noteSubscriptionGone(sub.endpoint);
-        lastError = outcome.error;
-      } else {
-        await store.logSend({ class: "incident", objectRef: ESCALATION_PAGE_OBJECT_REF, outcome: "error" });
-        lastError = outcome.error;
-      }
-    }
-    return sent > 0 ? { ok: true, status: 201 } : { ok: false, gone: false, error: lastError };
-  },
-};
-
-const escalationTicker = createEscalationTicker({
-  summaries: (now) => sloSummaries(now),
-  // No remediation executor host exists yet (escalation-tick.ts's seam
-  // note): the empty state is the stack's actual remediation
-  // condition — nothing attempted, nothing in flight, no breaker open.
-  remediationState: (now) => emptyState(now),
-  sink: escalationSink,
+const escalationTicker = buildEscalationTicker({
+  sloJournal,
+  recordActivity,
+  sloSummaries,
+  publicOrigin: cfg.publicOrigin,
 });
 
 // Watchdog derivation must not depend on dashboard traffic or push
@@ -2337,58 +2271,84 @@ if (cfg.source === "live") {
   timer.unref?.();
 }
 
+// C7 slice 3 (#9575): the daily report publisher (Surface 6) — on
+// startup and a 5-minute tick it ensures the current Chicago-day
+// report exists, refreshing from new stored source evidence before
+// the 08:00 CT soft close and never rewriting after it. Fail-soft
+// inside the scheduler: a failed pass logs and retries next tick.
+if (cfg.source === "live") {
+  startDailyReportScheduler(defaultReportSchedulerLocation());
+}
+
 // The alert throat's engine (#3676): the ~60s delivery/escalation
 // tick (live mode only, fail-soft — see src/alerts.ts).
-startAlertEngine(cfg, async (): Promise<NotificationSnapshot> => {
-  const [
-    attention,
-    quota,
-    health,
-    actions,
-    comments,
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-    opencodeConfigText,
-  ] = await Promise.all([
-    attentionContext(),
-    source.quota().catch(() => emptyQuotaView()),
-    healthContext(false),
-    actionsStore.all().catch(() => []),
-    commentsStore.all().catch(() => []),
-    listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
-    listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
-    listStackHealthDown(cfg.stackHealthFile).catch(() => []),
-    readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
-    // #8882: the section-risk join reads the deployed config's route
-    // leaf sets; a missing/unreadable config yields no membership.
-    readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
-  ]);
-  const drewActivity = [
-    ...actions
-      .filter((action) => action.author.kind === "drew")
-      .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
-    ...comments
-      .filter((comment) => comment.author.kind === "drew")
-      .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
-  ];
-  return {
-    attention: attention.view,
-    quota,
-    health,
-    drewActivity,
-    soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
-    sectionPools: sectionPoolIdsFromConfig(
+startAlertEngine(
+  cfg,
+  async (): Promise<NotificationSnapshot> => {
+    const [
+      attention,
+      quota,
+      health,
+      actions,
+      comments,
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
       opencodeConfigText,
-      quota.pools.map((pool) => pool.id),
-    ),
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-  };
-});
+      consoleCandidates,
+    ] = await Promise.all([
+      attentionContext(),
+      source.quota().catch(() => emptyQuotaView()),
+      healthContext(false),
+      actionsStore.all().catch(() => []),
+      commentsStore.all().catch(() => []),
+      listOpenNeedsUser(cfg.needsDrewFile).catch(() => []),
+      listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
+      listStackHealthDown(cfg.stackHealthFile).catch(() => []),
+      readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
+      // #8882: the section-risk join reads the deployed config's route
+      // leaf sets; a missing/unreadable config yields no membership.
+      readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+      // #14084 S3: console trouble candidates that currently stand.
+      consoleCandidateStore(cfg.notificationsFile)
+        .current()
+        .catch(() => []),
+    ]);
+    const drewActivity = [
+      ...actions
+        .filter((action) => action.author.kind === "drew")
+        .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
+      ...comments
+        .filter((comment) => comment.author.kind === "drew")
+        .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
+    ];
+    return {
+      attention: attention.view,
+      quota,
+      health,
+      drewActivity,
+      consoleCandidates,
+      soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
+      sectionPools: sectionPoolIdsFromConfig(
+        opencodeConfigText,
+        quota.pools.map((pool) => pool.id),
+      ),
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
+    };
+  },
+  { costAnomalyEvidence },
+);
+
+// Production rollup ingestion (#18127): on the same ~60s cadence as
+// the alert tick, when the operator has opted in via
+// PM_SPEND_INGESTION_ENABLED (spend-ingestion.ts, built in
+// server-wiring.ts). Undefined while dormant — no timer, no export
+// reads, no store writes.
+startSpendRollupIngestion(spendRollupIngestion, cfg.alerts.tickMs);
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the

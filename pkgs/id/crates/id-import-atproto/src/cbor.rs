@@ -56,7 +56,9 @@ impl Value {
     pub fn as_map(&self) -> Result<&Vec<(String, Value)>> {
         match self {
             Value::Map(entries) => Ok(entries),
-            other => Err(Error::NonCanonical(format!("expected CBOR map, found {other:?}"))),
+            other => Err(Error::NonCanonical(format!(
+                "expected CBOR map, found {other:?}"
+            ))),
         }
     }
 
@@ -67,7 +69,9 @@ impl Value {
     pub fn as_text(&self) -> Result<&str> {
         match self {
             Value::Text(text) => Ok(text),
-            other => Err(Error::NonCanonical(format!("expected CBOR text, found {other:?}"))),
+            other => Err(Error::NonCanonical(format!(
+                "expected CBOR text, found {other:?}"
+            ))),
         }
     }
 
@@ -78,7 +82,9 @@ impl Value {
     pub fn as_bytes(&self) -> Result<&[u8]> {
         match self {
             Value::Bytes(bytes) => Ok(bytes),
-            other => Err(Error::NonCanonical(format!("expected CBOR bytes, found {other:?}"))),
+            other => Err(Error::NonCanonical(format!(
+                "expected CBOR bytes, found {other:?}"
+            ))),
         }
     }
 
@@ -89,7 +95,9 @@ impl Value {
     pub fn as_int(&self) -> Result<i64> {
         match self {
             Value::Int(n) => Ok(*n),
-            other => Err(Error::NonCanonical(format!("expected CBOR int, found {other:?}"))),
+            other => Err(Error::NonCanonical(format!(
+                "expected CBOR int, found {other:?}"
+            ))),
         }
     }
 
@@ -100,7 +108,9 @@ impl Value {
     pub fn as_link(&self) -> Result<Cid> {
         match self {
             Value::Link(cid) => Ok(*cid),
-            other => Err(Error::NonCanonical(format!("expected CBOR CID link, found {other:?}"))),
+            other => Err(Error::NonCanonical(format!(
+                "expected CBOR CID link, found {other:?}"
+            ))),
         }
     }
 
@@ -124,9 +134,12 @@ impl Value {
                 Value::Int(i)
             }
             serde_json::Value::String(s) => Value::Text(s.clone()),
-            serde_json::Value::Array(items) => {
-                Value::Array(items.iter().map(Value::from_json).collect::<Result<Vec<_>>>()?)
-            }
+            serde_json::Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(Value::from_json)
+                    .collect::<Result<Vec<_>>>()?,
+            ),
             serde_json::Value::Object(map) => Value::Map(
                 map.iter()
                     .map(|(k, v)| Ok((k.clone(), Value::from_json(v)?)))
@@ -404,8 +417,7 @@ impl Decoder<'_> {
                 if inner_major != 2 {
                     return Err(self.err("CID link tag does not wrap a byte string"));
                 }
-                let len =
-                    usize::try_from(inner_len).map_err(|_| self.err("CID link too long"))?;
+                let len = usize::try_from(inner_len).map_err(|_| self.err("CID link too long"))?;
                 // Copy out of the decoder's borrow before error handling
                 // can borrow the decoder again.
                 let raw = self.take(len)?.to_vec();
@@ -433,12 +445,12 @@ mod tests {
 
     fn sample() -> Value {
         Value::Map(vec![
-            ("did".to_string(), Value::Text("did:plc:example".to_string())),
-            ("version".to_string(), Value::Int(3)),
             (
-                "data".to_string(),
-                Value::Link(Cid::for_bytes(b"mst root")),
+                "did".to_string(),
+                Value::Text("did:plc:example".to_string()),
             ),
+            ("version".to_string(), Value::Int(3)),
+            ("data".to_string(), Value::Link(Cid::for_bytes(b"mst root"))),
             (
                 "nested".to_string(),
                 Value::Array(vec![
@@ -458,7 +470,28 @@ mod tests {
         let value = sample();
         let bytes = value.encode_canonical().unwrap();
         let decoded = Value::decode_exact(&bytes).unwrap();
-        assert_eq!(decoded, value);
+        // The decoder returns map keys in canonical order (encoded form:
+        // shorter keys first, then bytewise) — "did" < "data" < "nested"
+        // < "version" — not the sample's stored order, so the structural
+        // comparison is against the canonically ordered expectation.
+        let expected = Value::Map(vec![
+            (
+                "did".to_string(),
+                Value::Text("did:plc:example".to_string()),
+            ),
+            ("data".to_string(), Value::Link(Cid::for_bytes(b"mst root"))),
+            (
+                "nested".to_string(),
+                Value::Array(vec![
+                    Value::Int(-1),
+                    Value::Bytes(vec![0xde, 0xad]),
+                    Value::Bool(true),
+                    Value::Null,
+                ]),
+            ),
+            ("version".to_string(), Value::Int(3)),
+        ]);
+        assert_eq!(decoded, expected);
         assert_eq!(decoded.encode_canonical().unwrap(), bytes);
     }
 
@@ -490,6 +523,47 @@ mod tests {
         out_of_order.clear();
         // Non-shortest-form int: 0x18 0x17 (23 in two-byte form)
         assert!(Value::decode_exact(&[0x18, 0x17]).is_err());
+    }
+
+    /// Oracle: the AT Protocol blob specification — a record carrying a
+    /// lexicon blob object whose `ref` is a raw (0x55) CID decodes and
+    /// re-encodes exactly: the tag-42 link keeps the raw codec through
+    /// `Value::decode_exact` (the path `apply` uses for record values),
+    /// instead of failing with "unsupported CID codec 0x55".
+    #[test]
+    fn record_with_raw_blob_ref_decodes_and_roundtrips() {
+        let blob_cid =
+            Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4").unwrap();
+        let record = Value::Map(vec![
+            (
+                "$type".to_string(),
+                Value::Text("app.bsky.feed.post".to_string()),
+            ),
+            (
+                "embed".to_string(),
+                Value::Map(vec![
+                    (
+                        "$type".to_string(),
+                        Value::Text("app.bsky.embed.images".to_string()),
+                    ),
+                    (
+                        "image".to_string(),
+                        Value::Map(vec![
+                            ("$type".to_string(), Value::Text("blob".to_string())),
+                            ("ref".to_string(), Value::Link(blob_cid)),
+                            ("mimeType".to_string(), Value::Text("image/png".to_string())),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        let bytes = record.encode_canonical().unwrap();
+        // The encoded link carries the raw codec byte, not dag-cbor.
+        assert!(bytes.windows(4).any(|w| w == [0x01, 0x55, 0x12, 0x20]));
+        let decoded = Value::decode_exact(&bytes).unwrap();
+        assert_eq!(decoded.encode_canonical().unwrap(), bytes);
+        let image = decoded.get("embed").unwrap().get("image").unwrap().clone();
+        assert_eq!(image.get("ref").unwrap().as_link().unwrap(), blob_cid);
     }
 
     /// Oracle: JSON→DAG-CBOR conversion keeps a PLC-style `prev` as text

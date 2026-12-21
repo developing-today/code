@@ -26,8 +26,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 // doJSON sends one request over the coverage-recording socket client and
@@ -55,6 +53,27 @@ func doJSON(t *testing.T, c *http.Client, method, path, body string) (int, map[s
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	return resp.StatusCode, doc
+}
+
+// Oracle: real HTTP and generated CLI surfaces rejoin the host session's
+// warm child, while an unknown scope is refused rather than started.
+func TestSessionResumeReattachesWarmScopeOverTheSocket(t *testing.T) {
+	e := newEnv(t, statefulServer)
+	e.envVars = append(e.envVars, "MCPX_SESSION_ID=resume-live")
+	e.run("call", "demo.echo", `{"message":"warm"}`)
+	client := e.socketClient(t)
+	status, doc := doJSON(t, client, http.MethodPost, "/v1/session/resume", `{"session":"resume-live"}`)
+	if status != http.StatusOK || doc["resumed"] != float64(1) || doc["key"] != "session:resume-live" {
+		t.Fatalf("warm scope: status %d: %v", status, doc)
+	}
+	out := e.run("session", "resume", "--session", "resume-live")
+	if !strings.Contains(out, "resume-live") {
+		t.Fatalf("generated CLI lost resumed identity: %s", out)
+	}
+	status, doc = doJSON(t, client, http.MethodPost, "/v1/session/resume", `{"session":"not-live"}`)
+	if status != http.StatusNotFound || doc["error"] == nil {
+		t.Fatalf("unknown scope: status %d: %v", status, doc)
+	}
 }
 
 // TestAdaptersRemoveDeletesTheDeclarationOverTheSocket exercises
@@ -233,11 +252,6 @@ func TestRestartReplacesTheServerInstancesOverTheSocket(t *testing.T) {
 // and held at runtime, the listing says where it came from, and unsetting
 // returns the name to unset without touching the environment.
 func TestSecretSetAndUnsetOverTheSocket(t *testing.T) {
-	// Quarantined per #1973: intermittent hang on aarch64-darwin in the
-	// daemon config-reload path (#16312); secret set/unset exercises the
-	// reload path and the test binary times out at 30m. Root-cause stays
-	// open on #16312 — this quarantine only stops the CI timeouts meanwhile.
-	testsupport.Quarantine(t, "https://github.com/developing-today/code/issues/16312", "2026-12-31")
 	e := newEnv(t, secretServer)
 	e.run("ls")
 	client := e.socketClient(t)

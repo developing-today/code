@@ -22,14 +22,14 @@
   "dependencies": {
     "@tailwindcss/typography": ">=0.5.10",
     "tailwindcss": ">=4.3.5",
-    "daisyui": ">=5.8.2",
+    "daisyui": ">=5.8.3",
     "hyperscript.org": ">=0.9.12",
     "htmx.org": ">=2.0.11"
   },
   "devDependencies": {
     "@parcel/transformer-sass": ">=2.16.4",
     "parcel": ">=2.16.4",
-    "prettier": ">=3.10.1"
+    "prettier": ">=3.10.2"
   },
   "overrides": {
     "@tailwindcss/typography": {

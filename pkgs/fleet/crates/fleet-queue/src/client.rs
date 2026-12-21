@@ -32,8 +32,8 @@ mod commands_lifecycle;
 mod commands_query;
 mod fallback_stack;
 mod mode_report;
-mod replica;
 pub(crate) mod placement_emit;
+mod replica;
 mod support;
 mod transport;
 mod verify_disposition;
@@ -45,6 +45,63 @@ pub(crate) use self::mode_report::*;
 pub(crate) use self::support::*;
 pub(crate) use self::transport::*;
 pub(crate) use self::verify_disposition::*;
+
+const PLACEMENT_LOAD_USAGE: &str = "usage: repo-queue placement-load [--json]\n\nRead the broker's fleet-wide placement coordinator load. Read-only; requires the queue broker.";
+
+fn read_placement_load(
+    call: impl FnOnce(&str, &Value, Duration) -> Result<Value, String>,
+) -> Result<Value, String> {
+    call("/placement-load", &json!({}), Duration::from_secs(5))
+}
+
+fn cmd_placement_load(args: &[String]) -> i32 {
+    if args.iter().any(|arg| is_help_arg(arg)) {
+        println!("{PLACEMENT_LOAD_USAGE}");
+        return 0;
+    }
+    if args.iter().any(|arg| arg != "--json")
+        || args.iter().filter(|arg| *arg == "--json").count() > 1
+    {
+        eprint(&format!("{PLACEMENT_LOAD_USAGE}\n"));
+        return 2;
+    }
+    match read_placement_load(broker_roundtrip_bounded) {
+        Ok(response) if response.get("ok").and_then(Value::as_bool) == Some(true) => {
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&response)
+                        .unwrap_or_else(|_| response.to_string())
+                );
+            } else if let Some(owners) = response.get("owners") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(owners).unwrap_or_else(|_| owners.to_string())
+                );
+            } else {
+                eprintln!("repo-queue: broker placement-load response omitted owners");
+                return 1;
+            }
+            0
+        }
+        Ok(response) => {
+            eprint(&format!(
+                "repo-queue: broker placement-load refused: {}\n",
+                response
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown broker error")
+            ));
+            1
+        }
+        Err(error) => {
+            eprint(&format!(
+                "repo-queue: broker unavailable for placement-load: {error}\n"
+            ));
+            3
+        }
+    }
+}
 
 pub fn run(args: &[String]) -> i32 {
     // Bare `repo-queue --help` prints the top-level usage (#10838).
@@ -189,6 +246,17 @@ pub fn overlay_view(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn meta_without_subcommand_is_usage_error_not_panic_18249() {
+        // Oracle (#18249): bare `fleet queue meta` used to panic at
+        // commands_query.rs (`&rest[1..]` on an empty rest, exit 101).
+        // It must print usage and return the usage-error code 2;
+        // `meta --help` prints usage and returns 0. Neither may reach
+        // a broker call.
+        assert_eq!(cmd_meta(&[]), 2);
+        assert_eq!(cmd_meta(&["--help".to_string()]), 0);
+    }
 
     #[test]
     fn list_marks_manual_only_rows_9178() {
@@ -504,6 +572,15 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--handoff"]), &None).is_none());
+        // #19313: a directed claim that carries a manual override is
+        // still claim intent, not a bare claim.
+        assert!(
+            bare_claim_refusal(
+                &mk(&["--task", "123", "--manual-override", "verified"]),
+                &None
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -520,6 +597,36 @@ mod tests {
         assert_eq!(re.ev.session_id.as_deref(), Some("ses_a1"));
         let no_task = json!({"id": 8, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"});
         assert!(rollup_event(&no_task).is_none());
+    }
+
+    #[test]
+    fn events_list_rows_reads_the_broker_envelope() {
+        // #16904 item 3 oracle: the broker's verb_events_list
+        // envelope — {"ok": true, "row": {"rows": [...],
+        // "task_id": ...}} — is the only shape cmd_models may
+        // read. A flat {"events": [...]} body is not a broker
+        // shape (it was the stale read that made `fleet queue
+        // models` report every broker as not serving the
+        // cross-task read), and an error envelope from an older
+        // broker that hard-requires task_id must stay None so
+        // cmd_models keeps its not-served exit.
+        let resp = json!({
+            "ok": true,
+            "row": {"rows": [
+                {"id": 7, "task_id": 42, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"},
+                {"id": 8, "task_id": 43, "kind": "completed", "detail": "{}", "created_at": "2026-11-14T17:14:09Z"},
+            ], "task_id": null},
+        });
+        let rows = events_list_rows(&resp).expect("broker envelope parses");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("task_id").and_then(|v| v.as_i64()), Some(42));
+
+        let flat = json!({"events": [{"id": 7, "task_id": 42}]});
+        assert!(events_list_rows(&flat).is_none());
+        let err = json!({"ok": false, "error": "task_id is required"});
+        assert!(events_list_rows(&err).is_none());
+        let no_rows = json!({"ok": true, "row": {"task_id": null}});
+        assert!(events_list_rows(&no_rows).is_none());
     }
 
     #[test]
@@ -763,6 +870,50 @@ mod tests {
             session_model_stamp(&json!({"model": {"providerID": "opencode-route"}})),
             None
         );
+    }
+
+    #[test]
+    fn profile_model_stamp_reads_the_enrolled_record() {
+        // #16904 oracle: the claim stamp of last resort is the
+        // profile's recorded model (#14843) — provider and id
+        // together, variant optional, exactly as enrolment writes
+        // it. A record naming only one half stamps nothing, and a
+        // profile with no model (the common enrolment) stamps
+        // nothing rather than inventing a leaf.
+        let full = json!({
+            "name": "felix", "kind": "muse",
+            "model": {"provider": "anthropic", "id": "claude-opus-4-1", "variant": "high"},
+        });
+        assert_eq!(
+            profile_model_stamp(&full),
+            Some((
+                "anthropic".to_string(),
+                "claude-opus-4-1".to_string(),
+                Some("high".to_string()),
+            ))
+        );
+        let no_variant = json!({
+            "name": "w", "kind": "opencode",
+            "model": {"provider": "opencode-route", "id": "workhorse"},
+        });
+        assert_eq!(
+            profile_model_stamp(&no_variant),
+            Some(("opencode-route".to_string(), "workhorse".to_string(), None))
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "anthropic"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"id": "claude-opus-4-1"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "  ", "id": "x"}})),
+            None
+        );
+        assert_eq!(profile_model_stamp(&json!({"name": "felix"})), None);
+        assert_eq!(profile_model_stamp(&json!({})), None);
     }
 
     #[test]
@@ -1298,6 +1449,27 @@ mod tests {
     }
 
     #[test]
+    fn finish_direct_response_http_errors_are_errs_not_dies() {
+        // #17074 oracle: the recorded laptop-down error shape — a
+        // native leg answering HTTP 500 with the broker's own error
+        // text — must come back as an Err carrying that text, so
+        // broker_roundtrip can fall through to the hosted door
+        // instead of the process dying inside the native leg.
+        let body = "{\"error\":\"broker: TimeoutError: timed out\"}";
+        let response = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let error = finish_direct_response(response.as_bytes()).unwrap_err();
+        assert_eq!(error, "broker: TimeoutError: timed out");
+
+        let unauthorized = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+        let error = finish_direct_response(unauthorized).unwrap_err();
+        assert!(error.contains("rejected the client token"), "{error}");
+    }
+
+    #[test]
     fn chunk_decoder_rejects_truncated_and_malformed_chunks() {
         assert!(
             decode_chunked_body(b"5\r\nabc")
@@ -1564,6 +1736,58 @@ mod tests {
         assert_eq!(out["at_cap_queued"], 7);
         assert_eq!(out["queued_not_yet_due"], 0);
         assert_eq!(out["parked_due"], 2);
+    }
+
+    #[test]
+    fn no_claim_diagnostic_names_contention_26841() {
+        // #26841 oracle: a pick that ran out of its race budget says
+        // it lost to other claimers (not that the stream is empty),
+        // even when queue counts ride the same envelope; claim_output
+        // carries race_losses and outcome onto {task: null}.
+        let resp = json!({
+            "row": Value::Null,
+            "race_losses": 32,
+            "outcome": "contention_exhausted",
+            "queued": 5,
+            "at_cap_queued": 0,
+            "queued_not_yet_due": 0,
+            "parked_due": 0,
+        });
+        let line = no_claim_diagnostic(&resp).expect("contention yields a diagnostic");
+        assert!(line.contains("lost 32 races"), "{line}");
+        assert!(line.contains("claimable tasks remain"), "{line}");
+        let (out, code) = claim_output(&resp);
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert!(out["task"].is_null());
+        assert_eq!(out["race_losses"], 32);
+        assert_eq!(out["outcome"], "contention_exhausted");
+        // An ordinary empty pick keeps the count-based line.
+        let quiet = json!({"row": Value::Null, "race_losses": 0, "queued": 0});
+        let line = no_claim_diagnostic(&quiet).expect("counts yield a diagnostic");
+        assert!(!line.contains("races"), "{line}");
+    }
+
+    #[test]
+    fn claim_session_identity_precedence() {
+        // Oracle: explicit flag (unchanged) > nonblank Fleet >
+        // nonblank OpenCode > absent, for every combination below.
+        for explicit in [None, Some(""), Some("ses_explicit")] {
+            for fleet in [None, Some(" \t"), Some(" ses_fleet ")] {
+                for opencode in [None, Some("\n"), Some(" ses_opencode ")] {
+                    let expected = match (explicit, fleet, opencode) {
+                        (Some(id), _, _) => Some(id),
+                        (_, Some(" ses_fleet "), _) => Some("ses_fleet"),
+                        (_, _, Some(" ses_opencode ")) => Some("ses_opencode"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        resolve_claim_session_id(explicit, fleet, opencode),
+                        expected,
+                        "explicit={explicit:?}, fleet={fleet:?}, opencode={opencode:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -3146,5 +3370,26 @@ esac
         assert_eq!(extra_positional(&[], 1), None);
         assert_eq!(extra_positional(&["a".into()], 1), None);
         assert_eq!(extra_positional(&["a".into(), "b".into()], 1), Some("b"));
+    }
+
+    #[test]
+    fn placement_load_reads_broker_view_through_read_only_verb() {
+        let response = read_placement_load(|path, body, budget| {
+            assert_eq!(path, "/placement-load");
+            assert_eq!(body, &json!({}));
+            assert_eq!(budget, Duration::from_secs(5));
+            Ok(json!({"ok": true, "owners": [{"owner": "developing-today", "cap": 20, "gh_running": 3, "claims_active": 1}]}))
+        }).unwrap();
+        assert_eq!(response["owners"][0]["gh_running"], 3);
+    }
+
+    #[test]
+    fn placement_load_propagates_broker_unavailable() {
+        let error = read_placement_load(|path, _, _| {
+            assert_eq!(path, "/placement-load");
+            Err("broker unavailable".to_string())
+        })
+        .unwrap_err();
+        assert_eq!(error, "broker unavailable");
     }
 }

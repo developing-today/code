@@ -23,10 +23,10 @@ developing-today/opencode, developing-today/openchamber, and dezren39/darwin-nix
 There is no approval gate on labels: if a label would help, create it and use
 it. This document records the shared core so the repos stay mutually legible.
 
-*(Restored 2026-10-25 ~23:50 CDT after the workspace-restore loss — reconstructed
+_(Restored 2026-10-25 ~23:50 CDT after the workspace-restore loss — reconstructed
 from `hidden_files/queue-pilot/label_defs.py`, the live GitHub label sets, and the
 day's records. Live counts have since grown by the 9 lifecycle labels added the
-same evening.)*
+same evening.)_
 
 ## What exists (as built at the Phase 2 label rollout, 2026-10-25)
 
@@ -204,7 +204,6 @@ carries `user/review`. `queue/*` was deliberately skipped at backfill (reserved
 for the live flow — the omission was caught and repaired by the fleet monitor's
 first reconciliation). Source labels on #704/#257/#774 were left off (filer
 unrecorded); #694/#710 got `source/pr-diff-review` by flagged inference.
-
 
 ---
 

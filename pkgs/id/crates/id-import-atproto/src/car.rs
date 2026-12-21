@@ -79,7 +79,10 @@ impl CarArchive {
             let section = bytes
                 .get(pos..section_end)
                 .ok_or_else(|| Error::Car("truncated CAR section".to_string()))?;
-            let (cid, cid_len) = Cid::read_from(section)
+            // CAR sections address repository blocks, which are always
+            // dag-cbor: the repo reader rejects a raw blob CID here
+            // instead of letting it pose as a block address.
+            let (cid, cid_len) = Cid::read_from_repo(section)
                 .map_err(|e| Error::Car(format!("bad section CID: {e}")))?;
             let block = section
                 .get(cid_len..)
@@ -151,11 +154,8 @@ mod tests {
     fn car_write_read_roundtrip() {
         let a = Cid::for_bytes(b"block a");
         let b = Cid::for_bytes(b"block b");
-        let bytes = CarArchive::write(
-            &[a],
-            &[(a, b"block a".to_vec()), (b, b"block b".to_vec())],
-        )
-        .unwrap();
+        let bytes =
+            CarArchive::write(&[a], &[(a, b"block a".to_vec()), (b, b"block b".to_vec())]).unwrap();
         let car = CarArchive::read(&bytes).unwrap();
         assert_eq!(car.roots, vec![a]);
         assert_eq!(car.block(&a), Some(b"block a".as_slice()));

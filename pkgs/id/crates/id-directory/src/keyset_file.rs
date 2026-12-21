@@ -800,9 +800,8 @@ mod tests {
     fn a_parent_sync_failure_on_creation_is_an_error_not_a_success() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log.jsonl");
-        let failing = |_: &Path| -> std::io::Result<()> {
-            Err(std::io::Error::other("sync refused"))
-        };
+        let failing =
+            |_: &Path| -> std::io::Result<()> { Err(std::io::Error::other("sync refused")) };
         let error = append_line_with_parent_sync(&path, &"one", failing).unwrap_err();
         assert!(error.to_string().contains("parent directory"), "{error}");
     }
@@ -830,9 +829,8 @@ mod tests {
             1,
             "an existing sidecar must not sync the parent"
         );
-        let failing = |_: &Path| -> std::io::Result<()> {
-            Err(std::io::Error::other("sync refused"))
-        };
+        let failing =
+            |_: &Path| -> std::io::Result<()> { Err(std::io::Error::other("sync refused")) };
         let fresh = dir.path().join("other.jsonl.final");
         assert!(append_final_heads_with_parent_sync(&fresh, &[head], failing).is_err());
     }

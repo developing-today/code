@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "98a4586dfa28f6463283ba6c529de421cb084840e9825379e8de220b3d771380"
+export const OPERATION_FINGERPRINT = "ade0046624194ca8060d2c755ad669e399298eff9daf924ab7e3dfde3c33c4e3"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -383,6 +383,22 @@ export const OPS: Record<string, OpSpec> = {
     },
     response: "json",
   },
+  generate: {
+    method: "POST",
+    path: "/v1/generate",
+    params: {
+      prompt: { in: "body", required: true },
+      system: { in: "body" },
+      model: { in: "body" },
+      maxTokens: { in: "body" },
+      stop: { in: "body" },
+      timeout: { in: "body" },
+      schema: { in: "body" },
+      session: { in: "body" },
+      context: { in: "body" },
+    },
+    response: "json",
+  },
   globals: {
     method: "GET",
     path: "/v1/globals.d.ts",
@@ -408,6 +424,8 @@ export const OPS: Record<string, OpSpec> = {
       autonomy: { in: "body" },
       placeholders: { in: "body" },
       session: { in: "body" },
+      provider: { in: "body" },
+      model: { in: "body" },
     },
     response: "json",
   },
@@ -770,6 +788,14 @@ export const OPS: Record<string, OpSpec> = {
   session_release: {
     method: "POST",
     path: "/v1/session/release",
+    params: {
+      session: { in: "body", required: true },
+    },
+    response: "json",
+  },
+  session_resume: {
+    method: "POST",
+    path: "/v1/session/resume",
     params: {
       session: { in: "body", required: true },
     },
@@ -1274,6 +1300,13 @@ export class DaemonOps {
   }
 
   /**
+   * Ask the configured model for text from a script. `POST /v1/generate`.
+   */
+  generate(args: { prompt: string; system?: string; model?: string; maxTokens?: number; stop?: unknown[]; timeout?: string; schema?: Record<string, unknown>; session?: string; context?: Record<string, unknown> }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("generate", args, opts) as Promise<unknown>
+  }
+
+  /**
    * Ambient declarations for the installed globals. `GET /v1/globals.d.ts`.
    */
   globals(args: { ns?: string; profile?: string; skipDefault?: "0" | "1"; allProfiles?: "0" | "1" } = {}, opts: CallOptions = {}): Promise<Response> {
@@ -1290,7 +1323,7 @@ export class DaemonOps {
   /**
    * A request in words, a script back. `POST /v1/intent`.
    */
-  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string }, opts: CallOptions = {}): Promise<unknown> {
+  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string; provider?: string; model?: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("intent", args, opts) as Promise<unknown>
   }
 
@@ -1603,6 +1636,14 @@ export class DaemonOps {
    */
   sessionRelease(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("session_release", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Rejoin a session's still-warm instances. `POST /v1/session/resume`.
+   * Privileged: it changes the daemon rather than reading it.
+   */
+  sessionResume(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("session_resume", args, opts) as Promise<unknown>
   }
 
   /**

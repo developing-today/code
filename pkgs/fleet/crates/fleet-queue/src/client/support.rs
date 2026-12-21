@@ -192,7 +192,7 @@ Run `repo-queue <verb> --help` for flags:\n\
   list [--queue <name>] [--status <s>] [--limit <n>] [--not-before <ts>] [--lane <l>] [--worker <w>] [--task <id>] [--meta key=value]... [--label <name|prefix*>] [--json]\n\
   meta <get|set|unset|keys> ...\n\
   staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\
-  lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\
+  lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]\n\
   needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\
   claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>]... [--tasks <id,id,...>] [--take-over] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\
   release <task-id> [--worker <id>] [--lane <id>] --reason <text> [--limit-platform <p> --limit-reason <text>]\n\
@@ -202,6 +202,7 @@ Run `repo-queue <verb> --help` for flags:\n\
   checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\
   reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\
   resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\
+  manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\
   park <task-id> [--worker <id>] [--lane <id>] --reason <text> [--delay-seconds <n>] [--not-before <ts>] [--progress <p>] [--progress-file <f>] [--ready-condition <c>] [--execution <id>] [--required-budget-minutes <n>] [--hands <kind> --action <text>]\n\
   wake <task-id> [--worker <id>] [--reason <text>]\n\
   block <task-id> [--worker <id>] [--lane <id>] --reason-class <c> --blocker <b> [--progress <p>] [--progress-file <f>] [--ledger-id <id>] [--question <text>] [--context <text>] [--options-json <json>] [--links-json <json>] [--blocked-by-pr <n>] [--blocked-by-issue <n>] [--blocked-by-task <id>] [--blocked-by-ci <ref>] [--dep-recheck-seconds <n>] [--dep-max-ttl-seconds <n>] [--hands <kind> --action <text>]\n\
@@ -228,6 +229,7 @@ Run `repo-queue <verb> --help` for flags:\n\
   fallback <scan|status|claim|heartbeat|release|complete|unblock> ...\n\
   outbox <enqueue|list|metrics|claim|resolve|drain> ...\n\
   dispatch|session|surfaces ...\n\
+  placement-load [--json]\n\
   stack <record|list|transition|restack|replay> ...";
 
 /// Per-verb usage for `repo-queue <verb> --help` (#10838). Unknown
@@ -251,7 +253,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\nThe stewardship staleness read: one broker query returns actionable tasks whose last task_history transition is older than --older-than-seconds (default 86400), oldest first, plus claimed tasks whose lease expires within --lease-cap-seconds (default 900). Tasks with no history row fall back to their updated_at and report a null last_history_id."
         }
         "lane-share" => {
-            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and the below-floor alert fire dates. --out also writes the document to a file."
+            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and below-floor alert dates with the rolling share and miss breakdown attached. --out also writes the document to a file. --summary prints the current 7-day share as one readout-ready line instead of JSON."
         }
         "needs-user" => {
             "usage: repo-queue needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\nThe stewardship needs-user read: blocked/parked tasks carrying a question metadata entry, oldest last transition first, with the question object and a blocked-by count read from the blocked_deps cache (superseded by task_deps counts when Q6 lands)."
@@ -275,7 +277,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\nRecords a progress checkpoint."
         }
         "reprioritize" => {
-            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (one of 10, 20, 30, 40, 50, 70, 90) and synchronizes its linked issue category."
+            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (an integer 1-999, #19177) and synchronizes its linked issue category."
         }
         "resume-update" => {
             "usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\nSets, replaces, or clears a live task's resume hint (resume_session_id, #9178 §1). Only the task creator, its bound worker/session, or an operator action with a reason may change it; every change is audit-logged."
@@ -960,6 +962,13 @@ pub(super) fn load_packet(path: &str) -> Value {
     }
 }
 
+/// Progress for heartbeat / checkpoint / park / block.
+///
+/// #23215: plain text is a progress note, not an error. The tutorial
+/// documents `--progress "halfway through the fix"`, and `show`
+/// surfaces `progress.note` as the latest checkpoint note, so input
+/// that is not valid JSON wraps as `{"note": raw}`. Input that parses
+/// as JSON keeps the old contract: it must be an object.
 pub(super) fn progress_arg(args: &Args) -> Option<Value> {
     let raw = args.get("progress");
     let pfile = args.get("progress-file");
@@ -977,7 +986,7 @@ pub(super) fn progress_arg(args: &Args) -> Option<Value> {
     let raw = raw?;
     let val: Value = match serde_json::from_str(&raw) {
         Ok(v) => v,
-        Err(e) => die(2, &format!("--progress is not valid JSON: {e}")),
+        Err(_) => return Some(json!({"note": raw})),
     };
     if !val.is_object() {
         die(2, "--progress must be a JSON object");
@@ -1338,6 +1347,23 @@ pub(super) fn resolve_opencode_base_url(
     "http://127.0.0.1:13420".to_string()
 }
 
+/// Claim identity precedence (#16904): an explicit flag wins unchanged;
+/// otherwise use the first nonblank session exported by the launcher.
+/// Pure so tests never mutate the process environment.
+pub(super) fn resolve_claim_session_id<'a>(
+    explicit: Option<&'a str>,
+    fleet: Option<&'a str>,
+    opencode: Option<&'a str>,
+) -> Option<&'a str> {
+    explicit.or_else(|| {
+        [fleet, opencode]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|id| !id.is_empty())
+    })
+}
+
 /// OpenCode credential file for the claim-stamp lookup (#9409),
 /// resolved consistently with the claimant tooling: the
 /// `OPENCODE_AUTH_FILE` override wins, then the production state
@@ -1372,6 +1398,65 @@ pub(super) fn derive_claim_model_stamp(
 ) -> Option<(String, String, Option<String>)> {
     let session = fetch_session_record(session_id)?;
     session_model_stamp(&session)
+}
+
+/// #16904: the agent profile's recorded model stamp (#4919,
+/// stamped at enrolment per #14843), parsed from the profile
+/// record: provider and model (`id`) together, the variant
+/// optional — the same rule fleet-agent's enrolment parse keeps,
+/// so a record naming only one half stamps nothing. Pure: the
+/// caller supplies the parsed profile.
+pub(super) fn profile_model_stamp(profile: &Value) -> Option<(String, String, Option<String>)> {
+    let m = profile.get("model")?;
+    let field = |key: &str| {
+        m.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Some((field("provider")?, field("id")?, field("variant")))
+}
+
+/// The profile path the claim stamp of last resort reads,
+/// mirroring fleet-agent's profile_path resolution:
+/// $FLEET_AGENT_PROFILE, else $XDG_CONFIG_HOME/fleet/agent.json,
+/// else ~/.config/fleet/agent.json.
+fn profile_stamp_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var("FLEET_AGENT_PROFILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(std::path::PathBuf::from(p));
+    }
+    if let Some(xdg) = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(
+            std::path::PathBuf::from(xdg)
+                .join("fleet")
+                .join("agent.json"),
+        );
+    }
+    let home = crate::home::from_env().ok()?;
+    Some(std::path::PathBuf::from(home).join(".config/fleet/agent.json"))
+}
+
+/// #16904: the claim stamp of last resort — the enrolled agent
+/// profile's recorded model. `fleet agent next` forwards that
+/// stamp into its own claims (#1334), but a direct `queue claim`
+/// (the lane surfaces' form) never consulted the profile, so its
+/// claims landed unstamped even on a seat whose enrolment
+/// recorded the serving leaf — #16904's live measurement: every
+/// sampled claim on the broker carried null stamps. FAIL-SOFT
+/// like every other derivation here: any miss — no profile, no
+/// recorded model, malformed record — returns None and the claim
+/// proceeds exactly as an unstamped claim always has.
+pub(super) fn derive_profile_claim_model_stamp() -> Option<(String, String, Option<String>)> {
+    let text = std::fs::read_to_string(profile_stamp_path()?).ok()?;
+    let profile: Value = serde_json::from_str(&text).ok()?;
+    profile_model_stamp(&profile)
 }
 
 /// Read one session record from the OpenCode server (its GET
@@ -1560,4 +1645,66 @@ pub(super) fn fill_completion_telemetry(task_id: i64, result_obj: &mut Value) {
     let session = session_id.as_deref().and_then(fetch_session_record);
     let derived = derive_completion_telemetry(&claim, session.as_ref());
     merge_completion_telemetry(result_obj, derived);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args_with_progress(raw: &str) -> Args {
+        let mut opts = Map::new();
+        opts.insert("progress".to_string(), json!(raw));
+        Args { pos: vec![], opts }
+    }
+
+    #[test]
+    fn progress_arg_wraps_plain_text_as_note() {
+        // #23215: the tutorial's `--progress "halfway through the fix"`
+        // used to die with "--progress is not valid JSON".
+        let args = args_with_progress("halfway through the fix");
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "halfway through the fix"}))
+        );
+        let args = args_with_progress("fix written; tests running");
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "fix written; tests running"}))
+        );
+    }
+
+    #[test]
+    fn progress_arg_keeps_json_objects_unchanged() {
+        let args = args_with_progress(r#"{"pct": 40, "note": "halfway"}"#);
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"pct": 40, "note": "halfway"}))
+        );
+    }
+
+    #[test]
+    fn progress_arg_absent_is_none() {
+        let args = Args {
+            pos: vec![],
+            opts: Map::new(),
+        };
+        assert_eq!(progress_arg(&args), None);
+    }
+
+    #[test]
+    fn progress_file_plain_text_wraps_as_note() {
+        let path = std::env::temp_dir().join(format!("be696-progress-{}.txt", std::process::id()));
+        std::fs::write(&path, "Created isolated worktree; inspecting conventions").unwrap();
+        let mut opts = Map::new();
+        opts.insert(
+            "progress-file".to_string(),
+            json!(path.to_string_lossy().as_ref()),
+        );
+        let args = Args { pos: vec![], opts };
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "Created isolated worktree; inspecting conventions"}))
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
 }

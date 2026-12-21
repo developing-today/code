@@ -1,0 +1,10 @@
+# Perplexity
+
+- **Org:** Perplexity AI, Inc.
+- **Group:** ai-inference-and-apis
+- **What it is:** An AI answer engine (web search with cited answers) for consumers, plus a developer platform: the Agent API (web-grounded answers from Perplexity's Sonar or third-party models), a plain Search API, and the Comet browser/agent products.
+- **Offerings:** Consumer: Free $0; Education Pro $10/mo; Pro $20/mo ($17/mo annual); Max $200/mo; Enterprise Pro $40/seat/mo. API is prepaid pay-as-you-go, billed separately: Agent API charges model tokens (e.g. perplexity/sonar $0.25 in / $2.50 out per 1M) plus tool fees (web search $2.50/1,000 calls, Fast Search $1.00/1,000, fetch URL $0.50/1,000); Search API $5/1,000 requests ($1 Fast Search).
+- **Free / trial / eval:** Consumer free plan: $0, no signup needed for basic use, citations on answers, capped at 3 Pro Searches/day. API: NO ongoing free tier. Some new API accounts get a one-time sign-up credit (amount unpublished) that expires 60 days after issue, and it does not by itself unlock the Agent API. Perplexity Pro/Max subscriptions no longer include any API credit (the old $5/mo Pro API credit has ended).
+- **Value today:** Mixed — the consumer free plan is a genuinely useful cited-answer search for occasional research, and Pro at $20/mo is reasonable for daily research. Low value as a free API: there is nothing to evaluate with beyond a possible one-off sign-up credit, and Exa gives a recurring free API credit for the same agent-search job. The 2026 API reorganisation (Sonar Chat Completions retired 2026-09-27, replaced by the Agent API) also means older integrations and guides are stale.
+- **Watch / caveats:** API credits are prepaid and separate from any subscription — do not assume Pro pays for API use. Rate-limit tiers rise with lifetime credit purchases ($50 bought = Tier 1, etc.) and never fall. Prices and effort-level presets change often; check docs.perplexity.ai before budgeting.
+- **Sources:** https://creditforstartups.com/resources/perplexity-api-key ; https://byoklist.com/guides/perplexity-api-key ; https://www.lindy.ai/blog/perplexity-pricing

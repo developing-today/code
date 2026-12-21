@@ -50,6 +50,13 @@ fn parse_meta_pairs(values: &[String]) -> Result<Value, String> {
 }
 
 pub(super) fn cmd_meta(rest: &[String]) -> i32 {
+    // #18250: no subcommand (or an explicit help flag) prints usage
+    // instead of panicking on the &rest[1..] slice below — the same
+    // guard cmd_note and cmd_link already carry in this file.
+    if rest.is_empty() || is_help_arg(&rest[0]) {
+        println!("{}", usage("meta"));
+        return if rest.is_empty() { 2 } else { 0 };
+    }
     let verb = rest.first().map(String::as_str).unwrap_or("");
     let rest = &rest[1..];
     let args = parse_verb_args("meta", rest, &["json"], &[]);
@@ -135,13 +142,20 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// `/lane-share-rows` terminal-task rows for an inclusive date
 /// range, tally them with the pure lane-share core, and print the
 /// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert fire dates). `--from` and
+/// executed share, below-floor alert dates with their miss breakdowns).
+/// `--from` and
 /// `--through` name the range; without them, `--days <n>` (default
 /// 8 — a full 7-day window plus the day it closes on) ending today
 /// (UTC) is used. `--out <path>` also writes the document to a
-/// file, which is how the daily producer publishes it.
+/// file, which is how the daily producer publishes it. `--summary`
+/// prints a single current-window line for the morning readout/log.
 pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args("lane-share", rest, &["from", "through", "days", "out"], &[]);
+    let args = parse_verb_args(
+        "lane-share",
+        rest,
+        &["from", "through", "days", "out"],
+        &["summary"],
+    );
     reject_extra_pos("lane-share", &args, 0);
     let (from, through) = match (args.get("from"), args.get("through")) {
         (Some(from), Some(through)) => (from, through),
@@ -197,7 +211,11 @@ pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
             die(1, &format!("lane-share: write {out}: {e}"));
         }
     }
-    print_json(&report);
+    if args.has("summary") {
+        println!("{}", crate::lane_share::summary_line(&rows, &through));
+    } else {
+        print_json(&report);
+    }
     0
 }
 
@@ -225,9 +243,43 @@ pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
     if let Some(v) = args.get_i64("limit") {
         req["limit"] = json!(v);
     }
-    let resp = unwrap_ok(call("/staleness", &req));
-    print_json(&resp);
-    0
+    // Report the route this read actually used, including when the transport
+    // cannot return an envelope. Staleness has no replica or marker fallback;
+    // legs_store_down() would incorrectly name the latter as a served route.
+    let failure = match call_result("/staleness", &req) {
+        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
+            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
+            print_json(&resp);
+            return 0;
+        }
+        Ok(resp) => {
+            let code = resp
+                .get("exit")
+                .and_then(Value::as_i64)
+                .filter(|code| (1..=255).contains(code))
+                .unwrap_or(4) as i32;
+            let msg = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("queue-broker /staleness returned no successful envelope")
+                .to_string();
+            (code, msg)
+        }
+        Err(failure) => failure,
+    };
+    let (code, msg) = failure;
+    let line = crate::work::degraded::ModeLine {
+        verb: "staleness",
+        mode: crate::work::degraded::Mode::DbDegraded,
+        route: "unavailable",
+    };
+    print_json(&json!({
+        "ok": false,
+        "exit": code,
+        "error": msg,
+        "mode_line": line.json_value(),
+    }));
+    code
 }
 
 /// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an
@@ -835,6 +887,7 @@ pub(super) fn cmd_show(rest: &[String]) -> i32 {
         "claim_model",
         "claim_variant",
         "claim_session_id",
+        "resume_session_id",
         "issue",
         "pr",
         "labels",
@@ -1615,8 +1668,9 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// serving leaf (the route actually used inside each binding
 /// window) the tasks, windows and provider calls. Needs the
 /// broker build whose /events-list makes task_id optional;
-/// against an older broker it says so and exits 3. The window
-/// clamps to the store's 30-day event retention.
+/// against an older broker (whose verb errors the task-less
+/// call, so the envelope check fails) it says so and exits 3.
+/// The window clamps to the store's 30-day event retention.
 /// `placement-load` (#15900): the read-only front door for the
 /// broker coordinator's `/placement-load` view (#13765) — observed
 /// GitHub load, active claims, and sweep freshness per owner,
@@ -1635,6 +1689,25 @@ pub(super) fn cmd_placement_load(rest: &[String]) -> i32 {
     print!("{out}");
     eprint(&err);
     code
+}
+
+/// The rows of one /events-list response, or None when the
+/// broker did not answer with the verb's envelope. Oracle: the
+/// broker contract — `verb_events_list` answers
+/// `{"ok": true, "row": {"rows": [...], "task_id": ...}}`, the
+/// shape `cmd_timeline` and `cmd_show` read (pinned broker-side
+/// by the `events_list_cross_task_window` source test). An older
+/// broker that hard-requires task_id errors the task-less call,
+/// so a non-ok envelope or a missing row.rows means the widened
+/// read is not live on the served broker yet.
+pub(super) fn events_list_rows(resp: &Value) -> Option<Vec<Value>> {
+    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    resp.get("row")
+        .and_then(|r| r.get("rows"))
+        .and_then(Value::as_array)
+        .cloned()
 }
 
 pub(super) fn cmd_models(rest: &[String]) -> i32 {
@@ -1663,12 +1736,13 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
             "/events-list",
             &json!({"kind": kind, "since": since, "limit": 50_000}),
         );
-        // The broker answers /events-list with a flat
-        // {"events": [...]} (the shape cmd_timeline reads). Any
-        // other envelope — an old broker's error for the
-        // task-less call, say — means the widened read is not
-        // live yet; say so instead of printing an empty rollup.
-        let Some(rows) = resp.get("events").and_then(|r| r.as_array()).cloned() else {
+        // The broker answers /events-list with the standard
+        // verb envelope {"row": {"rows": [...]}} (the shape
+        // cmd_timeline reads). Any other envelope — an old
+        // broker's error for the task-less call, say — means the
+        // widened read is not live yet; say so instead of
+        // printing an empty rollup.
+        let Some(rows) = events_list_rows(&resp) else {
             eprint(
                 "repo-queue models: this broker does not serve cross-task \
                  /events-list yet — the rollup activates with the broker \

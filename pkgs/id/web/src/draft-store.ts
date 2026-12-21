@@ -16,6 +16,10 @@
  *   record in the adapter's `drafts` namespace. Every write is a
  *   single `commitBatch` under a fresh operation ID, so a retried
  *   write dedupes through the port contract instead of duplicating.
+ * - Quota rescue (#26291): when a save is rejected for storage
+ *   quota, older drafts are evicted oldest-first and the save is
+ *   retried, so a full store loses superseded drafts before it can
+ *   lose the newest one.
  * - `draftSyncDecision`: the store layer's sync rule. A draft may be
  *   pushed through the normal `/api/save` path only when the server
  *   version it was written against is still the current version;
@@ -35,6 +39,8 @@ export interface RecordStorePort {
   commitBatch(opId: string, writes: StoreWrite[]): Promise<"committed">;
   get(namespace: string, id: string): Promise<string | undefined>;
   scan(namespace: string): Promise<Array<[string, string]>>;
+  /** Release the underlying connection, when the port has one. */
+  close?(): void;
 }
 
 export const DRAFT_DB_NAME = "id-web";
@@ -79,20 +85,82 @@ export type DraftSyncDecision = "none" | "sync" | "conflict";
  * `sync` only when the draft's base version is still current; a
  * missing current hash can never prove that, so it conflicts.
  */
-export function draftSyncDecision(
-  draft: DraftRecord | null,
-  currentHash: string | undefined,
-): DraftSyncDecision {
+export function draftSyncDecision(draft: DraftRecord | null, currentHash: string | undefined): DraftSyncDecision {
   if (draft === null) return "none";
   return draft.baseHash === currentHash ? "sync" : "conflict";
 }
 
+export interface RestoreDraftUiOptions {
+  store: Pick<DraftStore, "loadDraft">;
+  filename: string;
+  currentHash: string | undefined;
+  saveBtn: HTMLButtonElement | null;
+  editorContainer?: HTMLElement | null;
+  onDirty?: (draft: DraftRecord) => void;
+}
+
+export interface RestoreDraftUiResult {
+  decision: DraftSyncDecision;
+  restored: boolean;
+  draft: DraftRecord | null;
+}
+
+/**
+ * Restore a saved offline draft on editor reopen (#17070).
+ *
+ * When a persisted draft matches the server document (`baseHash === currentHash`),
+ * explicitly enables `#save-btn` (clearing both `.disabled` and the HTML `disabled`
+ * attribute) and marks dirty state so the user can immediately save the restored
+ * draft without making another edit first.
+ */
+export async function restoreOfflineDraftState(options: RestoreDraftUiOptions): Promise<RestoreDraftUiResult> {
+  const draft = await options.store.loadDraft(options.filename);
+  const decision = draftSyncDecision(draft, options.currentHash);
+  if (decision !== "sync" || draft === null) {
+    return { decision, restored: false, draft };
+  }
+  if (options.saveBtn) {
+    options.saveBtn.disabled = false;
+    options.saveBtn.removeAttribute("disabled");
+    options.saveBtn.textContent = "save •";
+  }
+  if (options.editorContainer) {
+    options.editorContainer.dataset.dirty = "true";
+    options.editorContainer.dataset.draftRestored = "true";
+  }
+  options.onDirty?.(draft);
+  return { decision, restored: true, draft };
+}
+
+/**
+ * True when a store failure is a storage-quota rejection (#26291).
+ * IndexedDB surfaces quota as a `QuotaExceededError` DOMException
+ * (legacy code 22); other adapters may only carry it in the message.
+ */
+export function isQuotaExceededError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const candidate = error as { name?: unknown; code?: unknown; message?: unknown };
+  if (candidate.name === "QuotaExceededError" || candidate.code === 22) return true;
+  return typeof candidate.message === "string" && /quota/i.test(candidate.message);
+}
+
+export interface DraftStoreOptions {
+  /**
+   * Non-blocking notice that quota eviction dropped older drafts to
+   * make room for a save (#26291). Called once per rescued save with
+   * the evicted draft names, oldest first.
+   */
+  onQuotaEviction?: (evictedNames: string[]) => void;
+}
+
 export class DraftStore {
   private readonly port: RecordStorePort;
+  private readonly options: DraftStoreOptions;
   private opCounter = 0;
 
-  constructor(port: RecordStorePort) {
+  constructor(port: RecordStorePort, options: DraftStoreOptions = {}) {
     this.port = port;
+    this.options = options;
   }
 
   /** Open the production store: the IndexedDB adapter, `drafts` namespace. */
@@ -109,10 +177,48 @@ export class DraftStore {
   /** Persist (or replace) the draft for `name` in one atomic batch. */
   async saveDraft(name: string, baseHash: string, doc: unknown, now = Date.now()): Promise<DraftRecord> {
     const record: DraftRecord = { name, baseHash, doc, updatedAt: now };
-    await this.port.commitBatch(this.opId("save", name, now), [
-      { namespace: DRAFT_NAMESPACE, id: name, value: JSON.stringify(record) },
-    ]);
-    return record;
+    const write: StoreWrite = { namespace: DRAFT_NAMESPACE, id: name, value: JSON.stringify(record) };
+    try {
+      await this.port.commitBatch(this.opId("save", name, now), [write]);
+      return record;
+    } catch (error) {
+      if (!isQuotaExceededError(error)) throw error;
+      return this.saveWithQuotaEviction(name, write, record, now, error);
+    }
+  }
+
+  /**
+   * Quota rescue (#26291): a full store must never lose the newest
+   * draft to older, superseded ones. Evict other drafts oldest-first
+   * (by `updatedAt`), retrying the save after each eviction, and stop
+   * as soon as the save lands. The draft being saved is never a
+   * victim. When nothing is left to evict and the save still fails,
+   * the original quota error propagates — the store stays best-effort
+   * and callers already treat a rejected save as logged-and-skipped.
+   */
+  private async saveWithQuotaEviction(
+    name: string,
+    write: StoreWrite,
+    record: DraftRecord,
+    now: number,
+    originalError: unknown,
+  ): Promise<DraftRecord> {
+    const victims = (await this.listDrafts())
+      .filter((draft) => draft.name !== name)
+      .sort((a, b) => a.updatedAt - b.updatedAt);
+    const evicted: string[] = [];
+    for (const victim of victims) {
+      await this.clearDraft(victim.name, now);
+      evicted.push(victim.name);
+      try {
+        await this.port.commitBatch(this.opId("save", name, now), [write]);
+        this.options.onQuotaEviction?.(evicted);
+        return record;
+      } catch (error) {
+        if (!isQuotaExceededError(error)) throw error;
+      }
+    }
+    throw originalError;
   }
 
   /** Read the draft for `name`; null when absent or malformed. */
@@ -131,10 +237,13 @@ export class DraftStore {
     return drafts;
   }
 
+  /** Close the underlying store connection, when the port has one. */
+  close(): void {
+    this.port.close?.();
+  }
+
   /** Drop the draft for `name` (a successful save or sync consumed it). */
   async clearDraft(name: string, now = Date.now()): Promise<void> {
-    await this.port.commitBatch(this.opId("clear", name, now), [
-      { namespace: DRAFT_NAMESPACE, id: name, value: null },
-    ]);
+    await this.port.commitBatch(this.opId("clear", name, now), [{ namespace: DRAFT_NAMESPACE, id: name, value: null }]);
   }
 }

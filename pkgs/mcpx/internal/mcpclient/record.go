@@ -157,6 +157,20 @@ func UnmarshalCallTrace(data []byte) (*CallTrace, error) {
 	return &t, nil
 }
 
+type frameState uint8
+
+const (
+	framePending frameState = iota
+	frameCommitted
+	frameFailed
+)
+
+type recordedFrame struct {
+	dir   TraceDir
+	msg   json.RawMessage
+	state frameState
+}
+
 // RecordTransport wraps a Transport and records every frame it
 // carries, in order, as a CallTrace. It is the recorder at the
 // transport seam: because it sits below the Client, it captures the
@@ -172,7 +186,7 @@ type RecordTransport struct {
 	inner Transport
 
 	mu     sync.Mutex
-	frames []CallFrame
+	frames []recordedFrame
 }
 
 // NewRecordTransport wraps inner with recording.
@@ -181,11 +195,33 @@ func NewRecordTransport(inner Transport) *RecordTransport {
 }
 
 // Send forwards msg to the inner transport and records it on success.
+// The slot is pre-reserved under r.mu before invoking r.inner.Send so
+// any reply delivered synchronously to Recv() during Send always lands
+// at a strictly higher index than its triggering request.
 func (r *RecordTransport) Send(ctx context.Context, msg []byte) error {
+	cp := append(json.RawMessage(nil), msg...)
+	r.mu.Lock()
+	idx := len(r.frames)
+	r.frames = append(r.frames, recordedFrame{dir: TraceSend, msg: cp, state: framePending})
+	r.mu.Unlock()
+
+	ok := false
+	defer func() {
+		if !ok {
+			r.mu.Lock()
+			r.frames[idx].state = frameFailed
+			r.frames[idx].msg = nil
+			r.mu.Unlock()
+		}
+	}()
+
 	if err := r.inner.Send(ctx, msg); err != nil {
 		return err
 	}
-	r.append(TraceSend, msg)
+	r.mu.Lock()
+	r.frames[idx].state = frameCommitted
+	r.mu.Unlock()
+	ok = true
 	return nil
 }
 
@@ -196,7 +232,10 @@ func (r *RecordTransport) Recv() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.append(TraceRecv, msg)
+	cp := append(json.RawMessage(nil), msg...)
+	r.mu.Lock()
+	r.frames = append(r.frames, recordedFrame{dir: TraceRecv, msg: cp, state: frameCommitted})
+	r.mu.Unlock()
 	return msg, nil
 }
 
@@ -207,13 +246,6 @@ func (r *RecordTransport) Close() error { return r.inner.Close() }
 // wraps.
 func (r *RecordTransport) Info() string { return "record(" + r.inner.Info() + ")" }
 
-func (r *RecordTransport) append(dir TraceDir, msg []byte) {
-	cp := append(json.RawMessage(nil), msg...)
-	r.mu.Lock()
-	r.frames = append(r.frames, CallFrame{Dir: dir, Msg: cp})
-	r.mu.Unlock()
-}
-
 // Inner returns the transport wrapped by the recorder. The transport
 // itself is unchanged and is exposed so capture remains transparent to
 // existing transport-specific lifecycle paths (for example stdio
@@ -221,12 +253,18 @@ func (r *RecordTransport) append(dir TraceDir, msg []byte) {
 func (r *RecordTransport) Inner() Transport { return r.inner }
 
 // Trace returns the frames recorded so far, as a CallTrace stamped
-// with the current format version. The result is a copy; recording
-// may continue afterwards.
+// with the current format version. The result is a deep copy; recording
+// may continue afterwards. Pending and failed Send slots are omitted.
 func (r *RecordTransport) Trace() *CallTrace {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	frames := make([]CallFrame, len(r.frames))
-	copy(frames, r.frames)
+	frames := make([]CallFrame, 0, len(r.frames))
+	for _, f := range r.frames {
+		if f.state != frameCommitted {
+			continue
+		}
+		cp := append(json.RawMessage(nil), f.msg...)
+		frames = append(frames, CallFrame{Dir: f.dir, Msg: cp})
+	}
 	return &CallTrace{Format: CallTraceFormat, Frames: frames}
 }

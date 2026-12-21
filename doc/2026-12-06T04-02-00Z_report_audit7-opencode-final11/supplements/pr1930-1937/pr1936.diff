@@ -1,0 +1,59 @@
+diff --git a/packages/ai/src/quota/types.ts b/packages/ai/src/quota/types.ts
+index d42018b290cc1..e2167f722e3e5 100644
+--- a/packages/ai/src/quota/types.ts
++++ b/packages/ai/src/quota/types.ts
+@@ -61,10 +61,11 @@
+  * provider parsing resets through the shared converter, so no
+  * consumer can publish a 1969/1970 resetAt or fields derived from one.
+  *
+- *   antigravity — fetch-only for exported purposes: its transforms
+- *     parseBucket / transformSummary / transformModels are
+- *     module-private. KNOWN-LOSSY: #1768 (substring-derived labels,
+- *     last-wins bucket assignment, missing remainingFraction as 1).
++ *   antigravity — parseBucket / transformSummary / transformModels
++ *     (all exported pure transforms). Conforming (unrecognized
++ *     window strings skipped, same-label collisions keep-first,
++ *     missing remainingFraction propagates as null, #1768; pinned
++ *     by its dedicated describe in quota.test.ts, per rule 7).
+  *   claude — toClaudeUsage (exported pure transform);
+  *     findClaudeCredential (credential lookup, not a window parser).
+  *     KNOWN-LOSSY: #1781 (unconditional addWindow overwrites
+@@ -95,9 +96,10 @@
+      A zero or negative limit drops only that window (rule 4),
+      pinned by the matrix (#1849).
+  *   mistral — parseMistralBudget (exported; wraps the module-private
+- *     parseBudget). KNOWN-LOSSY: #1785 (usedPercent clamped while
+- *     usedAmount is derived from the raw percentage, so a window's
+- *     fields can disagree — rule 5).
++ *     parseBudget). Conforming (usedPercent clamped and usedAmount
++ *     derived from the clamped percent, so a window's fields agree
++ *     — rule 5, #1785; pinned by the mistral console budget mapping
++ *     describe in quota.test.ts).
+  *   opencode-go — parseOpenCodeGoUsage, parseConsoleGoUsage,
+  *     parseConsoleBillingBalance (all exported). KNOWN-LOSSY:
+  *     #1725 (unpinned remainder; a window is dropped when resetAt
+diff --git a/packages/ai/test/quota.test.ts b/packages/ai/test/quota.test.ts
+index d61ecf3f666e3..fc803e11bab29 100644
+--- a/packages/ai/test/quota.test.ts
++++ b/packages/ai/test/quota.test.ts
+@@ -1187,11 +1187,15 @@ describe("quota window contract — shared probe matrix (#1795, design #1794 pha
+   // codex (via provider.fetchQuota), command-code
+   // parseCommandCodeCredits, and meta parseBillingBanner /
+   // parseSubscriptionQuota's conforming cases. Known-lossy parsers
+-  // are NOT asserted as conforming: antigravity (#1768), meta's
+-  // collision sites (#1777), claude duplicates (#1781), mistral field
+-  // consistency (#1785), and opencode-go + openrouter (#1725) live in
+-  // the types.ts inventory as known-lossy until their own issues land
+-  // and flip their rows. If a conforming parser's disposition changes
++  // are NOT asserted as conforming: meta's collision sites (#1777),
++  // claude duplicates (#1781), and opencode-go + openrouter (#1725)
++  // live in the types.ts inventory as known-lossy until their own
++  // issues land and flip their rows. Antigravity (#1768) and mistral
++  // (#1785) have landed and flipped to conforming: they are not in
++  // this matrix — their rule-7 pins are their dedicated describes
++  // in this file (the antigravity quota bucket labelling (#1768)
++  // describe and the mistral console budget mapping describe). If a
++  // conforming parser's disposition changes
+   // without the contract changing, a case here must fail.
+ 
+   const reset = 1893456000

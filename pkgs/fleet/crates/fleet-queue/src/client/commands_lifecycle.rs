@@ -96,9 +96,18 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             Err(e) => die(2, &e),
         }
     }
-    // --session-id: the claiming session's own id, recorded as a
-    // mark on the claimed event when the surface knows it (#8187).
-    if let Some(sid) = args.get("session-id") {
+    // Resolve once for the request mark and model lookup (#16904).
+    // Fleet exports its initialized session; direct OpenCode callers
+    // can supply theirs without remembering --session-id.
+    let explicit_session_id = args.get("session-id");
+    let fleet_session_id = std::env::var("FLEET_SESSION_ID").ok();
+    let opencode_session_id = std::env::var("OPENCODE_SESSION_ID").ok();
+    let session_id = resolve_claim_session_id(
+        explicit_session_id.as_deref(),
+        fleet_session_id.as_deref(),
+        opencode_session_id.as_deref(),
+    );
+    if let Some(sid) = session_id {
         body["session_id"] = json!(sid);
     }
     // --model-provider/--model-id[/--model-variant]: the claiming
@@ -124,17 +133,32 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     }
     // #8176 (2026-11-12 fix): no explicit stamp — derive it from
     // the claiming session's own record when the claim names the
-    // session (--session-id, the dispatch surfaces' form). Claims
-    // that name no session keep the unstamped shape exactly as
+    // session (explicitly or through the launcher environment).
+    // Claims with no session keep the unstamped shape exactly as
     // before; derivation failure never fails the claim.
     if body.get("model_provider").is_none() {
-        if let Some(sid) = args.get("session-id") {
-            if let Some((provider, model, variant)) = derive_claim_model_stamp(&sid) {
+        if let Some(sid) = session_id {
+            if let Some((provider, model, variant)) = derive_claim_model_stamp(sid) {
                 body["model_provider"] = json!(provider);
                 body["model_id"] = json!(model);
                 if let Some(v) = variant {
                     body["model_variant"] = json!(v);
                 }
+            }
+        }
+    }
+    // #16904: still no stamp — fall back to the enrolled agent
+    // profile's recorded model (#14843), the same stamp
+    // `fleet agent next` forwards into its claims (#1334). A
+    // direct queue claim reaches the broker through this builder
+    // alone, so this is the step that stamps the lane surfaces'
+    // claims; derivation failure never fails the claim.
+    if body.get("model_provider").is_none() {
+        if let Some((provider, model, variant)) = derive_profile_claim_model_stamp() {
+            body["model_provider"] = json!(provider);
+            body["model_id"] = json!(model);
+            if let Some(v) = variant {
+                body["model_variant"] = json!(v);
             }
         }
     }
@@ -185,6 +209,10 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     } else {
         task_ids
     };
+    let automatic_claim = task_ids.is_empty()
+        && args.get_i64("task").is_none()
+        && args.get("from-session").is_none()
+        && args.get("manual-override").is_none();
     if !task_ids.is_empty() {
         if (args.has("task") && !repeated_task_batch)
             || args.has("handoff")
@@ -260,11 +288,47 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
         args.has("bind"),
         count,
         args.get("from-session").is_some(),
-        args.get("session-id").as_deref(),
+        session_id,
     ) {
         Ok(bind) => bind,
         Err(e) => die(2, &e),
     };
+    // Machine placement applies to automatic queue selection. Explicit
+    // by-id claims and session transfers keep their named ownership path.
+    let machine_placement = if automatic_claim && !bind {
+        match placement_emit::machine_placement_for_claim() {
+            Ok(selection) => selection,
+            Err(error) => {
+                eprint(&format!("repo-queue: {error}"));
+                let mut out =
+                    json!({"task": Value::Null, "guard": "machine_placement", "error": error});
+                attach_mode_line(&mut out, "claim", legs_served(false, false));
+                print_json(&out);
+                return 3;
+            }
+        }
+    } else {
+        None
+    };
+    if let Some(selection) = machine_placement
+        .as_ref()
+        .filter(|selection| selection.id != selection.local_id)
+    {
+        eprint(&format!(
+            "repo-queue: machine placement selected {}; this worker is {}",
+            selection.id, selection.local_id
+        ));
+        let mut out = json!({
+            "task": Value::Null,
+            "guard": "machine_placement",
+            "selected_machine": selection.id,
+            "local_machine": selection.local_id,
+            "machine_view": format!("{}, tier {}", selection.view, selection.tier),
+        });
+        attach_mode_line(&mut out, "claim", legs_served(false, false));
+        print_json(&out);
+        return NO_CLAIM_EXIT;
+    }
     if bind {
         body["launched_by"] = json!(
             args.get("launched-by")
@@ -275,7 +339,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     // appends below (explicit flags or session-derived — by now
     // both live on the request body).
     let tl_stamp = body_stamp(&body);
-    let tl_session = args.get("session-id");
+    let tl_session = session_id.map(str::to_string);
     let tl_trigger = if args.get("from-session").is_some() {
         "transfer"
     } else {
@@ -427,6 +491,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                 &out,
                 &worker,
                 body.get("lane").and_then(|v| v.as_str()).unwrap_or(""),
+                machine_placement.as_ref(),
             );
             attach_mode_line(&mut out, "claim", legs_served(true, true));
             // #16874 Decision 2: a broker-served claim is a
@@ -835,6 +900,15 @@ pub(super) const NO_CLAIM_EXIT: i32 = 5;
 /// queue. Returns None when the envelope has no counts (an older
 /// broker), so callers fall back to the bare line.
 pub(super) fn no_claim_diagnostic(resp: &Value) -> Option<String> {
+    // #26841: a pick that ran out of its race budget lost to other
+    // claimers; the stream is not empty, so say so before any counts.
+    if resp.get("outcome").and_then(Value::as_str) == Some("contention_exhausted") {
+        let losses = resp.get("race_losses").and_then(Value::as_u64).unwrap_or(0);
+        return Some(format!(
+            "repo-queue: no claim this time — lost {losses} races to other claimers; \
+             claimable tasks remain, retry shortly (#26841)"
+        ));
+    }
     let queued = resp.get("queued")?.as_i64()?;
     let at_cap = resp
         .get("at_cap_queued")
@@ -872,6 +946,9 @@ pub(super) fn claim_output(resp: &Value) -> (Value, i32) {
                 "at_cap_queued",
                 "queued_not_yet_due",
                 "parked_due",
+                // #26841: contention rides along too.
+                "race_losses",
+                "outcome",
             ] {
                 if let Some(v) = resp.get(k) {
                     obj.insert(k.to_string(), v.clone());
@@ -1520,15 +1597,24 @@ pub(super) fn cmd_block(rest: &[String]) -> i32 {
         // progress the CURRENT broker already persists — no
         // broker change needed for the ledger-id half. Any
         // caller-supplied progress content is preserved; only a
-        // caller-set needs_drew.ledger_id of their own would be
+        // caller-set ledger_id of their own would be
         // overwritten, and the flag is the authoritative source.
+        // #13507 A1: the stamp is written under the new
+        // `needs_user` key AND the legacy `needs_drew` key
+        // (dual-key), merging caller content from either key —
+        // the legacy key's fields first, the new key's winning —
+        // so stored rows stay readable by pre-rename readers
+        // while new readers prefer `needs_user`.
         let mut stamp = json!({"ledger_id": nd.ledger_id});
-        if let Some(existing) = progress.get("needs_drew").and_then(|v| v.as_object()) {
-            for (k, v) in existing {
-                stamp[k] = v.clone();
+        for key in ["needs_drew", "needs_user"] {
+            if let Some(existing) = progress.get(key).and_then(|v| v.as_object()) {
+                for (k, v) in existing {
+                    stamp[k] = v.clone();
+                }
             }
-            stamp["ledger_id"] = json!(nd.ledger_id);
         }
+        stamp["ledger_id"] = json!(nd.ledger_id);
+        progress["needs_user"] = stamp.clone();
         progress["needs_drew"] = stamp;
     }
     let mut body = json!({
@@ -1556,6 +1642,11 @@ pub(super) fn cmd_block(rest: &[String]) -> i32 {
         if let Some(context) = &nd.context {
             nd_json["context"] = json!(context);
         }
+        // #13507 A1: dual-key the /block body — `needs_user` is
+        // the written key now; `needs_drew` rides along so a
+        // pre-rename broker still raises from the body. New
+        // brokers read `needs_user` first (from_block_request).
+        body["needs_user"] = nd_json.clone();
         body["needs_drew"] = nd_json;
     }
     let deps = dep_flags(&args);
@@ -2100,6 +2191,12 @@ pub(super) fn cmd_health(rest: &[String]) -> i32 {
         .and_then(|v| v.as_str())
         .unwrap_or("bitwarden");
     println!("project: {netloc} (resolved via {source})");
+    // #17074 item 3: when the hosted door served this call, name
+    // the route — `fleet agent doctor` reads this line to report
+    // the queue leg's route.
+    if let Some(door) = resp.get("hosted_door").and_then(|v| v.as_str()) {
+        println!("route: hosted door ({door})");
+    }
     let rows = resp
         .get("rows")
         .and_then(|r| r.as_array())

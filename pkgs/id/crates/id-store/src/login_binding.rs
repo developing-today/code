@@ -60,6 +60,19 @@ impl LoginBindingStore {
         Ok(stored)
     }
 
+    /// Restore the full registry from the persisted history.
+    ///
+    /// Route handlers that work against the registry as a whole (the
+    /// challenge issuer, #13710) snapshot it through here; the
+    /// snapshot is re-validated by the same replay the store's own
+    /// reads use, so it can never disagree with them.
+    pub fn registry_snapshot(&self, recovery: &dyn RecoveryThreshold) -> Result<BindingRegistry> {
+        let transaction = self.database.begin_read()?;
+        let table = transaction.open_table(HISTORY)?;
+        let bytes = table.get(HISTORY_KEY)?.map(|entry| entry.value().to_vec());
+        restore(bytes, recovery)
+    }
+
     /// Replace a binding under current-key or recovery-threshold authority.
     pub fn update(
         &self,

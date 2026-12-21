@@ -360,15 +360,16 @@ mod tests {
         assert_eq!(items[0].text, "first shard");
         assert_eq!(items[1].text, "answer\ntail");
         let meta: Value = serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
-        assert_eq!(meta["client"], "chatgpt");
-        assert_eq!(meta["session_id"], "conv-1");
-        assert_eq!(meta["sequence"], 0);
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["extras"]["client"], "chatgpt");
+        assert_eq!(meta["extras"]["session_id"], "conv-1");
+        assert_eq!(meta["extras"]["sequence"], 0);
         let expected_source = dir
             .join("conversations-1.json")
             .to_string_lossy()
             .into_owned();
         assert_eq!(
-            meta["session_source"].as_str(),
+            meta["extras"]["session_source"].as_str(),
             Some(expected_source.as_str())
         );
 
@@ -416,7 +417,7 @@ mod tests {
         assert_eq!(items[0].text, "zipped");
         let meta: Value = serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
         assert_eq!(
-            meta["session_source"],
+            meta["extras"]["session_source"],
             format!("{}!conversations.json", zip_path.display())
         );
     }

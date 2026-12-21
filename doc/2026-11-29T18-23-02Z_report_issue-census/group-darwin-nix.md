@@ -30,48 +30,55 @@ the re-run.
 ## Per-issue records
 
 ### #11 — Dependency Dashboard
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure (see header); live re-verification before any edit was impossible.
 - Snapshot labels: queue/exempt only.
 - Strengths: queue/exempt correctly keeps this Renovate bot dashboard out of the work queue; it is a standing bot-maintained dashboard, not a work item.
-- Gaps (snapshot): no kind/*, no priority/*, no status/* beyond queue/exempt; body/AC/comments unverified (live fetch succeeded once at run start but the file was lost in scratch cleanup — see header). As a bot dashboard, Acceptance criteria are not really applicable; the census comment on re-run should say so rather than appending AC.
+- Gaps (snapshot): no kind/_, no priority/_, no status/* beyond queue/exempt; body/AC/comments unverified (live fetch succeeded once at run start but the file was lost in scratch cleanup — see header). As a bot dashboard, Acceptance criteria are not really applicable; the census comment on re-run should say so rather than appending AC.
 - Actions: none. Recommended on re-run: add kind/infrastructure + priority/low for taxonomy completeness (or record a deliberate exemption), post census comment noting bot-dashboard nature.
 
 ### #372 — Task: finish the Datadog MCP OAuth sign-in
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure; live re-verification before any edit was impossible.
 - Snapshot labels: effort/s, kind/infrastructure, meta/enriched, priority/normal, queue/blocked, source/human, status/blocked, task/small-fix, user/review, work/assigned.
 - Strengths: full taxonomy signal — kind, priority, effort, source, status + queue lifecycle all present and mutually consistent (blocked in both families); user/review correctly marks the human-in-the-loop OAuth step.
-- Gaps (snapshot): no app/*/area/* label; blocker is implied (OAuth sign-in needs Drew's interaction) and status/blocked + queue/blocked record it at label level; whether the body states the blocker explicitly is unverified. AC presence unverified.
+- Gaps (snapshot): no app/_/area/_ label; blocker is implied (OAuth sign-in needs Drew's interaction) and status/blocked + queue/blocked record it at label level; whether the body states the blocker explicitly is unverified. AC presence unverified.
 - Actions: none. Recommended on re-run: verify blocker text in body, add area/* if a fitting one exists, append AC if missing (OAuth flow completes; Datadog MCP responds through mcpx; sign-in persists across restart).
 
 ### #373 — Investigate: free disk space keeps dropping fast between cleans
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
-- Snapshot labels: effort/m, epic/storage, kind/infrastructure, meta/enriched, priority/high, source/human, user/escalated. NO status/* and NO queue/*/work/* lifecycle label.
+- Snapshot labels: effort/m, epic/storage, kind/infrastructure, meta/enriched, priority/high, source/human, user/escalated. NO status/* and NO queue/_/work/_ lifecycle label.
 - Strengths: kind, priority, effort, source all present; priority/high is defensible for a disk that keeps filling (fleet-stalling risk on the laptop).
-- Gaps (snapshot): missing lifecycle label (status/needs-triage would fit an unstarted investigation); no app/*/area/*; AC presence, blocker state, and comment context unverified. Related to #659 (same disk-space theme, epic/storage) — cross-link worth recording on re-run.
+- Gaps (snapshot): missing lifecycle label (status/needs-triage would fit an unstarted investigation); no app/_/area/_; AC presence, blocker state, and comment context unverified. Related to #659 (same disk-space theme, epic/storage) — cross-link worth recording on re-run.
 - Actions: none. Recommended on re-run: add status/needs-triage, cross-link #659, append AC if missing (root cause identified with measurements; growth rate explained; a fix or monitoring issue filed for the cause).
 
 ### #656 — just switch has not completed since gen 304 (2026-10-19); three later attempts registered a generation but never activated it
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/m, epic/fleet-orchestration, kind/bug, meta/enriched, priority/normal, queue/blocked, source/human, status/blocked, user/escalated, user/review, work/assigned.
 - Strengths: title is an exemplary bug title — symptom, since-when, and the precise failure mode (generation registered, never activated); full label signal; blocked recorded in both status and queue families.
-- Gaps (snapshot): carries BOTH user/escalated and user/review — per taxonomy rule 4 the flow swaps user/review → user/escalated, so holding both is stale-label drift worth cleaning on re-run; no app/*/area/*; AC presence unverified. Priority note: a switch that has not completed since 2026-10-19 is arguably priority/high rather than normal — but it is also status/blocked + user/escalated, so reprioritization should be decided with the blocker context from comments, which could not be fetched.
+- Gaps (snapshot): carries BOTH user/escalated and user/review — per taxonomy rule 4 the flow swaps user/review → user/escalated, so holding both is stale-label drift worth cleaning on re-run; no app/_/area/_; AC presence unverified. Priority note: a switch that has not completed since 2026-10-19 is arguably priority/high rather than normal — but it is also status/blocked + user/escalated, so reprioritization should be decided with the blocker context from comments, which could not be fetched.
 - Actions: none. Recommended on re-run: read comments for the recorded blocker, remove stale user/review if user/escalated is the live state, consider priority/normal → priority/high with reason, append AC if missing (just switch completes and activates a new generation; three-attempt failure mode explained).
 
 ### #659 — reliability #1: disk space — ~/.local/share/opencode/tmp grows without bound, old DB backups never pruned
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/m, epic/storage, kind/infrastructure, meta/enriched, priority/normal, source/human, task/triage. NO status/* / queue/* / work/* lifecycle label.
 - Strengths: title names the exact paths and both failure modes (unbounded tmp growth, unpruned DB backups) — a picker-up can start without archaeology; kind/priority/effort/source present.
-- Gaps (snapshot): missing lifecycle label; no app/*/area/*; sibling of #373 (same epic/storage) — cross-link unrecorded at label level; AC presence unverified.
+- Gaps (snapshot): missing lifecycle label; no app/_/area/_; sibling of #373 (same epic/storage) — cross-link unrecorded at label level; AC presence unverified.
 - Actions: none. Recommended on re-run: add status/needs-triage, cross-link #373, append AC if missing (tmp growth bounded by a prune/retention mechanism in the Nix config; old DB backups pruned on a stated retention; disk usage verified stable over a stated window).
 
 ### #672 — Tracking: resolve the 2026-10-19 reliability review findings, wire all 18 MCP servers through mcpx, fix deploy interruptions
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
-- Snapshot labels: effort/l, epic, epic/mcpx, meta/enriched, priority/normal, source/human, task/triage. NO kind/*, NO status/* / queue/* / work/* lifecycle label.
+- Snapshot labels: effort/l, epic, epic/mcpx, meta/enriched, priority/normal, source/human, task/triage. NO kind/_, NO status/_ / queue/* / work/* lifecycle label.
 - Strengths: effort/l honestly sized for a tracking epic; epic/mcpx ties it to its program.
 - Gaps (snapshot): missing kind/* (kind/infrastructure fits) and any lifecycle label; meta/epic is absent even though this is plainly an epic/tracking issue (children/sub-issue linkage unverified — body never retrieved); AC presence unverified. Per the sub-issue standard, a tracking parent should carry meta/epic and formal sub-issues; that check needs the live body.
 - Actions: none. Recommended on re-run: add kind/infrastructure + status/needs-triage + meta/epic (after verifying the body is an epic breakdown), verify sub-issue registration, append AC if missing.
 
 ### #973 — Backport all SaaS deploys into nix run flake commands
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/l, epic, epic/saas-service, kind/infrastructure, meta/enriched, meta/epic, priority/normal, source/human, task/triage. NO status/* / queue/* / work/* lifecycle label.
 - Strengths: meta/epic present; children exist and are cross-referenced (#1393, #1394, #1395 all name epic #973 in their titles); kind/priority/effort/source present.
@@ -79,6 +86,7 @@ the re-run.
 - Actions: none. Recommended on re-run: add status/needs-triage (or status/in-progress if children are actively moving), verify sub-issue registration for #1393/#1394/#1395, append AC if missing (every SaaS deploy from the pre-flake set is reachable as a nix run flake app; old deploy path retired or documented as fallback).
 
 ### #1393 — deploy-openchamber + deploy-mcpx: flake deploy apps for the store-pinned services (epic #973)
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/s, epic/fleet-orchestration, kind/infrastructure, priority/normal, queue/parked, status/in-progress, status/parked, work/assigned.
 - Strengths: kind/priority/effort present; parent epic named in the title; work/assigned names a holder.
@@ -86,13 +94,15 @@ the re-run.
 - Actions: none. Recommended on re-run: check recent comments for live lane work first; if parked is the live state, remove status/in-progress; add source/* if the filer is determinable; append AC if missing (both deploy apps exist in the flake, run --dry-run/--help cleanly, and are documented against epic #973's list).
 
 ### #1394 — deploy-proxies: one flake deploy app for the provider proxy set (epic #973)
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/s, epic/fleet-orchestration, kind/infrastructure, priority/normal, queue/blocked, status/blocked, user/escalated. (Snapshot in the group file shows effort/s present.)
 - Strengths: kind/priority/effort present; blocked consistent across status + queue; parent epic named in title.
-- Gaps (snapshot): no source/*; no work/* holder; what it is blocked on is not visible at label level — body/comments unverified; AC presence unverified.
+- Gaps (snapshot): no source/_; no work/_ holder; what it is blocked on is not visible at label level — body/comments unverified; AC presence unverified.
 - Actions: none. Recommended on re-run: read comments to name the blocker in the census comment (and in a Blockers body section if AC is also appended); append AC if missing (single deploy app covers the provider proxy set enumerated in the issue; each proxy deploys or reports why not).
 
 ### #1395 — deploy-pm-stack: flake deploy app for aggregator/projector/tunnel/ready-for-agent (epic #973)
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/l, epic/pm-stack, kind/infrastructure, priority/normal, queue/blocked, source/creator, status/blocked, task/triage.
 - Strengths: title enumerates the exact component set (aggregator/projector/tunnel/ready-for-agent); kind/priority/effort/source present; blocked consistent.
@@ -100,48 +110,55 @@ the re-run.
 - Actions: none. Recommended on re-run: record the blocker explicitly, append AC if missing (deploy app brings up all four named components; health/readiness of each is observable after deploy).
 
 ### #1777 — Declare rustdesk + rd-picker-autogrant units (hand-installed on amd; from code#2775) — staged, never kill the running service
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
-- Snapshot labels: effort/m, epic/fleet-orchestration, kind/infrastructure, meta/enriched, priority/normal. NO status/* / queue/* / work/*, NO source/*.
+- Snapshot labels: effort/m, epic/fleet-orchestration, kind/infrastructure, meta/enriched, priority/normal. NO status/* / queue/* / work/_, NO source/_.
 - Strengths: title carries its own safety constraint (staged; never kill the running service) and its provenance (hand-installed on amd; from code#2775) — exactly what a picker-up needs; kind/priority/effort present.
 - Gaps (snapshot): missing lifecycle label and source/*; AC presence unverified.
 - Actions: none. Recommended on re-run: add status/needs-triage + source/human (provenance is a human-filed follow-up), append AC if missing (both units declared in the Nix config; running rustdesk service untouched throughout; units survive a switch).
 
 ### #1871 — Scheduled Bolt — dezren39/darwin-nix
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/xs, kind/infrastructure, meta/enriched, priority/low, source/dispatch, status/needs-triage.
 - Strengths: complete minimum signal (kind + priority + status + effort + source); priority/low right for a scheduled-suggestions artifact.
-- Gaps (snapshot): no app/*/area/*; body quality/AC unverified — scheduled Bolt/Suggestions issues are periodic digest artifacts, and whether AC applies is a re-run judgment.
+- Gaps (snapshot): no app/_/area/_; body quality/AC unverified — scheduled Bolt/Suggestions issues are periodic digest artifacts, and whether AC applies is a re-run judgment.
 - Actions: none. Recommended on re-run: verify body, post census comment; label work likely already complete.
 
 ### #1883 — Scheduled Suggestions — dezren39/darwin-nix
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: source/dispatch, work/assigned only.
 - Strengths: source present; work/assigned names a holder.
-- Gaps (snapshot): NO kind/*, NO priority/*, NO status/*, NO effort/* — the thinnest label set in the group alongside #1889; AC/body unverified.
+- Gaps (snapshot): NO kind/_, NO priority/_, NO status/_, NO effort/_ — the thinnest label set in the group alongside #1889; AC/body unverified.
 - Actions: none. Recommended on re-run: add kind/infrastructure, priority/low (matching sibling #1871), status/needs-triage, effort/xs if the body is the usual digest size.
 
 ### #1889 — Scheduled Bolt — dezren39/darwin-nix
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: source/dispatch, work/assigned only.
 - Strengths: source present; work/assigned names a holder.
-- Gaps (snapshot): same as #1883 — no kind/*, priority/*, status/*, effort/*; body unverified.
+- Gaps (snapshot): same as #1883 — no kind/_, priority/_, status/_, effort/_; body unverified.
 - Actions: none. Recommended on re-run: same label set as #1883 (kind/infrastructure, priority/low, status/needs-triage, effort/xs), matching #1871's pattern.
 
 ### #1895 — Scheduled Suggestions — dezren39/darwin-nix
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
-- Snapshot labels: effort/l, meta/enriched, priority/normal, source/dispatch. NO kind/*, NO status/*.
+- Snapshot labels: effort/l, meta/enriched, priority/normal, source/dispatch. NO kind/_, NO status/_.
 - Strengths: priority + effort + source present.
 - Gaps (snapshot): missing kind/* and lifecycle label; effort/l on a Scheduled Suggestions digest is suspicious next to #1871's effort/xs for the same artifact class — re-run should read the body before trusting either; AC unverified.
 - Actions: none. Recommended on re-run: add kind/infrastructure + status/needs-triage; sanity-check effort/l against the body and correct to effort/xs if it is a routine digest (record old→new).
 
 ### #2013 — main-broken: dezren39/darwin-nix flake packages build @6af58a6 — nix build (aarch64-darwin) cai-claude-apim-proxy
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
-- Snapshot labels: kind/ci, main-broken, meta/enriched, priority/critical, queue/blocked, status/blocked, work/assigned. NO effort/*, NO source/*.
+- Snapshot labels: kind/ci, main-broken, meta/enriched, priority/critical, queue/blocked, status/blocked, work/assigned. NO effort/_, NO source/_.
 - Strengths: title carries commit, target, and architecture; priority/critical + main-broken consistent with its siblings; blocked consistent.
 - Gaps (snapshot): missing effort/* and source/* (siblings #2047/#2082 carry source/dispatch — this one was likely filed by the same dispatcher); this is one of THREE open main-broken issues for the same target (cai-claude-apim-proxy) at different commits (#2013 @6af58a6, #2047 @f196d33, #2082 @243bbb9) — on re-run, check whether the newest supersedes the older two and cross-link them (never close; just link and note supersession in the census comments); AC presence unverified.
 - Actions: none. Recommended on re-run: add source/dispatch + effort/m (sibling-consistent), cross-link #2047/#2082, append AC if missing (flake packages build passes on aarch64-darwin at current main; the cai-claude-apim-proxy failure is gone or re-filed at the new commit).
 
 ### #2047 — main-broken: dezren39/darwin-nix flake packages build @f196d33 — nix build (aarch64-darwin) cai-claude-apim-proxy
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/m, kind/ci, main-broken, meta/enriched, priority/critical, queue/blocked, source/dispatch, status/blocked, user/escalated.
 - Strengths: complete label signal; title carries commit/target/arch.
@@ -149,6 +166,7 @@ the re-run.
 - Actions: none. Recommended on re-run: cross-link the series, note which commit is newest, append AC if missing (same shape as #2013).
 
 ### #2082 — main-broken: dezren39/darwin-nix flake packages build @243bbb9 — nix build (aarch64-darwin) cai-claude-apim-proxy
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/m, kind/ci, main-broken, meta/enriched, priority/critical, queue/queued, source/dispatch, status/needs-triage.
 - Strengths: complete label signal; newest of the three same-target main-broken issues (@243bbb9, created 2026-11-23).
@@ -156,6 +174,7 @@ the re-run.
 - Actions: none. Recommended on re-run: reconcile the series (link all three, state on each which is the live one), append AC if missing.
 
 ### #2234 — main-broken: dezren39/darwin-nix flake checks build @ca11035 — nix build (aarch64-darwin) mcpx-agent-restart
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/s, kind/ci, main-broken, meta/enriched, priority/critical, queue/parked, source/dispatch, status/in-progress, status/parked, work/assigned.
 - Strengths: kind/priority/effort/source complete; title carries commit/target/arch; updated 2026-11-29T03:43Z — recently touched, likely a live lane (census caution applies).
@@ -163,13 +182,15 @@ the re-run.
 - Actions: none. Recommended on re-run: check comments for the live lane first and do not disturb its in-flight fix; cross-link #2312; clean the stale status label only if the lane's own state is clear; append AC if missing (flake checks build passes on aarch64-darwin at current main).
 
 ### #2240 — ci-fix: flake checks build failing on fix/2236-lsof-diagnostic-exit1
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: effort/s, kind/ci, meta/enriched, priority/normal, queue/parked, source/dispatch, status/parked.
 - Strengths: complete, mutually consistent label signal (parked in both families); title names the failing branch, which ties it to its parent work (branch fix/2236-lsof-diagnostic-exit1, cf. #2234's checks-build family).
-- Gaps (snapshot): no app/*/area/*; whether the branch still exists / the parent work landed is unverified (body/comments never retrieved); AC presence unverified.
+- Gaps (snapshot): no app/_/area/_; whether the branch still exists / the parent work landed is unverified (body/comments never retrieved); AC presence unverified.
 - Actions: none. Recommended on re-run: verify branch/parent state from comments, append AC if missing (flake checks build passes on the named branch or its successor; branch merged or deleted).
 
 ### #2312 — main-broken: dezren39/darwin-nix flake checks build @189700f — nix build (aarch64-darwin) mcpx-agent-restart
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: area/nix, effort/m, kind/ci, main-broken, meta/enriched, priority/critical, queue/queued, source/dispatch, status/needs-triage.
 - Strengths: the most completely labelled main-broken in the group (includes area/nix); newest mcpx-agent-restart failure (@189700f, created 2026-11-28; updated 2026-11-29T08:43Z — after enumeration it was still being touched).
@@ -177,6 +198,7 @@ the re-run.
 - Actions: none. Recommended on re-run: cross-link #2234, append AC if missing (flake checks build passes on aarch64-darwin at current main; mcpx-agent-restart failure gone or re-filed at new commit).
 
 ### #2315 — Ship fleet git-credential to the laptop seat and switch its git credential config (code#16577 follow-up)
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: area/nix, effort/s, kind/feature, meta/enriched, priority/normal, source/fleet-monitor, status/needs-triage.
 - Strengths: title states the deliverable, the destination (laptop seat), and the provenance (code#16577 follow-up); area + effort + source + status all present.
@@ -184,13 +206,15 @@ the re-run.
 - Actions: none. Recommended on re-run: verify kind/feature vs kind/enhancement against the live label set, append AC if missing (git-credential shipped to the laptop seat; the seat's git credential config points at it; a credentialed git operation from the seat succeeds).
 
 ### #2352 — amd-6: openchamber systemd launcher points at a deleted /tmp target — service will not survive a reboot
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: area/nixos, effort/m, kind/bug, meta/enriched, priority/high, source/dispatch, status/needs-triage.
 - Strengths: complete label signal; title is a model bug title (host, component, root cause, consequence); priority/high fits a service that dies on reboot. Created 2026-11-29T10:03Z and updated 13:34Z — fresh and active.
-- Gaps (snapshot): AC presence unverified (body never retrieved); no queue/*/work/* label yet, consistent with needs-triage.
+- Gaps (snapshot): AC presence unverified (body never retrieved); no queue/_/work/_ label yet, consistent with needs-triage.
 - Actions: none. Recommended on re-run: append AC if missing (launcher ExecStart points at a durable, Nix-managed target; openchamber service starts cleanly after a reboot or a simulated target-missing check; no /tmp paths remain in the unit).
 
 ### #2353 — laptop-autocommit: add a conflict-marker guard before the commit (hatch-personal#86 laptop half)
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: area/nix, area/scripts, effort/m, kind/enhancement, meta/enriched, priority/high, source/dispatch, status/needs-triage.
 - Strengths: complete label signal with two precise area labels; kind/enhancement is the correct taxonomy kind; title names the mechanism, the insertion point (before the commit), and the cross-repo provenance (hatch-personal#86 laptop half).
@@ -198,6 +222,7 @@ the re-run.
 - Actions: none. Recommended on re-run: append AC if missing (autocommit refuses or skips a tree containing conflict markers; a marked tree produces a loud signal, not a commit; clean trees commit as before).
 
 ### #2356 — Antigravity ACP lane stack: durable Nix module for bridge/keeper/auth-verify units + boot auth persistence
+
 - Verdict: not-edited — concrete reason: fleet gh channel failure.
 - Snapshot labels: NONE — zero labels, the only completely unlabelled issue in the group. Created 2026-11-29T13:50Z, minutes before enumeration, so this is fresh-filing lag, not neglect.
 - Strengths: title is specific and complete (deliverable = durable Nix module; scope = bridge/keeper/auth-verify units + boot auth persistence).
@@ -267,127 +292,152 @@ findings, and only the residual fixes below were applied.
 ## Per-issue records (wave 2)
 
 ### #11 — Dependency Dashboard
+
 - Strengths: Renovate bot dashboard; queue/exempt correct; four prior triages concur it is not a work item.
 - Gaps: none actionable. kind/* deliberately not stamped on a bot dashboard (Felix note documents the call); AC not applicable to a bot-maintained body.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #372 — Task: finish the Datadog MCP OAuth sign-in
+
 - Strengths: small, concrete, fully specified; AC in body; blocked recorded in both status + queue families; user/review marks the attended step.
 - Gaps: none unrecorded. Blocker on record: standing switch on amd must land the datadog entry in the mcpx config, then the interactive OAuth needs an attended browser session.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #373 — Investigate: free disk space keeps dropping fast between cleans
+
 - Strengths: investigation complete with attribution correction; fixes merged (developing-today/code PRs #8562/#8563); priority/high kept by the Felix lane with reason recorded.
 - Gaps: no status/* label — left as-is: user/escalated carries the state, per the earlier lanes' documented approach. Sole remainder is a hands item (24h free-space re-measurement on the Mac), named in today's notes; sibling #659 cross-referenced there.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #656 — just switch has not completed since gen 304
+
 - Strengths: exemplary bug title; full label signal; blocker (Drew's attended `just switch` on the Mac) on record and twice re-verified before today.
 - Gaps: dual user/review + user/escalated noted and deliberately left — the 2026-11-17 thread note uses user/review as the review marker while the escalation stands. Priority: the wave-1 candidate normal → high was considered and deliberately declined by the Felix lane today (escalation labels already carry the urgency; Drew's Mac, not fleet production) — settled on record, not re-litigated.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #659 — reliability #1: disk space (opencode tmp growth, DB backups)
+
 - Strengths: repo scope done and evidenced in-thread (retention PRs #1063/#1411, tmp sweep, prune-report PR #1419; deletion-policy decision answered 2026-11-12).
 - Gaps: no status/* — deliberately not forced (Felix lane documented that the thread record carries the Mac-gated state precisely). Remainder: Mac-side first dry-run report; sibling #373 cross-referenced in today's notes.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #672 — Tracking: 2026-10-19 reliability review findings / mcpx wiring
+
 - Strengths: honest effort/l; native blocked_by edges to its two open children (#656, #659) added by the Felix lane today; 12 of 14 children closed per the Xaltha note.
 - Gaps found by wave 2: meta/epic missing on a plain tracking epic (sibling epic #973 carries it; the parent-epic standard calls for it).
 - Actions: added `meta/epic` (re-verified OPEN immediately before the edit). No status/* forced — children carry the state. Wave-2 residual comment posted.
 
 ### #973 — Backport all SaaS deploys into nix run flake commands (epic)
+
 - Strengths: meta/epic present; fully decomposed into #1393/#1394/#1395, each carrying its own gate; #1395's blocked_by edges added today.
 - Gaps: no status/* — deliberately not forced (children's statuses carry the state, Felix lane documented).
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #1393 — deploy-openchamber + deploy-mcpx (epic #973)
+
 - Strengths: both deploy apps landed (PR #2184 merged); AC in body; gate (scheduled laptop window for clean-state E2E) on record.
 - Gaps: wave 1's status conflict (in-progress + parked) already resolved before this pass — live labels carry status/parked only, matching queue/parked. Remaining gap: no source/* (the taxonomy minimum signal includes one).
 - Actions: added `source/human` (filer of record; re-verified OPEN immediately before the edit). Wave-2 residual comment posted.
 
 ### #1394 — deploy-proxies (epic #973)
+
 - Strengths: status/blocked + queue/blocked + user/escalated mutually consistent; AC in body.
 - Gaps: no source/* — the only missing family. Blocker identity is on record: one Drew confirmation on the deploy install mechanism (thread contradiction documented in today's Xaltha note).
 - Actions: added `source/human` (filer of record; re-verified OPEN immediately before the edit). Wave-2 residual comment posted.
 
 ### #1395 — deploy-pm-stack (epic #973)
+
 - Strengths: complete label signal; title enumerates the exact component set; blocked_by edges to #1393/#1394 added by the Felix lane today; sequencing gate (goes last, by design) on record.
 - Gaps: none residual.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #1777 — Declare rustdesk + rd-picker-autogrant units
+
 - Strengths: title carries its own safety constraint and provenance; declaration work merged (PR #1953 — both units declared, home-manager check covers them).
 - Gaps: no source/* (wave-1 lead). No status/* — deliberately not forced (Felix lane documented that no repo status label honestly encodes "waiting on a planned hands-on switch").
 - Actions: added `source/human` (human-filed follow-up from code#2775; re-verified OPEN immediately before the edit). Remainder is the gated activation, on record. Wave-2 residual comment posted.
 
 ### #1871 — Scheduled Bolt
+
 - Strengths: complete minimum signal for its class (kind/infrastructure, priority/low, effort/xs, source/dispatch).
 - Gaps: body is the generic Jules Bolt dispatch prompt with no darwin-nix target or acceptance — a dispatch artifact, not scoped work (three prior triages + both of today's lanes concur). Disposition belongs to the dispatch owner / Drew.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #1883 — Scheduled Suggestions
+
 - Strengths: source/dispatch + work/assigned present from filing; priority/low + kind/chore added earlier today.
 - Gaps: no effort/* (wave-1 lead). No AC — not appended: a dispatch tracking record, not scoped work; disposition is the dispatch owner's / Drew's call.
 - Actions: added `effort/xs` (sibling dispatch records, e.g. #1871, carry effort/xs; re-verified OPEN immediately before the edit). Wave-2 residual comment posted.
 
 ### #1889 — Scheduled Bolt
+
 - Strengths: source/dispatch + work/assigned from filing; priority/low + kind/performance added earlier today (kind/performance fits the Bolt performance-digest class).
 - Gaps: no effort/* (wave-1 lead). No AC — dispatch-prompt artifact, not scoped work.
 - Actions: added `effort/xs` (sibling consistency with #1871; re-verified OPEN immediately before the edit). Wave-2 residual comment posted.
 
 ### #1895 — Scheduled Suggestions
+
 - Strengths: standing dispatch vehicle; its one recorded run is fully resolved (its filings #1896/#1887 both closed, re-verified 2026-11-27).
 - Gaps: priority normal → low applied earlier today by the Xaltha seat (verified live this pass). Observation left unchanged: effort/l sits oddly on a vehicle next to effort/xs siblings, but the body is a full dispatch-session prompt, both earlier lanes left it, and no queue task reads it.
 - Actions: none by wave 2. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2013 — main-broken @6af58a6, cai-claude-apim-proxy
+
 - Strengths: title carries commit/target/arch; priority/critical + main-broken consistent; AC in body; effort/s added earlier today.
 - Gaps: no source/* — the only missing family. Series state: oldest of three same-target filings (#2013 @6af58a6, #2047 @f196d33, #2082 @243bbb9) sharing the vertexinc source-fetch root cause (404 / SAML SSO) root-caused on #2082; cross-links and Drew's source-delivery decision are on record in today's census notes on all three.
 - Actions: added `source/dispatch` (CI-dispatcher filing like its siblings; re-verified OPEN immediately before the edit). Wave-2 residual comment posted restating the series cross-link.
 
 ### #2047 — main-broken @f196d33, cai-claude-apim-proxy
+
 - Strengths: complete label signal; the three-option Drew decision (SSO-approved CI fetch path / sanitized-public mirror / remove-or-optionalize the package) is spelled out in today's Xaltha note.
 - Gaps: none residual; series cross-links on record.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2082 — main-broken @243bbb9, cai-claude-apim-proxy
+
 - Strengths: root cause diagnosed on this issue itself (2026-11-23 triage); status/blocked set earlier today, replacing needs-triage — the wave-1 series inconsistency is reconciled (all three now status/blocked).
 - Gaps: queue/queued still sits beside status/blocked — noted in the wave-2 comment and deliberately left: queue/* mirrors the queue worker's own state and is never hand-edited; the fleet monitor reconciles it.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2234 — main-broken @ca11035, mcpx-agent-restart (flake checks tracker)
+
 - Strengths: complete label signal; live tracker for the flake checks workflow — the watch appends deduped recurrences here (latest signature: deploy-services-tests, flock missing).
 - Gaps: wave 1's status conflict already resolved by the Felix lane today (−status/in-progress, kept status/parked; +blocked_by edge to developing-today/code#16312). Cross-link to #2312 (same workflow, mcpx-agent-restart signature) on record in today's notes. A lane posted a fresh agent note at 17:36Z today — actively tended.
 - Actions: none (deliberately nothing on a live tracker beyond verification). Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2240 — ci-fix: flake checks build failing on fix/2236-lsof-diagnostic-exit1
+
 - State: CLOSED since enumeration — closed 2026-11-29T15:28Z (Felix lane 0640-AE, verified-closed, after that lane's census pass removed status/parked because its resume condition had fired). The underlying fix had landed via merged PR #2239 and the PR #2231 test shim (per the thread).
 - Actions: none — census does not edit or comment on closed issues. Recorded here only.
 
 ### #2312 — main-broken @189700f, mcpx-agent-restart
+
 - Strengths: most completely labelled main-broken in the group (includes area/nix); unblock precisely stated (a nix-capable lane bumps the mcpx-src pin past developing-today/code PR #15293 with a nix-computed narHash and re-runs the check); status/parked set by the Felix lane today, matching the re-parked queue task.
 - Gaps: queue/queued beside status/parked — noted in the wave-2 comment, deliberately left (queue/* is worker/monitor-owned). Cross-link to #2234 on record in today's notes.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2315 — Ship fleet git-credential to the laptop seat
+
 - Strengths: title states deliverable, destination and provenance (code#16577 follow-up); body carries an explicit "Acceptance:" paragraph (in-substance equivalent — no heading appended); gate precisely stated (a fleet-static release containing `fleet git-credential`; the code PR #16578 is merged).
 - Gaps: kind/feature checked against the repo's live label set — the label exists in dezren39/darwin-nix alongside kind/enhancement, so it is this repo's own coinage and was left as filed (the wave-1 taxonomy-mismatch concern does not apply here). status/blocked set by the Felix lane today.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2352 — amd-6: openchamber systemd launcher points at a deleted /tmp target
+
 - Strengths: model bug title; priority/high fits; Part 1 live repair verified and Part 2 landed via PR #2355 (deploy guards) per the thread; status/blocked set by the Felix lane today.
 - Gaps: sole remainder is evidence, not metadata: the unit serving after the next rebuild/reboot with no manual intervention.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2353 — laptop-autocommit: conflict-marker guard (hatch-personal#86 laptop half)
+
 - Strengths: complete label signal with two precise area labels; AC in body and partially met (guard landed via developing-today/code PR #16722, per the thread).
 - Gaps: remainder (landing through the Nix configuration + confirmation on the hatch-personal sibling) named in today's Felix note; nothing metadata-side missing.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ### #2356 — Antigravity ACP lane stack: durable Nix module
+
 - Strengths: precise, cold-pickup-ready brief; body carries a "## Acceptance" section in substance (no heading appended); labels completed earlier today from zero at enumeration (kind/infrastructure, priority/normal, area/nix, effort/m).
-- Gaps: no status/*/work/* label — deliberately not set by this pass: a Felix lane has the issue claimed with a PR open (agent notes 15:05–15:56Z today), and the working lane owns its state labels.
+- Gaps: no status/_/work/_ label — deliberately not set by this pass: a Felix lane has the issue claimed with a PR open (agent notes 15:05–15:56Z today), and the working lane owns its state labels.
 - Actions: none. Verified complete, no changes. Wave-2 residual comment posted.
 
 ## TOTALS (wave 2)

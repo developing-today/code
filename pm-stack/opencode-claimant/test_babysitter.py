@@ -35,6 +35,7 @@ no babysitter.py and no babysitter round in the claimant fire
 
 import importlib.util
 import json
+from datetime import datetime, timezone
 import subprocess
 import tempfile
 import unittest
@@ -413,13 +414,16 @@ class TestBabysitterStep(unittest.TestCase):
             (state_dir / "pool-state.json").write_text(
                 json.dumps(
                     {
+                        "generatedAt": datetime.fromtimestamp(
+                            NOW / 1000, timezone.utc
+                        ).isoformat(),
                         "pools": {
                             "opencode-route": {
                                 "walled": True,
                                 "percent": 100.0,
                                 "state": "ok",
                             }
-                        }
+                        },
                     }
                 )
             )
@@ -435,6 +439,88 @@ class TestBabysitterStep(unittest.TestCase):
             )
             self.assertEqual(rec2["pool_state"], "read")
             self.assertEqual(rec2["verdicts"]["ses_a"]["verdict"], "walled")
+
+
+class TestPoolStateFreshness(unittest.TestCase):
+    """Oracle: gatherer's inclusive 20-minute freshness / 60-second skew
+    contract. Unknown or stale evidence cannot assert a current wall."""
+
+    def test_timestamp_boundary_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            # Generated ages span both boundaries, including exact limits.
+            for age_ms in [-60_001, 20 * MIN + 1, *range(-120_000, 1_320_001, 1_000)]:
+                fresh = -60_000 <= age_ms <= 20 * MIN
+                with self.subTest(age_ms=age_ms):
+                    stamp = datetime.fromtimestamp(
+                        (NOW - age_ms) / 1000, timezone.utc
+                    ).isoformat()
+                    (state_dir / "pool-state.json").write_text(
+                        json.dumps(
+                            {
+                                "generatedAt": stamp,
+                                "pools": {
+                                    "opencode-route": {"walled": True, "percent": 100}
+                                },
+                            }
+                        )
+                    )
+                    rec = babysitter.babysitter_step(
+                        "shadow",
+                        sessions=[session("ses_a", updated=NOW - 25 * MIN)],
+                        active_ids=set(),
+                        bindings={},
+                        state_dir=state_dir,
+                        now_ms=NOW,
+                    )
+                    self.assertEqual(rec["pool_state"], "read" if fresh else "stale")
+                    self.assertEqual(rec["verdicts"]["ses_a"]["pool_walled"], fresh)
+                    self.assertEqual(
+                        rec["verdicts"]["ses_a"]["verdict"],
+                        "walled" if fresh else "stalled",
+                    )
+                    self.assertEqual(
+                        rec["pools"]["opencode-route"]["percent"],
+                        100 if fresh else None,
+                    )
+            self.assertFalse((state_dir / "babysitter-state.json").exists())
+            self.assertFalse((state_dir / "babysitter-rounds.jsonl").exists())
+
+    def test_invalid_timestamp_cannot_assert_wall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            for stamp in (None, "garbled", "2023-11-14T22:13:20", 123, True):
+                with self.subTest(stamp=stamp):
+                    (state_dir / "pool-state.json").write_text(
+                        json.dumps(
+                            {
+                                "generatedAt": stamp,
+                                "pools": {
+                                    "opencode-route": {"walled": True, "percent": 100}
+                                },
+                            }
+                        )
+                    )
+                    rec = babysitter.babysitter_step(
+                        "shadow",
+                        sessions=[],
+                        active_ids=set(),
+                        bindings={},
+                        state_dir=state_dir,
+                        now_ms=NOW,
+                    )
+                    self.assertEqual((rec["pools"], rec["pool_state"]), ({}, "unread"))
+
+    def test_writer_z_timestamp_and_missing_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            data = {"generatedAt": "2023-11-14T22:13:20.000Z", "pools": {}}
+            (state_dir / "pool-state.json").write_text(json.dumps(data))
+            with patch.object(babysitter.time, "time", return_value=NOW / 1000):
+                self.assertEqual(babysitter.read_pool_state(state_dir), ({}, "read"))
+                del data["generatedAt"]
+                (state_dir / "pool-state.json").write_text(json.dumps(data))
+                self.assertEqual(babysitter.read_pool_state(state_dir), ({}, "unread"))
 
 
 class TestFireWiring(unittest.TestCase):

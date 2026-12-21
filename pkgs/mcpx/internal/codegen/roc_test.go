@@ -89,7 +89,7 @@ func TestRocModulePassesCompiler(t *testing.T) {
 	nss := []codegen.Namespace{{Name: "demo", Server: "demo-server", Tools: []codegen.Tool{{
 		Name: "say-hi", InputSchema: []byte(`{"type":"object","properties":{"name":{"type":"string"},"count":{"type":"integer"}}}`),
 	}}}}
-	main := "app [main!] { pf: platform \"https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst\", http: \"https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst\" }\n\nimport Mcpx\n\nmain! = |_args| {\n    _ = Mcpx.demo_say_hi!({ name: \"hello\", count: 1 })\n    _ = Mcpx.demo_empty!({})\n    _ = Mcpx.demo_raw!({ payload: { nested: { flag: True, count: 1, text: \"x\" } } })\n    Ok({})\n}\n"
+	main := "app [main!] { pf: platform \"https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst\", http: \"https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst\" }\n\nimport Mcpx\n\nmain! = |_args| {\n    _ = Mcpx.demo_say_hi!({ name: \"hello\", count: 1 })\n    _ = Mcpx.demo_empty!({})\n    _ = Mcpx.demo_raw!({ payload: { nested: { flag: True, count: 1, text: \"x\" } } })\n    _ = Mcpx.generate!({ prompt: \"hi\" })\n    _ = Mcpx.generate!({ prompt: \"hi\", system: \"s\", model: \"summaries\", max_tokens: 64, stop: [\"END\"], timeout: \"20s\" })\n    Ok({})\n}\n"
 	nss[0].Tools = append(nss[0].Tools, codegen.Tool{Name: "empty", InputSchema: []byte(`{"type":"object"}`)}, codegen.Tool{Name: "raw", InputSchema: []byte(`{"type":"object","required":["payload"],"properties":{"payload":{"description":"any JSON value"}}}`)})
 	client := codegen.RocModule(nss, "http://127.0.0.1:1", "test-session")
 	if err := os.WriteFile(filepath.Join(dir, "Mcpx.roc"), []byte(client), 0o600); err != nil {
@@ -108,5 +108,40 @@ func TestRocModulePassesCompiler(t *testing.T) {
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("roc check rejected generated client: %v\n%s\n--- client ---\n%s", err, out, client)
+	}
+}
+
+// The Roc binding of script-side generate (#1925): it posts to
+// /v1/generate with call!'s header set, keeps the wire spelling of
+// maxTokens, and turns a transport failure into a provider result
+// value rather than an error.
+func TestRocGenerateBinding(t *testing.T) {
+	l, _ := codegen.Lookup("roc")
+	out := l.EmitModule(nil, "http://127.0.0.1:1", "test-session")
+	for _, want := range []string{
+		"generate! : { prompt : Str, system ?: Str, model ?: Str, max_tokens ?: I64, stop ?: List(Str), timeout ?: Str } => Str",
+		"generate_send! : { prompt : Str",
+		`Str.concat(endpoint, "/v1/generate")`,
+		`match options.?max_tokens`,
+		`"\"maxTokens\""`,
+		`"\"prompt\":"`,
+		`\"errorKind\":\"provider\"`,
+		`.add_header("x-mcpx-run", run)`,
+		"Err(message) => generate_failure(message)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Roc client missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "schema ?:") {
+		t.Errorf("Roc generate must not advertise schema:\n%s", out)
+	}
+	if !strings.Contains(l.EmitDeclarations(nil), "generate! :") {
+		t.Errorf("Roc declarations do not list generate!")
+	}
+	// A tool whose sanitized name would be generate cannot shadow the binding.
+	nss := []codegen.Namespace{{Name: "generate", Server: "s", Tools: []codegen.Tool{{Name: "send", InputSchema: []byte(`{"type":"object"}`)}}}}
+	if got := l.EmitModule(nss, "http://127.0.0.1:1", "x"); strings.Count(got, "\ngenerate_send! =") != 1 {
+		t.Errorf("tool generate.send shadowed generate_send!:\n%s", got)
 	}
 }

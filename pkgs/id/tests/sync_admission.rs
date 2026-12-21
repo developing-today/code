@@ -3,7 +3,7 @@
 //!
 //! Oracle: **model** — the expected admission trace for the
 //! id-sync ingress path is `carrier gate (sync domain + chain
-//! decode + author binding + B02 revocation consult) → gate →
+//! decode + B02 revocation consult for peer and author) → gate →
 //! prepare (deterministic order) → reauthorize → commit
 //! (receiving-store ingest) → outbox`, evaluated independently of
 //! the adapter's internals: these tests drive [`SyncAdmission`]
@@ -13,10 +13,13 @@
 //! - No hook or local path accepts an unsigned, invalid,
 //!   replayed, revoked, or unauthorized retained object: carrier
 //!   and gate refusals (forged signature, tampered payload, unknown
-//!   signer, wrong tenant, wrong carrier domain, envelope signer who
-//!   is not the event author, undecodable payload, revoked key,
-//!   disabled peer) happen before any hook runs, and the store holds
-//!   nothing for them.
+//!   signer, wrong tenant, wrong carrier domain, envelope key that is
+//!   not the named signer's registered key, undecodable payload,
+//!   revoked key, revoked author, disabled peer) happen before any
+//!   hook runs, and the store holds nothing for them.
+//! - An authenticated peer may relay another author's event: the
+//!   envelope signer and the chain author are verified independently
+//!   (issue #17198).
 //! - A committed operation re-presented resolves as already
 //!   committed — never a second ingest, never a second hook
 //!   trace — and its operation ID cannot be rebound to a
@@ -49,6 +52,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::{EventStore, Ingest};
+use id::store_traits::SharedEventStore;
 use id::sync_admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
@@ -243,6 +247,56 @@ fn make_rig() -> Rig {
     }
 }
 
+/// Model oracle: the shared-store receiver seam preserves admission and
+/// replay behavior. The admission hooks run before the shared store is
+/// locked; only the admitted commit takes the store's write lock.
+#[test]
+fn sync_admission_runs_through_the_shared_store_backend_seam() {
+    let rig = make_rig();
+    let event = signed_event(11, 0, None);
+    let envelope = alice_envelope(&event);
+    let operation = op("op-shared-store");
+    let shared = SharedEventStore::new(rig.store);
+
+    let outcome = rig
+        .admission
+        .admit_shared(
+            &shared,
+            operation.clone(),
+            &envelope,
+            &context("alice", TENANT_A),
+            0,
+        )
+        .expect("valid shared-store admission");
+    assert!(matches!(outcome, SyncAdmissionOutcome::Committed { .. }));
+    assert!(
+        shared
+            .read(|store| Ok(store.event_by_id(&event.id)))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+
+    let replay = rig
+        .admission
+        .admit_shared(
+            &shared,
+            operation,
+            &envelope,
+            &context("alice", TENANT_A),
+            0,
+        )
+        .expect("replay resolves from the admission ledger");
+    assert!(matches!(
+        replay,
+        SyncAdmissionOutcome::AlreadyCommitted { .. }
+    ));
+    assert_eq!(
+        *rig.trace.lock().unwrap(),
+        ["prepare:a", "reauthorize", "outbox:deliver"]
+    );
+}
+
 fn op(id: &str) -> OperationId {
     OperationId::new(id).unwrap()
 }
@@ -332,8 +386,8 @@ fn gate_refusals_never_reach_the_store() {
         Envelope::sign(body, event.bytes.clone(), &key).unwrap()
     };
 
-    // The envelope signer is bob, the event author is alice.
-    let author_mismatch = carrier_envelope("alice", 22, TENANT_A, event.bytes.clone());
+    // The envelope names alice as signer but carries bob's key.
+    let key_mismatch = carrier_envelope("alice", 22, TENANT_A, event.bytes.clone());
 
     let undecodable = carrier_envelope("alice", 11, TENANT_A, vec![9; 8]);
 
@@ -364,8 +418,8 @@ fn gate_refusals_never_reach_the_store() {
             Some(event.clone()),
         ),
         (
-            "envelope signer is not the event author",
-            author_mismatch,
+            "envelope key is not the named signer's registered key",
+            key_mismatch,
             "signer_binding",
             Some(event.clone()),
         ),
@@ -457,6 +511,78 @@ fn revoked_key_and_disabled_peer_are_gate_refusals() {
         rig.ledger.entry(&op("op-disabled-peer")).is_none(),
         "a disabled peer leaves no ledger entry"
     );
+}
+
+/// An authenticated peer relays an event another author wrote: the
+/// envelope is bob's, the chain event is alice's. Both signatures are
+/// verified on their own and the event commits through the pipeline.
+/// A relayed event by a revoked author is a gate refusal even though
+/// the relaying peer is in good standing.
+#[test]
+fn a_peer_relays_another_authors_event_unless_the_author_is_revoked() {
+    let event = signed_event(11, 0, None);
+    let relayed = carrier_envelope("bob", 22, TENANT_A, event.bytes.clone());
+
+    let mut rig = make_rig();
+    let outcome = rig
+        .admission
+        .admit(
+            &mut rig.store,
+            op("op-relay"),
+            &relayed,
+            &context("bob", TENANT_A),
+            0,
+        )
+        .unwrap();
+    let SyncAdmissionOutcome::Committed { ingest, .. } = outcome else {
+        panic!("the relayed operation commits");
+    };
+    assert!(
+        matches!(ingest, Ingest::Accepted { id, .. } if id == event.id),
+        "the store accepted the relayed event: {ingest:?}"
+    );
+    assert!(rig.store.event_applied(&event.id).unwrap());
+
+    let mut rig = make_rig();
+    revoke_key(&rig.revocations, signing_key(11).verifying_key().to_bytes());
+    let err = rig
+        .admission
+        .admit(
+            &mut rig.store,
+            op("op-relay-revoked-author"),
+            &relayed,
+            &context("bob", TENANT_A),
+            0,
+        )
+        .unwrap_err();
+    assert_eq!(err.stage(), "gate");
+    assert_eq!(err.class(), "policy");
+    assert!(rig.trace.lock().unwrap().is_empty(), "no hook ran");
+    assert!(
+        rig.store.event_by_id(&event.id).unwrap().is_none(),
+        "the event never reached the store"
+    );
+    assert!(
+        rig.ledger.entry(&op("op-relay-revoked-author")).is_none(),
+        "a revoked author leaves no ledger entry"
+    );
+
+    // A peer who is not the authenticated principal is still refused
+    // by the fixed gate's signer binding.
+    let mut rig = make_rig();
+    let err = rig
+        .admission
+        .admit(
+            &mut rig.store,
+            op("op-relay-wrong-peer"),
+            &relayed,
+            &context("alice", TENANT_A),
+            0,
+        )
+        .unwrap_err();
+    assert_eq!(err.stage(), "gate");
+    assert_eq!(err.class(), "signer_binding");
+    assert!(rig.store.event_by_id(&event.id).unwrap().is_none());
 }
 
 /// The happy path produces the design's trace, and the event is

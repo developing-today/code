@@ -232,6 +232,91 @@ pub struct ToolEndpointConfig {
     /// Explicit endpoint (`host[:port]`, socket path or base URL);
     /// overrides the standard local endpoint for this tool.
     pub endpoint: Option<String>,
+    /// `[<tool>.subprograms.<name>]` — named paths under the tool's
+    /// base endpoint (design #10390 §4 "Raw mode and per-subprogram
+    /// customization", slice S3). A subprogram adds a path; it never
+    /// changes the base endpoint. Names are looked up exactly; nothing
+    /// is inferred from a display name.
+    pub subprograms: BTreeMap<String, SubprogramConfig>,
+}
+
+/// One named subprogram of a pass-1 tool (#10390 S3). Each field is an
+/// opaque string from config, used raw: no joining, trimming or
+/// normalisation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubprogramConfig {
+    /// The subprogram's API path, e.g. `/api/session`.
+    pub path: Option<String>,
+    /// The subprogram's home page path, e.g. `/`.
+    pub homepage: Option<String>,
+    /// A path carrying a service-issued id, e.g. `/api/<id>`.
+    pub unique_id_path: Option<String>,
+}
+
+/// Which field of a [`SubprogramConfig`] a caller wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubprogramField {
+    Path,
+    Homepage,
+    UniqueIdPath,
+}
+
+impl SubprogramField {
+    /// Parse the command-line spelling (`path`, `homepage`,
+    /// `unique-id-path`).
+    pub fn parse(value: &str) -> Option<SubprogramField> {
+        match value {
+            "path" => Some(SubprogramField::Path),
+            "homepage" => Some(SubprogramField::Homepage),
+            "unique-id-path" => Some(SubprogramField::UniqueIdPath),
+            _ => None,
+        }
+    }
+
+    /// The config key spelling.
+    pub fn key(self) -> &'static str {
+        match self {
+            SubprogramField::Path => "path",
+            SubprogramField::Homepage => "homepage",
+            SubprogramField::UniqueIdPath => "unique_id_path",
+        }
+    }
+}
+
+impl ToolEndpointConfig {
+    /// The configured value of one subprogram field, exactly as written.
+    /// Errors name the tool section and, for an unknown name, the
+    /// configured names, so a typo fails clearly.
+    pub fn subprogram_path(
+        &self,
+        section: &str,
+        name: &str,
+        field: SubprogramField,
+    ) -> Result<&str, String> {
+        let Some(sub) = self.subprograms.get(name) else {
+            let known: Vec<&str> = self.subprograms.keys().map(String::as_str).collect();
+            return Err(if known.is_empty() {
+                format!("no subprogram '{name}': [{section}.subprograms] is empty")
+            } else {
+                format!(
+                    "no subprogram '{name}' under [{section}.subprograms]; configured: {}",
+                    known.join(", ")
+                )
+            });
+        };
+        let value = match field {
+            SubprogramField::Path => sub.path.as_deref(),
+            SubprogramField::Homepage => sub.homepage.as_deref(),
+            SubprogramField::UniqueIdPath => sub.unique_id_path.as_deref(),
+        };
+        value.ok_or_else(|| {
+            format!(
+                "subprogram '{name}' under [{section}.subprograms] sets no {}",
+                field.key()
+            )
+        })
+    }
 }
 
 /// Env var holding an explicit OpenCode endpoint (between the
@@ -532,6 +617,22 @@ pub const DEFAULT_BROKER_TOKEN_FILE: &str = "tools/laptop-agent-token";
 /// files, read per request, never stored, never logged).
 pub const DEFAULT_SECRETS_TOKEN_FILE: &str = "tools/secrets-broker-token";
 
+/// The fleet-hosted Worker's base URL: the Cloudflare secrets
+/// door's compiled-in home (#17181), used when `[secrets]
+/// cloudflare_door_url` does not name another door.
+pub const DEFAULT_SECRETS_DOOR_URL: &str = "https://fleet-hosted.developing-today.workers.dev";
+
+/// The default per-attempt ceiling, in seconds, on one Cloudflare
+/// secrets-door exchange (#19391). Measured seat-to-Cloudflare
+/// latency ran 14-25s+ (2026-12-02), so the historical compiled-in
+/// 10s ceiling made the door leg permanently ineffective from this
+/// seat; 30s covers the measured band while still failing over to
+/// the next chain leg in bounded time. `[secrets]
+/// cloudflare_door_timeout_secs` overrides it, and the
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable overrides
+/// both.
+pub const DEFAULT_SECRETS_DOOR_TIMEOUT_SECS: u64 = 30;
+
 /// pm-dispatch's port on the laptop (pm-stack/dispatch: the intake
 /// service binds loopback + the tailnet address there).
 pub const PORT_DISPATCH: u16 = 4879;
@@ -669,11 +770,43 @@ pub struct SecretsConfig {
     /// Path of the secrets-broker token file (handed to the session
     /// broker per request; fleet never opens it).
     pub token_file: Option<String>,
+    /// Base URL of the Cloudflare secrets door (#17181): the
+    /// fleet-hosted Worker's `/v1/secrets/lookup` door (#17180).
+    /// Unset is the compiled-in fleet-hosted Worker URL
+    /// ([`DEFAULT_SECRETS_DOOR_URL`]); the door leg joins the
+    /// resolution chain only when `cloudflare_door_token_file`
+    /// is also set.
+    pub cloudflare_door_url: Option<String>,
+    /// Path of the door-scoped service-token file for the
+    /// Cloudflare secrets door (#17181). Unlike the broker token
+    /// file above (named per request, never opened by fleet), the
+    /// door has no broker to read a file for us: fleet-secrets
+    /// reads this file itself and sends the value as the door's
+    /// Bearer token, in memory only, never logged or persisted.
+    /// Setting it is what inserts the door leg into the chain.
+    pub cloudflare_door_token_file: Option<String>,
+    /// Per-attempt ceiling, in seconds, on one Cloudflare
+    /// secrets-door exchange (#19391): connect + write + read for
+    /// a single lookup. Unset is
+    /// [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]; the
+    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
+    /// overrides it. `0` is rejected at load: a zero ceiling would
+    /// disable the door leg silently instead of naming the
+    /// misconfiguration.
+    pub cloudflare_door_timeout_secs: Option<u64>,
     /// Bitwarden Secrets Manager project id that secret writes
     /// (`fleet-secrets`' store path, used by `fleet bridge exchange`)
     /// create into (#14370). The `FLEET_BWS_PROJECT_ID` environment
     /// variable overrides it. Reads never need it.
     pub bws_project_id: Option<String>,
+    /// Organization ID used by the opt-in embedded Bitwarden SDK read
+    /// source. Required when `bws_embedded_read` is enabled; it is
+    /// public routing metadata, not a credential.
+    pub bws_organization_id: Option<String>,
+    /// Add the official Bitwarden Rust SDK read source before the `bws`
+    /// CLI fallback. Off by default; the CLI chain is unchanged unless
+    /// explicitly enabled.
+    pub bws_embedded_read: bool,
     /// The secret-name prefix this instance works inside (#10358, D2
     /// to D5): `get alpha` reads `<prefix>.alpha`. The
     /// `FLEET_SECRETS_PREFIX` environment variable overrides it; an
@@ -1131,6 +1264,12 @@ impl Config {
         // and is the same misspelling class — `active < 0` is false
         // for every count, so 0 makes every execution home
         // permanently ineligible instead of meaning "no limit".
+        if self.secrets.cloudflare_door_timeout_secs == Some(0) {
+            return Err(reject(
+                "[secrets] cloudflare_door_timeout_secs",
+                DEFAULT_SECRETS_DOOR_TIMEOUT_SECS,
+            ));
+        }
         if self.dispatch_test.threshold == Some(0) {
             return Err(reject(
                 "[dispatch-test] threshold",
@@ -1155,6 +1294,14 @@ impl Config {
             (&self.proxy.cf_access_file, "[proxy] cf_access_file"),
             (&self.proxy.connect_udp_listen, "[proxy] connect_udp_listen"),
             (&self.secrets.token_file, "[secrets] token_file"),
+            (
+                &self.secrets.cloudflare_door_url,
+                "[secrets] cloudflare_door_url",
+            ),
+            (
+                &self.secrets.cloudflare_door_token_file,
+                "[secrets] cloudflare_door_token_file",
+            ),
             (&self.secrets.op_vault, "[secrets] op_vault"),
             (&self.secrets.op_field, "[secrets] op_field"),
             (&self.dispatch.url, "[dispatch] url"),
@@ -1169,6 +1316,10 @@ impl Config {
             (&self.bridge.fleet_token_name, "[bridge] fleet_token_name"),
             (&self.bridge.notes_token_name, "[bridge] notes_token_name"),
             (&self.secrets.bws_project_id, "[secrets] bws_project_id"),
+            (
+                &self.secrets.bws_organization_id,
+                "[secrets] bws_organization_id",
+            ),
         ] {
             if blank(value) {
                 return Err(ConfigError::Parse {
@@ -1178,6 +1329,30 @@ impl Config {
                     ),
                 });
             }
+        }
+        let valid_uuid = |value: &str| {
+            value.len() == 36
+                && value.bytes().enumerate().all(|(index, byte)| match index {
+                    8 | 13 | 18 | 23 => byte == b'-',
+                    _ => byte.is_ascii_hexdigit(),
+                })
+        };
+        if self
+            .secrets
+            .bws_organization_id
+            .as_deref()
+            .is_some_and(|id| !valid_uuid(id))
+        {
+            return Err(ConfigError::Parse {
+                path: path.to_path_buf(),
+                message: "[secrets] bws_organization_id must be a UUID".to_string(),
+            });
+        }
+        if self.secrets.bws_embedded_read && self.secrets.bws_organization_id.is_none() {
+            return Err(ConfigError::Parse {
+                path: path.to_path_buf(),
+                message: "[secrets] bws_embedded_read requires bws_organization_id".to_string(),
+            });
         }
         // [gh] rotation (code#10311 ask (a)): an order entry or
         // an owner entry that is empty or blank is the #6405
@@ -2115,6 +2290,52 @@ impl Config {
         }
     }
 
+    /// The Cloudflare secrets door's base URL (#17181): the
+    /// `[secrets] cloudflare_door_url` value (trailing slashes
+    /// trimmed) or the compiled-in fleet-hosted Worker URL.
+    pub fn secrets_cloudflare_door_url(&self) -> String {
+        match &self.secrets.cloudflare_door_url {
+            Some(u) => u.trim().trim_end_matches('/').to_string(),
+            None => DEFAULT_SECRETS_DOOR_URL.to_string(),
+        }
+    }
+
+    /// The Cloudflare secrets door's service-token *file path*
+    /// (#17181), resolved under $HOME like the broker token file,
+    /// or `None` when the door leg is not configured — the chain
+    /// inserts the door source only for `Some`. The file's
+    /// contents are the door-scoped service token; fleet-secrets
+    /// reads them at resolve time (see
+    /// [`Config::secrets_cloudflare_door_url`]).
+    pub fn secrets_cloudflare_door_token_file(&self) -> Option<PathBuf> {
+        self.secrets
+            .cloudflare_door_token_file
+            .as_deref()
+            .map(resolve_under_home)
+    }
+
+    /// The per-attempt ceiling, in seconds, on one Cloudflare
+    /// secrets-door exchange (#19391). The
+    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
+    /// overrides `[secrets] cloudflare_door_timeout_secs`, which
+    /// overrides [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]. An env
+    /// value that does not parse as a positive integer is ignored
+    /// (the config value stands), matching how this crate treats
+    /// unparseable env overrides elsewhere; a configured `0` never
+    /// reaches here — load rejects it.
+    pub fn secrets_cloudflare_door_timeout_secs(&self) -> u64 {
+        if let Ok(raw) = std::env::var("FLEET_SECRETS_DOOR_TIMEOUT_SECS") {
+            if let Ok(secs) = raw.trim().parse::<u64>() {
+                if secs > 0 {
+                    return secs;
+                }
+            }
+        }
+        self.secrets
+            .cloudflare_door_timeout_secs
+            .unwrap_or(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+    }
+
     /// The 1Password vault for the client-side op source (#14151),
     /// if the operator named one in `[secrets]`. Env
     /// `FLEET_OP_VAULT` beats this value; see
@@ -2211,6 +2432,65 @@ mod tests {
         assert_eq!(parse_tailnet_proxy_env("HTTP_PROXY=http://x\n"), None);
         assert_eq!(parse_tailnet_proxy_env("export HTTPS_PROXY=\n"), None);
         assert_eq!(parse_tailnet_proxy_env(""), None);
+    }
+
+    #[test]
+    fn embedded_bws_read_config_is_off_by_default_and_accepts_valid_opt_in() {
+        // Oracle (#13950): absent config leaves the embedded source off;
+        // a valid opt-in plus organization UUID is accepted.
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(!cfg.secrets.bws_embedded_read);
+
+        let (_dir, path) = write_temp(
+            "[secrets]\nbws_embedded_read = true\nbws_organization_id = \"00000000-0000-0000-0000-000000000001\"\n",
+        );
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(cfg.secrets.bws_embedded_read);
+    }
+
+    #[test]
+    fn embedded_bws_read_config_rejects_invalid_opt_in() {
+        // Oracle (#13950): strict config rejects a non-boolean flag,
+        // enabling without an org id, and a malformed organization id.
+        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = \"true\"\n");
+        assert!(Config::load_from(&path).is_err());
+
+        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = true\n");
+        assert!(
+            Config::load_from(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("bws_organization_id")
+        );
+
+        let (_dir, path) = write_temp("[secrets]\nbws_organization_id = \"not-a-uuid\"\n");
+        assert!(
+            Config::load_from(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("bws_organization_id")
+        );
+    }
+
+    #[test]
+    fn cloudflare_door_timeout_secs_parses_validates_and_defaults() {
+        // Oracle (#19391 acceptance): the config value is the
+        // effective door timeout; unset is the documented 30s
+        // default; 0 is a load-time parse error naming the field.
+        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 45\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.secrets_cloudflare_door_timeout_secs(), 45);
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            cfg.secrets_cloudflare_door_timeout_secs(),
+            DEFAULT_SECRETS_DOOR_TIMEOUT_SECS
+        );
+        assert_eq!(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS, 30);
+        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 0\n");
+        let err = Config::load_from(&path).unwrap_err().to_string();
+        assert!(err.contains("cloudflare_door_timeout_secs"), "{err}");
     }
 
     fn write_temp(contents: &str) -> (tempfile_dir::Dir, PathBuf) {
@@ -2318,6 +2598,81 @@ mod tests {
             Some("http://127.0.0.1:4096")
         );
         assert!(cfg.mcpx.endpoint.is_none());
+    }
+
+    #[test]
+    fn subprograms_parse_raw_and_leave_the_base_alone() {
+        let (_dir, path) = write_temp(
+            "[opencode]\nendpoint = \"http://127.0.0.1:13420\"\n\
+             [opencode.subprograms.sessions]\npath = \"/api/session\"\n\
+             [openchamber.subprograms.home]\nhomepage = \"/\"\n\
+             [openchamber.subprograms.custom]\nunique_id_path = \" /api/<service-issued-id>//\"\n",
+        );
+        let cfg = Config::load_from(path.as_path()).unwrap();
+        assert_eq!(
+            cfg.opencode.endpoint.as_deref(),
+            Some("http://127.0.0.1:13420")
+        );
+        assert_eq!(
+            cfg.opencode
+                .subprogram_path("opencode", "sessions", SubprogramField::Path)
+                .unwrap(),
+            "/api/session"
+        );
+        assert_eq!(
+            cfg.openchamber
+                .subprogram_path("openchamber", "home", SubprogramField::Homepage)
+                .unwrap(),
+            "/"
+        );
+        // Read exactly as configured: no trimming or normalisation.
+        assert_eq!(
+            cfg.openchamber
+                .subprogram_path("openchamber", "custom", SubprogramField::UniqueIdPath)
+                .unwrap(),
+            " /api/<service-issued-id>//"
+        );
+        // The base endpoint is unchanged by any subprogram.
+        assert!(cfg.openchamber.endpoint.is_none());
+        // Unknown names list what is configured; an unset field is named.
+        let err = cfg
+            .openchamber
+            .subprogram_path("openchamber", "Home", SubprogramField::Homepage)
+            .unwrap_err();
+        assert!(
+            err.contains("'Home'") && err.contains("custom, home"),
+            "{err}"
+        );
+        let err = cfg
+            .opencode
+            .subprogram_path("opencode", "sessions", SubprogramField::Homepage)
+            .unwrap_err();
+        assert!(err.contains("sets no homepage"), "{err}");
+        let err = cfg
+            .mcpx
+            .subprogram_path("mcpx", "x", SubprogramField::Path)
+            .unwrap_err();
+        assert!(err.contains("[mcpx.subprograms] is empty"), "{err}");
+    }
+
+    #[test]
+    fn subprogram_unknown_keys_are_rejected() {
+        let (_dir, path) = write_temp("[opencode.subprograms.sessions]\nurl = \"/x\"\n");
+        assert!(Config::load_from(path.as_path()).is_err());
+    }
+
+    #[test]
+    fn subprogram_field_spellings() {
+        assert_eq!(SubprogramField::parse("path"), Some(SubprogramField::Path));
+        assert_eq!(
+            SubprogramField::parse("homepage"),
+            Some(SubprogramField::Homepage)
+        );
+        assert_eq!(
+            SubprogramField::parse("unique-id-path"),
+            Some(SubprogramField::UniqueIdPath)
+        );
+        assert_eq!(SubprogramField::parse("unique_id_path"), None);
     }
 
     #[test]

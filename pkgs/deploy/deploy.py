@@ -162,6 +162,13 @@ FIELDS = {
 # the manager sends to the main process on stop — the relay kit's unit
 # carries KillSignal=SIGINT because the relay ignores SIGTERM (S11 in
 # the kit: pkgs/id/tests/fixtures/relay/iroh-relay.service).
+# workingDirectory and environmentFiles carry machine-local systemd
+# runtime paths; EnvironmentFile contents remain outside the registry.
+# execStartPre carries typed argv plus an explicit ignore-failure flag.
+# execStartPrefix prepends a transparent wrapper argv to the profile-linked
+# executable; execStartPost carries the typed readiness gate run after it.
+# These fields are systemd-only and each argument is quoted as one systemd
+# token, never evaluated by a shell.
 OPTIONAL_FIELDS = {
     "healthTimeoutSeconds",
     "timer",
@@ -169,6 +176,11 @@ OPTIONAL_FIELDS = {
     "restartDelaySec",
     "startLimitIntervalSec",
     "killSignal",
+    "workingDirectory",
+    "environmentFiles",
+    "execStartPre",
+    "execStartPrefix",
+    "execStartPost",
 }
 TIMER_FIELDS = {"onCalendar", "persistent", "randomizedDelaySec"}
 DEFAULT_HEALTH_TIMEOUT_SECONDS = 120
@@ -269,6 +281,97 @@ def validate(registry):
             )
         ):
             errors.append(f"{where}: environment must be an object of string -> string")
+        if "workingDirectory" in defn:
+            working_directory = defn["workingDirectory"]
+            if not (
+                isinstance(working_directory, str)
+                and working_directory.startswith("/")
+                and not any(ord(ch) < 32 or ord(ch) == 127 for ch in working_directory)
+            ):
+                errors.append(
+                    f"{where}: workingDirectory must be an absolute single-line path"
+                )
+        if "environmentFiles" in defn:
+            environment_files = defn["environmentFiles"]
+            if not (
+                isinstance(environment_files, list)
+                and environment_files
+                and all(isinstance(path, str) and path for path in environment_files)
+            ):
+                errors.append(
+                    f"{where}: environmentFiles must be a non-empty list of absolute paths"
+                )
+            else:
+                for path in environment_files:
+                    actual_path = path[1:] if path.startswith("-") else path
+                    if not (
+                        actual_path.startswith("/")
+                        and not any(
+                            ord(ch) < 32 or ord(ch) == 127 for ch in actual_path
+                        )
+                    ):
+                        errors.append(
+                            f"{where}: environmentFiles entries must be absolute single-line paths"
+                        )
+                if len(set(environment_files)) != len(environment_files):
+                    errors.append(f"{where}: environmentFiles must not repeat a path")
+        if "execStartPrefix" in defn:
+            prefix = defn["execStartPrefix"]
+            if not (
+                isinstance(prefix, list)
+                and prefix
+                and all(
+                    isinstance(arg, str)
+                    and arg
+                    and not any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)
+                    for arg in prefix
+                )
+            ):
+                errors.append(
+                    f"{where}: execStartPrefix must be a non-empty list of "
+                    "non-empty single-line arguments"
+                )
+        for field in ("execStartPre", "execStartPost"):
+            if field not in defn:
+                continue
+            commands = defn[field]
+            if not isinstance(commands, list) or not commands:
+                errors.append(
+                    f"{where}: {field} must be a non-empty list of command objects"
+                )
+                continue
+            for index, command in enumerate(commands):
+                command_where = f"{where}: {field}[{index}]"
+                if not isinstance(command, dict):
+                    errors.append(f"{command_where} must be an object")
+                    continue
+                missing = {"argv", "ignoreFailure"} - command.keys()
+                extra = command.keys() - {"argv", "ignoreFailure"}
+                if missing:
+                    errors.append(
+                        f"{command_where} missing field(s): {', '.join(sorted(missing))}"
+                    )
+                if extra:
+                    errors.append(
+                        f"{command_where} unknown field(s): {', '.join(sorted(extra))}"
+                    )
+                argv = command.get("argv")
+                if not (
+                    isinstance(argv, list)
+                    and argv
+                    and all(
+                        isinstance(arg, str)
+                        and arg
+                        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)
+                        for arg in argv
+                    )
+                ):
+                    errors.append(
+                        f"{command_where}.argv must be a non-empty list of "
+                        "non-empty single-line arguments"
+                    )
+                if not isinstance(command.get("ignoreFailure"), bool):
+                    errors.append(f"{command_where}.ignoreFailure must be a boolean")
         if "secrets" in defn and not (
             isinstance(defn["secrets"], list)
             and all(isinstance(s, str) and s for s in defn["secrets"])
@@ -439,6 +542,20 @@ def validate(registry):
             isinstance(defn["class"], str) and defn["class"] in CLASSES
         ):
             errors.append(f"{where}: class must be one of {', '.join(sorted(CLASSES))}")
+        elif ("workingDirectory" in defn or "environmentFiles" in defn) and defn.get(
+            "class"
+        ) not in {"systemd", "sandbox"}:
+            errors.append(
+                f"{where}: workingDirectory and environmentFiles require a systemd or sandbox class"
+            )
+        if {
+            "execStartPre",
+            "execStartPrefix",
+            "execStartPost",
+        } & defn.keys() and defn.get("class") != "systemd":
+            errors.append(
+                f"{where}: execStartPre, execStartPrefix, and execStartPost require a systemd class"
+            )
     return errors
 
 
@@ -509,11 +626,22 @@ def _systemd_quote(value):
     return f'"{escaped}"'
 
 
+def _systemd_environment_file(value):
+    # systemd accepts a leading '-' to make a missing EnvironmentFile
+    # optional; quote only the path so the flag keeps its meaning.
+    optional = value.startswith("-")
+    path = value[1:] if optional else value
+    return ("-" if optional else "") + _systemd_quote(path)
+
+
 def render_unit(name, defn, base=None):
     """Render the systemd unit for a definition (design §4.1)."""
     link = profile_link(name, base)
     exec_start = os.path.join(link, "current", defn["entryPoint"])
-    argv = " ".join(_systemd_quote(a) for a in [exec_start, *defn["args"]])
+    argv = " ".join(
+        _systemd_quote(a)
+        for a in [*defn.get("execStartPrefix", []), exec_start, *defn["args"]]
+    )
     lines = [
         "[Unit]",
         f"Description=deploy target {name} (issue #5766)",
@@ -524,13 +652,22 @@ def render_unit(name, defn, base=None):
         # start rate limiting for this unit — see the field note at
         # OPTIONAL_FIELDS. Absent keeps the manager default.
         lines.append(f"StartLimitIntervalSec={defn['startLimitIntervalSec']}")
-    lines += [
-        "",
-        "[Service]",
-        f"ExecStart={argv}",
-        f"User={defn['user']}",
-        f"Restart={defn['restart']}",
-    ]
+    lines += ["", "[Service]"]
+    for command in defn.get("execStartPre", []):
+        pre_argv = " ".join(_systemd_quote(arg) for arg in command["argv"])
+        if command["ignoreFailure"]:
+            pre_argv = "-" + pre_argv
+        lines.append(f"ExecStartPre={pre_argv}")
+    lines += [f"ExecStart={argv}", f"User={defn['user']}", f"Restart={defn['restart']}"]
+    for command in defn.get("execStartPost", []):
+        post_argv = " ".join(_systemd_quote(arg) for arg in command["argv"])
+        if command["ignoreFailure"]:
+            post_argv = "-" + post_argv
+        lines.append(f"ExecStartPost={post_argv}")
+    if "workingDirectory" in defn:
+        lines.append(f"WorkingDirectory={_systemd_quote(defn['workingDirectory'])}")
+    for path in defn.get("environmentFiles", []):
+        lines.append(f"EnvironmentFile={_systemd_environment_file(path)}")
     if "restartDelaySec" in defn:
         lines.append(f"RestartSec={defn['restartDelaySec']}")
     if "killSignal" in defn:
@@ -609,6 +746,10 @@ def render_sandbox_service(name, defn, base=None):
         f"ExecStart={argv}",
         f"User={defn['user']}",
     ]
+    if "workingDirectory" in defn:
+        lines.append(f"WorkingDirectory={_systemd_quote(defn['workingDirectory'])}")
+    for path in defn.get("environmentFiles", []):
+        lines.append(f"EnvironmentFile={_systemd_environment_file(path)}")
     if defn.get("timer") is not None:
         lines.append("Type=oneshot")
     else:
@@ -2873,11 +3014,7 @@ def _release_args(rest):
     it = iter(rest)
     for arg in it:
         flag = next(
-            (
-                f
-                for f in ("--version", "--commit", "--bump")
-                if arg == f or arg.startswith(f + "=")
-            ),
+            (f for f in _RELEASE_VALUE_FLAGS if arg == f or arg.startswith(f + "=")),
             None,
         )
         if flag is None:
@@ -2890,6 +3027,8 @@ def _release_args(rest):
         value = next(it, None) if arg == flag else arg[len(flag) + 1 :]
         if not value:
             return None, f"{flag} needs a value"
+        if value in _RELEASE_VALUE_FLAGS or value in _GLOBAL_BOOL_FLAGS:
+            return None, f"{flag} needs a value, got option {value!r}"
         options[flag] = value
     if app is None:
         return None, "release needs an app name"
@@ -2942,6 +3081,23 @@ NOT_IMPLEMENTED = (
 )
 
 
+# Every option token the global parser recognises, value-taking or
+# boolean. A value-taking flag must never consume a *recognised* option
+# as its value (#21049 follow-on): `--state-dir --dry-run` would
+# otherwise store "--dry-run" as the state directory and silently
+# disable the rollback's dry-run guard.
+_GLOBAL_VALUE_FLAGS = (
+    "--registry",
+    "--state-dir",
+    "--profile-base",
+    "--unit-dir",
+    "--scope",
+    "--repo",
+)
+_GLOBAL_BOOL_FLAGS = ("--dry-run",)
+_RELEASE_VALUE_FLAGS = ("--version", "--commit", "--bump")
+
+
 def main(argv):
     registry_path = os.environ.get("DEPLOY_REGISTRY")
     explicit_state = None
@@ -2950,23 +3106,13 @@ def main(argv):
     # "--flag PATH" or "--flag=PATH" form, each at most once: a second
     # occurrence is the typo-flag class of issue #6376, never a silent
     # override of the first.
+    known_options = _GLOBAL_VALUE_FLAGS + _GLOBAL_BOOL_FLAGS
     flag_values = {}
     args = []
     it = iter(argv)
     for arg in it:
         flag = next(
-            (
-                f
-                for f in (
-                    "--registry",
-                    "--state-dir",
-                    "--profile-base",
-                    "--unit-dir",
-                    "--scope",
-                    "--repo",
-                )
-                if arg == f or arg.startswith(f + "=")
-            ),
+            (f for f in _GLOBAL_VALUE_FLAGS if arg == f or arg.startswith(f + "=")),
             None,
         )
         if flag is None:
@@ -2978,6 +3124,14 @@ def main(argv):
         value = next(it, None) if arg == flag else arg[len(flag) + 1 :]
         if not value:
             print(f"deploy: {flag} needs a path", file=sys.stderr)
+            return 2
+        if value in known_options:
+            # A following option is a missing value, never a value: the
+            # spaced form cannot carry a recognized option token.
+            print(
+                f"deploy: {flag} needs a path, got option {value!r}",
+                file=sys.stderr,
+            )
             return 2
         flag_values[flag] = value
     if "--registry" in flag_values:

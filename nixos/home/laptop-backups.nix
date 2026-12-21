@@ -86,12 +86,19 @@
 #   repo-archive-backup is covered via its timer's
 #   last-trigger time ONLY: its script (~/tools/repo-archive-
 #   backup.sh) and its restic credentials live outside this repo, so
-#   no run record is required of it.
-#   With watchdog.meshEnable (code#13463), it also reads the backup
-#   mesh's restore-verification records: one per leg x store pair
-#   under ~/backups/mesh/restore-verification, each successful and no
-#   older than watchdog.meshMaxAgeHours (a quarter), so a stalled
-#   rotation is named by leg and store.
+#   no run record is required of it. With fleetQueueBackup.enable
+#   (code#16990), the fleet-queue backup export is covered via
+#   its timer, its service's last Result, and its own run record
+#   (~/backups/fleet-queue/.last-run.json, written by
+#   infra/fleet-queue-backup's export wrapper on every exit path).
+#   The units covered are the live D1 -> D1 leg
+#   (fleet-queue-backup-export-d1; the Turso leg retired with
+#   CF-3, code#14943).
+#   With watchdog.meshClassBEnable, it reads the latest daily class-B
+#   cohort run record and names failed/retrying databases. With
+#   watchdog.meshEnable (code#13463), it also reads restore-verification
+#   records: one per leg x store pair under ~/backups/mesh/restore-verification,
+#   each successful and no older than watchdog.meshMaxAgeHours (a quarter).
 #
 # Pruning discipline: each job prunes only the dated directories it
 # created itself. The sandbox's backup job writes into its own tree under
@@ -110,12 +117,13 @@ let
     builtins.readFile ./pm-dashboard-backup.sh
   );
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
-  atlasPkg = pkgs.writeShellScriptBin "atlas-backup" (builtins.readFile ./atlas-backup.sh);
-  # The fleet multicall binary, for the atlas-backup unit's switch to
-  # `fleet search backup` (code#14129). doCheck = false, as in
-  # home/common: the fleet workspace has its own CI test workflow, and
-  # compiling its test binaries is not part of a system activation.
-  fleetPkgs = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+  # The atlas job runs the fleet binary's `fleet search backup` verb
+  # (code#14129); atlas-backup.sh stays in the tree as the rollback script
+  # (run it by hand) rather than as a packaged ExecStart.
+  # The same root-flake Fleet output that serves the laptop CLI and
+  # brokers (U3 of #14134). Runtime NixOS switches must not create a
+  # second Fleet derivation from the host's unrelated nixpkgs pin.
+  inherit (cfg) fleetPackage;
   statePkg = pkgs.writeShellScriptBin "laptop-state-backup" (
     builtins.readFile ./laptop-state-backup.sh
   );
@@ -134,6 +142,8 @@ let
     ++ (lib.optional cfg.state.enable "state")
     ++ (lib.optional cfg.opencodeDb.enable "opencode-db")
     ++ (lib.optional cfg.coldStoreNightly.enable "cold-store")
+    ++ (lib.optional cfg.fleetQueueBackup.enable "fleet-queue")
+    ++ (lib.optional cfg.watchdog.meshClassBEnable "mesh-class-b")
     ++ (lib.optional cfg.watchdog.meshEnable "mesh")
   );
   watchdogWanted = cfg.watchdog.enable && watchdogJobs != "";
@@ -152,6 +162,11 @@ in
 {
   options.services.laptop-backups = {
     enable = lib.mkEnableOption "the laptop backup jobs (dashboard, repo archive, openclaw, cold-store, atlas)";
+    fleetPackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+      description = "Root flake Fleet package used by Fleet-backed backup jobs.";
+    };
 
     dashboard = {
       enable = lib.mkOption {
@@ -272,6 +287,22 @@ in
       };
     };
 
+    # The fleet-queue backup export is not managed by this
+    # module: its units are installed from infra/fleet-queue-backup
+    # (code#8584). This flag only tells the watchdog the export runs
+    # on this host, so its freshness is checked (code#16990); a host
+    # without the export leaves it off and is not failed for the
+    # missing record. The export as it runs today is the D1 -> D1
+    # leg (fleet-queue-backup-export-d1, since CF-3 code#14943);
+    # the Turso leg is retired.
+    fleetQueueBackup = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "The fleet-queue backup export (infra/fleet-queue-backup, code#8584; the live D1 -> D1 leg, fleet-queue-backup-export-d1, since CF-3 code#14943) runs on this host; adds the fleet-queue job to the watchdog (code#16990).";
+      };
+    };
+
     watchdog = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -281,17 +312,63 @@ in
       maxAgeHours = lib.mkOption {
         type = lib.types.ints.positive;
         default = 26;
-        description = "Maximum age (hours) of pm-dashboard-backup's last complete run record and of both backup timers' last triggers before the watchdog fails naming the job.";
+        description = "Maximum age (hours) of pm-dashboard-backup's last complete run record and of the enabled backup timers' last triggers (pm-dashboard-backup is the sole dashboard backup since #21059) before the watchdog fails naming the job.";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
         default = "*-*-* 06,12,18:30:00";
         description = "Times of day the watchdog runs (systemd calendar).";
       };
+      meshClassBEnable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Check the daily class-B runner result, failed cohort outcomes, and per-database snapshot age without enabling the separate quarterly restore-verification matrix.";
+      };
+      meshClassBMaxSnapshotAgeHours = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 384;
+        description = "Maximum age in hours for a class-B database's last successful snapshot (16 days allows the 14-day rotation, one retry night, and schedule jitter).";
+      };
       meshEnable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Also report the backup mesh's restore-verification rotation records (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. Off until the rotation runners exist; enabling it before then fails naming every unverified pair, which is the intended reading.";
+        description = "Also report the backup mesh's quarterly restore-verification matrix (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. The daily class-B run/failure check is controlled separately by meshClassBEnable.";
+      };
+      meshLegs = lib.mkOption {
+        type = lib.types.addCheck (lib.types.listOf (
+          lib.types.enum [
+            "class-a"
+            "class-b"
+            "replicate"
+            "class-d"
+            "class-e"
+            "embeds"
+          ]
+        )) (values: values != [ ]);
+        default = [
+          "class-a"
+          "class-b"
+          "replicate"
+          "class-d"
+          "class-e"
+          "embeds"
+        ];
+        description = "Nonempty list of mesh legs whose restore-verification records the watchdog requires. Defaults to the complete topology; an explicit pilot scope does not enable mesh checking by itself.";
+      };
+      meshStores = lib.mkOption {
+        type = lib.types.addCheck (lib.types.listOf (
+          lib.types.enum [
+            "r2"
+            "laptop"
+            "drive"
+          ]
+        )) (values: values != [ ]);
+        default = [
+          "r2"
+          "laptop"
+          "drive"
+        ];
+        description = "Nonempty list of mesh stores whose restore-verification records the watchdog requires for every selected leg. Defaults to all stores; meshEnable remains the activation switch.";
       };
       meshMaxAgeHours = lib.mkOption {
         type = lib.types.ints.positive;
@@ -346,13 +423,13 @@ in
             # fleet-search/src/backup.rs) — same destinations, sha256
             # verification, dedupe, rotation, verdict lines and exit
             # codes, so the watchdog and the backup log see the same
-            # contract. The vendored shell package (atlasPkg, above)
-            # stays in the tree as the rollback path until one nightly
-            # cycle has run on the verb; the verb reads its Bitwarden
-            # token from ~/.config/bws/access-token itself and finds
-            # bws via ~/tools/bin in the PATH below, exactly as the
-            # shell original did.
-            ExecStart = "${fleetPkgs.fleet}/bin/fleet search backup";
+            # contract. The vendored shell script (atlas-backup.sh in
+            # this directory) stays in the tree as the rollback path
+            # until one nightly cycle has run on the verb; the verb reads
+            # its Bitwarden token from ~/.config/bws/access-token itself
+            # and finds bws via ~/tools/bin in the PATH below, exactly as
+            # the shell original did.
+            ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";
           };
@@ -424,6 +501,10 @@ in
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
               "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
+              "LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD=${home}/backups/mesh/class-b-last-success.json"
+              "LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS=${toString cfg.watchdog.meshClassBMaxSnapshotAgeHours}"
+              "LAPTOP_BACKUPS_MESH_LEGS=${lib.concatStringsSep "," cfg.watchdog.meshLegs}"
+              "LAPTOP_BACKUPS_MESH_STORES=${lib.concatStringsSep "," cfg.watchdog.meshStores}"
             ];
           };
         };

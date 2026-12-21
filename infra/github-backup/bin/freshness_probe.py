@@ -16,7 +16,11 @@ What "verified" means per copy (a copy is stamped only on proof):
   copies' success record; both are stamped with its `exported_at`.
 - plain_mirror: for each fleet repo, the `developing-today/<repo>-mirror`
   HEAD equals the local backup mirror's HEAD. Stamped with the probe
-  time: the proof is "in sync now", not a sync timestamp.
+  time: the proof is "in sync now", not a sync timestamp. A mirror HEAD
+  that is not an object in the local mirror at all is reported as
+  diverged, not merely stale (#18167): the mirror holds commits the
+  source never had, and the first suspect is a mirror-side bot-commit
+  chain from workflows running inside the mirror repo (#17325).
 - r2_bundles: for each fleet repo, the newest content-addressed bundle
   object in R2 names the local backup mirror's HEAD. Stamped with the
   probe time, same reasoning as the mirror.
@@ -110,6 +114,38 @@ def judge_head_pairs(pairs):
         if not expected or not actual:
             problems.append(
                 f"{label}: missing head (expected {expected!r}, got {actual!r})"
+            )
+        elif expected != actual:
+            problems.append(f"{label}: head {actual} != expected {expected}")
+    if problems:
+        return outcome(False, "; ".join(problems))
+    return outcome(True, f"all {len(pairs)} repos verified in sync")
+
+
+def judge_mirror_pairs(pairs):
+    """pairs: (label, source_head, mirror_head, mirror_head_foreign).
+
+    Like judge_head_pairs, except a mirror head flagged foreign — a
+    commit that is not an object in the source mirror at all — is
+    reported as diverged, not merely stale (#18167). Divergence means
+    the mirror holds commits the source never had; the first suspect
+    is a mirror-side bot-commit chain from the mirrored codebase's
+    scheduled workflows running inside the mirror repo (the #17325
+    root cause), which is also why plain_mirror syncs assert the
+    mirror's Actions stay disabled."""
+    problems = []
+    for label, expected, actual, foreign in pairs:
+        if not expected or not actual:
+            problems.append(
+                f"{label}: missing head (expected {expected!r}, got {actual!r})"
+            )
+        elif foreign:
+            problems.append(
+                f"{label}: diverged: mirror head {actual} is not in the "
+                "source history (mirror holds commits the source never "
+                "had; first suspect: mirror-side bot commits from "
+                "workflows running in the mirror repo — check its "
+                "Actions are disabled)"
             )
         elif expected != actual:
             problems.append(f"{label}: head {actual} != expected {expected}")
@@ -236,15 +272,39 @@ def fetch_d1_meta():
     return client.read_meta(db["uuid"])
 
 
+def _head_in_source(mirror, sha):
+    """True when sha is a commit object in the local backup mirror.
+
+    The local mirror is a mirror clone of the source, so its object
+    store is the source's history: a mirror-repo head that is absent
+    from it is a commit the source never had (#18167 divergence test).
+    A failed git call (unreadable mirror, non-commit sha) is not proof
+    of presence and reads as foreign."""
+    if not sha:
+        return False
+    try:
+        result = subprocess.run(
+            ["git", "--git-dir", mirror, "cat-file", "-e", f"{sha}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 def fetch_mirror_pairs(root):
     pairs = []
     for repo in FLEET_REPOS:
-        local = _git_head(mirror_path(root, repo))
+        mirror = mirror_path(root, repo)
+        local = _git_head(mirror)
         name = repo.split("/")[1]
         dest = f"developing-today/{name}-mirror"
         default = _gh_text([f"repos/{dest}", "--jq", ".default_branch"])
         remote = _gh_text([f"repos/{dest}/commits/{default}", "--jq", ".sha"])
-        pairs.append((repo, local, remote))
+        foreign = remote != local and not _head_in_source(mirror, remote)
+        pairs.append((repo, local, remote, foreign))
     return pairs
 
 
@@ -305,7 +365,7 @@ def collect_outcomes(root, bucket, now, rehost_base=DEFAULT_REHOST_BASE):
     outcomes["turso_export"] = d1
     outcomes["d1_copy"] = d1
     try:
-        outcomes["plain_mirror"] = judge_head_pairs(fetch_mirror_pairs(root))
+        outcomes["plain_mirror"] = judge_mirror_pairs(fetch_mirror_pairs(root))
         if outcomes["plain_mirror"]["ok"]:
             outcomes["plain_mirror"]["verified_at"] = now
     except (OSError, RuntimeError, ValueError) as exc:

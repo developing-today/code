@@ -53,7 +53,7 @@ for cmd in docker sqlite3 curl tar sleep date; do ln -s fake "$ROOT/bin/$cmd"; d
 failed=0
 make_record() { # $1 = dir, $2 = variant (ok|failed|stale|r2|nodigest)
   python3 -I - "$1/record-$2.json" "$2" <<'PY'
-import json, sys
+import hashlib, json, sys
 from datetime import datetime, timezone, timedelta
 path, variant = sys.argv[1], sys.argv[2]
 finished = datetime.now(timezone.utc) - timedelta(
@@ -62,7 +62,7 @@ record = {
     "date": finished.date().isoformat(),
     "finishedAt": finished.isoformat(),
     "result": "complete" if variant != "failed" else "failed",
-    "archiveSha256": "a" * 64 if variant != "nodigest" else None,
+    "archiveSha256": hashlib.sha256(b"").hexdigest() if variant != "nodigest" else None,
     "destinations": {"local": "ok", "r2": "ok", "drive": "ok"},
 }
 if variant == "r2":

@@ -3,7 +3,7 @@
 The queue is the fleet's shared work queue: one queue of _tasks_ (units of
 repo work), served by the queue broker over a dedicated Turso store, with a
 GitHub-issue-comment fallback queue behind it. The client surface is
-`fleet queue` (argv0 alias `repo-queue`) with 40 verbs. The count is one per
+`fleet queue` (argv0 alias `repo-queue`) with 45 verbs. The count is one per
 dispatch arm of `run()` in the client, which is also the command list
 `fleet help queue` prints from the registry: `history` (an alias of
 `timeline`) counts as its own verb, and `dispatch`, `session` and
@@ -21,35 +21,36 @@ fields live outside the payload: `title`, `body`, `dedupe_key`, `priority`,
 `not_before`, `max_attempts`. The payload (`schema` const `"repo-task/v1"`)
 carries:
 
-| Field                     | Shape                                                    | Notes                                                                                                                                                                                                                                         |
-| ------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`                    | enum                                                     | The validator accepts six: `pr_shepherd`, `triage`, `small_fix`, `ci_investigation`, plus `second_pass` and `feature_slice`. (The schema file lists only the first four; the validator is the wider, operative list — source behaviour wins.) |
-| `repo`                    | enum                                                     | The validator's allowlist has nine repos, including the legacy `dezren39/nix` name kept valid for in-flight dedupe keys. (The schema lists eight.)                                                                                            |
-| `implementation_repo`     | `owner/name`, optional                                   | The repo receiving the implementation when it differs from the issue repo. Required when `risk.flags` contains `cross-repo-change`.                                                                                                           |
-| `problem`                 | string, non-empty                                        |                                                                                                                                                                                                                                               |
-| `evidence`                | string array, at least 1                                 |                                                                                                                                                                                                                                               |
-| `acceptance`              | string array, at least 1                                 |                                                                                                                                                                                                                                               |
-| `scope`                   | `{include, exclude}`, both required, `exclude` non-empty |                                                                                                                                                                                                                                               |
-| `tests`                   | string array, at least 1                                 |                                                                                                                                                                                                                                               |
-| `risk`                    | `{level: low\|medium\|high, flags: string[]}`            |                                                                                                                                                                                                                                               |
-| `priority_reason`         | string, non-empty                                        |                                                                                                                                                                                                                                               |
-| `timebox_minutes`         | integer 1..=240                                          | Design values are 20 (triage) and 45 (standard); other values warn.                                                                                                                                                                           |
-| `max_attempts`            | integer 1..=1000                                         | Design default 1000 for every kind.                                                                                                                                                                                                           |
-| `context_refs`            | string array                                             |                                                                                                                                                                                                                                               |
-| `dedupe`                  | `{checked_at, basis}`, both non-empty                    | The producer's dedupe attestation.                                                                                                                                                                                                            |
-| `required_budget_minutes` | integer ≥ 1, optional                                    | The minimum uninterrupted budget a claimer must declare; absent means no requirement.                                                                                                                                                         |
-| identity                  | one of `issue`, `prs`, `set`, `source`                   | At least one is required: an issue `{number ≥ 1, url?, title?, state_checked_at?}`, a non-empty PR list, a PR-set, or a pre-filing triage source `{pr, finding}`.                                                                             |
+| Field                     | Shape                                                    | Notes                                                                                                                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`                    | enum                                                     | The validator accepts seven: `pr_shepherd`, `triage`, `small_fix`, `ci_investigation`, plus `second_pass`, `feature_slice`, and `prompt`. (The schema file lists the same seven; parity is held by the `schema_enums_match_validator` test.) |
+| `repo`                    | enum                                                     | The validator's allowlist has nine repos, including the legacy `dezren39/nix` name kept valid for in-flight dedupe keys. (The schema lists the same nine.)                                                                                   |
+| `implementation_repo`     | `owner/name`, optional                                   | The repo receiving the implementation when it differs from the issue repo. Required when `risk.flags` contains `cross-repo-change`.                                                                                                          |
+| `problem`                 | string, non-empty                                        |                                                                                                                                                                                                                                              |
+| `evidence`                | string array, at least 1                                 |                                                                                                                                                                                                                                              |
+| `acceptance`              | string array, at least 1                                 |                                                                                                                                                                                                                                              |
+| `scope`                   | `{include, exclude}`, both required, `exclude` non-empty |                                                                                                                                                                                                                                              |
+| `tests`                   | string array, at least 1                                 |                                                                                                                                                                                                                                              |
+| `risk`                    | `{level: low\|medium\|high, flags: string[]}`            |                                                                                                                                                                                                                                              |
+| `priority_reason`         | string, non-empty                                        |                                                                                                                                                                                                                                              |
+| `timebox_minutes`         | integer 1..=240                                          | Design values are 20 (triage) and 45 (standard); other values warn.                                                                                                                                                                          |
+| `max_attempts`            | integer 1..=1000                                         | Design default 1000 for every kind.                                                                                                                                                                                                          |
+| `context_refs`            | string array                                             |                                                                                                                                                                                                                                              |
+| `dedupe`                  | `{checked_at, basis}`, both non-empty                    | The producer's dedupe attestation.                                                                                                                                                                                                           |
+| `required_budget_minutes` | integer ≥ 1, optional                                    | The minimum uninterrupted budget a claimer must declare; absent means no requirement.                                                                                                                                                        |
+| identity                  | one of `issue`, `prs`, `set`, `source`                   | At least one is required: an issue `{number ≥ 1, url?, title?, state_checked_at?}`, a non-empty PR list, a PR-set, or a pre-filing triage source `{pr, finding}`.                                                                            |
 
-Envelope rules: `priority` must be on the design scale
-**[10, 20, 30, 40, 50, 70, 90]** (lower is sooner); payload size has a hard
-ceiling of 16,384 bytes (a warning above 4,096); `not_before` must be a
-non-empty RFC 3339 timestamp no more than 366 days in the future. Durations
-and limits throughout the queue are **rejected, never clamped**, identically
-at client and broker.
+Envelope rules: `priority` is an integer in **1..=999**, stored unchanged
+(lower is sooner); values outside that range are rejected at enqueue with a
+clear error. Payload size has a hard ceiling of 16,384 bytes (a warning above
+4,096); `not_before` must be a non-empty RFC 3339 timestamp no more than 366
+days in the future. Durations and limits throughout the queue are **rejected,
+never clamped**, identically at client and broker.
 
-Two stored-priority exceptions: at enqueue, a payload whose `labels` array
-contains `expedite` stores priority **15**, else `next-up` stores **25**.
-These stored values are deliberately not on the packet scale.
+Label-band anchors at enqueue: a payload whose `labels` array contains
+`expedite` stores priority **15**, else `next-up` stores **25** (the #7030
+anchors). These label names are projections, not an exhaustive set of legal
+priority values; every integer in 1..=999 remains valid.
 
 **Dedupe.** Enqueue dedupes on `(queue, dedupe_key)` among _live_ rows, and
 separately on work identity (repo, issue, kind family): a live task already
@@ -70,15 +71,12 @@ present: the broker works across the one fleet queue.
 ## Priority: urgency, importance, and pressure
 
 A task's stored `priority` is its **intrinsic urgency** — how soon
-it must move — under the versioned profile `fleet.queue` v1. The
-profile has nine steps (lower = sooner): 10 critical, 15 expedite,
-20 high, 25 next-up, 30, 40 normal (the default), 50, 70 low, 90.
-The named steps are the GitHub bands projected by name — `priority/critical`
-→ 10, `expedite` → 15, `priority/high` → 20, `next-up` → 25,
-`priority/normal` → 40, `priority/low` → 70 — and the two ratified
-bands (15, 25, #7030) are stored exactly, never snapped to the
-packet scale. A NULL priority means explicitly untriaged and sorts
-last; no read path may substitute a default for it.
+it must move. Every integer in 1..=999 is valid and stored unchanged;
+lower numbers are sooner and out-of-range values are rejected at enqueue.
+Category names and GitHub priority labels are human-facing projections, not
+a finite set of legal numeric values. The `expedite` and `next-up` labels
+retain their #7030 anchors 15 and 25. A NULL priority means explicitly
+untriaged and sorts last; no read path may substitute a default for it.
 
 Priority is not one number, and the other two axes are not stored
 in the task row:
