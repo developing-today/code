@@ -32,21 +32,49 @@ WeekWindow := {}.{
         else if List.any(windows, |window| !valid(window.starts)) { Err(ManyFailure.InvalidWindow(Failure.InvalidStart)) }
         else if List.any(windows, |window| window.length == 0 or window.length > 10_080) {
             Err(ManyFailure.InvalidWindow(Failure.InvalidLength))
-        } else {
-            minute = minute_in_week(now)
-            active = any_open(windows, minute)
-            next = List.fold(windows, 10_081.U64, |minimum, window| {
-                start = minute_in_week(window.starts)
-                end = (start + window.length) % 10_080
-                opening = change_at(windows, minute, start, active, minimum)
-                change_at(windows, minute, end, active, opening)
-            })
-            if next == 10_081 { Ok(Position.Always) }
-            else if active { Ok(Position.Open(next)) }
-            else { Ok(Position.Closed(next)) }
-        }
+        } else { Ok(at_minute(windows, minute_in_week(now))) }
     }
 
+    ## Sum covered civil minutes in one week. Each iteration jumps across
+    ## one coverage span; 64 windows supply at most 128 distinct edges.
+    covered_minutes : List(Window) -> Try(U64, ManyFailure)
+    covered_minutes = |windows| match combined(windows, { day: 0, minute: 0 }) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            final = List.fold(List.repeat(Bool.True, 129), { cursor: 0.U64, total: 0.U64 }, |state, _| {
+                if state.cursor >= 10_080 { state }
+                else {
+                    left = 10_080 - state.cursor
+                    match at_minute(windows, state.cursor) {
+                        Position.Always => { cursor: 10_080, total: state.total + left }
+                        Position.Open(length) => {
+                            step = if length < left { length } else { left }
+                            { cursor: state.cursor + step, total: state.total + step }
+                        }
+                        Position.Closed(length) => {
+                            step = if length < left { length } else { left }
+                            { ..state, cursor: state.cursor + step }
+                        }
+                    }
+                }
+            })
+            Ok(final.total)
+        }
+    }
+}
+
+at_minute : List(WeekWindow.Window), U64 -> WeekWindow.Position
+at_minute = |windows, minute| {
+    active = any_open(windows, minute)
+    next = List.fold(windows, 10_081.U64, |minimum, window| {
+        start = minute_in_week(window.starts)
+        end = (start + window.length) % 10_080
+        opening = change_at(windows, minute, start, active, minimum)
+        change_at(windows, minute, end, active, opening)
+    })
+    if next == 10_081 { WeekWindow.Position.Always }
+    else if active { WeekWindow.Position.Open(next) }
+    else { WeekWindow.Position.Closed(next) }
 }
 
 valid : WeekWindow.Time -> Bool
