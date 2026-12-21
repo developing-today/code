@@ -250,3 +250,50 @@ test('Interior node cache integrity & bounds oracle (#27692) • corrupt manifes
   assert.throws(()=>rangeCache({owner:'a',root,get:id=>blocks.get(id),authorize:()=>true,graph,maxNodes:5000}))
 })
 
+test('Interior node cache type & stats isolation oracle (#27692) • numeric vs string epoch miss, stats stay per-view, negative/non-finite bytes rejected',async()=>{
+  const {blocks,root}=await deepFixture(40,1024)
+  const shared=createNodeCache({maxBytes:64*1024,maxNodes:64})
+  const mk=(owner,epoch)=>rangeCache({
+    owner,root,get:id=>blocks.get(id),authorize:()=>true,graph,
+    pageBytes:1024,maxBytes:1024,maxPages:1,epoch,nodeCache:shared,
+  })
+  // 1) epoch: 0 (number) vs "0" (string) and 1 vs "1" never collide.
+  const n0=mk('a',0), s0=mk('a','0'), n1=mk('a',1), s1=mk('a','1')
+  await n0.read('a',0,40)
+  await s0.read('a',0,40)
+  assert.equal(s0.stats().nodeMisses,2)
+  assert.equal(s0.stats().nodeHits,0)
+  await n1.read('a',0,40)
+  await s1.read('a',0,40)
+  assert.equal(s1.stats().nodeMisses,2)
+  assert.equal(s1.stats().nodeHits,0)
+  // 2) Cross-owner stats() reports only the view's own entries, never global pool totals.
+  const idleB=mk('b',0)
+  assert.equal(idleB.stats().nodes,0)
+  assert.equal(idleB.stats().nodeBytes,0)
+  assert.ok(n0.stats().nodes===2 && n0.stats().nodeBytes>0)
+  // Evicting n0's entries via shared.clear() prunes n0's owned tracking on stats().
+  shared.clear()
+  assert.equal(n0.stats().nodes,0)
+  assert.equal(n0.stats().nodeBytes,0)
+  // 3) Eviction caused by another owner on a bounded shared cache prunes the evicted owner's stats.
+  const tinyShared=createNodeCache({maxBytes:64*1024,maxNodes:2})
+  const va=rangeCache({owner:'a',root,get:id=>blocks.get(id),authorize:()=>true,graph,pageBytes:1024,maxBytes:1024,maxPages:1,nodeCache:tinyShared})
+  const vb=rangeCache({owner:'b',root,get:id=>blocks.get(id),authorize:()=>true,graph,pageBytes:1024,maxBytes:1024,maxPages:1,nodeCache:tinyShared})
+  await va.read('a',0,40)
+  assert.equal(va.stats().nodes,2)
+  await vb.read('b',0,40)
+  assert.equal(va.stats().nodes,0)
+  assert.equal(va.stats().nodeBytes,0)
+  assert.equal(vb.stats().nodes,2)
+  // 4) createNodeCache.set rejects negative, non-finite, fractional, or missing bytes.
+  const guard=createNodeCache({maxBytes:1024,maxNodes:8})
+  for(const bad of [-50,-1,NaN,Infinity,-Infinity,1.5,'10',undefined,null]){
+    assert.deepEqual(guard.set('bad',{level:1,size:10,bytes:bad}),{stored:false,evicted:0})
+  }
+  assert.deepEqual(guard.set('missing',null),{stored:false,evicted:0})
+  assert.equal(guard.stats().nodes,0)
+  assert.equal(guard.stats().bytes,0)
+})
+
+
