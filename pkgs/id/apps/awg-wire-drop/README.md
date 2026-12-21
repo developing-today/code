@@ -1,0 +1,36 @@
+# Wire Gauge Ampacity & Voltage-Drop Calculator
+
+Look up a wire size and see what a run of it does at a given current.
+
+```text
+wire 12
+run 15
+current 10
+volts 12
+```
+
+12 AWG copper is 3.31 mm² and 5.211 mΩ per metre at 20°C. Over a 15 m run at
+10 A, one conductor drops 0.782 V, 6.5% of 12 V. Current goes out and back, so
+the circuit as a whole drops 1.563 V, 13.0%, and the planner suggests 4 AWG to
+stay within 3%.
+
+## Where the numbers come from
+
+- **Resistance:** from the AWG diameter formula, or the nominal mm² area, with
+  copper at 100% IACS (58 MS/m) and aluminium at 61% IACS, at 20°C. Real cable
+  runs warmer and a little higher.
+- **Ampacity:** NEC Table 310.16 for 30°C ambient and up to three
+  current-carrying conductors, at 60°C, 75°C and 90°C insulation. Copper 14, 12
+  and 10 AWG and aluminium 12 and 10 AWG also show the NEC 240.4(D) limit on the
+  breaker. Metric sizes and 18 and 16 AWG have no 310.16 entry.
+
+Check your local code before you wire anything; this is a planning aid.
+
+| Command                      | What it does                                 |
+| ---------------------------- | -------------------------------------------- |
+| `wire <gauge> [metal]`       | Picks a size: `12`, `1/0`, `0000`, `2.5mm2`. |
+| `metal copper \| aluminium`  | Changes the metal.                           |
+| `run <metres>` / `run <n>ft` | Sets the one-way length.                     |
+| `current <amps>`             | Sets the load current.                       |
+| `volts <supply>`             | Sets the supply voltage for the percentage.  |
+| `max <percent>`              | Sets the out-and-back drop to size for.      |

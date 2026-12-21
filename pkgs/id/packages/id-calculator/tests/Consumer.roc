@@ -59,3 +59,29 @@ expect match submit_text("subtract 3 5") {
         Err(_) => Bool.False
     }
 }
+
+fraction_is : Try({ numerator : I64, denominator : U64 }, Arithmetic.ArithmeticError), I64, U64 -> Bool
+fraction_is = |result, numerator, denominator| match result {
+    Ok(ratio) => ratio.numerator == numerator and ratio.denominator == denominator
+    Err(_) => Bool.False
+}
+
+expect fraction_is(Arithmetic.divide_exact(42, 56), 3, 4)
+
+expect fraction_is(Arithmetic.divide_exact(7, 0 - 21), 0 - 1, 3) and
+    fraction_is(Arithmetic.divide_exact(0 - 7, 0 - 21), 1, 3)
+
+expect fraction_is(Arithmetic.divide_exact(0, 0 - 1000000000), 0, 1)
+
+expect fraction_is(Arithmetic.divide_exact(1000000000, 999999999), 1000000000, 999999999) and
+    fraction_is(Arithmetic.divide_exact(0 - 1000000000, 1), 0 - 1000000000, 1)
+
+expect match (Arithmetic.divide_exact(2, 0), Arithmetic.divide_exact(1000000001, 0)) {
+    (Err(Arithmetic.ArithmeticError.DivisionByZero), Err(Arithmetic.ArithmeticError.OutOfRange)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Arithmetic.eval(divide, 7, 3) {
+    Ok(2) => fraction_is(Arithmetic.divide_exact(7, 3), 7, 3)
+    _ => Bool.False
+}

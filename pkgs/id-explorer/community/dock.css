@@ -2,9 +2,9 @@ dialog.id-discussion-dock {
   box-sizing: border-box;
   width: min(56rem, 96vw);
   max-height: 90dvh;
-  color: #edf4ff;
-  background: #101826;
-  border: 1px solid #334960;
+  color: var(--id-text, #edf4ff);
+  background: var(--id-panel, #101826);
+  border: 1px solid var(--id-border, #334960);
   border-radius: 1rem;
   padding: 0.65rem;
   margin: auto;
@@ -23,12 +23,12 @@ dialog.id-discussion-dock > nav {
   align-items: center;
   justify-content: space-between;
   padding: 0.5rem;
-  background: #101826;
+  background: var(--id-panel, #101826);
 }
 dialog.id-discussion-dock > nav > * {
-  background: #203048;
-  color: #9cf7dc;
-  border: 1px solid #415977;
+  background: var(--id-raised, #203048);
+  color: var(--id-accent, #9cf7dc);
+  border: 1px solid var(--id-border, #415977);
   border-radius: 0.65rem;
   padding: 0.65rem;
   font:

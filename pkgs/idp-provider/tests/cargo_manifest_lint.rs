@@ -3,12 +3,13 @@
 //! manifests must not define ignored `[profile.*]` / `[patch]`
 //! tables.
 
-use idp_provider::cargo_manifest_lint::{
-    ManifestClass, ManifestRule, classify, lint_manifest,
-};
+use idp_provider::cargo_manifest_lint::{ManifestClass, ManifestRule, classify, lint_manifest};
 
 fn rules(manifest: &str) -> Vec<ManifestRule> {
-    lint_manifest(manifest).into_iter().map(|f| f.rule).collect()
+    lint_manifest(manifest)
+        .into_iter()
+        .map(|f| f.rule)
+        .collect()
 }
 
 #[test]

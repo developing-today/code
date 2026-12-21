@@ -1,7 +1,10 @@
 // A second WebWasmApp is the rules oracle. Never try a candidate on the
 // player's instance. The host discards advice if the position has changed.
+import { chooseStrategicMove } from "./club/board-engine.mjs";
+
 const columns = ["3","2","4","1","5","0","6"];
 const corners = [0,7,56,63];
+const strategicGames = new Set(["mancala","chess","checkers","shogi"]);
 
 function reversiScore(after, side, index) {
   if (after.winner) return after.winner === side ? 10000 : after.winner === "draw" ? 0 : -10000;
@@ -29,7 +32,11 @@ function reversiScore(after, side, index) {
 // The easy level tries a uniform random ordering and stops at the first
 // accepted move. The tactical level costs at most 56 Connect Four probes
 // (seven plays and seven replies per play) or 60 Reversi probes.
-export async function chooseMove(id, scratch, snapshot, difficulty, cancelled = ()=>false) {
+export async function chooseMove(id, scratch, snapshot, difficulty, cancelled = ()=>false, records = null) {
+  if (cancelled()) return null;
+  if (strategicGames.has(id) || ((id === "connect-four" || id === "reversi") && (difficulty === "club" || difficulty === "master"))) {
+    return chooseStrategicMove(id, scratch, snapshot, difficulty, cancelled, records);
+  }
   const four = id === "connect-four";
   if ((!four && id !== "reversi") || cancelled()) return null;
   scratch.restore(snapshot);

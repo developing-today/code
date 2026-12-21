@@ -22,7 +22,7 @@ runbook; ad-hoc membership edits outside it are not permitted.
 1. **One change in flight.** At most one membership change is
    uncommitted at any time. The next change is proposed only after
    the previous configuration entry is committed (applied by a
-   majority of the *current* configuration) and observed applied by
+   majority of the _current_ configuration) and observed applied by
    the operator.
 2. **Quorum intersection.** Every pair of configurations that can
    coexist during a transition must have intersecting majorities.

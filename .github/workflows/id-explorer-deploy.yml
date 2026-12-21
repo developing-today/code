@@ -28,10 +28,17 @@ name: id-explorer deploy
 
 on:
   workflow_dispatch:
+  release:
+    types: [published]
   push:
     branches: [main]
     paths:
       - "pkgs/id-explorer/**"
+      - "pkgs/id/android/launchpad/release.properties"
+      - "pkgs/id/android/launchpad/build-release.sh"
+      - "pkgs/id/android/launchpad/verify_offline.py"
+      - "pkgs/id/android/launchpad/test_verify_offline.py"
+      - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
       - "pkgs/id/apps/**"
       - "pkgs/id/packages/id-sprites/**"
       - "pkgs/id/packages/id-portions/**"
@@ -55,7 +62,36 @@ env:
   IMAGE_TAG: v1
 
 jobs:
+  candidate:
+    # Ignore other products, previews and the release our signing host publishes itself.
+    if: >-
+      github.event_name != 'release' ||
+      (startsWith(github.event.release.tag_name, 'id-launchpad-v') &&
+       !github.event.release.prerelease && !contains(github.event.release.assets.*.name, 'latest.json'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - name: Require a merged revision for a tagged release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main?per_page=1" --jq .status)
+          [[ "$status" == ahead || "$status" == identical ]]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the stable Android version
+        id: plan
+        run: bash pkgs/id/android/launchpad/release-plan.sh
+
   image:
+    needs: candidate
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -118,12 +154,16 @@ jobs:
           docker push "$image"
 
   apps:
+    needs: candidate
     name: "apps: build and check browser assets"
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify offline Android bundle checker tests
+        run: python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -144,6 +184,9 @@ jobs:
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+          ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
+          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/pages-browser.mjs'
           LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
             vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
@@ -154,6 +197,13 @@ jobs:
           node test/vale-cloud.mjs
           node test/store-worker.mjs
           node ../id/examples/roc-web-wasm/test/portions.mjs
+
+      - name: Build and check Seed Germination Planner browser fixture
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          nix-shell starter-tools.nix --run 'cd ../id && python3 scripts/roc-kit.py build apps/seed-germination-planner --target web'
+          PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html'
 
       - name: Share the verified browser assets with both publishers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -237,7 +287,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "Manual release of $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           else
-            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ ( "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == release ) && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
             live="$(node --input-type=module -e '
               import { readLaunchpadVersion } from "./release-census.mjs";
               console.log(await readLaunchpadVersion());
@@ -257,23 +307,107 @@ jobs:
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+      - name: Verify Cloudflare config guardrails
+        if: steps.order.outputs.publish == 'true'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const stripJsonc = (input) => {
+              let out = "";
+              let inString = false;
+              let escaped = false;
+              let inLine = false;
+              let inBlock = false;
+              for (let i = 0; i < input.length; i++) {
+                const ch = input[i];
+                const next = input[i + 1];
+                if (inLine) {
+                  if (ch === "\n") { inLine = false; out += ch; }
+                  continue;
+                }
+                if (inBlock) {
+                  if (ch === "*" && next === "/") { inBlock = false; i++; }
+                  else if (ch === "\n") { out += ch; }
+                  continue;
+                }
+                if (inString) {
+                  out += ch;
+                  if (escaped) { escaped = false; }
+                  else if (ch === "\\") { escaped = true; }
+                  else if (ch === "\"") { inString = false; }
+                  continue;
+                }
+                if (ch === "\"") { inString = true; out += ch; continue; }
+                if (ch === "/" && next === "/") { inLine = true; i++; continue; }
+                if (ch === "/" && next === "*") { inBlock = true; i++; continue; }
+                out += ch;
+              }
+              if (inString || inBlock) {
+                throw new SyntaxError("Unterminated string or block comment in JSONC");
+              }
+              let clean = "";
+              inString = false;
+              escaped = false;
+              for (let i = 0; i < out.length; i++) {
+                const ch = out[i];
+                if (inString) {
+                  clean += ch;
+                  if (escaped) { escaped = false; }
+                  else if (ch === "\\") { escaped = true; }
+                  else if (ch === "\"") { inString = false; }
+                  continue;
+                }
+                if (ch === "\"") { inString = true; clean += ch; continue; }
+                if (ch === ",") {
+                  let j = i + 1;
+                  while (j < out.length && /\s/.test(out[j])) j++;
+                  if (out[j] === "}" || out[j] === "]") continue;
+                }
+                clean += ch;
+              }
+              return clean;
+            };
+            for (const file of ["wrangler.launchpad.jsonc", "wrangler.jsonc"]) {
+              const raw = readFileSync(file, "utf8");
+              const cfg = JSON.parse(stripJsonc(raw));
+              if (/r2\.dev/i.test(JSON.stringify(cfg))) {
+                console.error(`::error::r2.dev is forbidden in ${file}`);
+                process.exit(1);
+              }
+            }
+          '
+          if ! grep -qE '^\s*"SUPER_JOBS"|^\s*"queues"\s*:' wrangler.launchpad.jsonc; then
+            echo "::notice::Optional S4.13 queue binding SUPER_JOBS is not provisioned in wrangler.launchpad.jsonc yet (#27686)."
+          fi
+          if ! grep -qE '^\s*"ASSET_CDN_BASE_URL"\s*:' wrangler.launchpad.jsonc; then
+            echo "::notice::Optional S4.12 var ASSET_CDN_BASE_URL is not declared in wrangler.launchpad.jsonc yet (#27686)."
+          fi
+          if ! grep -qE '^\s*"R2_SIGNED_URL_SECRET"\s*:' wrangler.launchpad.jsonc; then
+            echo "::notice::Optional S4.12 secret R2_SIGNED_URL_SECRET is configured out-of-band via wrangler secret put (if provisioned, #27686)."
+          fi
+
       - name: Enable the community store and private package storage
         id: launchpad
         if: steps.order.outputs.publish == 'true'
         working-directory: pkgs/id-explorer
         env:
           GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
+          GOOGLE_ANDROID_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_ANDROID_CLIENT_ID }}
         run: |
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
           "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
+          node archive-validators.mjs
           # /version and Cloudflare version metadata feed the running-revision census.
           tag="git-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
           "$wrangler" deploy -c wrangler.launchpad.jsonc \
             --tag "$tag" \
             --message "GitHub Actions release ${GITHUB_SHA}" \
             --var "VERSION:${GITHUB_SHA}" \
-            --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}"
+            --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
+            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
 
       - name: Verify deployed Launchpad revision and app catalog
         if: steps.launchpad.outcome == 'success'
@@ -281,8 +415,11 @@ jobs:
         run: |
           set -euo pipefail
           # The public revision and catalog can propagate at different times.
-          for delay in 0 2 5; do
+          # #27812. Retry only the read-only census. At most 127s of sleeps.
+          start=$SECONDS
+          for delay in 0 2 5 10 20 30 30 30; do
             if (( delay )); then sleep "$delay"; fi
+            echo "Checking public revision and app IDs after $((SECONDS - start))s" >&2
             if node release-census.mjs \
               --candidate-sha "$GITHUB_SHA" \
               --roster src/packaged.json \
@@ -342,3 +479,38 @@ jobs:
       - name: Release the Worker
         working-directory: pkgs/id-explorer
         run: node deploy.mjs --json
+
+  android:
+    name: "android: test and package the same offline apps for the Fleet signer"
+    needs: [candidate, apps, publish]
+    if: needs.candidate.outputs.android == 'true' && needs.publish.outputs.released == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+
+      - name: Verify release files and build the unsigned signing input
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+          (cd pkgs/id-explorer && python3 catalog.py --write)
+          bash pkgs/id/android/launchpad/build-release.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-launchpad-android-input
+          path: pkgs/id/android/launchpad/build/release-input/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record the handoff
+        run: |
+          echo 'The Fleet signing host will verify this successful run and publish the [signed Launchpad release](https://github.com/developing-today/code/releases/tag/id-launchpad-android). This workflow artifact is unsigned.' >> "$GITHUB_STEP_SUMMARY"

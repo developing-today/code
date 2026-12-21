@@ -7,7 +7,7 @@
 //! present, understood, non-empty, and occur at most once).
 
 use idp_provider::jws_b64::{
-    verify_b64_crit, B64CritError, B64Mode, EndpointProfile, ProtectedHeaderFacts,
+    B64CritError, B64Mode, EndpointProfile, ProtectedHeaderFacts, verify_b64_crit,
 };
 
 fn facts<'a>(b64: Option<bool>, crit: &'a [&'a str]) -> ProtectedHeaderFacts<'a> {

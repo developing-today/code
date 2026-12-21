@@ -5,10 +5,10 @@
   font:
     16px / 1.48 system-ui,
     sans-serif;
-  background: #f7f6ef;
-  color: #132f2b;
-  --line: #d3dcd5;
-  --green: #16594c;
+  background: var(--id-bg, #f7f6ef);
+  color: var(--id-text, #132f2b);
+  --line: var(--id-border, #d3dcd5);
+  --green: var(--id-accent, #16594c);
 }
 body {
   max-width: 82rem;
@@ -43,14 +43,14 @@ header {
   font-weight: 700;
 }
 .brand b {
-  color: white;
+  color: var(--id-on-accent, white);
   background: var(--green);
   padding: 0.4rem 0.6rem;
   border-radius: 50% 50% 8% 50%;
 }
 header span::before {
   content: "";
-  background: #29775c;
+  background: var(--id-accent, #29775c);
   display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
@@ -66,24 +66,24 @@ p {
 h1,
 h2 {
   font:
-    500 1.65rem / 1.12 Georgia,
+    500 calc(1.65rem * var(--id-title-scale, 1)) / 1.12 var(--id-title-font, Georgia),
     serif;
   letter-spacing: -0.035em;
 }
 h1 {
-  font-size: clamp(2.75rem, 6vw, 4.5rem);
+  font-size: calc(clamp(2.75rem, 6vw, 4.5rem) * var(--id-title-scale, 1));
 }
 h2 {
   margin-bottom: 1rem;
 }
 h3 {
-  font-size: 1.1rem;
+  font-size: calc(1.1rem * var(--id-title-scale, 1));
 }
 p,
 footer,
 small,
 #ids {
-  color: #435e55;
+  color: var(--id-muted, #435e55);
 }
 .intro {
   padding: 1.9rem 0 1.1rem;
@@ -97,7 +97,7 @@ small,
   font-weight: 650;
 }
 #missing {
-  border-left: 1px solid #afc4b7;
+  border-left: 1px solid var(--id-border, #afc4b7);
   padding-left: 0.65rem;
 }
 #status {
@@ -106,7 +106,7 @@ small,
   padding: 0.3rem 0 0.95rem;
 }
 #status[data-state="error"] {
-  color: #9b321a;
+  color: var(--id-danger, #9b321a);
   font-weight: 650;
 }
 .workspace {
@@ -117,7 +117,7 @@ small,
 }
 section {
   min-width: 0;
-  background: #fffefa;
+  background: var(--id-panel, #fffefa);
   padding: 1.15rem;
   border: 1px solid var(--line);
   border-radius: 1.1rem;
@@ -127,7 +127,7 @@ section {
   grid-column: 1 / 3;
 }
 .share {
-  background: #eaf2e9;
+  background: var(--id-raised, #eaf2e9);
 }
 .share p,
 footer {
@@ -144,8 +144,8 @@ select {
   font: inherit;
   border-radius: 0.65rem;
   color: inherit;
-  background: white;
-  border: 1px solid #a7bab0;
+  background: var(--id-panel, white);
+  border: 1px solid var(--id-border, #a7bab0);
   padding: 0.65rem 0.8rem;
   min-width: 0;
   max-width: 100%;
@@ -169,20 +169,20 @@ button:disabled {
 }
 button:hover:enabled,
 .button:hover {
-  background: #e3ede3;
+  background: var(--id-raised, #e3ede3);
 }
 .solid {
   background: var(--green);
-  color: white;
+  color: var(--id-on-accent, white);
   border-color: var(--green);
 }
 .solid:hover:enabled,
 .button.solid:hover {
-  background: #0c433a;
+  background: var(--id-accent, #0c433a);
 }
 :focus-visible,
 .button:focus-within {
-  outline: 3px solid #de782e;
+  outline: 3px solid var(--id-warm, #de782e);
   outline-offset: 2px;
 }
 input[type="file"] {
@@ -241,12 +241,12 @@ form label > *:not(small) {
 }
 #properties button {
   text-align: left;
-  background: #edf4fa;
-  border-color: #bed1e3;
+  background: var(--id-raised, #edf4fa);
+  border-color: var(--id-border, #bed1e3);
   overflow-wrap: anywhere;
 }
 #properties button:hover {
-  background: #e2eafb;
+  background: var(--id-raised, #e2eafb);
 }
 #info,
 #properties button {
@@ -272,8 +272,8 @@ form label > *:not(small) {
 }
 #list button[aria-pressed="true"],
 #relations button[aria-pressed="true"] {
-  background: #e3f1e8;
-  border-color: #b4d7c1;
+  background: var(--id-raised, #e3f1e8);
+  border-color: var(--id-border, #b4d7c1);
 }
 #relations button {
   border-bottom-color: var(--line);
@@ -350,17 +350,18 @@ details[open] > :nth-child(2) {
   margin: 0.5rem 0;
 }
 #ids code {
+  font-size: calc(1em * var(--id-code-scale, 1));
   display: block;
   margin: 0.3rem 0 0.65rem;
 }
 pre {
   white-space: pre-wrap;
-  font-size: 0.87rem;
+  font-size: calc(0.87rem * var(--id-code-scale, 1));
   max-height: 9rem;
   overflow: auto;
   padding: 0.7rem;
   border-radius: 0.5rem;
-  background: #f2f4ee;
+  background: var(--id-raised, #f2f4ee);
 }
 summary {
   padding: 0.2rem 0;
@@ -373,7 +374,7 @@ summary {
   padding: 0.75rem 1rem;
   border: 1px solid var(--line);
   border-radius: 1rem;
-  background: #fffefa;
+  background: var(--id-panel, #fffefa);
 }
 .exchange {
   display: grid;
@@ -440,4 +441,19 @@ summary {
   #empty {
     padding: 1.5rem 0.75rem;
   }
+}
+
+.graph-account {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 0.9rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.graph-account a {
+  margin-left: auto;
+  color: var(--green);
+  font-weight: 700;
 }

@@ -37,10 +37,10 @@
       "does": "The hosted pm-dispatch control plane (#16850): health/version, a read-only jobs API over the D1 fleet-dispatch-jobs store (via the d1-gateway binding), the driver door (single-driver lease, cycle records), and the 15-minute wake-cycle cron. The hosted plane holds the scheduling authority under the lease and records wake evaluations; it never launches.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "e4170e28b9b8fa81e4f5b5ae93ffe856eb8eaa79"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
     },
     {
       "name": "message-bridge",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "9081c0c4ce55714b20575adbd5239bf9598dc02b"
     },
     {
       "name": "voice-line",
@@ -117,7 +117,7 @@
       "deploy": "actions",
       "workflow": "voice-line-worker-deploy.yml",
       "address": "https://voice-line.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy. A spoken prompt goes in as any other prompt from the app does.",
+      "next": "Main pushes touching pm-stack/voice-line-worker upload an immutable candidate, wait for the protected production review, check candidate /health and /version against the full source SHA at 0%, then promote and record the deployed SHA. Manual upload and version promotion remain available. A spoken prompt goes in as any other prompt from the app does.",
       "lastDeployedCommit": null
     },
     {
@@ -154,10 +154,10 @@
       "does": "The hosted fleet's doors (stamping, query, queue, ingestion, sync) behind one sign-in and tenancy layer.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
+      "lastDeployedCommit": "b325f2742cd2f012494bcccc33ad4aa259976d23"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
     },
     {
       "name": "drive-door",
@@ -195,7 +195,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "2867d80654b161456729b20030aa2785883fbb96"
+      "lastDeployedCommit": "1851c3049b12604233e007f4b3d69b286c92f49f"
     },
     {
       "name": "d1-gateway",
@@ -208,7 +208,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "a404ef5e0684ad592ae0ff049663099296595ee2"
+      "lastDeployedCommit": "a3e6f9e76eabfec798e96e682eed6fe96e137d2f"
     },
     {
       "name": "cold-store-rehydrator",
