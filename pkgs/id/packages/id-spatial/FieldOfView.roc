@@ -6,6 +6,13 @@ FieldOfView := {}.{
     Result := { visible : List(GridLine.Cell), trace_cells : U64 }.{}
     Failure := [RadiusTooLarge, OverTraceBudget, TraceFailure(GridLine.Failure)].{}
 
+    ## Exact geometric budget required by scan, without inspecting opacity.
+    trace_budget : GridLine.Bounds, GridLine.Cell, U64 -> Try(U64, Failure)
+    trace_budget = |bounds, origin, radius| match prepare(bounds, origin, radius) {
+        Err(reason) => Err(reason)
+        Ok(plan) => Ok(plan.cost)
+    }
+
     ## Includes the origin. Checks the full geometric cost before calling
     ## opacity; trace_cells includes even rays stopped early by walls.
     scan : GridLine.Bounds, GridLine.Cell, U64, U64, (GridLine.Cell -> Bool) ->

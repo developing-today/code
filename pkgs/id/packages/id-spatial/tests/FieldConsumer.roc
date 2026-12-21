@@ -74,3 +74,31 @@ expect match (FieldOfView.scan_many(bounds, [], 0, |_| crash "no observers"),
         and coords(duplicate.visible) == [(0,0), (1,0), (0,1)] and duplicate.trace_cells == 10
     _ => Bool.False
 }
+
+expect match (
+    FieldOfView.trace_budget(bounds, at(1, 1), 1),
+    FieldOfView.trace_budget(bounds, at(0, 0), 1),
+    FieldOfView.trace_budget(bounds, at(1, 1), 0),
+) {
+    (Ok(9), Ok(5), Ok(1)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    FieldOfView.trace_budget(bounds, at(1, 1), 17),
+    FieldOfView.trace_budget(bounds, at(3, 0), 1),
+) {
+    (Err(FieldOfView.Failure.RadiusTooLarge), Err(FieldOfView.Failure.TraceFailure(GridLine.Failure.Outside))) => Bool.True
+    _ => Bool.False
+}
+
+expect match FieldOfView.trace_budget(bounds, at(0, 1), 2) {
+    Err(_) => Bool.False
+    Ok(required) => match (
+        FieldOfView.scan(bounds, at(0, 1), 2, required, wall),
+        FieldOfView.scan(bounds, at(0, 1), 2, required - 1, |_| crash "preflight must be exact"),
+    ) {
+        (Ok(result), Err(FieldOfView.Failure.OverTraceBudget)) => result.trace_cells == required
+        _ => Bool.False
+    }
+}
