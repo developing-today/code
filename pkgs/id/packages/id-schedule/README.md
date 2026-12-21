@@ -41,3 +41,9 @@ from Monday to Sunday. It uses the same deduplicated union as the
 weekly total, splitting spans at midnight. Each day is in 0–1,440 and
 the sum matches `covered_minutes`. The result does not use a real
 clock or account for elapsed time during daylight-saving changes.
+
+`Focus.progress(plan, elapsed)` separates completed work and break
+seconds and reports the completed work-block count and total seconds
+remaining. A block counts as soon as its work interval ends, including
+at the start of a break. Totals stop changing at plan completion,
+without including a break after the final work block.
