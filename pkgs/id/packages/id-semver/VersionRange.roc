@@ -33,6 +33,21 @@ VersionRange := {}.{
         Ok(rules) => evaluate_any(rules, candidate)
     }
 
+    Explanation := [Matched, OutsideRange, PrereleaseExcluded].{}
+
+    ## Report why no branch accepted a valid candidate. A match in any
+    ## branch wins; otherwise a passing bound can still exclude a prerelease.
+    explain_any : Str, Str -> Try(Explanation, Failure)
+    explain_any = |range, candidate| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => match Semver.parse(candidate) {
+            Err(_) => Err(InvalidVersion)
+            Ok(version) => if List.any(rules, |rule| matches_rule(rule, version)) { Ok(Explanation.Matched) }
+                else if List.any(rules, |rule| matches_bounds(rule, version)) { Ok(Explanation.PrereleaseExcluded) }
+                else { Ok(Explanation.OutsideRange) }
+        }
+    }
+
     ## Return every qualifying input in original order, including build metadata.
     ## Branch overlap contributes once per input; malformed inputs reject the batch.
     matching_any : Str, List(Str) -> Try(List(Str), Failure)
@@ -264,21 +279,26 @@ matches_comparator = |item, version| match Semver.compare_parsed(version, item.b
     Newer => item.comparison == Above or item.comparison == AtOrAbove
 }
 
+matches_bounds : Rule, Version -> Bool
+matches_bounds = |rule, version| match rule {
+    Exact(bound) => Semver.compare_parsed(version, bound.version) == Same
+    Prefix(bound) => same_prefix(version, bound.version, bound.parts)
+    AtLeast(bound, width) => same_prefix(version, bound.version, width) and is_at_least(version, bound)
+    Between(lower, upper) => is_at_least(version, lower) and is_at_most(version, upper)
+    Intersection(comparators) => !List.any(comparators, |item| !matches_comparator(item, version))
+}
+
 matches_rule : Rule, Version -> Bool
 matches_rule = |rule, version| {
-    stable = List.is_empty(version.prerelease)
-    match rule {
-        Exact(bound) => Semver.compare_parsed(version, bound.version) == Same
-        Prefix(bound) => stable and same_prefix(version, bound.version, bound.parts)
-        AtLeast(bound, width) =>
-            (stable or permits_prerelease(bound, version)) and same_prefix(version, bound.version, width) and is_at_least(version, bound)
-        Between(lower, upper) =>
-            (stable or permits_prerelease(lower, version) or permits_prerelease(upper, version))
-                and is_at_least(version, lower) and is_at_most(version, upper)
-        Intersection(comparators) =>
-            (stable or List.any(comparators, |item| permits_prerelease(item.bound, version)))
-                and !List.any(comparators, |item| !matches_comparator(item, version))
-    }
+    allowed = if List.is_empty(version.prerelease) { Bool.True }
+        else { match rule {
+            Exact(_) => Bool.True
+            Prefix(_) => Bool.False
+            AtLeast(bound, _) => permits_prerelease(bound, version)
+            Between(lower, upper) => permits_prerelease(lower, version) or permits_prerelease(upper, version)
+            Intersection(comparators) => List.any(comparators, |item| permits_prerelease(item.bound, version))
+        } }
+    allowed and matches_bounds(rule, version)
 }
 
 evaluate : Rule, Str -> Try(Bool, Failure)

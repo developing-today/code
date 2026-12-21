@@ -75,3 +75,9 @@ synthesize versions that are absent from the list.
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
+
+`VersionRange.explain_any(range, candidate)` reports `Matched`,
+`OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
+It distinguishes a prerelease that meets some branch's bounds but is
+not admitted by that branch's prerelease policy. A match in any other
+branch wins. Invalid range and version inputs remain separate errors.
