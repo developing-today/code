@@ -56,7 +56,12 @@ fn label_bounds_and_control_characters_enforced_on_core_and_optional_fields() {
     assert_eq!(view.occurrence_ref.as_deref(), Some("occ-1"));
     assert_eq!(view.source_version_ref.as_deref(), Some("ver-1"));
 
-    for bad in ["   ", "bad\u{0007}bell", "bad\u{007f}del", too_long.as_str()] {
+    for bad in [
+        "   ",
+        "bad\u{0007}bell",
+        "bad\u{007f}del",
+        too_long.as_str(),
+    ] {
         let mut f = base_fields();
         f.insert("tenant_scope".to_owned(), json!(bad));
         let proj = project(&json!({"schema_version": 1, "fields": f}));

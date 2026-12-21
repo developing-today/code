@@ -92,8 +92,14 @@ fn retroactive_compromise_bounds_history_without_erasing_prior_window() {
     history.apply(&compromise).unwrap();
 
     assert_eq!(history.status_of("k1"), KeyStatus::Compromised);
-    assert_eq!(history.historical_validity("k1", 100), HistoricalValidity::Valid);
-    assert_eq!(history.historical_validity("k1", 179), HistoricalValidity::Valid);
+    assert_eq!(
+        history.historical_validity("k1", 100),
+        HistoricalValidity::Valid
+    );
+    assert_eq!(
+        history.historical_validity("k1", 179),
+        HistoricalValidity::Valid
+    );
     assert_eq!(
         history.historical_validity("k1", 180),
         HistoricalValidity::OutsideWindow

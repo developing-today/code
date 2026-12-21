@@ -10,7 +10,11 @@ use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION, Records};
 use id_worlds::world_session::encode_hex;
 
 fn author_hex(seed: u8) -> String {
-    encode_hex(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    encode_hex(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn minimal_journal(world_id: &str) -> Vec<u8> {
@@ -31,8 +35,12 @@ fn endpoint_enforces_author_role_and_opt_out() {
     let mut builder = DashboardBuilder::new(&author, 10_000).unwrap();
     let j1 = minimal_journal("w1");
     let j2 = minimal_journal("w2");
-    builder.add_world("w1", j1.as_slice(), &Records::new()).unwrap();
-    builder.add_world("w2", j2.as_slice(), &Records::new()).unwrap();
+    builder
+        .add_world("w1", j1.as_slice(), &Records::new())
+        .unwrap();
+    builder
+        .add_world("w2", j2.as_slice(), &Records::new())
+        .unwrap();
     let dash = builder.finish(None);
 
     let mut opt_out = OptOutList::new(&author).unwrap();
@@ -41,14 +49,20 @@ fn endpoint_enforces_author_role_and_opt_out() {
     assert_eq!(served_world_ids(&dash, &opt_out), vec!["w1".to_owned()]);
 
     // Unauthenticated rejected
-    assert!(matches!(serve(&dash, None, &opt_out), Err(EndpointError::Unauthenticated)));
+    assert!(matches!(
+        serve(&dash, None, &opt_out),
+        Err(EndpointError::Unauthenticated)
+    ));
 
     // Wrong author rejected
     let wrong_caller = CallerAuth {
         author: other,
         role: EndpointRole::Author,
     };
-    assert!(matches!(serve(&dash, Some(&wrong_caller), &opt_out), Err(EndpointError::NotAuthor)));
+    assert!(matches!(
+        serve(&dash, Some(&wrong_caller), &opt_out),
+        Err(EndpointError::NotAuthor)
+    ));
 
     // Non-author role rejected
     let mod_caller = CallerAuth {

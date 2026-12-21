@@ -1,0 +1,27 @@
+# ID ratio recipe
+
+`Batch.allocate(weights, units)` apportions whole units using the largest
+fractional remainders. For example, `[1, 1, 1]` and `2` yields
+`[1, 1, 0]` because ties favor earlier entries. Outputs sum to the exact
+requested total on success. Zero weights get zero; input order is retained.
+
+Supply at most 64 weights and at least one positive weight. A zero-sized
+batch with positive weights produces zeros. If adding the weights or
+multiplying any weight by the requested units would exceed `U64`, the
+function returns `Overflow`. A caller with large common factors can reduce
+the weights first. The helper does not convert physical units or change
+existing app behavior.
+
+Use `Batch.allocate_reduced` to reduce large, proportional weights before
+allocating. It divides all weights by their common divisor without
+changing order, ties, zero weights or quotas. This can avoid intermediate
+overflow for inputs such as two equal maximum weights. If the reduced
+sum or a reduced product still exceeds `U64`, it returns `Overflow`.
+The original `Batch.allocate` keeps its existing checked-input behavior.
+
+Use `Stock.fit` to plan whole batches from available ingredients.
+For example, stock of 7 clay and 5 fiber with requirements of 3 and 2
+per batch produces two batches with one clay and one fiber left. Stock
+is returned in input order. Zero-requirement entries retain all available
+stock; a recipe needs at least one nonzero requirement and at most 64
+entries. This is integer inventory planning, not unit conversion.

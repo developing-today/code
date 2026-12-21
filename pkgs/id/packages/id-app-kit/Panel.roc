@@ -27,6 +27,15 @@ Panel := {}.{
     standard : Data, Str -> Str
     standard = |data, example_label| render(data, standard_actions(example_label))
 
+    ## Render the standard example/reset actions followed by app-specific actions
+    ## so every host (Android, web, desktop, CLI) keeps consistent primary controls.
+    with_actions : Data, Str, List(Action) -> Str
+    with_actions = |data, example_label, extra| render(data, List.concat(standard_actions(example_label), extra))
+
+    ## Report whether the panel carries any result lines.
+    has_results : Data -> Bool
+    has_results = |data| !List.is_empty(data.lines)
+
     ## Initial panels already explain usage. Offer help again after an
     ## attempt, when results or an error have replaced the instructions.
     with_help : Data, Str -> Str

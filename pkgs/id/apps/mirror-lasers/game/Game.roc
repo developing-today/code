@@ -208,8 +208,8 @@ targets_in = |cells| List.keep_if(all_indices, |index| cell_at(cells, index) == 
 
 all_lit : List(U64), List(U64) -> Bool
 all_lit = |cells, lit| {
-    targets = targets_in(cells)
-    List.len(targets) > 0 and List.all(targets, |index| List.any(lit, |cell| cell == index))
+    target_cells = targets_in(cells)
+    List.len(target_cells) > 0 and List.all(target_cells, |index| List.any(lit, |cell| cell == index))
 }
 
 refresh : Model -> Model

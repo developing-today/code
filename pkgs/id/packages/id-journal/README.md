@@ -36,3 +36,20 @@ outside this slice of #21986.
 current handle before moving to its acknowledged head. The caller must
 authenticate and validate the host response first. A stale or different-journal
 receipt does not advance the handle, and no append is performed here.
+
+`reopen_at_receipts(handle, receipts)` applies the same comparison in the
+given order to an already authenticated and validated batch. It returns only
+the final handle, reports the first mismatch at its zero-based index, and
+returns the original handle for an empty batch. A rejected batch yields no
+partially advanced handle. It neither authenticates receipts nor replays writes.
+
+Use `append_with_limit(handle, entry, max_bytes)` for an optional byte
+budget on the encoded descriptor. An oversized result returns
+`EntryTooLarge(size)` without changing the handle. The caller's encoder
+still runs first, so this does not bound encoder memory/work, validate
+CBOR, or replace host limits and receipt verification.
+
+Use `reopen_to_expected_head_with_limits` when a recovery caller must bound
+receipt count and UTF-8 identifier bytes and also match an independently
+expected head. An incomplete prefix returns no replay handle. The caller
+still authenticates the receipts and expected head.
