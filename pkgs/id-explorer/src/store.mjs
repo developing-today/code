@@ -65,7 +65,7 @@ const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
 const WEB_APP_IDS = new Set(["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set([
-  "ant-colony-sim", "asteroids", "atlas-notes", "basalt-borough", "bricks",
+  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll",
   "harbor-hex", "light-trails", "meeting-planner", "pacifism", "paddle-ball",
   "rhythm-lanes", "space-invaders", "trio-drop", "twinstick-arena",
 ]);
@@ -80,13 +80,13 @@ const CLI_COMMAND_MAP = new Map([
 // Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).
 const RESULT_KIND_BY_ID = new Map([
   ...([
-    "ant-colony-sim", "artillery-wind", "atc-sequencing", "bellhop-peak", "binairo",
+    "ant-colony-sim", "artillery-wind", "atc-sequencing", "basalt-borough", "bellhop-peak", "binairo",
     "bridge-builder", "burrow", "burrow-bell", "cave-copter", "cells", "chip8",
     "cistern-keep", "cloud-cobbler", "colony", "comet-rally", "crank-castle",
     "cube-drills", "delta-works", "domino-topple", "drift-salvage", "eight-queens",
     "elevator-dispatch", "emberhold", "epidemic-grid", "faultline", "fillomino",
     "fish-tank-sim", "fleet-five", "gilded-draw", "glimmer-otter", "honey-run",
-    "knight-tour", "lantern-logic", "marble-roll", "maze-race", "minesweeper",
+    "knight-tour", "lantern-logic", "marble-roll", "maze-race", "minesweeper", "mini-crossword",
     "moon-wheel", "night-ferryman", "nonogram-picross", "orbit-arcade",
     "orbit-sweep", "pair-paths", "paper-comet", "particle-playground",
     "peg-solitaire", "pinwheel-pier", "pipe-puzzle", "prism-quay", "pyramid-sun",
@@ -111,9 +111,9 @@ const RESULT_KIND_BY_ID = new Map([
     "tide-merge", "twelve-bridges", "vault-dice",
   ].map(id => [id, "match"])),
   ...([
-    "asteroids", "bricks", "craps", "fifteen-puzzle", "freecell", "futoshiki",
+    "asteroids", "bricks", "craps", "defender-scroll", "fifteen-puzzle", "freecell", "futoshiki",
     "gravity-slalom", "hanabi", "mastermind", "orbit", "pacifism",
-    "pinball-table", "rhythm-lanes", "set-daily", "space-invaders",
+    "pinball-table", "rhythm-lanes", "rogue-fov-dungeon", "set-daily", "sonar-hunt", "space-invaders",
     "spider-solitaire", "traffic-flow-sim", "trio-drop", "tunnel-digger",
     "twinstick-arena", "vector-tank", "yacht",
   ].map(id => [id, "score"])),
@@ -127,11 +127,11 @@ const RESULT_KIND_BY_ID = new Map([
 // Exact seed support extracted from checked-in Roc sources (matches roc_kit_catalog._inspect_roc_support).
 const HAS_SEED_IDS = new Set([
   "ant-colony-sim", "artillery-wind", "asteroids", "atc-sequencing",
-  "aurora-reach", "backgammon", "binairo", "brass-darts", "bricks", "bridge",
-  "bridge-builder", "bulls-and-cows", "burrow-bell", "cave-copter", "checkers",
-  "chess", "chip8", "cistern-keep", "citadel-race", "codenames", "comet-rally",
-  "compass-flip", "coral-casino", "craps", "crest-tricks", "cribbage",
-  "cube-drills", "default-view", "delta-works", "domino-docks", "domino-topple",
+  "aurora-reach", "backgammon", "basalt-borough", "binairo", "brass-darts", "bricks", "bridge",
+  "bridge-builder", "bulls-and-cows", "burrow", "burrow-bell", "cave-copter", "cells", "checkers",
+  "chess", "chip8", "cistern-keep", "citadel-race", "codenames", "colony", "comet-rally",
+  "compass-flip", "connect-four", "coral-casino", "craps", "crest-tricks", "cribbage",
+  "cube-drills", "default-view", "defender-scroll", "delta-works", "domino-docks", "domino-topple",
   "drift-salvage", "eights", "elevator-dispatch", "emberhold", "epidemic-grid",
   "euchre-table", "falling-sand-lab", "farkle", "faultline", "fifteen-puzzle",
   "fillomino", "fish-tank-sim", "fleet-five", "freecell", "futoshiki",
@@ -145,23 +145,25 @@ const HAS_SEED_IDS = new Set([
   "particle-playground", "patience", "peg-solitaire", "pentomino-tiling",
   "pig-picnic", "pinball-table", "pinochle", "pinwheel-pier", "pipe-puzzle",
   "poker-dice", "pyramid-sun", "qotd", "quarry-four", "rain-diver", "reef-rush",
-  "rhythm-lanes", "ribbon-rush", "river-crossing", "rummy-500", "rune-caverns",
+  "rhythm-lanes", "ribbon-rush", "river-crossing", "rogue-fov-dungeon", "rummy-500", "rune-caverns",
   "set-daily", "shikaku", "shogi", "shutter-nine", "skat", "slitherlink",
-  "sokoban", "space-invaders", "spades", "spider-solitaire", "summit-bluff",
-  "summit-dice", "switchback", "tents-and-trees", "tide-merge",
+  "sokoban", "sonar-hunt", "space-invaders", "spades", "spider-solitaire", "summit-bluff",
+  "summit-dice", "switchback", "tents-and-trees", "territory", "tide-merge",
   "tower-defense-grid", "traffic-flow-sim", "traffic-jam", "trio-drop",
   "tunnel-digger", "twelve-bridges", "twin-banco", "twinstick-arena",
   "vault-dice", "vector-tank", "velvet-twenty-one", "volt-vault",
   "wildfire-spread", "window-tax", "word-search", "yacht",
 ]);
 const HAS_SETTINGS_IDS = new Set(["pacifism"]);
-const HAS_PAUSE_NEXT_TICK_IDS = new Set();
+const HAS_PAUSE_NEXT_TICK_IDS = new Set([
+  "asteroids", "defender-scroll", "rogue-fov-dungeon", "sonar-hunt",
+]);
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
 const IMPURE_IDS = new Set([
   "ant-colony-sim", "asteroids", "bellhop-peak", "bricks", "bridge-builder",
   "burrow-bell", "cal-personal", "cave-copter", "checkers", "chess",
-  "comet-rally", "core-graph", "crank-castle", "dockyard-dash", "domino-topple",
+  "comet-rally", "core-graph", "crank-castle", "defender-scroll", "dockyard-dash", "domino-topple",
   "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
   "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom",
   "honey-run", "html-viewer", "instagram", "irc", "jira", "lantern-karts",
@@ -170,7 +172,7 @@ const IMPURE_IDS = new Set([
   "orbit-sweep", "pacifism", "paddle-ball", "paper-comet",
   "particle-playground", "phpbb", "pinball-table", "pinwheel-pier",
   "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush", "river-crossing",
-  "sheets", "space-invaders", "sprite-studio", "ssh-viewer", "sticky-didit",
+  "sheets", "sonar-hunt", "space-invaders", "sprite-studio", "ssh-viewer", "sticky-didit",
   "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
   "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger",
   "twinstick-arena", "twitter", "vector-tank", "volt-vault",
