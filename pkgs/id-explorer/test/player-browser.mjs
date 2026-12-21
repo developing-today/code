@@ -19,7 +19,10 @@ import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
 const focused = process.argv[2] === "--midway";
-if (process.argv.length !== (focused ? 3 : 2)) throw new Error("usage: player-browser.mjs [--midway]");
+const narrow = process.argv[2] === "--narrow";
+if (process.argv.length !== (focused || narrow ? 3 : 2)) {
+  throw new Error("usage: player-browser.mjs [--midway | --narrow]");
+}
 const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
 const dir = root+"/try/player";
@@ -83,6 +86,38 @@ async function exercise() {
     assert.ok(await page.locator("#surface > *").count(),id+" empty surface");
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" viewport overflow");
     assert.deepEqual(errors,[],id+" browser errors: "+errors.join(", "));
+  }
+  if (narrow) {
+    try {
+      await page.setViewportSize({width:390,height:844});
+      const failures = [];
+      for (const id of ["bricks","chess"]) {
+        await open(id);
+        const controls = await page.locator("button,input:not([type=hidden]),textarea,select,summary").evaluateAll(nodes =>
+          nodes.filter(node => node.checkVisibility({checkVisibilityCSS:true}) && !node.matches(":disabled"))
+            .map(node => {
+              const bounds = node.getBoundingClientRect();
+              return {name:node.id || node.textContent.trim().slice(0,30) || node.localName,width:bounds.width,height:bounds.height};
+            }),
+        );
+        assert.ok(controls.length > 4, id + " needs actual visible touch controls");
+        if (id === "chess") {
+          assert.equal(await page.locator(".tabletop.chess button.sq").count(),64);
+          assert.ok(await page.locator("#surface").evaluate(surface => {
+            const pane = surface.getBoundingClientRect();
+            const board = surface.querySelector(".tabletop.chess").getBoundingClientRect();
+            return board.left >= pane.left && board.right <= pane.right;
+          }), "chess board fits inside the play surface");
+        }
+        const small = controls.filter(({width,height}) => width < 44 || height < 44);
+        if (small.length) failures.push({id,small});
+        else console.log("PLAYER_NARROW_TOUCH_OK",id,390,controls.length);
+      }
+      assert.deepEqual(failures,[],"visible touch controls smaller than 44×44 CSS px");
+    } finally {
+      await page.close();
+    }
+    return;
   }
   for (const {id} of expected) {
     await open(id);
