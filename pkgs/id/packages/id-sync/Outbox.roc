@@ -71,4 +71,56 @@ Outbox := {}.{
         }
     }
 
+    ## Number of unacknowledged items currently queued.
+    pending_count : Queue(payload) -> U64
+    pending_count = |queue| List.len(queue.pending)
+
+    ## True when no unacknowledged items remain in the queue.
+    is_empty : Queue(payload) -> Bool
+    is_empty = |queue| List.is_empty(queue.pending)
+
+    ## True when the queue has reached or exceeded its configured capacity.
+    is_full : Queue(payload) -> Bool
+    is_full = |queue| List.len(queue.pending) >= queue.capacity
+
+    ## Number of additional items that can be enqueued before hitting capacity.
+    remaining_capacity : Queue(payload) -> U64
+    remaining_capacity = |queue| {
+        count = List.len(queue.pending)
+        if queue.capacity > count { queue.capacity - count } else { 0 }
+    }
+
+    ## Highest sequence number currently represented in the queue (through + pending_count).
+    tail_sequence : Queue(payload) -> U64
+    tail_sequence = |queue| queue.through + List.len(queue.pending)
+}
+
+expect match Outbox.restore(10, [], 2) {
+    Ok(q0) =>
+        Outbox.is_empty(q0) and
+        !Outbox.is_full(q0) and
+        Outbox.pending_count(q0) == 0 and
+        Outbox.remaining_capacity(q0) == 2 and
+        Outbox.tail_sequence(q0) == 10
+    Err(_) => Bool.False
+}
+
+expect match Outbox.restore(10, [], 2) {
+    Ok(q0) => match Outbox.enqueue(q0, "a") {
+        Ok(q1) => match Outbox.enqueue(q1, "b") {
+            Ok(q2) => match Outbox.acknowledge(q2, 11) {
+                Ok(q3) =>
+                    Outbox.is_full(q2) and
+                    Outbox.remaining_capacity(q2) == 0 and
+                    Outbox.tail_sequence(q2) == 12 and
+                    Outbox.pending_count(q3) == 1 and
+                    Outbox.remaining_capacity(q3) == 1 and
+                    Outbox.tail_sequence(q3) == 12
+                Err(_) => Bool.False
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
 }
