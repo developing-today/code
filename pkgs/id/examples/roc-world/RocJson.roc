@@ -42,9 +42,14 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 	max_nesting_depth = 64
 
 	decode : Str -> Outcome(RocJson)
-	decode = |text| {
+	decode = |text| decode_bounded(text, max_input_bytes)
+
+	## Explicit input byte budget for host contracts such as local snapshots.
+	## The normal depth limit still applies.
+	decode_bounded : Str, U64 -> Outcome(RocJson)
+	decode_bounded = |text, limit| {
 		bytes = Str.to_utf8(text)
-		if List.len(bytes) > max_input_bytes {
+		if List.len(bytes) > limit {
 			Err(DecodeError.InputTooLarge)
 		} else {
 			match parse_value(bytes, skip_space(bytes, 0), 0) {
@@ -59,8 +64,13 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		}
 	}
 
+	## Encode complete local documents. The host owns the outer storage
+	## limit. Preserve validation of numbers and nesting depth.
+	encode_document : RocJson -> Outcome(Str)
+	encode_document = |value| encode_value(value, 0)
+
 	encode : RocJson -> Outcome(Str)
-	encode = |value| match encode_value(value, 0) {
+	encode = |value| match encode_document(value) {
 		Err(error) => Err(error)
 		Ok(text) =>
 			if List.len(Str.to_utf8(text)) > max_output_bytes {
@@ -643,3 +653,12 @@ expect RocJson.exceeds_depth(RocJson.nested_value(65, RocJson.Null))
 expect RocJson.round_trip_matches(RocJson.nested_object_value(64, RocJson.Null))
 expect RocJson.exceeds_depth(RocJson.nested_object_value(65, RocJson.Null))
 expect RocJson.output_too_large(RocJson.String(RocJson.bytes_to_str(List.repeat(65, 65535))))
+
+# The same UTF-8 string occupies four bytes including the two quotes.
+expect Outcome.is_ok(RocJson.decode_bounded("\"é\"", 4))
+expect Outcome.error_is(RocJson.decode_bounded("\"é\"", 3), DecodeError.InputTooLarge)
+expect Outcome.is_ok(RocJson.decode_bounded(RocJson.input_with_padding(65533), 65537))
+expect Outcome.is_ok(RocJson.encode_document(RocJson.String(RocJson.bytes_to_str(List.repeat(65, 65535)))))
+expect Outcome.error_is(RocJson.decode_bounded(RocJson.depth_text(65), 1048576), DecodeError.NestingTooDeep)
+expect Outcome.error_is(RocJson.encode_document(RocJson.nested_value(65, RocJson.Null)), DecodeError.NestingTooDeep)
+expect Outcome.error_is(RocJson.encode_document(RocJson.Number("01")), DecodeError.InvalidNumber)

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "./plugins/mcpx-session-v2",
+      "options": {
+        "tools": true,
+        "instructions": true,
+        "daemonTools": true
+      }
+    }
+  ]
+}

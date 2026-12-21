@@ -10,6 +10,10 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::Aead, aead::Pay
 use rand::RngExt as _;
 use zeroize::Zeroizing;
 
+/// Minimum passphrase length accepted by every envelope/backup
+/// creation path (shared floor: backup creation and key export).
+pub const MIN_PASSPHRASE_BYTES: usize = 8;
+
 const MAGIC: &[u8; 5] = b"IDKEY";
 const VERSION: u8 = 1;
 const KDF_ARGON2ID: u8 = 1;
@@ -155,6 +159,16 @@ mod tests {
             decrypt(b"correct horse battery staple", &envelope).unwrap(),
             TEST_KEY
         );
+    }
+
+    #[test]
+    fn repeated_envelopes_are_distinct_and_both_restore_the_same_key() {
+        let passphrase = b"synthetic test fixture only";
+        let first = encrypt(passphrase, &TEST_KEY).unwrap();
+        let second = encrypt(passphrase, &TEST_KEY).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(decrypt(passphrase, &first).unwrap(), TEST_KEY);
+        assert_eq!(decrypt(passphrase, &second).unwrap(), TEST_KEY);
     }
 
     #[test]

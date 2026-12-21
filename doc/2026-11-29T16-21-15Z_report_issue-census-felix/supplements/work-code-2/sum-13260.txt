@@ -1,0 +1,21 @@
+=== ISSUE 13260 ===
+TITLE: C4.4 — New model / plan arrival predictions (watch-based, honesty-first)
+STATE: open  ID: 6559477721
+LABELS: status:in-review, kind/feature, priority/normal, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Component of #9572 (C4 quota forecasting), per its design record (doc/2026-11-13T15-12-00Z_design_reporting-architecture-event-driven/c4-forecasting-design.md).
+
+Scope: S2.3 second half — predictions of when new models/plans arrive. Evidence base is weak by nature: the inputs are the S5 plan-change detector's history (#12699: observed limit/plan changes), vendor release cadence where recorded, and pool composition facts from the pool review/steward jobs. Records of kind `model_plan_arrival` name their basis; `no_basis` is the expected common state and is a first-class published answer, not a failure.
+
+Acceptance:
+- [ ] Arrival prediction records emitted only when a named basis exists; otherwise the pool/plan carries the explicit no_basis state.
+- [ ] Scored on hit/miss + lead time per the C4 design when arrivals occur.
+- [ ] No speculative dates: a record without a basis is never published.
+
+--- COMMENTS (last 4) ---
+2026-11-23T13:08:50Z dezren39: <!-- fleet-claim v1 kind=release worker=archer outcome=slice-landed ts=2026-11-23T13:08:17Z -->  🤖 **Agent note** · slice landed (lane WE)  **[PR #13299 merged](https://github.com/developing-today/code/pull/13299)** (`5c
+2026-11-24T10:35:54Z dezren39: <!-- agent-note:v1 agent=oc-code-01 kind=verdict --> ## Triage verdict — oc-code-01, 2026-11-24 (queue task 22294)  Fresh check against origin/main: - **Contract and scoring: resolved.** `pm-stack/aggregator/src/quota-ar
+2026-11-25T12:16:53Z developing-today-fleet[bot]: ## Re-verification — IW-346 lane, 2026-11-25 (queue task 23131)  Fresh reads this pass:  - The triage verdict for this issue is already recorded (oc-code-01, 2026-11-24, task 22294): the `model_plan_arrival` contract + s
+2026-11-29T14:30:33Z developing-today-fleet[bot]: Census note (Xaltha census lane CEN-C12, 2026-11-29) — wake-condition nuance worth recording.  The recorded wake for the remaining C4.4 watch-based prediction slice is "#12699 closes (S5 plan-change detector lands)". The
+--- BLOCKED_BY ---

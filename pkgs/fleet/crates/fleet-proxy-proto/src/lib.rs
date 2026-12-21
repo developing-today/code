@@ -43,6 +43,14 @@
 //! Versioning policy: the integer is the protocol *major*; a broker
 //! accepts majors N and N−1 (see [`broker_accepts`]); fields are
 //! additive within a major and unknown fields are ignored.
+//!
+//! The `proxy-mux` stream family ([`mux`]) layers multiplexed
+//! streams over one tunnel on this same framing (issue #5756, seam
+//! record `doc/2026-11-16T10-40-00Z_design_id5756_multiplexed_streams_seam.md`):
+//! dormant until both hello peers advertise the capability, with the
+//! request/response path above as the permanent fallback.
+
+pub mod mux;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -141,6 +149,23 @@ pub struct ServiceInfo {
 /// names the file whose contents the broker sends as `X-Agent-Token`
 /// for that request — the file is read by the broker per request; the
 /// token itself never appears in the frame beyond that name.
+///
+/// The 2026-11-15 transport fields (code#10356) ride the legacy
+/// dialect the Python clients already speak: `trip` is the caller's
+/// per-request id (the broker forwards it to the service as the
+/// `X-Trip-Id` header, joining the trip logs), `transport` is the
+/// caller's transport preference (`auto` | `cf` | `ts` — the broker
+/// owns the actual selection and reports the outcome on the
+/// response), and `cf_ok` is the caller's verdict that the request
+/// may ride the Cloudflare leg (the broker computes the same verdict
+/// from the body when the field is absent). All three are optional
+/// and additive: pre-field frames parse exactly as before.
+///
+/// `ctx` (code#14188, fleet context propagation build 2/5) is the
+/// caller's `FLEET_CTX_*` record as an env-name -> value object; the
+/// broker forwards each grammar-valid entry to the service as its
+/// `X-Fleet-Ctx-*` header (fleet-config's `ctx` module owns the
+/// variable list and the grammar). Absent means no context.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub method: String,
@@ -151,14 +176,27 @@ pub struct Request {
     pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cf_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// A response frame: `{status, body}` — the HTTP status and parsed
-/// JSON body of the routed service's reply.
+/// JSON body of the routed service's reply. `transport` (2026-11-15,
+/// code#10356) names the transport leg the broker actually used
+/// (`cf` | `ts`), so a caller's trip record can prove which path a
+/// request rode; absent when the broker predates the field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Response {
     pub status: u16,
     pub body: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
 }
 
 /// Frame-level errors. None of these ever carry payload contents —
@@ -329,12 +367,20 @@ mod tests {
             body: None,
             port: None,
             token_file: None,
+            trip: None,
+            transport: None,
+            cf_ok: None,
+            ctx: None,
         };
         let frame = serde_json::to_value(&req).unwrap();
         assert_eq!(frame["method"], "GET");
         assert!(frame.get("body").is_none());
         assert!(frame.get("port").is_none());
         assert!(frame.get("token_file").is_none());
+        assert!(frame.get("trip").is_none());
+        assert!(frame.get("transport").is_none());
+        assert!(frame.get("cf_ok").is_none());
+        assert!(frame.get("ctx").is_none());
         assert_eq!(roundtrip(&req), req);
     }
 
@@ -355,6 +401,7 @@ mod tests {
         let resp = Response {
             status: 200,
             body: serde_json::json!({"ok": true}),
+            transport: None,
         };
         assert_eq!(roundtrip(&resp), resp);
     }

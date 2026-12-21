@@ -1,0 +1,10 @@
+# Verne V0.5
+
+- **Org:** Verne Robotics (San Francisco; Y Combinator S25; founded 2025 by Neil Nie and Aditya Jha)
+- **Group:** frontier-models
+- **What it is:** An 8.2B-parameter open-weight world action model for industrial robots: a video transformer and an action transformer (initialized from Wan2.2-TI2V-5B) jointly predict future observations and 30 Hz action chunks. Released November 4, 2026; pretrained on 1.7M+ demonstrations.
+- **Offerings:** Three Hugging Face checkpoints — `vernerobotics/v0.5-base`, a LIBERO fine-tune (99.3% average success) and a RoboTwin 2.0 fine-tune (81.0% clean / 73.4% randomized) — plus a minimal inference package and a hosted fine-tuning platform at app.vernerobotics.com. Verne also sells deployment into factories/warehouses (kitting, assembly, inspection).
+- **Free / trial / eval:** Weights are published but **gated**: Hugging Face downloads need manual approval by Verne, under the custom Verne V0.5 Model License — research use at any revenue, commercial use only for organizations under $5M annual revenue; larger commercial use requires contacting Verne. No training/fine-tuning code is released; fine-tuning is via their hosted platform (pricing not public — UNVERIFIED).
+- **Value today:** Mixed — benchmark numbers are the strongest LIBERO/RoboTwin results from a US open-weight model at release, and the single 16.4 GB checkpoint runs on a 24 GB GPU, which is unusually deployable. But gated access, a revenue-capped license and no training code make it much less "open" than Apache-2.0 rivals like Praxis-1 or Xiaomi-Robotics-1; you are evaluating Verne the vendor as much as the model.
+- **Watch / caveats:** Benchmarks are Verne-reported from its own model cards; the RoboTwin comparison table is drawn from an October 30, 2026 leaderboard snapshot. Approval gating means access can be revoked or delayed.
+- **Sources:** https://vernerobotics.com/research/verne-v0-5 ; https://explainx.ai/blog/verne-robotics-v0-5-open-weight-world-action-model-8b-libero-99-3-robotwin-81-gated-license-claim-check-2026 ; https://inferencecafe.com/verne-v0-5-open-weight-robot-model/

@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete record — the harness itself landed via PR #14319.
+GAPS: carried THREE contradictory status labels (status/in-progress, status/blocked, status/parked).
+FIXES I APPLIED: removed status/in-progress and status/parked; status/blocked stands — the remainder is wiring the landed harness into the external orchestrator job, which is outside this repo and still outstanding.
+REMAINS: the external-orchestrator wiring; no Drewry decision needed.

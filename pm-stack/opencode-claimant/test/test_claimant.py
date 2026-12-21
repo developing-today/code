@@ -50,6 +50,23 @@ class Result:
         self.stderr = stderr
 
 
+def _fake_git_run(argv, **kwargs):
+    """Fake git at the subprocess boundary for fire-log tests.
+
+    log_fire() records read_code_source()'s provenance read in every
+    entry; that read spawns git, which the hermetic suite forbids.
+    Fire-log tests whose subject is another entry field fake the read
+    here (the TestCodeSourceFireLog shape, #13254) so the entry still
+    carries a real-shaped code_source and no spawn is attempted.
+    """
+    stdout = (
+        "main\n"
+        if "--abbrev-ref" in argv
+        else "0123456789abcdef0123456789abcdef01234567\n"
+    )
+    return Result(0, stdout)
+
+
 def make_fake_run(events, *, create_rc=0, messages="[]"):
     """subprocess.run stub dispatching on argv shape, recording an
     ordered event log: ("create",) / ("bind", argv) / ("prompt", argv)
@@ -245,6 +262,95 @@ class TestSupervision(unittest.TestCase):
         self.assertLess(kinds.index("delete"), kinds.index("bind"))
         bind_argv = next(e[1] for e in events if e[0] == "bind")
         self.assertIn(claimant.LAUNCHED_BY_RECOVERY_ZERO_MESSAGE, bind_argv)
+
+
+class ReadModeLoudDefaultTests(unittest.TestCase):
+    """#10141: read_mode() keeps shadow as the fail-safe default for a
+    missing/unreadable/invalid mode file, but logs a loud
+    CLAIMANT-MODE-WARNING line on every such read — the silence was
+    the bug, not the default. Oracle: captured stderr."""
+
+    def _read_with_file(self, tmp: Path, content):
+        mode_file = tmp / "mode"
+        if content is not None:
+            mode_file.write_text(content)
+        import io
+        from contextlib import redirect_stderr
+
+        buf = io.StringIO()
+        with patch.object(claimant, "MODE_FILE", mode_file), redirect_stderr(buf):
+            result = claimant.read_mode()
+        return result, buf.getvalue()
+
+    def test_missing_file_defaults_shadow_and_warns_loudly(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            result, err = self._read_with_file(Path(td), None)
+        self.assertEqual(result, "shadow")
+        self.assertIn("CLAIMANT-MODE-WARNING", err)
+        self.assertIn("MISSING", err)
+
+    def test_invalid_content_defaults_shadow_and_warns_loudly(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            result, err = self._read_with_file(Path(td), "banana\n")
+        self.assertEqual(result, "shadow")
+        self.assertIn("CLAIMANT-MODE-WARNING", err)
+
+    def test_valid_modes_are_returned_quietly(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            for content, want in (
+                ("live\n", "live"),
+                ("shadow", "shadow"),
+                (" LIVE ", "live"),
+            ):
+                result, err = self._read_with_file(Path(td), content)
+                self.assertEqual(result, want)
+                self.assertNotIn("CLAIMANT-MODE-WARNING", err)
+
+    def test_every_read_records_where_the_mode_came_from(self):
+        # #10332: a flip must be attributable from the fires log alone.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            for content, state in (
+                ("live\n", "ok"),
+                ("banana", "invalid"),
+                (None, "missing"),
+            ):
+                (tmp / "mode").unlink(missing_ok=True)
+                self._read_with_file(tmp, content)
+                source = claimant._mode_source
+                self.assertEqual(source["path"], str(tmp / "mode"))
+                self.assertEqual(source["state"], state)
+                self.assertIsNotNone(source["dir_mtime"])
+                if content is None:
+                    self.assertIsNone(source["file_mtime"])
+                else:
+                    self.assertIsNotNone(source["file_mtime"])
+
+    def test_fire_log_entries_carry_the_mode_source(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            self._read_with_file(tmp, None)
+            fires = tmp / "fires.jsonl"
+            with (
+                patch.object(claimant, "STATE_DIR", tmp),
+                patch.object(claimant, "FIRES_FILE", fires),
+                patch.object(claimant.subprocess, "run", _fake_git_run),
+            ):
+                claimant.log_fire("shadow", [], [], None, [{"reason": "no_candidates"}])
+            entry = json.loads(fires.read_text().splitlines()[-1])
+        self.assertEqual(entry["mode"], "shadow")
+        self.assertEqual(entry["mode_source"]["state"], "missing")
+        self.assertEqual(entry["mode_source"]["path"], str(tmp / "mode"))
 
 
 if __name__ == "__main__":

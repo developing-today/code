@@ -31,10 +31,139 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/logstore"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpserver"
+	"github.com/developing-today/code/pkgs/mcpx/internal/pluginsession"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
 	"github.com/developing-today/code/pkgs/mcpx/internal/tasks"
 )
+
+type toolCeilingDenied struct {
+	ceiling string
+	tool    string
+	reason  string
+}
+
+func (e toolCeilingDenied) Error() string {
+	if e.tool == "" {
+		return fmt.Sprintf("capability ceiling %q cannot be resolved: %s", e.ceiling, e.reason)
+	}
+	return fmt.Sprintf("tool %q refused by capability ceiling %q: %s", e.tool, e.ceiling, e.reason)
+}
+
+type configuredToolCeiling struct {
+	Name  string   `json:"name"`
+	Tools []string `json:"tools"`
+}
+
+// allowsTool reports whether the ceiling's allowlist permits the exact
+// namespace:tool pair. The bare "*" entry permits every upstream tool.
+func (c configuredToolCeiling) allowsTool(namespace, tool string) bool {
+	toolRef := namespace + ":" + tool
+	for _, candidate := range c.Tools {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" || candidate == toolRef {
+			return true
+		}
+	}
+	return false
+}
+
+// allowsAll reports whether the ceiling permits every upstream tool.
+func (c configuredToolCeiling) allowsAll() bool {
+	for _, candidate := range c.Tools {
+		if strings.TrimSpace(candidate) == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveCeiling resolves an authenticated identity's named ceiling from
+// the configured tool policy. Every failure is a toolCeilingDenied with
+// no tool named: the policy, not a particular call, is what failed, and
+// keyed callers fail closed on it exactly as tool calls do.
+func (r *Registry) resolveCeiling(identity KeyIdentity) (configuredToolCeiling, error) {
+	deny := func(reason string) (configuredToolCeiling, error) {
+		return configuredToolCeiling{}, toolCeilingDenied{ceiling: identity.Ceiling, reason: reason}
+	}
+	if r == nil || r.set == nil {
+		return deny("configured tool policy is unavailable")
+	}
+	if identity.Ceiling == "" {
+		return deny("the key has no ceiling name")
+	}
+
+	decoder := json.NewDecoder(strings.NewReader(r.set.String("auth.capabilityCeilings")))
+	decoder.DisallowUnknownFields()
+	var ceilings []configuredToolCeiling
+	if err := decoder.Decode(&ceilings); err != nil {
+		return deny("configured tool policy is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return deny("configured tool policy has trailing data")
+	}
+
+	seen := make(map[string]struct{}, len(ceilings))
+	for _, ceiling := range ceilings {
+		name := strings.TrimSpace(ceiling.Name)
+		if name == "" {
+			return deny("configured tool policy contains an unnamed ceiling")
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return deny("configured tool policy contains duplicate ceiling names")
+		}
+		seen[name] = struct{}{}
+		if name != identity.Ceiling {
+			continue
+		}
+		for _, candidate := range ceiling.Tools {
+			if strings.TrimSpace(candidate) == "" {
+				return deny("configured tool policy contains an empty tool name")
+			}
+		}
+		return ceiling, nil
+	}
+	return deny("the key references an unknown ceiling")
+}
+
+// ceilingFor resolves the request context's ceiling, when the caller
+// authenticated with a key. keyed is false for anonymous callers, who
+// keep the pre-ceiling listing and call behavior.
+func (r *Registry) ceilingFor(ctx context.Context) (ceiling configuredToolCeiling, keyed bool, err error) {
+	identity, keyed := KeyIdentityFrom(ctx)
+	if !keyed {
+		return configuredToolCeiling{}, false, nil
+	}
+	ceiling, err = r.resolveCeiling(identity)
+	if err != nil {
+		return configuredToolCeiling{}, true, err
+	}
+	return ceiling, true, nil
+}
+
+// authorizeToolCall applies the authenticated key's configured upstream
+// tool allowlist. Anonymous callers retain the pre-ceiling behavior; keyed
+// callers fail closed when their ceiling or its policy cannot be resolved.
+func (r *Registry) authorizeToolCall(ctx context.Context, namespace, tool string) error {
+	identity, keyed := KeyIdentityFrom(ctx)
+	if !keyed {
+		return nil
+	}
+	ceiling, err := r.resolveCeiling(identity)
+	if err != nil {
+		if denied, ok := err.(toolCeilingDenied); ok {
+			denied.tool = namespace + ":" + tool
+			return denied
+		}
+		return err
+	}
+	if !ceiling.allowsTool(namespace, tool) {
+		return toolCeilingDenied{ceiling: identity.Ceiling, tool: namespace + ":" + tool,
+			reason: "the tool is not in the configured allowlist"}
+	}
+	return nil
+}
 
 // Server is the local HTTP API.
 //
@@ -46,6 +175,23 @@ type Server struct {
 	// completeLimiter holds the completion/complete admission windows
 	// (#2387). The zero value is ready; every Server gets its own.
 	completeLimiter rateLimiter
+	// scriptAnswerInFlight holds the callers (session + run) with a
+	// script-side generate answer question open (#1925): one per
+	// caller, so the answer path cannot stack or recurse. Guarded by
+	// scriptAnswerMu; the zero value is ready.
+	scriptAnswerMu       sync.Mutex
+	scriptAnswerInFlight map[string]struct{}
+	// pluginSessions is the plugin-session registry (#1873): the
+	// sessions the daemon has issued to connecting plugins, and
+	// everything those sessions own. The zero value is ready;
+	// every Server gets its own.
+	pluginSessions pluginsession.Registry
+	// pluginHooks resolves plugin-session manifest hooks into live
+	// bus subscribers (#1873 slice 2, #10046). Built lazily by
+	// hookResolver, because tests construct Servers directly and a
+	// Server's bus exists only where New (or the test) put one.
+	pluginHooks     *pluginsession.Resolver
+	pluginHooksOnce sync.Once
 	// augment is Options.Augment, kept for reloads.
 	augment func(*config.Config) error
 	paths   Paths
@@ -87,8 +233,9 @@ type Server struct {
 	httpServing sync.WaitGroup
 	// tcpLn and unixLn are *connListener once Listen has run. They are the
 	// daemon's only accept path, so a handover can see every connection.
-	tcpLn  net.Listener
-	unixLn net.Listener
+	tcpLn              net.Listener
+	tcpSocketActivated bool
+	unixLn             net.Listener
 	// tsnetLn is set only when daemon.tsnet.hostname names a tailnet
 	// identity for this daemon (#1967); nil on every daemon that did not
 	// ask for one.
@@ -132,8 +279,13 @@ type Server struct {
 
 	// sink is the durable log POST /v1/log appends to. Nil when the log
 	// could not be opened, which the daemon survives and the route reports.
-	sink    *logging.FileSink
-	lastReq atomic.Int64
+	sink *logging.FileSink
+	// callLedger is the dedicated, payload-free execution ledger. It is
+	// separate from the mixed diagnostic log so analytics can read it safely.
+	callLedger      *logging.FileSink
+	callLedgerDir   string
+	lastLedgerPrune atomic.Int64
+	lastReq         atomic.Int64
 
 	// cfgMu guards cfg, contentHash and stamp. The daemon re-reads its
 	// configuration from a request goroutine now, so what used to be
@@ -167,6 +319,9 @@ type Server struct {
 	calls    *execsvc.CallRegistry
 
 	tokenStore *logstore.TokenStore
+	// keys is the per-user key store (#13659), consulted per request
+	// when auth.mode is permissive or required.
+	keys *KeyStore
 
 	// consumer holds the policy and the schema history behind the things
 	// mcpx asks for itself. See internal/daemon/consumer.go.
@@ -229,24 +384,44 @@ func NewServer(opts Options) (*Server, error) {
 	if err := ValidateBearerToken(opts.Settings); err != nil {
 		return nil, err
 	}
+	// This dedicated, payload-free JSONL surface has an explicit rotation
+	// contract independent of general logging defaults: 16 MiB, 200k records,
+	// or 24 hours per file, retaining eight rotated files. FileSink names the
+	// active file mcpx-YYYY-MM-DD.jsonl and rotated files with a time suffix.
+	callLedger, ledgerErr := logging.NewFileSink(logging.FileOptions{
+		Dir:      filepath.Join(opts.Paths.State, "call-ledger"),
+		MaxBytes: 16 * 1024 * 1024,
+		MaxLines: 200_000,
+		MaxAge:   24 * time.Hour,
+		Keep:     8,
+	})
+	if ledgerErr == nil {
+		pruneCallLedger(filepath.Join(opts.Paths.State, "call-ledger"), time.Now())
+	}
+	if ledgerErr != nil {
+		opts.Logger.Printf("call ledger unavailable: %v", ledgerErr)
+	}
 	// logging.trace, which is MCPX_TRACE. It was read here by name, so a
 	// configuration file or `mcpx daemon --logging-trace` could not turn it on.
 	if opts.Settings.Bool("logging.trace") {
 		pool.Trace = func(f string, a ...any) { opts.Logger.Printf(f, a...) }
 	}
 	srv := &Server{
-		set:       opts.Settings,
-		reg:       reg,
-		paths:     opts.Paths,
-		cfg:       opts.Config,
-		logger:    opts.Logger,
-		version:   opts.Version,
-		idleExit:  opts.IdleExit,
-		sink:      opts.Sink,
-		augment:   opts.Augment,
-		Events:    events.New(opts.Settings.Int("events.history")),
-		httpErr:   make(chan error, 4),
-		handedOff: make(chan struct{}),
+		set:           opts.Settings,
+		reg:           reg,
+		paths:         opts.Paths,
+		cfg:           opts.Config,
+		logger:        opts.Logger,
+		version:       opts.Version,
+		idleExit:      opts.IdleExit,
+		sink:          opts.Sink,
+		callLedger:    callLedger,
+		callLedgerDir: filepath.Join(opts.Paths.State, "call-ledger"),
+		augment:       opts.Augment,
+		Events:        events.New(opts.Settings.Int("events.history")),
+		httpErr:       make(chan error, 4),
+		handedOff:     make(chan struct{}),
+		keys:          OpenKeyStore(opts.Paths.State),
 	}
 	// The broker is optional: a daemon whose state directory cannot hold a
 	// database still serves tools, and answers every server question with
@@ -343,6 +518,15 @@ func (s *Server) Listen(tcpPort int) error {
 		s.logger.Printf("socket relocated to %s: state path is %d bytes, limit %d",
 			s.paths.Socket, len(preferred), maxSocketPath)
 	}
+	// Serialize concurrent daemon starts (e.g. parallel CLI autostart) across
+	// stale-socket probe, bind, supervisor adoption, and info publication so a
+	// second daemon cannot unlink the first daemon's freshly-bound socket or
+	// overwrite daemon-<key>.json with a mismatched PID (#26579).
+	unlock, err := lockListenPath(s.paths.Socket + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A stale socket from a crashed daemon must not block a fresh one.
 	if err := s.clearStaleSocket(); err != nil {
 		return err
@@ -363,13 +547,14 @@ func (s *Server) Listen(tcpPort int) error {
 	if host == "" {
 		host = s.set.String("daemon.address")
 	}
-	tcpLn, err := tcpTransport{address: net.JoinHostPort(host, strconv.Itoa(tcpPort))}.Listen()
+	tcpLn, socketActivated, err := tcpTransport{address: net.JoinHostPort(host, strconv.Itoa(tcpPort))}.listen()
 	if err != nil {
 		_ = unixLn.Close()
 		return err
 	}
 	s.unixLn = newConnListener(unixLn, &s.conns, nil)
 	s.tcpLn = newConnListener(tcpLn, &s.conns, nil)
+	s.tcpSocketActivated = socketActivated
 	// An identity listener, when one is named: the same API on the
 	// daemon's tailnet, reachable by name from another network. A
 	// failure here is fatal to Listen — a daemon that was asked for a
@@ -382,6 +567,12 @@ func (s *Server) Listen(tcpPort int) error {
 	}
 	s.endpoint = "http://" + tcpLn.Addr().String()
 	s.started = time.Now()
+	// Adopt supervised instances a previous daemon left running
+	// (#9962): their supervisors outlive the daemon by design.
+	s.reg.AdoptSupervised(context.Background())
+	// Reap the supervisors no configured server claims anymore
+	// (#9963, the other half of the adopt-or-reap scan).
+	s.reg.ReapOrphanedSupervisors()
 	return s.publish()
 }
 
@@ -396,9 +587,10 @@ func (s *Server) listenTSNet() error {
 		return nil
 	}
 	tsLn, err := tsnetTransport{
-		hostname: hostname,
-		stateDir: s.tsnetStateDir(),
-		authKey:  envTSNetAuthKey(),
+		hostname:  hostname,
+		stateDir:  s.tsnetStateDir(),
+		authKey:   envTSNetAuthKey(),
+		upTimeout: s.set.Duration("daemon.tsnetUpTimeout"),
 	}.Listen()
 	if err != nil {
 		return err
@@ -438,7 +630,15 @@ func (s *Server) publish() error {
 	daemonKey := ""
 	if cfg := s.currentConfig(); cfg != nil {
 		cfgPath = cfg.Path
-		daemonKey = FingerprintConfig(cfg.Sources)
+		// No sources means no key: FingerprintConfig hashes an empty
+		// list to the non-empty SHA-256 prefix e3b0c44298fc, which
+		// would advertise a daemon key that names neither the unkeyed
+		// socket nor the unkeyed info file (Paths.ForConfig("")), so
+		// clients would look for a keyed daemon that does not exist.
+		// Keyed configs keep the fingerprint (#23259).
+		if len(cfg.Sources) > 0 {
+			daemonKey = FingerprintConfig(cfg.Sources)
+		}
 	}
 	return s.paths.WriteInfo(Info{
 		PID:        os.Getpid(),
@@ -458,7 +658,7 @@ func (s *Server) startHTTP() {
 	mux := http.NewServeMux()
 	s.routes(mux)
 	srv := &http.Server{
-		Handler:           s.refuseBrowserPages(s.trackActivity(s.authorize(s.requireBearer(mux)))),
+		Handler:           s.corsForAllowedOrigins(s.refuseBrowserPages(s.trackActivity(s.authorize(s.requireBearer(mux))))),
 		ReadHeaderTimeout: s.set.Duration("http.readHeaderTimeout"),
 		ConnState:         s.observeConn,
 		ConnContext:       connPrincipal,
@@ -480,6 +680,31 @@ func (s *Server) startHTTP() {
 	}
 }
 
+// lockListenPath takes an exclusive advisory flock on path so concurrent daemon
+// starts targeting the same socket serialize across stale-socket probe, bind,
+// supervisor adoption, and info publication. The lock file is intentionally left
+// in place so waiters never lock an unlinked inode.
+func lockListenPath(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, defaults.PrivateMode)
+	if err != nil {
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 func (s *Server) clearStaleSocket() error {
 	info, err := os.Lstat(s.paths.Socket)
 	if err != nil {
@@ -498,6 +723,10 @@ func (s *Server) clearStaleSocket() error {
 	if err == nil {
 		_ = c.Close()
 		return fmt.Errorf("a daemon is already listening on %s", s.paths.Socket)
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return fmt.Errorf("a daemon is already listening on %s (probe timed out: %w)", s.paths.Socket, err)
 	}
 	s.logger.Printf("removing stale socket %s", s.paths.Socket)
 	return os.Remove(s.paths.Socket)
@@ -542,7 +771,7 @@ func (s *Server) ServeInline(ctx context.Context, socket string) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.routes(mux)
-	return s.refuseBrowserPages(s.authorize(s.requireBearer(mux)))
+	return s.corsForAllowedOrigins(s.refuseBrowserPages(s.authorize(s.requireBearer(mux))))
 }
 
 // InProcessHandler returns Handler with the daemon's lifetime tied to
@@ -743,6 +972,9 @@ func (s *Server) shutdown() error {
 	if s.tokenStore != nil {
 		_ = s.tokenStore.Close()
 	}
+	if s.callLedger != nil {
+		_ = s.callLedger.Close()
+	}
 	_ = os.Remove(s.paths.Socket)
 	s.paths.RemoveInfo()
 	s.logger.Printf("stopped")
@@ -755,20 +987,51 @@ func (s *Server) shutdown() error {
 // the whole stop is bounded by pool.ExecDrainTimeout, the same window a reload
 // gives a replaced pool. The HTTP grace is capped to that window too, so a
 // long http.shutdownGrace cannot stretch the stop past it.
-func (s *Server) stopServing() {
+func (s *Server) stopServing() { s.stopServingForRestart(false) }
+
+// stopServingForRestart stops the front door and then the pools. restart marks
+// a restart-intent graceful shutdown (#1414): each pool then keeps its upstream
+// HTTP sessions alive for the successor process instead of ending them with an
+// upstream DELETE. The HTTP server goes first, so calls already running can
+// finish and take the leases they still need. The pools are then drained with
+// what is left of the drain window, so the whole stop is bounded by
+// pool.ExecDrainTimeout, the same window a reload gives a replaced pool. The
+// HTTP grace is capped to that window too, so a long http.shutdownGrace cannot
+// stretch the stop past it. The drain is then followed by a second wait for
+// the HTTP server to go quiescent: the drain cuts the calls that outlived the
+// window with the reason they were cut, and their handlers are still writing
+// those errors when the drain returns -- the first Shutdown already gave up
+// waiting (its grace expired while the calls were still inside the window),
+// so without this wait the process exits under the handlers and their
+// callers see a bare EOF instead of the reason. Shutdown waits for
+// connections to go idle, which is exactly the response being written.
+func (s *Server) stopServingForRestart(restart bool) {
 	window := pool.ExecDrainTimeout
 	start := time.Now()
+	grace := defaults.HTTPShutdownGrace
+	if s.set != nil {
+		grace = s.set.Duration("http.shutdownGrace")
+	}
 	if s.httpSrv != nil {
-		grace := defaults.HTTPShutdownGrace
-		if s.set != nil {
-			grace = s.set.Duration("http.shutdownGrace")
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), min(grace, window))
 		_ = s.httpSrv.Shutdown(ctx)
 		cancel()
 	}
 	if s.reg != nil {
-		s.reg.CloseWithin(window - time.Since(start))
+		if restart {
+			s.reg.CloseWithinForRestart(window - time.Since(start))
+		} else {
+			s.reg.CloseWithin(window - time.Since(start))
+		}
+	}
+	// Let the handlers the drain just cut answer before the process exits.
+	// Bounded so the whole stop stays within window+grace.
+	if s.httpSrv != nil {
+		if remain := window + grace - time.Since(start); remain > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), min(grace, remain))
+			_ = s.httpSrv.Shutdown(ctx)
+			cancel()
+		}
 	}
 }
 
@@ -793,6 +1056,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.route(mux, "POST "+upgradeRoute, s.handleUpgrade)
 	s.route(mux, "GET /v1/status", s.handleStatus)
 	s.routesSessions(mux)
+	s.routesPluginSessions(mux)
 	// The permissive authorisation funnel's decision report (#1972
 	// step 2): counts by operation and principal, and the clear.
 	s.route(mux, "GET /v1/authz/decisions", s.handleAuthzDecisions)
@@ -814,16 +1078,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.route(mux, "POST /v1/elicit/{id}/{action}", s.handleElicitAnswer)
 	s.route(mux, "POST /v1/log", s.handleLogRecord)
 	s.route(mux, "GET /v1/resource-templates", func(w http.ResponseWriter, r *http.Request) {
+		s.warmIfCold(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"resourceTemplates": s.reg.ResourceTemplates(splitCSV(r.URL.Query().Get("ns"))),
 		})
 	})
 	s.route(mux, "GET /v1/prompts", func(w http.ResponseWriter, r *http.Request) {
+		s.warmIfCold(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"prompts": s.reg.Prompts(splitCSV(r.URL.Query().Get("ns"))),
 		})
 	})
 	s.route(mux, "GET /v1/resources", func(w http.ResponseWriter, r *http.Request) {
+		s.warmIfCold(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"resources": s.reg.Resources(splitCSV(r.URL.Query().Get("ns"))),
 		})
@@ -840,7 +1107,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-		cc := config.CallContext{SessionID: req.SessionID, CallID: req.CallID}
+		cc := config.CallContext{SessionID: req.SessionID, CallID: req.CallID, Owner: keyOwner(r.Context())}
 		out, err := s.reg.GetPrompt(r.Context(), req.Server, req.Name, req.Arguments, cc)
 		if err != nil {
 			writeJSON(w, failureStatus(err), map[string]any{"error": err.Error()})
@@ -856,9 +1123,13 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.route(mux, "GET /v1/client.ts", s.handleClient)
 	s.route(mux, "GET /v1/globals.d.ts", s.handleGlobals)
 	s.route(mux, "POST /v1/call", s.handleCall)
+	s.route(mux, "POST /v1/calls/{run}", s.handleCallHistoryBegin)
+	s.route(mux, "GET /v1/calls/{run}", s.handleCallHistorySnapshot)
 	s.route(mux, "POST /v1/batch", s.handleBatch)
+	s.route(mux, "POST /v1/generate", s.handleGenerate)
 	s.route(mux, "POST /v1/resource", s.handleResource)
 	s.route(mux, "POST /v1/session/release", s.handleRelease)
+	s.route(mux, "POST /v1/session/kill", s.handleKill)
 	s.route(mux, "POST /v1/refresh", s.handleRefresh)
 	s.route(mux, "POST /v1/reload", s.handleReload)
 	s.route(mux, "POST /v1/restart", s.handleRestart)
@@ -936,13 +1207,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		// #1877: this daemon's instance identity, so an `mcpx serve`
 		// shim backed by this daemon can report the DAEMON's identity
 		// (not the shim process's) to its host.
-		"instance": pool.OwnInstanceID,
-		"pid":      os.Getpid(),
-		"uptime":   time.Since(s.started).Truncate(time.Second).String(),
-		"endpoint": s.endpoint,
-		"socket":   s.paths.Socket,
-		"config":   cfgPath,
-		"servers":  s.reg.Status(),
+		"instance":       pool.OwnInstanceID,
+		"pid":            os.Getpid(),
+		"uptime":         time.Since(s.started).Truncate(time.Second).String(),
+		"endpoint":       s.endpoint,
+		"socket":         s.paths.Socket,
+		"config":         cfgPath,
+		"servers":        s.reg.Status(),
+		"pluginSessions": s.pluginSessionStatus(),
 	})
 }
 
@@ -957,15 +1229,32 @@ func profileOf(r *http.Request) config.Profile {
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.reg.Namespaces(profileOf(r)))
+	// Enumeration route: same cold-cache hazard as handleTypes.
+	s.warmIfCold(r.Context())
+	infos, err := s.reg.NamespacesFor(r.Context(), profileOf(r))
+	if err != nil {
+		writeErr(w, failureStatus(err), err)
+		return
+	}
+	writeJSON(w, 200, infos)
 }
 
 func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
+	// Same cold-enumeration hazard as handleTypes: warm first.
+	s.warmIfCold(r.Context())
 	ns := splitCSV(r.URL.Query().Get("ns"))
-	writeJSON(w, 200, s.reg.Tools(ns))
+	tools, err := s.reg.ToolsFor(r.Context(), ns)
+	if err != nil {
+		writeErr(w, failureStatus(err), err)
+		return
+	}
+	writeJSON(w, 200, tools)
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	// Search reads the cached catalogue; on a cold cache it would answer
+	// "no matching tools" as if authoritative (#15689).
+	s.warmIfCold(r.Context())
 	limit, ok := parseOptionalIntQuery(w, r.URL.Query(), "limit")
 	if !ok {
 		return
@@ -988,14 +1277,26 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	tag := r.URL.Query().Get("tag")
 	explain := r.URL.Query().Get("explain") == "true" || r.URL.Query().Get("explain") == "1"
+	var results []ToolInfo
 	if tag != "" || explain {
-		writeJSON(w, 200, s.reg.SearchSemanticOpts(r.URL.Query().Get("q"), limit, semantic, tag, explain))
+		results = s.reg.SearchSemanticOpts(r.URL.Query().Get("q"), limit, semantic, tag, explain)
+	} else {
+		results = s.reg.SearchSemantic(r.URL.Query().Get("q"), limit, semantic)
+	}
+	results, err := s.reg.filterToolsForCeiling(r.Context(), results)
+	if err != nil {
+		writeErr(w, failureStatus(err), err)
 		return
 	}
-	writeJSON(w, 200, s.reg.SearchSemantic(r.URL.Query().Get("q"), limit, semantic))
+	writeJSON(w, 200, results)
 }
 
 func (s *Server) handleTypes(w http.ResponseWriter, r *http.Request) {
+	// Enumeration, not a call: a cold cache would publish an empty
+	// catalogue as authoritative (discover/tools-list/catalog cluster,
+	// #15689). The CLI's run/exec path no longer waits for schemas
+	// (background refresh), so this route waits when nothing is cached yet.
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1010,6 +1311,8 @@ func (s *Server) handleTypes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	// Same cold-enumeration hazard as handleTypes below: warm first.
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1042,6 +1345,10 @@ func (s *Server) handleClient(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Local mcpx run/exec fetch the generated client here and enumerate it
+	// on the script's first lines, so a cold cache must be read now rather
+	// than in the background (TestExamples/discover, #15689).
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1064,6 +1371,8 @@ func (s *Server) handleGlobals(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Generated-client route: same cold-cache hazard as handleClient.
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1092,10 +1401,12 @@ func (s *Server) scriptLanguage(w http.ResponseWriter, r *http.Request) (codegen
 }
 
 type callReq struct {
-	Server  string             `json:"server"`
-	Tool    string             `json:"tool"`
-	Args    json.RawMessage    `json:"args"`
-	Context config.CallContext `json:"context"`
+	LazySelector string             `json:"lazySelector,omitempty"`
+	LazyLanguage string             `json:"lazyLanguage,omitempty"`
+	Server       string             `json:"server"`
+	Tool         string             `json:"tool"`
+	Args         json.RawMessage    `json:"args"`
+	Context      config.CallContext `json:"context"`
 	// Session is the shorthand a caller may send instead of a full context.
 	Session string `json:"session"`
 	// Task, when present, asks for a handle now and the result later.
@@ -1111,6 +1422,10 @@ type callReq struct {
 // curl can still reach a scoped server without constructing a context object.
 func callContext(r *http.Request, body config.CallContext, session string) config.CallContext {
 	cc := body
+	// The owner comes from the authenticated request alone; the body's
+	// value is ignored (it is not even decoded) so no caller can claim
+	// another key's sessions (#21056).
+	cc.Owner = keyOwner(r.Context())
 	if cc.SessionID == "" {
 		cc.SessionID = firstNonEmpty(session, r.Header.Get("X-Mcpx-Session"))
 	}
@@ -1159,6 +1474,12 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errors.New("server and tool are required"))
 		return
 	}
+	if req.LazyLanguage != "" {
+		if _, valid := codegen.GeneratedToolName(req.LazyLanguage, ""); !valid || req.Task != nil {
+			writeErr(w, 400, errors.New("lazyLanguage requires typescript or python and synchronous/reporting calls"))
+			return
+		}
+	}
 	cc := callContext(r, req.Context, req.Session)
 
 	var args any = map[string]any{}
@@ -1167,6 +1488,10 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, fmt.Errorf("args: %w", err))
 			return
 		}
+	}
+	if err := s.reg.authorizeToolCall(r.Context(), req.Server, req.Tool); err != nil {
+		writeErr(w, failureStatus(err), err)
+		return
 	}
 
 	// A caller that asked for a task gets a handle immediately and collects
@@ -1199,7 +1524,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := withRun(withCallSettings(withClientCaps(r.Context(), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	callSet := s.callSettings(r)
+	callPolicy := defaultConsumerPolicy()
+	if callSet != nil {
+		callPolicy = consumerPolicyFrom(callSet)
+	}
+	ctx := withRun(withPolicy(
+		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
+		callPolicy,
+	), r.Header.Get("X-Mcpx-Run"))
 	reply := writeJSON
 	if req.Relay != nil {
 		rw := &relayWriter{w: w}
@@ -1214,11 +1547,13 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		// A dry run's calls are answered synthetically and never
 		// reach a server (#1927).
 		res, dryRun = syn, true
+	} else if req.LazyLanguage != "" {
+		res, err = s.reg.CallGenerated(ctx, "", req.LazyLanguage, req.Server, req.Tool, cc, args, req.LazySelector)
 	} else {
 		res, err = s.reg.Call(ctx, req.Server, req.Tool, cc, args)
 	}
 	dur := time.Since(start).Truncate(time.Millisecond)
-	s.reportCallFrame(ctx, req.Server, req.Tool, args, start, res, err)
+	s.reportCallFrame(ctx, req.Server, req.Tool, cc.SessionID, args, start, res, err)
 
 	toolKey := req.Server + ":" + req.Tool
 	var inBytes, outBytes []byte
@@ -1241,7 +1576,44 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
-		reply(w, failureStatus(err), failureBody(err))
+		body := failureBody(err)
+		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
+			policy := s.policyFor(ctx)
+			var proposal *CallRepairProposal
+			if settings.AutonomyAtLeast(policy.RepairAutonomy, "run") && repairFailureSideEffectFree(err) {
+				repairedSource, repairErr := s.buildFailedCallRepairSource(ctx, req.Server, req.Tool, args, err, cc.SessionID)
+				if repairErr == nil {
+					retryStart := time.Now()
+					retryResult, retryArgs, retried, retryErr := s.retryCallFromSource(ctx, req.Server, req.Tool, cc, repairedSource)
+					if retried {
+						s.reportCallFrame(ctx, req.Server, req.Tool, cc.SessionID, retryArgs, retryStart, retryResult, retryErr)
+						callBody.RepairRetried = true
+						if retryErr != nil {
+							callBody.RepairRetryError = retryErr.Error()
+						}
+					}
+					if retried && retryErr == nil {
+						reply(w, http.StatusOK, map[string]any{
+							"result": retryResult, "durationMs": time.Since(start).Milliseconds(),
+							"traceId": cc.CallID, "repairRetried": true,
+						})
+						return
+					}
+					proposal = s.storeCallRepairProposal(repairedSource, r.Header.Get("X-Mcpx-Run"), cc.SessionID)
+				}
+			} else {
+				consented := false
+				if policy.RepairAutonomy == "ask" && repairFailureSideEffectFree(err) {
+					consented = s.askRepairConsent(ctx, req.Server, req.Tool, cc.SessionID, err)
+				}
+				proposal = s.proposeFailedCallRepair(
+					ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"), consented,
+				)
+			}
+			callBody.RepairProposal = proposal
+			body = callBody
+		}
+		reply(w, failureStatus(err), body)
 		return
 	}
 	reply(w, 200, map[string]any{"result": res, "durationMs": dur.Milliseconds(), "traceId": cc.CallID})
@@ -1323,7 +1695,7 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cc := callContext(r, req.Context, req.Session)
-	ctx := withRun(withCallSettings(withClientCaps(r.Context(), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	ctx := withRun(withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
 
 	results := make([]map[string]any, len(req.Calls))
 
@@ -1338,6 +1710,16 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 				"error":   "server and tool are required",
 				"isError": true,
 			}, errors.New("server and tool are required")
+		}
+		if err := s.reg.authorizeToolCall(ctx, server, tool); err != nil {
+			return map[string]any{
+				"index":   i,
+				"server":  server,
+				"tool":    tool,
+				"status":  "error",
+				"error":   err.Error(),
+				"isError": true,
+			}, err
 		}
 
 		rawArgs := item.Args
@@ -1370,7 +1752,7 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 		// Batch items bypass the single-call handlers, so report each
 		// completed one here: a script's batch(...) calls belong in
 		// its exec stream like any other call.
-		s.reportCallFrame(ctx, server, tool, args, start, res, err)
+		s.reportCallFrame(ctx, server, tool, cc.SessionID, args, start, res, err)
 
 		if err != nil {
 			return map[string]any{
@@ -1471,7 +1853,66 @@ func (s *Server) handleRelease(w http.ResponseWriter, r *http.Request) {
 	if req.Session == "" {
 		req.Session = r.Header.Get("X-Mcpx-Session")
 	}
+	if !s.mayControlLease(w, r, req.Session) {
+		return
+	}
 	writeJSON(w, 200, map[string]any{"released": s.reg.ReleaseCaller(req.Session)})
+}
+
+// mayControlLease refuses, with a typed 403, a per-user key that asks to
+// release or kill a caller lease another key (or the daemon owner)
+// created (#21056). The daemon owner -- the legacy shared token, the
+// owner's unix socket, or any caller when auth is off -- controls every
+// lease, as before. An unknown handle passes: each route answers it as it
+// always has.
+func (s *Server) mayControlLease(w http.ResponseWriter, r *http.Request, session string) bool {
+	who := keyOwner(r.Context())
+	if who == "" {
+		return true
+	}
+	owner, found := s.reg.LeaseOwner(session)
+	if !found || owner == who {
+		return true
+	}
+	writeErr(w, http.StatusForbidden, SessionNotOwned{Session: session})
+	return false
+}
+
+// SessionNotOwned refuses session control from a key that did not create
+// the session (#21056). It names the handle the caller sent and nothing
+// about who does own it.
+type SessionNotOwned struct{ Session string }
+
+func (e SessionNotOwned) Error() string {
+	return fmt.Sprintf("session %q was not created by this key", e.Session)
+}
+
+// handleKill ends the instances a caller session created, even when busy
+// (#1931 slice 2). The address is the caller session handle, the same lease
+// key release takes: release detaches and stops only what is already idle,
+// kill ends every owned instance. An unknown handle is a typed refusal, so
+// a caller cannot mistake a misspelled session for an empty success.
+func (s *Server) handleKill(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Session string `json:"session"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, s.bodyBytes("http.controlBodyLimit", defaults.HTTPControlBodyLimit))).Decode(&req)
+	if req.Session == "" {
+		req.Session = r.Header.Get("X-Mcpx-Session")
+	}
+	if req.Session == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("session is required"))
+		return
+	}
+	if !s.mayControlLease(w, r, req.Session) {
+		return
+	}
+	killed, found := s.reg.KillCaller(req.Session)
+	if !found {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("unknown session %q", req.Session))
+		return
+	}
+	writeJSON(w, 200, map[string]any{"killed": killed})
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -1563,6 +2004,12 @@ var signalSelf = func(sig os.Signal) error {
 }
 
 func (s *Server) handleDaemonRestart(w http.ResponseWriter, _ *http.Request) {
+	// In-place exec cannot request the listening descriptor again. Reject
+	// before draining so the daemon stays up; systemd owns this lifecycle.
+	if s.tcpSocketActivated {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "socket-activated daemon must be restarted through systemd"})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"status": "restarting"})
 	go func() {
 		time.Sleep(defaults.DaemonRestartSettle)
@@ -1575,10 +2022,20 @@ func (s *Server) handleDaemonRestart(w http.ResponseWriter, _ *http.Request) {
 			if err := s.reg.SaveCache(); err != nil && s.logger != nil {
 				s.logger.Printf("save cache before restart: %v", err)
 			}
+			// The restart keeps upstream sessions alive instead of
+			// DELETING them (#1414), so the persisted session table is
+			// what the successor resumes from: flush it before the
+			// exec, the same way a final stop does.
+			if err := s.reg.SaveSessions(); err != nil && s.logger != nil {
+				s.logger.Printf("save sessions before restart: %v", err)
+			}
 		}
 		execPath, err := os.Executable()
 		if err == nil {
-			s.stopServing()
+			// Restart intent, not a final stop: pools close without an
+			// upstream DELETE so the next daemon process can resume the
+			// sessions recorded here (#1414).
+			s.stopServingForRestart(true)
 			if s.paths.Socket != "" {
 				_ = os.Remove(s.paths.Socket)
 			}
@@ -1766,6 +2223,10 @@ func (s *Server) handleElicitList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	// This list is the answerer-facing surface: whatever polls it is
+	// looking for questions to answer, so it heartbeats answerer
+	// presence for the broker's no-audience signal (#2438).
+	_ = s.reg.broker.NoteAnswerer(elicit.Audience(r.URL.Query().Get("audience")))
 	if pending == nil {
 		pending = []elicit.Request{}
 	}
@@ -1862,20 +2323,96 @@ func (s *Server) callRegistry() *execsvc.CallRegistry {
 	return s.calls
 }
 
+func (s *Server) handleCallHistoryBegin(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("run")
+	if runID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "run id is required"})
+		return
+	}
+	s.callRegistry().BeginHistory(runID)
+	writeJSON(w, http.StatusOK, map[string]any{"available": true})
+}
+
+func (s *Server) handleCallHistorySnapshot(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("run")
+	calls, ok, truncated := s.callRegistry().History(runID)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "call history is unavailable or expired"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"available": true, "truncated": truncated, "calls": calls})
+}
+
 // reportCallFrame tells the exec stream that is running this call, if
 // any, that the call happened: a call frame with the tool's resolved
 // destructiveHint. A call with no run id, or a run this daemon is not
-// executing, has no stream to join and is not reported.
-func (s *Server) reportCallFrame(ctx context.Context, server, tool string, args any, start time.Time, res json.RawMessage, callErr error) {
+// executing, has no stream to join but still belongs in the call ledger.
+func (s *Server) reportCallFrame(ctx context.Context, server, tool, callerSession string, args any, start time.Time, res json.RawMessage, callErr error) {
 	run := runFrom(ctx)
-	if run == "" {
-		return
-	}
 	// A tool that ran and returned isError failed, even though the
 	// transport call itself succeeded: the frame must say so, the way
 	// the path-per-tool handler already does with resultFailed.
 	if callErr == nil && resultFailed(res) {
 		callErr = errors.New("tool returned an error result (isError)")
+	}
+	if s.callLedger != nil {
+		attrs := map[string]any{
+			"server":      server,
+			"tool":        tool,
+			"outcome":     "success",
+			"duration_ms": time.Since(start).Milliseconds(),
+		}
+		if callErr != nil {
+			attrs["outcome"] = "error"
+		}
+		if run != "" {
+			attrs["caller_run"] = run
+		}
+		if callerSession != "" {
+			attrs["caller_session"] = callerSession
+		}
+		if identity, ok := KeyIdentityFrom(ctx); ok {
+			if identity.KeyID != "" {
+				attrs["key_id"] = identity.KeyID
+			}
+			if identity.User != "" {
+				attrs["user"] = identity.User
+			}
+			if identity.Label != "" {
+				attrs["key_label"] = identity.Label
+			}
+			if identity.CapabilityRef != "" {
+				attrs["capability_ref"] = identity.CapabilityRef
+			}
+		}
+		// Fleet attribution (build 4/5, #14190): the originating queue
+		// task id rides the ledger frame, resolved ctx-first with the
+		// process env as fallback (the stdio/no-header path). Absent
+		// stamps nothing, never an error.
+		if f := mcpclient.FleetCtxFrom(ctx); !f.Empty() {
+			if f.TaskID != "" {
+				attrs["fleet_task_id"] = f.TaskID
+			}
+			if f.TaskName != "" {
+				attrs["fleet_task_name"] = f.TaskName
+			}
+		} else if f := mcpclient.FleetCtxFromEnv(); !f.Empty() {
+			if f.TaskID != "" {
+				attrs["fleet_task_id"] = f.TaskID
+			}
+			if f.TaskName != "" {
+				attrs["fleet_task_name"] = f.TaskName
+			}
+		}
+		s.callLedger.Write(logging.Record{Time: time.Now(), Msg: "tool_call", Attrs: attrs}, nil)
+		now := time.Now()
+		last := s.lastLedgerPrune.Load()
+		if now.Unix()-last >= 3600 && s.lastLedgerPrune.CompareAndSwap(last, now.Unix()) {
+			pruneCallLedger(s.callLedgerDir, now)
+		}
+	}
+	if run == "" {
+		return
 	}
 	var dh *bool
 	if picked := s.pickTool(server, tool); picked != nil {

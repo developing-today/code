@@ -56,7 +56,7 @@ describe("board assembly cache contract (#5082)", () => {
     expect(calls).toBe(1);
   });
 
-  test("a warm hit inside the TTL does not re-run the assembly; expiry reloads", async () => {
+  test("a warm hit inside the TTL does not re-run the assembly; expiry serves stale + refreshes", async () => {
     let now = 1_000_000;
     let calls = 0;
     const cache = new TodayCache<BoardContextShape>(TODAY_CACHE_TTL_MS, () => now);
@@ -69,8 +69,14 @@ describe("board assembly cache contract (#5082)", () => {
     now += TODAY_CACHE_TTL_MS - 1;
     expect(await cache.get(loader)).toBe(first);
     expect(calls).toBe(1);
-    // Exactly at the TTL the entry is stale — a fresh assembly runs.
+    // Exactly at the TTL the entry is stale: the caller is served the
+    // stale assembly immediately and one background refresh re-runs
+    // the assembly behind it (#5082 SWR — the first-pass latency fix).
     now += 1;
+    const served = await cache.get(loader);
+    expect(served).toBe(first);
+    expect(calls).toBe(2);
+    await Bun.sleep(10);
     const reloaded = await cache.get(loader);
     expect(reloaded).not.toBe(first);
     expect(calls).toBe(2);
@@ -177,6 +183,9 @@ describe("board variants derive from one shared assembly (#5082)", () => {
 let proc: Subprocess | undefined;
 let base = "";
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   const dir = await mkdtemp(join(tmpdir(), "pm-board-cache-5082-"));
   const port = 7000 + Math.floor(Math.random() * 800);
@@ -217,7 +226,7 @@ beforeAll(async () => {
     if (!up) await Bun.sleep(150);
   }
   expect(up).toBe(true);
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();

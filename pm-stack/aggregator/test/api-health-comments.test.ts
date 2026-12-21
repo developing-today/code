@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 interface HealthBody {
   status: string;
+  degraded?: boolean;
   version?: string;
   comments?: { pendingMessages: number; pendingGithub: number; total: number };
 }
@@ -30,6 +31,9 @@ const comment = (over: Record<string, unknown>) => ({
   ...over,
 });
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   const dir = await mkdtemp(join(tmpdir(), "pm-api-health-comments-"));
   const now = new Date().toISOString();
@@ -84,6 +88,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "live",
       PM_AGG_BUILD_VERSION: "test-build-1150",
       PM_AGG_FEED_FILE: feedFile,
@@ -112,7 +117,7 @@ beforeAll(async () => {
     if (!health) await Bun.sleep(150);
   }
   expect(health).toBeDefined();
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();
@@ -126,7 +131,10 @@ describe("/api/health build version (#1150)", () => {
 
 describe("/api/health comment counts (#1145)", () => {
   test("the API body carries pending message/github counts from the store", () => {
-    expect(health?.status).toBe("ok");
+    // #14062: the status follows the degraded flag. This live-source
+    // server's probes reach nothing, so it is degraded and says so.
+    expect(health?.degraded).toBe(true);
+    expect(health?.status).toBe("degraded");
     expect(health?.comments).toEqual({ pendingMessages: 1, pendingGithub: 1, total: 4 });
   });
 });

@@ -54,9 +54,9 @@ use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use redb::{Database, DatabaseError, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use tokio::sync::RwLock;
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
+use tokio::sync::{RwLock, oneshot};
 
 /// Maximum allowed display name length (Unicode scalar values).
 const MAX_NAME_LENGTH: usize = 48;
@@ -285,6 +285,17 @@ impl IdentityStore {
     /// Generates a unique client ID, stores the identity, and returns
     /// a signed token + the new identity.
     pub async fn register(&self, name: Option<String>) -> anyhow::Result<(String, ClientIdentity)> {
+        #[cfg(test)]
+        return self.register_inner(name, None).await;
+        #[cfg(not(test))]
+        self.register_inner(name).await
+    }
+
+    async fn register_inner(
+        &self,
+        name: Option<String>,
+        #[cfg(test)] test_hook: Option<RegistrationTestHook>,
+    ) -> anyhow::Result<(String, ClientIdentity)> {
         let name = sanitize_name(name);
         let client_id = generate_client_id();
         let now = unix_timestamp();
@@ -295,74 +306,113 @@ impl IdentityStore {
             created_at: now,
             updated_at: now,
         };
-
-        // Admission bound (#1766): hold the clients write lock across
-        // check + persist + insert, so concurrent registrations cannot
-        // race past the bound (the redb create used to happen before
-        // the in-memory insert with no lock spanning both, which would
-        // have made a count check racy). Registrations are rare, so
-        // verify/refresh readers waiting out one create is acceptable.
-        // At capacity the refusal is the typed IdentityCapacityError —
-        // existing records are never deleted to make room.
-        //
-        // The critical section runs in a detached task (Codex P2 on
-        // PR #4143): spawn_blocking is not aborted when the awaiting
-        // future is cancelled, so a section owned by the caller's
-        // future could drop the lock with the record committed to disk
-        // but never inserted — the in-memory count would then
-        // under-count persisted records and repeated cancellations
-        // would bypass the bound (and the uncounted records would all
-        // load on restart). Detached, the section keeps the admission
-        // reservation and the in-memory accounting alive through
-        // completion of the blocking write, independently of the
-        // requesting future; awaiting the handle only observes the
-        // outcome.
-        {
-            let clients = Arc::clone(&self.clients);
-            let db = self.db.clone();
-            let max_identities = self.max_identities;
-            let record = identity.clone();
-            let persist = tokio::spawn(async move {
-                let mut clients = clients.write().await;
-                if let Some(limit) = max_identities {
-                    let registered = clients.len();
-                    if registered >= limit {
-                        tracing::warn!(
-                            "[identity] Registration refused at capacity: {registered}/{limit} identities (admission bound, issue 1766)"
-                        );
-                        return Err(anyhow::Error::from(IdentityCapacityError {
-                            limit,
-                            registered,
-                        }));
-                    }
-                }
-
-                // Persist to database first (if available)
-                if let Some(db) = &db {
-                    let db = Arc::clone(db);
-                    let record = record.clone();
-                    run_blocking(move || db.create(&record)).await?;
-                }
-
-                clients.insert(record.client_id.clone(), record);
-                Ok::<(), anyhow::Error>(())
-            });
-            persist
-                .await
-                .map_err(|e| anyhow::anyhow!("identity registration task failed: {e}"))??;
-        }
-
-        // Create a watch channel for name changes
-        {
-            let (tx, _rx) = watch::channel(name);
-            let mut watchers = self.name_watchers.write().await;
-            watchers.insert(client_id.clone(), tx);
-        }
-
-        // Create and sign a token
         let token = self.create_token(&client_id, now)?;
 
-        Ok((token, identity))
+        // Keep capacity check, persistence and in-memory insertion under the
+        // same lock. The detached task also owns the complete result: it waits
+        // for the caller to acknowledge receipt before committing the
+        // registration. Dropping the caller before that acknowledgement rolls
+        // back all three representations, including the persistent row.
+        let clients = Arc::clone(&self.clients);
+        let watchers = Arc::clone(&self.name_watchers);
+        let db = self.db.clone();
+        let max_identities = self.max_identities;
+        let record = identity.clone();
+        let (result_tx, result_rx) = oneshot::channel();
+        let (ack_tx, ack_rx) = oneshot::channel();
+        #[cfg(test)]
+        let (test_persisted, test_resume, test_rolled_back) = match test_hook {
+            Some(hook) => (
+                Some(hook.persisted),
+                Some(hook.resume),
+                Some(hook.rolled_back),
+            ),
+            None => (None, None, None),
+        };
+
+        let registration_task = tokio::spawn(async move {
+            let mut clients = clients.write().await;
+            if let Some(limit) = max_identities {
+                let registered = clients.len();
+                if registered >= limit {
+                    tracing::warn!(
+                        "[identity] Registration refused at capacity: {registered}/{limit} identities (admission bound, issue 1766)"
+                    );
+                    let _ = result_tx.send(Err(anyhow::Error::from(IdentityCapacityError {
+                        limit,
+                        registered,
+                    })));
+                    return;
+                }
+            }
+
+            if let Some(db) = &db {
+                let db = Arc::clone(db);
+                let record = record.clone();
+                if let Err(error) = run_blocking(move || db.create(&record)).await {
+                    let _ = result_tx.send(Err(error));
+                    return;
+                }
+            }
+
+            let (watcher, _receiver) = watch::channel(record.name.clone());
+            clients.insert(record.client_id.clone(), record.clone());
+            watchers
+                .write()
+                .await
+                .insert(record.client_id.clone(), watcher);
+
+            #[cfg(test)]
+            {
+                if let Some(persisted) = test_persisted {
+                    let _ = persisted.send(());
+                }
+                if let Some(resume) = test_resume {
+                    let _ = resume.await;
+                }
+            }
+
+            if result_tx.send(Ok((token, record.clone()))).is_err() || ack_rx.await.is_err() {
+                let rollback_persisted = if let Some(db) = db {
+                    let client_id = record.client_id.clone();
+                    match run_blocking(move || db.delete(&client_id)).await {
+                        Ok(()) => true,
+                        Err(error) => {
+                            tracing::error!(
+                                "[identity] Failed to roll back cancelled registration {}; retaining it in memory to preserve admission accounting: {error:#}",
+                                short_id(&record.client_id)
+                            );
+                            false
+                        }
+                    }
+                } else {
+                    true
+                };
+                if rollback_persisted {
+                    watchers.write().await.remove(&record.client_id);
+                    clients.remove(&record.client_id);
+                }
+                #[cfg(test)]
+                if let Some(rolled_back) = test_rolled_back {
+                    let _ = rolled_back.send(());
+                }
+            }
+        });
+
+        let result = result_rx
+            .await
+            .map_err(|e| anyhow::anyhow!("identity registration task failed: {e}"))??;
+        // Acknowledge receipt: the detached task commits the registration.
+        let _ = ack_tx.send(());
+        // Wait for the detached task to exit before returning, so it has
+        // released the clients write lock and its database handle: a caller
+        // that drops this store and reopens the same path immediately must
+        // not race the detached task for the redb lock (Codex P2 on PR
+        // #9105). After the acknowledgement the task has no work left
+        // besides dropping those handles, so this join adds no new
+        // commit window.
+        let _ = registration_task.await;
+        Ok(result)
     }
 
     /// Verify a token and return the associated client identity (if valid).
@@ -393,6 +443,46 @@ impl IdentityStore {
     pub fn verify_token_client_id(&self, token: &str) -> Option<String> {
         let payload = self.decode_token(token)?;
         Some(payload.client_id)
+    }
+
+    /// The author key this server's signed note events carry (#3819):
+    /// checkpoints published from live sessions are attributed to the
+    /// verifying half of the store's signing key, the session key the
+    /// events are signed under.
+    pub fn author_key(&self) -> [u8; 32] {
+        self.verifying_key.to_bytes()
+    }
+
+    /// A stable note-authorization key for a registered web identity.
+    /// Web identities are server-issued opaque IDs, not signing keys;
+    /// domain-separate and hash their 16-byte ID into the 32-byte key
+    /// vocabulary used by note policies and grants.
+    pub fn client_author_key(client_id: &str) -> Option<[u8; 32]> {
+        if client_id.len() != 32 || !client_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut id = [0u8; 16];
+        for (index, byte) in id.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&client_id[index * 2..index * 2 + 2], 16).ok()?;
+        }
+        let mut digest = sha2::Sha256::new();
+        digest.update(b"id-web note author v1\0");
+        digest.update(id);
+        Some(digest.finalize().into())
+    }
+
+    /// Signs a changelog entry with this server's key (#14272): the
+    /// `session` entry a note session ends with is attributed to the
+    /// same key its checkpoints are signed under ([`Self::author_key`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns the changelog's refusal when the draft breaks its rules.
+    pub fn sign_changelog_entry(
+        &self,
+        draft: id_store::talk_page::EntryDraft,
+    ) -> Result<id_store::talk_page::SignedEntry, id_store::talk_page::TalkPageError> {
+        id_store::talk_page::SignedEntry::sign(draft, &self.signing_key)
     }
 
     /// Update a client's display name.
@@ -524,7 +614,8 @@ impl IdentityStore {
             .ok()?;
 
         // Deserialize payload
-        let payload: TokenPayload = serde_json::from_slice(payload_bytes).ok()?;
+        let payload: TokenPayload =
+            id_core::json_unique::from_slice_without_duplicate_keys(payload_bytes).ok()?;
 
         // Reject tokens dated implausibly far in the future, then apply the age cap.
         let now = unix_timestamp();
@@ -542,6 +633,17 @@ impl IdentityStore {
 // =============================================================================
 // Helper Functions
 // =============================================================================
+
+/// Map a server-authenticated web client ID to its stable note-policy
+/// principal. This pseudoprincipal is not a signing key; it lets note
+/// grants distinguish web identities without treating the server signing
+/// key as the caller's authority.
+pub(crate) fn note_author_key_for_client(client_id: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"id-web:note-principal:v1\0");
+    hasher.update(client_id.as_bytes());
+    hasher.finalize().into()
+}
 
 /// Generate a random client ID (16 hex-encoded random bytes = 32 hex chars).
 fn generate_client_id() -> String {
@@ -642,7 +744,7 @@ impl IdentityDb {
             .open(&temp)
             .with_context(|| format!("failed to create identity store {}", temp.display()))?;
         let db = Database::builder()
-            .create_file(file)
+            .create_with_backend(redb::backends::FileBackend::new(file))
             .map_err(|e| store_error(&temp, e))?;
         let created = Self::load(db, key)?;
         std::fs::rename(&temp, path).with_context(|| {
@@ -712,6 +814,17 @@ impl IdentityDb {
         Ok(())
     }
 
+    /// Delete a record whose registration result was cancelled before receipt.
+    fn delete(&self, client_id: &str) -> anyhow::Result<()> {
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(IDENTITIES)?;
+            table.remove(client_id)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
     /// Encrypt a record under a fresh random nonce, as `nonce || ciphertext`.
     ///
     /// Nonces are random, not counters, so the store needs no persisted nonce
@@ -770,11 +883,14 @@ impl IdentityDb {
 /// The signing key for tokens, and the AES-256-GCM key for records, both derived from the secret
 /// key with HKDF-SHA256.
 fn derive_keys(secret_key: &[u8; 32]) -> anyhow::Result<(SigningKey, [u8; 32])> {
+    // hkdf-audit: legacy=constructor paired with the two purpose-specific structured info labels below
     let hk = Hkdf::<Sha256>::new(None, secret_key);
     let mut signing_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-signing
     hk.expand(b"id-identity-signing", &mut signing_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for signing key"))?;
     let mut enc_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-encryption
     hk.expand(b"id-identity-encryption", &mut enc_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for encryption key"))?;
     Ok((SigningKey::from_bytes(&signing_bytes), enc_bytes))
@@ -987,6 +1103,13 @@ fn base64url_decode(encoded: &str) -> Option<Vec<u8>> {
 // =============================================================================
 
 #[cfg(test)]
+struct RegistrationTestHook {
+    persisted: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
+    rolled_back: oneshot::Sender<()>,
+}
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
@@ -1139,6 +1262,47 @@ mod tests {
 
         let verified = store.verify_token(&token).await.unwrap();
         assert_eq!(verified.name, None);
+    }
+
+    #[tokio::test]
+    async fn test_cancelled_registration_rolls_back_persistent_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identities.redb");
+        let secret = [9u8; 32];
+        let store = Arc::new(
+            IdentityStore::new_with_max_identities(secret, path.clone(), Some(5))
+                .await
+                .unwrap(),
+        );
+        let (persisted_tx, persisted_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        let (rolled_back_tx, rolled_back_rx) = oneshot::channel();
+        let hook = RegistrationTestHook {
+            persisted: persisted_tx,
+            resume: resume_rx,
+            rolled_back: rolled_back_tx,
+        };
+        let registering_store = Arc::clone(&store);
+        let registration = tokio::spawn(async move {
+            registering_store
+                .register_inner(Some("Cancelled".to_owned()), Some(hook))
+                .await
+        });
+
+        persisted_rx.await.unwrap();
+        registration.abort();
+        resume_tx.send(()).unwrap();
+        rolled_back_rx.await.unwrap();
+
+        assert_eq!(store.len().await, 0);
+        assert!(store.name_watchers.read().await.is_empty());
+        drop(store);
+
+        let reopened = IdentityStore::new_with_max_identities(secret, path, Some(5))
+            .await
+            .unwrap();
+        assert!(reopened.is_empty().await);
+        assert!(reopened.db.as_ref().unwrap().read_all().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1460,6 +1624,19 @@ mod tests {
         })
         .unwrap();
         let token = token_of(&payload, &identity_forgery());
+        assert!(store.decode_token(&token).is_none());
+    }
+
+    #[test]
+    fn a_signed_token_with_a_duplicated_key_is_refused() {
+        // A lenient decode would keep the last value of the key (#8794).
+        let store = IdentityStore::new_ephemeral();
+        let payload = format!(
+            "{{\"x\":1,\"x\":2,\"client_id\":\"abc\",\"created_at\":{}}}",
+            unix_timestamp()
+        );
+        let signature = store.signing_key.sign(payload.as_bytes());
+        let token = token_of(payload.as_bytes(), &signature.to_bytes());
         assert!(store.decode_token(&token).is_none());
     }
 

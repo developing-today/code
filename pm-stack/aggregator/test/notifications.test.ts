@@ -8,8 +8,12 @@ import {
   deriveSoleDoorPoolIds,
   nextNotificationDigestAt,
   NOTIFICATION_CLASS_DEFAULTS,
+  NOTIFICATION_CLASSES,
+  normalizeSendTimestamp,
+  repairLegacySendRow,
   rollupNotificationSends,
   sendTimestamp,
+  type ConsoleNotificationCandidate,
   type NotificationCandidate,
   type NotificationSnapshot,
 } from "../src/notifications.ts";
@@ -17,7 +21,7 @@ import { AlertsStore, type NotificationSendRow } from "../src/alerts.ts";
 import { renderNotifications } from "../src/render.ts";
 import { JsonlNotificationHistory } from "../src/notification-history.ts";
 import type { Provenance } from "../src/model.ts";
-import type { SupabaseClient } from "../src/supabase.ts";
+import type { SqlClient } from "../src/sql-client.ts";
 
 const TASK_NOW = Date.parse("2026-11-03T18:00:00Z");
 
@@ -31,6 +35,24 @@ function snapshot(overrides: Partial<NotificationSnapshot> = {}): NotificationSn
 }
 
 describe("dashboard notification candidate derivation", () => {
+  test("console trouble candidate enters the unified candidate pipeline", () => {
+    const consoleCandidate: ConsoleNotificationCandidate = {
+      class: "trouble",
+      objectRef: "console:trouble:unit-pm-aggregator.service",
+      stateFingerprint: "failed:since:1733250000000",
+      title: "A unit keeps failing",
+      body: "pm-aggregator.service has stayed failed for five minutes.",
+      url: "/console/#more/services",
+      observedAt: new Date(TASK_NOW).toISOString(),
+      breakthrough: true,
+    };
+    const input = snapshot({ consoleCandidates: [consoleCandidate] });
+
+    expect(buildNotificationCandidates(input, TASK_NOW)).toEqual([consoleCandidate]);
+    expect(NOTIFICATION_CLASS_DEFAULTS.trouble).toBe(true);
+    expect(NOTIFICATION_CLASSES.some((entry) => entry.id === "trouble")).toBe(true);
+  });
+
   test("includes non-session needs-drew items and emits the 48-hour breakthrough step", () => {
     const item = {
       id: "developing-today/code#3317",
@@ -47,7 +69,7 @@ describe("dashboard notification candidate derivation", () => {
       TASK_NOW,
     );
 
-    expect(candidates.map((entry) => entry.class)).toEqual(["needs-drew", "blocked-age"]);
+    expect(candidates.map((entry) => entry.class)).toEqual(["needs-user", "blocked-age"]);
     expect(candidates[0].objectRef).toBe("item:developing-today/code#3317");
     expect(candidates[1].escalationStep).toBe(48);
     expect(candidates[1].breakthrough).toBe(true);
@@ -160,7 +182,7 @@ describe("dashboard notification candidate derivation", () => {
 
 describe("notification transition policy", () => {
   const base: NotificationCandidate = {
-    class: "needs-drew",
+    class: "needs-user",
     objectRef: "item:task-1",
     stateFingerprint: "enter",
     title: "Task 1",
@@ -245,7 +267,7 @@ describe("JsonlNotificationHistory", () => {
     const file = join(dir, "notifications.jsonl");
     const entry = {
       at: "2026-11-04T12:00:00.000Z",
-      class: "needs-drew" as const,
+      class: "needs-user" as const,
       objectRef: "item:task-1",
       stateFingerprint: "entered-needs-drew",
       outcome: "sent" as const,
@@ -406,12 +428,101 @@ describe("rollupNotificationSends", () => {
     const rollup = rollupNotificationSends([row], NOW);
     expect(rollup.classes[0].weeks[0].sent).toBe(1);
   });
+
+  test("an at-only row (the live ledger's shape) is dated by its at column", () => {
+    const row = send({ sent_at: null, created_at: null, at: "2026-10-07T00:00:00Z" });
+    expect(sendTimestamp(row)).toBe("2026-10-07T00:00:00Z");
+    const rollup = rollupNotificationSends([row], NOW);
+    expect(rollup.undated).toBe(0);
+    expect(rollup.classes[0].weeks[0].sent).toBe(1);
+  });
+
+  test("created_at wins over at when a row carries both", () => {
+    const row = send({ created_at: "2026-11-02T00:00:00Z", at: "2026-10-07T00:00:00Z" });
+    expect(sendTimestamp(row)).toBe("2026-11-02T00:00:00Z");
+    const rollup = rollupNotificationSends([row], NOW);
+    expect(rollup.classes[0].weeks[3].sent).toBe(1);
+  });
+});
+
+describe("#14419 send ledger sent_at stamping and legacy repair", () => {
+  test("logSend stamps sent_at explicitly in ISO-8601 UTC and sendTimestamp reads it back", async () => {
+    const queries: string[] = [];
+    const db: SqlClient = {
+      ref: "test",
+      async query<T>(sql: string): Promise<T[]> {
+        queries.push(sql);
+        // #14084 S2: logSend dual-writes the unified ledger, whose
+        // insert ... returning * yields the inserted row on a real store.
+        if (sql.includes("insert into push_sends")) return [{ id: 1 }] as T[];
+        return [] as T[];
+      },
+    };
+    const store = new AlertsStore(db);
+    await store.logSend({
+      class: "incident",
+      objectRef: "incident:x",
+      outcome: "sent",
+      sentAt: "2026-11-01T08:00:00.000Z",
+    });
+    const legacy = queries.filter((q) => q.includes("insert into alerts.notification_sends"));
+    expect(legacy).toHaveLength(1);
+    expect(legacy[0]).toContain("sent_at");
+    expect(legacy[0]).toContain("'2026-11-01T08:00:00.000Z'");
+    expect(queries.some((q) => q.includes("insert into push_sends"))).toBe(true);
+    // Read back: a row carrying exactly what the writer stamped.
+    const row = send({ sent_at: "2026-11-01T08:00:00.000Z", created_at: null });
+    expect(sendTimestamp(row)).toBe("2026-11-01T08:00:00.000Z");
+    const rollup = rollupNotificationSends([row], NOW);
+    expect(rollup.classes[0].sent).toBe(1);
+    expect(rollup.undated).toBe(0);
+    expect(rollup.alarm).toBe(false);
+  });
+
+  test("logSend's default stamp is ISO-8601 UTC", async () => {
+    const queries: string[] = [];
+    const db: SqlClient = {
+      ref: "test",
+      async query<T>(q: string): Promise<T[]> {
+        queries.push(q);
+        // #14084 S2 dual-write: the unified insert ... returning *.
+        if (q.includes("insert into push_sends")) return [{ id: 1 }] as T[];
+        return [] as T[];
+      },
+    };
+    await new AlertsStore(db).logSend({ class: "test", objectRef: "test:push", outcome: "sent" });
+    const stamped = /'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)'/.exec(queries.join("\n"));
+    expect(stamped).not.toBeNull();
+  });
+
+  test("legacy space-format created_at is normalized and repairLegacySendRow backfills sent_at", () => {
+    expect(normalizeSendTimestamp("2026-11-01 08:00:00")).toBe("2026-11-01T08:00:00.000Z");
+    expect(normalizeSendTimestamp("2026-11-01 08:00:00.123")).toBe("2026-11-01T08:00:00.123Z");
+    expect(normalizeSendTimestamp("not-a-date")).toBeNull();
+    const legacy = send({ sent_at: null, created_at: "2026-11-01 08:00:00" });
+    expect(sendTimestamp(legacy)).toBe("2026-11-01T08:00:00.000Z");
+    expect(repairLegacySendRow(legacy).sent_at).toBe("2026-11-01T08:00:00.000Z");
+    const rollup = rollupNotificationSends([legacy], NOW);
+    expect(rollup.classes[0].sent).toBe(1);
+    expect(rollup.undated).toBe(0);
+  });
+
+  test("an all-undated ledger triggers the alarm (excluded == total)", () => {
+    const rows = [send({ created_at: null, sent_at: null }), send({ created_at: "garbage", sent_at: null })];
+    const rollup = rollupNotificationSends(rows, NOW);
+    expect(rollup.total).toBe(2);
+    expect(rollup.undated).toBe(2);
+    expect(rollup.alarm).toBe(true);
+    const mixed = rollupNotificationSends([...rows, send({})], NOW);
+    expect(mixed.alarm).toBe(false);
+    expect(rollupNotificationSends([], NOW).alarm).toBe(false);
+  });
 });
 
 describe("AlertsStore.listSends", () => {
   test("reads the notification_sends ledger", async () => {
     const rows = [send({})];
-    const db: SupabaseClient = {
+    const db: SqlClient = {
       ref: "test",
       async query<T>(sql: string): Promise<T[]> {
         expect(sql).toContain("alerts.notification_sends");
@@ -457,6 +568,28 @@ describe("#7193 Codex regression fixes", () => {
     state: "ok",
     windows: [],
     ...over,
+  });
+
+  test("decision-set push candidates link to the canonical credential-free page — oracle: candidate URL", () => {
+    const candidates = buildNotificationCandidates(
+      snapshot({
+        decisionSets: [
+          {
+            setId: "set/with space?&",
+            title: "A decision",
+            token: "must-not-appear",
+            createdAt: "2026-11-03T17:00:00Z",
+            source: "test",
+            items: [{ ledgerId: "item-1", title: "Item", group: "G", links: [], questions: [{}] }],
+          } as unknown as NonNullable<NotificationSnapshot["decisionSets"]>[number],
+        ],
+      }),
+      TASK_NOW,
+    );
+
+    expect(candidates.find((candidate) => candidate.objectRef === "decision-set:set/with space?&")?.url).toBe(
+      "https://pm.security.cab/decisions?set=set%2Fwith%20space%3F%26",
+    );
   });
 
   test("stale and errored quota reads never produce wall candidates", () => {

@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: current state is well recorded — pieces 1-2 landed (#14232 closed, PR #16032 merged 2026-11-27).
+GAPS: none material.
+FIXES I APPLIED: none needed — labels accurate; piece 3 is unblocked.
+REMAINS: piece 3 implementation; no Drewry decision needed.

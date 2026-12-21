@@ -327,6 +327,23 @@ func handCommands() []Command {
 				"with something else.",
 		},
 		{
+			Name: "auth", Group: "daemon",
+			Local:   "Manages keys in the local daemon state directory; no HTTP endpoint provisions, lists, or revokes credentials.",
+			Usage:   "key <create|list|revoke> [flags]",
+			Summary: "create, list, and revoke local daemon keys",
+			Detail: "`mcpx auth key create` requires --user and --label; --ceiling " +
+				"defaults to discovery. The raw `mcpx_key_...` bearer is printed only " +
+				"at creation. `list` shows public metadata only, never the bearer or " +
+				"its hash. A lost key cannot be recovered: create a replacement, update " +
+				"its caller, then revoke the old key by ID. Revocation is permanent and " +
+				"takes effect on the next request.",
+			Examples: []string{
+				"mcpx auth key create --user owner --label laptop-cli --ceiling full",
+				"mcpx auth key list",
+				"mcpx auth key revoke 0123456789ab",
+			},
+		},
+		{
 			Name: "config", Group: "configuration",
 			Local:   "Reads the configuration files on the caller's search path; `settings` is the running daemon's view.",
 			Usage:   "[--path|--sources|--defaults|--schema]",
@@ -401,6 +418,53 @@ func handCommands() []Command {
 			Name: "init", Group: "configuration",
 			Local:   "Writes a file into the current directory.",
 			Summary: "write a starter configuration file",
+		},
+		{
+			Name: "install", Group: "configuration",
+			Local:   "Edits the current project's host configuration for the named harness.",
+			Usage:   "opencode|claude",
+			Summary: "add mcpx as a local MCP server for OpenCode or Claude Code",
+			Detail: "Run this from the project root with exactly one harness " +
+				"argument. For `opencode` it updates the effective project config: " +
+				"an existing `.opencode/opencode.jsonc` or `.opencode/opencode.json` " +
+				"first, then a root `opencode.jsonc` or `opencode.json`; if none " +
+				"exists it creates root `opencode.jsonc`. It adds `mcp.servers.mcpx` " +
+				"so OpenCode starts `mcpx serve` over stdio. The edit preserves " +
+				"JSONC comments, is a no-op when the same entry is already present, " +
+				"and refuses to replace a different entry. The first mcpx definition " +
+				"in that precedence order governs, including inherited entries: " +
+				"identical entries leave every file unchanged, while conflicting " +
+				"entries are refused. For `claude` it updates the project `.mcp.json` " +
+				"(created if absent), adding `mcpServers.mcpx` so Claude Code starts " +
+				"`mcpx serve --transport stdio`. `.mcp.json` is strict JSON: an " +
+				"identical entry is a byte-for-byte no-op, a different entry is " +
+				"refused, and a changed file is rewritten in canonical two-space " +
+				"form with unrelated content preserved. Both paths install the MCP " +
+				"tool surface only; neither installs plugins or configures session " +
+				"identity.",
+			Examples: []string{"mcpx install opencode", "mcpx install claude"},
+		},
+		{
+			Name: "uninstall", Group: "configuration",
+			Local:   "Edits the current project's host configuration.",
+			Usage:   "opencode|claude",
+			Summary: "remove mcpx's recognized local MCP server from a project",
+			Detail: "Run this from the project root. For `opencode` it selects the first " +
+				"mcpx definition using install's project config precedence: " +
+				".opencode JSONC, .opencode JSON, root JSONC, then root JSON. " +
+				"Only the exact local server definition written by install is removed; " +
+				"customized entries are refused and absent entries are a no-op. " +
+				"JSONC comments, unrelated settings, permissions and empty parent " +
+				"objects are preserved. Only one file is edited: lower-precedence " +
+				"definitions can become effective afterward and are left untouched. " +
+				"For `claude` it removes only the exact `mcpServers.mcpx` entry " +
+				"written by `mcpx install claude` from the project `.mcp.json` " +
+				"(strict JSON, no HuJSON): a customized entry is refused, an " +
+				"absent entry or file is a no-op that creates nothing, and " +
+				"unrelated servers, other top-level keys, the emptied " +
+				"`mcpServers` object and the file itself are preserved. " +
+				"No binaries, plugins, sessions or config files are deleted.",
+			Examples: []string{"mcpx uninstall opencode", "mcpx uninstall claude"},
 		},
 		{
 			Name: "schema", Group: "discovery",
@@ -528,6 +592,22 @@ func handCommands() []Command {
 				"Enables discovering unrated queries or inspecting full input/output logs.",
 		},
 		{
+			Name: "want", Group: "inspection",
+			Local: "Local-only: appends to wantlog.jsonl under the state directory, " +
+				"which is never transmitted; there is no /v1 operation for it.",
+			Usage:   "request <text...> | list [--kind <request|search-miss>] [--limit <n>]",
+			Summary: "record a capability request, or list grouped local wants",
+			Detail: "Records what mcpx was asked for and could not find: an explicit " +
+				"capability request, or a registry search that returned nothing " +
+				"(recorded automatically, with no flags). The grouped list shows " +
+				"the count with first- and last-seen per normalised query.",
+			Examples: []string{
+				"mcpx want request calendar mcp",
+				"mcpx want list",
+				"mcpx want list --kind search-miss",
+			},
+		},
+		{
 			Name: "log", Aliases: []string{"logs"}, Group: "inspection",
 			Usage:   "[--since d] [--chain id] [--follow] | sql '<query>' | record '<json>'",
 			Summary: "query the structured log, or add to it",
@@ -622,7 +702,14 @@ func handCommands() []Command {
 			Detail: "An adapter file, named by paths.adapters, declares a program and " +
 				"the tools it offers. list shows them, check says whether each " +
 				"program is installed, call runs one tool, and tools prints the " +
-				"tool definitions an MCP host would see. import --bare writes a " +
+				"tool definitions an MCP host would see. import generates a " +
+				"declaration for a program deterministically -- from its shell " +
+				"completions, man page or --help, in that order -- and records " +
+				"provenance (source, source fingerprint, binary version) that " +
+				"check compares against the live binary, reporting version " +
+				"drift. import --completion takes a completion script as " +
+				"input, for programs with no generator or not installed here. " +
+				"import --bare writes a " +
 				"passthrough declaration for a program with no declared subcommands, " +
 				"with a loud warning about what passthrough costs. Every adapter is " +
 				"also a namespace: the daemon runs it as `mcpx adapter serve <name>`, " +
@@ -635,6 +722,8 @@ func handCommands() []Command {
 				"mcpx adapter check",
 				`mcpx adapter call jq.run '{"filter":"."}'`,
 				`mcpx adapter import --bare git --description "version control"`,
+				"mcpx adapter import git",
+				"mcpx adapter import --completion /usr/share/fish/vendor_completions.d/git.fish",
 				"mcpx adapter add demo --tool status -- git",
 			},
 		},
@@ -832,6 +921,7 @@ func ManPage(version string) string {
 		{".config/mcpx/config.json", "the same, spelled more explicitly"},
 		{".config/mcpx/scripts/", "named scripts"},
 		{"$MCPX_STATE_DIR/logs/", "rotated JSONL logs"},
+		{"$MCPX_STATE_DIR/wantlog.jsonl", "append-only capability requests and empty-search misses"},
 	} {
 		fmt.Fprintf(&b, ".TP\n.B %s\n%s\n", roffEscape(f.path), roffEscape(f.what))
 	}

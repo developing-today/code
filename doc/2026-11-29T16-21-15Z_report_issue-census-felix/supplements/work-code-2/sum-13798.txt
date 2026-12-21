@@ -1,0 +1,10 @@
+=== ISSUE 13798 ===
+fleet gh: no cache daemon answered (tried 127.0.0.1:4802, 100.99.113.103:4802: cache daemon 127.0.0.1:4802: connect failed: Connection refused (os error 111); cache daemon 100.99.113.103:4802: connect failed: Operation not permitted (os error 1)); resolving in-process
+
+--- COMMENTS (last 4) ---
+2026-11-27T11:52:54Z developing-today-fleet[bot]: ## Live-provider acceptance recheck (task 26184, lane oc-code-08, 2026-11-27 ~11:50Z)  Environment blocker unchanged; no acceptance claimed.  - Aggregator reachable: GET http://127.0.0.1:4870/ returns HTTP 200 (pm-aggreg
+2026-11-27T12:15:22Z developing-today-fleet[bot]: ## Live-provider acceptance recheck (task 26184, lane oc-code-07, 2026-11-27 ~12:15Z)  Environment blocker unchanged; no acceptance claimed.  - Aggregator reachable: GET http://127.0.0.1:4870/ returns HTTP 200 (pm-aggreg
+2026-11-28T20:05:51Z dezren39: <!-- agent-note:v1 agent=archer lane=1352-M state=parked-gated at=2026-11-28T20:06:00Z -->  ## Lane 1352-M — task 26184 re-served; gate re-verified on the record, re-parked  Task 26184 was re-served to this Git-API lane 
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh

@@ -3,7 +3,14 @@ import { spawn, type Subprocess } from "bun";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActionsStore, latestInFamily, validateNewAction, type DashAction, type NewAction } from "../src/actions.ts";
+import {
+  ActionsStore,
+  latestInFamily,
+  validateNewAction,
+  type ActionsRemote,
+  type DashAction,
+  type NewAction,
+} from "../src/actions.ts";
 import { cardState } from "../src/card-state.ts";
 import { buildAttention } from "../src/derive.ts";
 import type { OrchestrationSection, ProjectPoolItem, SessionRecord, TierItem } from "../src/model.ts";
@@ -86,6 +93,15 @@ describe("dashboard actions store", () => {
     expect(first?.action.state).toBe("applied");
     expect(retry?.transitioned).toBe(false);
     expect(retry?.action.state).toBe("applied");
+  });
+
+  test("clientToken lookup keeps finding the original after its action state changes", async () => {
+    const store = new ActionsStore(join(mkdtempSync(join(tmpdir(), "agg-action-token-")), "actions.json"));
+    const { action } = await store.add(newAction({ clientToken: "ct-state-changed-0001" }));
+    await store.markResult(action.id, { outcome: "applied", byRun: "orch-test" });
+    const replay = await store.byClientToken("ct-state-changed-0001");
+    expect(replay?.id).toBe(action.id);
+    expect(replay?.state).toBe("applied");
   });
 
   test("markResult caps never split a surrogate pair (#7711)", async () => {
@@ -343,6 +359,78 @@ describe("dashboard actions store", () => {
     await store.add(newAction({ objectRef: "orch:payload-test" }));
     const persisted = JSON.parse(readFileSync(file, "utf8")) as { actions: { id: string }[] };
     expect(persisted.actions.map((a) => a.id)).not.toContain("payload-null");
+  });
+});
+
+// --- Failed-add publication (#24807) ---------------------------------------
+// Oracle: an ActionsRemote whose saveAll can be told to fail or to block.
+// The store must publish a new action only after its persist succeeds.
+
+class FlakyActionsRemote implements ActionsRemote {
+  rows: DashAction[] = [];
+  failures = 0;
+  gate: Promise<void> | null = null;
+  async loadAll(): Promise<DashAction[]> {
+    return structuredClone(this.rows);
+  }
+  async saveAll(actions: readonly DashAction[]): Promise<void> {
+    if (this.gate) await this.gate;
+    if (this.failures > 0) {
+      this.failures--;
+      throw new Error("injected persist failure (#24807 test)");
+    }
+    this.rows = structuredClone([...actions]);
+  }
+}
+
+describe("actions store failed-add publication (#24807)", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "agg-actions-24807-")), "actions.json");
+
+  test("a failed add is never visible, never persisted later, and leaves the superseded action unchanged", async () => {
+    const remote = new FlakyActionsRemote();
+    const store = new ActionsStore(file, undefined, remote);
+    const first = await store.add(newAction());
+    expect(first.created).toBe(true);
+
+    remote.failures = 1;
+    const failedInput = newAction({ supersedes: first.action.id });
+    await expect(store.add(failedInput)).rejects.toThrow(/injected persist failure/);
+
+    // Not visible to readers, and the predecessor was not superseded.
+    expect((await store.all()).map((a) => a.id)).toEqual([first.action.id]);
+    expect((await store.all())[0].state).toBe("new");
+    expect(await store.byClientToken(failedInput.clientToken)).toBeNull();
+
+    // A later successful write must not persist the failed record.
+    const later = await store.add(newAction());
+    expect(later.created).toBe(true);
+    expect(remote.rows.map((a) => a.id)).toEqual([first.action.id, later.action.id]);
+
+    // Retrying the same clientToken after recovery creates exactly one
+    // record, and only now does the supersede take effect.
+    const retry = await store.add(failedInput);
+    expect(retry.created).toBe(true);
+    const all = await store.all();
+    expect(all.filter((a) => a.clientToken === failedInput.clientToken)).toHaveLength(1);
+    expect(all.find((a) => a.id === first.action.id)?.state).toBe("superseded");
+    expect(remote.rows.filter((a) => a.clientToken === failedInput.clientToken)).toHaveLength(1);
+  });
+
+  test("an add whose persist is still pending is not visible to readers", async () => {
+    const remote = new FlakyActionsRemote();
+    const store = new ActionsStore(file, undefined, remote);
+    let release!: () => void;
+    remote.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = store.add(newAction());
+    // Give doAdd time to reach the blocked persist.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await store.all()).toEqual([]);
+    release();
+    const res = await pending;
+    expect(res.created).toBe(true);
+    expect((await store.all()).map((a) => a.id)).toEqual([res.action.id]);
   });
 });
 
@@ -701,7 +789,11 @@ describe("status-request + session renders (#1154/#1156)", () => {
     title: "Request status change action",
     state: "open",
     contentKind: "issue",
-    status: "Todo",
+    // #5082: only active work (In Progress / In Review) or epics render
+    // the full card with the status-request form; every other status
+    // renders compact with action badges only. This fixture exercises
+    // the form, so the item is active work.
+    status: "In Progress",
     area: null,
     horizon: null,
     kind: null,
@@ -759,6 +851,9 @@ let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
 const tmp = mkdtempSync(join(tmpdir(), "agg-actions-"));
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   port = 6300 + Math.floor(Math.random() * 700);
   writeFileSync(join(tmp, "comments.json"), JSON.stringify({ version: 1, comments: [] }));
@@ -768,6 +863,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "fixtures",
       PM_AGG_COMMENTS_FILE: join(tmp, "comments.json"),
       PM_AGG_ACTIONS_FILE: join(tmp, "actions.json"),
@@ -791,7 +887,7 @@ beforeAll(async () => {
     await Bun.sleep(120);
   }
   expect(ready).toBe(true);
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();
@@ -999,6 +1095,36 @@ describe("actions HTTP round-trip (fixture consumer)", () => {
       actions: DashAction[];
     };
     expect(after.actions.filter((a) => a.objectRef === "orch:bulk-ok").length).toBe(1);
+  });
+
+  test("POST /api/actions/batch applies saved-view preferences and returns a terminal action", async () => {
+    const res = await post("/api/actions/batch", {
+      actions: [
+        {
+          clientToken: "ct-batch-save-view-1",
+          kind: "preference",
+          verb: "save-view",
+          objectRef: "dash:views",
+          author: drew,
+          payload: { viewName: "Batch saved view", viewFilters: { repo: "developing-today/code" } },
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      results: { ok: boolean; action?: DashAction; error?: string }[];
+      recorded: number;
+      failed: number;
+    };
+    expect(body.recorded).toBe(1);
+    expect(body.failed).toBe(0);
+    expect(body.results[0].ok).toBe(true);
+    expect(body.results[0].action?.state).toBe("applied");
+    expect(body.results[0].action?.appliedByRun).toBe("aggregator-views");
+    const views = (await (await fetch(`http://127.0.0.1:${port}/api/views.json?owner=drew:drew`)).json()) as {
+      views: { name: string }[];
+    };
+    expect(views.views.some((view) => view.name === "Batch saved view")).toBe(true);
   });
 
   test("POST /api/actions/batch rejects malformed envelopes with 400", async () => {

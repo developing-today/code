@@ -108,7 +108,9 @@ pub enum WebInterfaceError {
 /// Paths the host always registers in `create_router_inner` and the
 /// shared world HTTP surface merged from `world_http_routes` (page
 /// routes, `/api/*`, `/ws/tags`, `/ws/collab/{doc_id}`, the explore
-/// and world-bridge routes, and the asset/blob catch-alls). A
+/// and world-bridge routes, the world session routes
+/// `/id/session/{id}` and `/id/session/{id}/stream` (#21921), and
+/// the asset/blob catch-alls). A
 /// packaged app binding that reuses any of these would panic router
 /// construction — axum rejects duplicate/conflicting routes — so
 /// the parser rejects them instead (#4779). Keep this list mirrored
@@ -130,6 +132,12 @@ pub(crate) const HOST_RESERVED_ROUTES: &[&str] = &[
     "/api/peers",
     "/api/blocks",
     "/api/blocks/remove",
+    "/api/talk/threads",
+    "/api/talk/threads/accept",
+    "/api/talk/object",
+    "/api/talk/discussions",
+    "/talk/threads",
+    "/talk/threads/accept",
     "/api/save",
     "/api/new",
     "/api/rename",
@@ -145,17 +153,24 @@ pub(crate) const HOST_RESERVED_ROUTES: &[&str] = &[
     "/api/identity/register",
     "/api/identity/me",
     "/api/identity/name",
+    "/api/seitan/invite",
+    "/api/seitan/admit",
     "/ws/collab/{doc_id}",
     "/ws/tags",
     "/assets/{*path}",
+    "/sw.js",
     "/explore",
     "/explore/login",
     "/explore/act",
     "/invite",
     "/api/world/invite",
+    "/api/world/current-release",
+    "/api/world/current-release/module",
     "/api/world/host-view",
     "/api/world/metrics",
     "/api/world/directory",
+    "/id/session/{id}",
+    "/id/session/{id}/stream",
 ];
 
 /// Whether `path` collides with the host's own route table: an exact
@@ -525,7 +540,15 @@ socket = "/ws/arena"
     fn host_page_routes_are_reserved() {
         // Packet cases 2-3: `route = "/"` and `route = "/files"` parsed
         // Ok and panicked on the duplicate host route (routes.rs:322).
-        for reserved in ["/", "/files", "/settings", "/peers", "/groups"] {
+        for reserved in [
+            "/",
+            "/files",
+            "/settings",
+            "/peers",
+            "/groups",
+            "/api/seitan/invite",
+            "/api/seitan/admit",
+        ] {
             let source = format!("[interfaces.web]\nroute = {reserved:?}\n");
             assert!(
                 matches!(
@@ -559,6 +582,14 @@ socket = "/ws/arena"
             web_interface_from_app_toml(source),
             Err(WebInterfaceError::SocketReserved(value)) if value == "/ws/tags"
         ));
+
+        for reserved in ["/api/seitan/invite", "/api/seitan/admit"] {
+            let source = format!("[interfaces.web]\nroute = \"/arena\"\nsocket = {reserved:?}\n");
+            assert!(matches!(
+                web_interface_from_app_toml(&source),
+                Err(WebInterfaceError::SocketReserved(value)) if value == reserved
+            ));
+        }
     }
 
     #[test]
@@ -573,6 +604,41 @@ socket = "/ws/arena"
             web_interface_from_app_toml(source),
             Err(WebInterfaceError::SocketReserved(_))
         ));
+    }
+
+    #[test]
+    fn world_session_routes_are_reserved_for_both_sides() {
+        // #21921: `world_http_routes()` registers the world session
+        // routes and `world_routes_at` merges them into the same
+        // router as the page-app route, but the host-reservation
+        // check missed them — an exact or renamed-capture page route
+        // or socket of the stream shape passed validation and then
+        // duplicated the world GET route, panicking router
+        // construction. Both shapes are reserved on both sides,
+        // exactly and under renamed captures.
+        for reserved in [
+            "/id/session/{id}",
+            "/id/session/{id}/stream",
+            "/id/session/{other}",
+            "/id/session/{other}/stream",
+        ] {
+            let source = format!("[interfaces.web]\nroute = {reserved:?}\n");
+            assert!(
+                matches!(
+                    web_interface_from_app_toml(&source),
+                    Err(WebInterfaceError::RouteReserved(_))
+                ),
+                "{reserved} must be rejected as a reserved world session route"
+            );
+            let source = format!("[interfaces.web]\nroute = \"/arena\"\nsocket = {reserved:?}\n");
+            assert!(
+                matches!(
+                    web_interface_from_app_toml(&source),
+                    Err(WebInterfaceError::SocketReserved(_))
+                ),
+                "{reserved} must be rejected as a reserved world session socket"
+            );
+        }
     }
 
     #[test]

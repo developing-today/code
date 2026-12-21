@@ -14,8 +14,10 @@
 // --node-modules-dir=none are appended after any forwarded resolution
 // options, so a project configured with nodeModulesDir "auto" or a stale
 // lockfile is neither installed into nor edited (Codex review, PR #2575).
-// The prepare stage of #1915 stays out until the cache mechanism (#1908)
-// and the resolved dependency set (#1913) exist to build on.
+// Stage 3 builds on both -- the cache mechanism (#1908) and the resolved
+// dependency set (#1913) -- in prepare.go. It runs only in prepare mode
+// and never through this invocation: computing a graph still installs
+// nothing by itself, whatever the mode.
 //
 // The two edges a static graph cannot decide are computed dynamic imports:
 // import("./" + name) and require(v). deno's graph simply omits them, so
@@ -42,8 +44,8 @@ type ImportsMode string
 const (
 	ImportsOff    ImportsMode = "off"
 	ImportsReport ImportsMode = "report"
-	// ImportsPrepare requests resolution for a future materialisation step.
-	// Resolve can build the dependency set, but this stage never installs it.
+	// ImportsPrepare resolves the dependency set and materialises it
+	// into the content-addressed cache (stage 3, prepare.go).
 	ImportsPrepare ImportsMode = "prepare"
 )
 
@@ -364,6 +366,80 @@ func ResolutionArgs(args []string) []string {
 	return out
 }
 
+// infoArgs adapts the runtime's resolution arguments for
+// `deno info`, reporting whether the runtime asked for cache-only
+// resolution. --cached-only is a run/check flag: `deno check`
+// accepts it, but `deno info` rejects it outright ("unexpected
+// argument", verified on deno 2.9.8) -- forwarding it verbatim
+// made every import-graph computation fail whenever the executing
+// runtime carried it, which is every deno run under
+// deps.autoInstall=off, its default (#8457).
+//
+// The flag cannot simply be translated to --no-remote: on the
+// info surface that refuses even CACHED remote modules at graph
+// level ("A remote specifier was requested ... but --no-remote
+// is specified"), so a script importing an already-cached HTTPS
+// module would be reported unresolved, and it does not restrain
+// npm resolution at all (CodeRabbit review, PR #10289; both
+// verified against deno 2.9.8). Nor can it be dropped: without
+// restraint `deno info` fetches, defeating the no-fetch rule the
+// flag exists to state. So the flag is stripped from the info
+// argv and the restraint is applied to the subprocess
+// environment instead (cacheOnlyEnv): the cache stays
+// authoritative, and any fetch the graph would need fails
+// immediately and surfaces as the graph error it is. Verified
+// permutations on deno 2.9.8: cached HTTPS and npm imports
+// resolve; uncached ones error without downloading.
+func infoArgs(args []string) ([]string, bool) {
+	out := ResolutionArgs(args)
+	cacheOnly := false
+	kept := out[:0]
+	for _, a := range out {
+		if a == "--cached-only" || strings.HasPrefix(a, "--cached-only=") {
+			cacheOnly = true
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return kept, cacheOnly
+}
+
+// cacheOnlyProxy is the dead endpoint cacheOnlyEnv points every
+// proxy variable at: a loopback discard port, so a connection is
+// refused (or answered by a service that speaks no HTTP) at once
+// rather than hanging until the check's timeout.
+const cacheOnlyProxy = "http://127.0.0.1:9"
+
+// cacheOnlyEnv returns env with every proxy variable forced to
+// cacheOnlyProxy and the bypass lists emptied: a NO_PROXY entry
+// naming a registry would silently restore fetching for exactly
+// the hosts the restraint exists for. Deno's fetcher honours
+// these variables for HTTPS modules and the npm registry alike.
+func cacheOnlyEnv(env []string) []string {
+	forced := map[string]string{
+		"HTTP_PROXY": cacheOnlyProxy, "http_proxy": cacheOnlyProxy,
+		"HTTPS_PROXY": cacheOnlyProxy, "https_proxy": cacheOnlyProxy,
+		"NO_PROXY": "", "no_proxy": "",
+	}
+	out := make([]string, 0, len(env)+len(forced))
+	seen := make(map[string]bool, len(forced))
+	for _, kv := range env {
+		key, _, _ := strings.Cut(kv, "=")
+		if v, ok := forced[key]; ok {
+			out = append(out, key+"="+v)
+			seen[key] = true
+			continue
+		}
+		out = append(out, kv)
+	}
+	for key, v := range forced {
+		if !seen[key] {
+			out = append(out, key+"="+v)
+		}
+	}
+	return out
+}
+
 // isolationArgs are appended LAST to every report-mode deno info call, so
 // they win over any forwarded or project-configured value: report mode
 // must not install dependencies or write a lockfile as a side effect of
@@ -411,10 +487,14 @@ func CheckImportsResolved(ctx context.Context, denoBin, entry string, mode Impor
 		defer cancel()
 	}
 	argv := []string{"info", "--json"}
-	argv = append(argv, ResolutionArgs(runtimeArgs)...)
+	resolution, cacheOnly := infoArgs(runtimeArgs)
+	argv = append(argv, resolution...)
 	argv = append(argv, isolationArgs...)
 	argv = append(argv, entry)
 	cmd := exec.CommandContext(cctx, denoBin, argv...)
+	if cacheOnly {
+		cmd.Env = cacheOnlyEnv(os.Environ())
+	}
 	// Execute in the directory the script will execute in, not beside
 	// the entry file: relative --config paths and configuration discovery
 	// resolve from the working directory (Codex review, PR #2575).
@@ -462,12 +542,9 @@ func CheckImportsResolved(ctx context.Context, denoBin, entry string, mode Impor
 		dynamics = append(dynamics, ScanDynamicImports(f, string(b))...)
 	}
 	if len(resolve) > 0 {
-		_, report := ResolveGraph(cctx, g, resolve[0], dynamics, dynamicMode)
+		set, report := ResolveGraph(cctx, g, resolve[0], dynamics, dynamicMode)
 		if mode == ImportsPrepare {
-			report.Add(Problem{
-				What:  "the dependency set was resolved, but materialising it is stage 3 and is not part of this build",
-				Where: "script.imports",
-			})
+			prepareResolved(cctx, report, set, resolve[0])
 		}
 		return report
 	}

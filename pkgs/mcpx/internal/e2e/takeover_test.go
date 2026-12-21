@@ -178,17 +178,7 @@ func awaitMainPID(t *testing.T, ln *net.UnixConn, pid int) {
 	}
 }
 
-// exited reports whether a process is gone or a zombie; processExists alone
-// counts a zombie as alive.
-func exited(pid int) bool {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return true
-	}
-	i := strings.LastIndexByte(string(b), ')')
-	return i+2 < len(b) && b[i+2] == 'Z'
-}
-
+// awaitExit waits for exited(pid), which is per platform (exited_*_test.go).
 func awaitExit(t *testing.T, pid int, what string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -222,6 +212,50 @@ func TestTakeoverKeepsTheChildAndTheListener(t *testing.T) {
 	awaitExit(t, before.PID, "the previous daemon")
 	if !processExists(child) {
 		t.Fatalf("the child %d died with the previous daemon", child)
+	}
+}
+
+const oneSupervisedServer = `{
+  "mcpServers": {
+    "demo": { "command": "FAKE", "mcpx": { "sharing": "shared", "scope": "global", "supervised": true, "description": "a fake supervised server" } }
+  }
+}`
+
+// Phase 2 of #1384 (#9962): a supervised instance is adopted by attach,
+// never handed off. The successor daemon attaches to the still-running
+// supervisor, so the stdio child keeps its PID across the restart and no
+// pipe/pool handoff frames are exchanged for it.
+func TestTakeoverAttachesToSupervisedChild(t *testing.T) {
+	e := newEnv(t, oneSupervisedServer)
+	e.envVars = append(e.envVars, "MCPX_DAEMON_WATCH_CONFIG=false")
+	e.run("call", "demo.echo", `{"message":"before"}`)
+	before := e.daemonState(t)
+	child := before.childOf("demo")
+	if child == 0 {
+		t.Fatalf("no live supervised child before the takeover: %+v", before)
+	}
+	// The supervised child outlives every daemon by design; the test
+	// owns it, so the test retires it (its supervisor exits with it).
+	t.Cleanup(func() {
+		if processExists(child) {
+			if proc, err := os.FindProcess(child); err == nil {
+				_ = proc.Kill()
+			}
+		}
+	})
+
+	s := startSuccessor(t, e)
+	after := e.awaitSuccessor(t, s)
+	if got := after.childOf("demo"); got != child {
+		t.Fatalf("the supervised child was replaced by the takeover: pid %d -> %d", child, got)
+	}
+	if out := e.run("call", "demo.echo", `{"message":"after"}`); !strings.Contains(out, "after") {
+		t.Fatalf("the taken-over daemon did not answer through the supervised child:\n%s", out)
+	}
+	s.mainPIDReported(t)
+	awaitExit(t, before.PID, "the previous daemon")
+	if !processExists(child) {
+		t.Fatalf("the supervised child %d died with the previous daemon", child)
 	}
 }
 
@@ -381,13 +415,7 @@ func TestUpgradeStartsTheSuccessorThroughTheUnitsStartCommand(t *testing.T) {
 	wrapper := filepath.Join(bin, "mcpx-start")
 	writeUnitScript(t, wrapper, "MCPX_UNIT_TOKEN=rotated\nexport MCPX_UNIT_TOKEN\nexec \"$@\"\n")
 	next := filepath.Join(bin, "mcpx")
-	src, err := os.ReadFile(e.mcpx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(next, src, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	copyDaemonExecutable(t, before.PID, e.mcpx, next)
 	// systemd reports the wrapper and the binary as the unit's ExecStart.
 	writeUnitScript(t, filepath.Join(bin, "systemctl"),
 		fmt.Sprintf("echo '{ path=%s ; argv[]=%s %s daemon ; ignore_errors=no ; pid=0 ; status=0/0 }'\n", wrapper, wrapper, next))

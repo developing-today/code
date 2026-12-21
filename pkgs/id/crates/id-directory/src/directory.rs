@@ -9,19 +9,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
-use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer as _, SigningKey};
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
 
+use id_core::boundary::EnforcementPoint;
+use id_core::boundary_surfaces::FrameworkOutcome;
 use id_sync::artifact::{
     self, ArtifactLog, ArtifactSink, Document, FriendRemove, HomeDeclared, HomeServer, Kind,
     SignedArtifact, Stored, Tag,
 };
 use {id_caps::world_scopes::WorldScopes, id_core::hex::hex_encode};
+
+mod replica;
+mod validate;
+
+use validate::{
+    artifact_path, clean_description, clean_description_mode, clean_name, clean_name_mode,
+    ensure_account_id, may_act_for, pair, permissions, signing_key,
+};
+pub use validate::{hex_to_array, normalize_email, normalize_key};
 
 const KEY_DOMAIN: &[u8] = b"id-account-v1";
 const MAX_NAME_CHARS: usize = 64;
@@ -316,6 +328,52 @@ pub enum Received {
     Duplicate,
 }
 
+/// The shared boundary gate used by account actions and account-bound
+/// world membership (#7787, design `doc/2026-11-08_design_id5683.md` §8).
+/// A caller names the enforcement point; the implementation runs the
+/// shared evaluator and renders its outcome.
+///
+/// The directory owns no boundary semantics. An implementation runs the
+/// one shared adapter, [`id_core::boundary_surfaces::check_surface`],
+/// over the operator's enabled declarations and returns the
+/// [`FrameworkOutcome`] the surface renders; it also persists the
+/// decision-log entry a non-allow outcome carries before returning, so
+/// every deny / step-up / quarantine is on record with its evidence
+/// classes (§8 audit rule). With no gate installed, signup and login run
+/// exactly as they did before the surface was wired: boundaries are
+/// opt-in capabilities, and off is the only implicit default (§1).
+pub trait BoundaryGate: Send + Sync {
+    /// Check one signup/login action for `subject` (the account key the
+    /// action creates, or authenticates as) at enforcement `point`.
+    fn check(&self, point: EnforcementPoint, subject: &str) -> FrameworkOutcome;
+}
+
+/// The installed gate, held by identity: runtime wiring, not directory
+/// state, so two directories carry the same gate only when they share
+/// the one installed instance.
+#[derive(Clone)]
+struct BoundaryGateHandle(Arc<dyn BoundaryGate>);
+
+impl BoundaryGateHandle {
+    fn check(&self, point: EnforcementPoint, subject: &str) -> FrameworkOutcome {
+        self.0.check(point, subject)
+    }
+}
+
+impl std::fmt::Debug for BoundaryGateHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BoundaryGateHandle(..)")
+    }
+}
+
+impl PartialEq for BoundaryGateHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for BoundaryGateHandle {}
+
 /// The directory of accounts, groups, memberships and friends on one server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Directory {
@@ -327,7 +385,11 @@ pub struct Directory {
     friends: BTreeSet<(String, String)>,
     friend_requests: BTreeMap<(String, String), String>,
     requests: BTreeMap<(String, String), Option<String>>,
-    removed_requests: BTreeSet<String>,
+    /// Request IDs voided by a friend removal, keyed by the pair the
+    /// removal named (#23269): an unknown ID can only void a later
+    /// request for its own pair, never another pair's request that
+    /// arrives later carrying the same ID string.
+    removed_requests: BTreeSet<((String, String), String)>,
     seen: BTreeSet<String>,
     artifacts: ArtifactLog,
     next_group: u64,
@@ -344,6 +406,11 @@ pub struct Directory {
     /// never apply them against state formed after they were stored.
     /// Only replay fills this; it is not directory state.
     noted_removal_artifacts: Vec<String>,
+    /// The boundary gate the serving app installed for the signup/login
+    /// surface (#7787). Runtime wiring, not directory state: it is never
+    /// journaled, and a directory rebuilt by replay has none until the
+    /// app installs one again.
+    boundary_gate: Option<BoundaryGateHandle>,
 }
 
 impl Default for Directory {
@@ -380,6 +447,7 @@ impl Directory {
             journal: None,
             journaled_removals: Vec::new(),
             noted_removal_artifacts: Vec::new(),
+            boundary_gate: None,
         }
     }
 
@@ -584,15 +652,41 @@ impl Directory {
     ///
     /// Fails if the journal cannot be written or synced.
     pub fn append(path: &Path, entry: &DirectoryEntry) -> Result<()> {
-        let mut line = serde_json::to_vec(entry)?;
-        line.push(b'\n');
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        file.write_all(&line)?;
-        file.sync_data()?;
-        Ok(())
+        append_with_parent_sync(path, entry, |dir| std::fs::File::open(dir)?.sync_all())
+    }
+    /// Install the boundary gate for the signup/login surface (#7787).
+    /// Until one is installed, account creation and login are unchecked:
+    /// no boundary is in force for this directory.
+    pub fn set_boundary_gate(&mut self, gate: Arc<dyn BoundaryGate>) {
+        self.boundary_gate = Some(BoundaryGateHandle(gate));
+    }
+
+    /// Run the installed gate for one signup/login action. `Allow` and
+    /// `Warn` proceed (a warning's decision is already logged by the
+    /// gate); `StepUp`, `Quarantine` and `Deny` refuse here, because
+    /// account creation and credential login cannot complete pending a
+    /// stronger authentication or a review — the surface renders the
+    /// outcome the gate recorded. The refusal names the outcome class
+    /// only, never an evidence value (§8).
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Refusal::Forbidden`] when the gate's outcome is not
+    /// an allow.
+    fn boundary_check(&self, point: EnforcementPoint, subject: &str) -> Result<()> {
+        let Some(gate) = &self.boundary_gate else {
+            return Ok(());
+        };
+        let outcome = gate.check(point, subject);
+        if outcome.is_allow() {
+            Ok(())
+        } else {
+            Err(Refusal::Forbidden(format!(
+                "boundary check refused this action (outcome: {})",
+                outcome.name()
+            ))
+            .into())
+        }
     }
 
     /// Create an account. The returned credential is shown once; the server
@@ -610,14 +704,26 @@ impl Directory {
             name: name.to_owned(),
             digest: hex_encode(&Sha256::digest(secret)),
         };
+        self.boundary_check(EnforcementPoint::AccountCreation, &id)?;
         self.apply(&entry)?;
         Ok((format!("acct.{id}.{}", hex_encode(&secret)), entry))
     }
 
     /// The account a credential belongs to, if it is valid.
+    ///
+    /// This is the login check: when a boundary gate is installed
+    /// (#7787), a credential the gate refuses at the login point reads
+    /// exactly like an invalid one — the decision itself is on record
+    /// with the gate, with its evidence classes.
     #[must_use]
     pub fn account_for(&self, credential: &str) -> Option<String> {
-        self.authenticate(credential).ok().map(|(id, _)| id)
+        let (id, _) = self.authenticate(credential).ok()?;
+        if let Some(gate) = &self.boundary_gate
+            && !gate.check(EnforcementPoint::Login, &id).is_allow()
+        {
+            return None;
+        }
+        Some(id)
     }
 
     /// Mark an account as verified. Only the server may do this.
@@ -644,8 +750,10 @@ impl Directory {
     /// Fails if the key is not an Ed25519 public key, the name is invalid, or
     /// the key already belongs to an account.
     pub fn sign_up_keyed(&mut self, key: &str, name: &str) -> Result<DirectoryEntry> {
+        let id = normalize_key(key)?;
+        self.boundary_check(EnforcementPoint::AccountCreation, &id)?;
         let entry = DirectoryEntry::AccountKeyed {
-            id: normalize_key(key)?,
+            id,
             name: name.to_owned(),
         };
         self.apply(&entry)?;
@@ -1080,227 +1188,6 @@ impl Directory {
     #[must_use]
     pub fn anonymous_ceiling(&self) -> WorldScopes {
         self.tiers[&Tier::Anonymous]
-    }
-
-    /// Directory facts a read-only replica needs for spectator
-    /// authorization (F12.13 phase 4): everything
-    /// [`WorldCore::effective_scopes`] consults for the given
-    /// capability subjects — account ceilings (tiers and group grants) and
-    /// the friendship graph — as entries the replica applies to an empty
-    /// directory. The caller passes every account appearing in the
-    /// replicated journal's capability chains; unknown subjects are skipped
-    /// (they read back under the anonymous tier, fail-closed).
-    ///
-    /// Account secrets never cross: signed-up accounts carry only their
-    /// stored digest, keyed accounts only their public ID. Friendships are
-    /// re-expressed without envelope IDs — the request/accept pair
-    /// validates as a unit, and only current friendships are exported, so
-    /// there is nothing to void. Groups export only when the groups a
-    /// subject's level flows through form a contiguous `1..=k` prefix (the
-    /// journal replays groups in creation order); group founders are the
-    /// lowest-ID account already holding admin, so no authority widens.
-    ///
-    /// # Errors
-    ///
-    /// Fails when a group the subjects depend on cannot be represented as
-    /// such a prefix, so a gappy topology can never silently narrow a
-    /// subject's ceiling. Worlds without group grants (like the phase-4
-    /// friendship-delegation acceptance case) never hit this.
-    pub fn replica_facts_for(&self, subjects: &BTreeSet<String>) -> Result<Vec<DirectoryEntry>> {
-        // Groups that grant a subject some level, closed under nesting: a
-        // subject's level can flow through a nested group, and `MemberSet`
-        // refuses an unknown group.
-        let mut groups: BTreeSet<u64> = BTreeSet::new();
-        let mut stack: Vec<u64> = self
-            .groups
-            .keys()
-            .filter(|id| subjects.iter().any(|s| self.level_in(s, **id).is_some()))
-            .copied()
-            .collect();
-        while let Some(id) = stack.pop() {
-            if groups.insert(id) {
-                for ((_, member), _) in self
-                    .members
-                    .range((id, Member::Group { id: 0 })..=(id, Member::Group { id: u64::MAX }))
-                {
-                    if let Member::Group { id: nested } = member {
-                        stack.push(*nested);
-                    }
-                }
-            }
-        }
-        // Journal replay creates groups in order, so the export must be the
-        // contiguous prefix starting at group 1.
-        let ordered: Vec<u64> = groups.iter().copied().collect();
-        let contiguous = ordered
-            .iter()
-            .enumerate()
-            .all(|(index, id)| u64::try_from(index + 1).is_ok_and(|expected| expected == *id));
-        ensure!(
-            contiguous,
-            "replica export cannot represent non-contiguous group IDs {ordered:?}"
-        );
-        // Accounts to reproduce: the subjects that exist, plus founders of
-        // exported groups (`GroupCreated` refuses an unknown founder).
-        let mut accounts: BTreeSet<String> = subjects
-            .iter()
-            .filter(|id| self.accounts.contains_key(*id))
-            .cloned()
-            .collect();
-        let mut founders: BTreeMap<u64, String> = BTreeMap::new();
-        for id in &ordered {
-            // Admin can be inherited through nested-group membership; use
-            // the same effective-level calculation as `ensure_admins`.
-            let founder = self
-                .accounts
-                .keys()
-                .filter(|account| self.level_in(account.as_str(), *id) == Some(Level::Admin))
-                .min()
-                .cloned();
-            let Some(founder) = founder else {
-                anyhow::bail!("replica export cannot represent group {id} with no account admin");
-            };
-            accounts.insert(founder.clone());
-            founders.insert(*id, founder);
-        }
-        let mut entries = Vec::new();
-        let mut sorted_accounts: Vec<&String> = accounts.iter().collect();
-        sorted_accounts.sort();
-        for id in sorted_accounts {
-            let account = &self.accounts[id.as_str()];
-            if let Some(digest) = self.digests.get(id.as_str()) {
-                entries.push(DirectoryEntry::AccountSignedUp {
-                    id: (*id).clone(),
-                    name: account.name.clone(),
-                    digest: hex_encode(digest),
-                });
-            } else {
-                entries.push(DirectoryEntry::AccountKeyed {
-                    id: (*id).clone(),
-                    name: account.name.clone(),
-                });
-            }
-            // Ceilings read the verified tier (directly verified or via a
-            // confirmed email), so export the verified flag on that basis:
-            // the replica reaches the same ceiling either way.
-            if self.is_verified(id) {
-                entries.push(DirectoryEntry::AccountVerified { id: (*id).clone() });
-            }
-        }
-        // Non-default tiers ride along: ceilings intersect them.
-        let defaults = BTreeMap::from([
-            (Tier::Anonymous, WorldScopes::GUEST),
-            (Tier::Registered, WorldScopes::GUEST),
-            (
-                Tier::Verified,
-                WorldScopes::GUEST.union(WorldScopes::DELEGATE),
-            ),
-        ]);
-        for (tier, scopes) in &self.tiers {
-            if defaults.get(tier) != Some(scopes) {
-                entries.push(DirectoryEntry::TierSet {
-                    tier: *tier,
-                    scopes: scopes.bits(),
-                });
-            }
-        }
-        for id in &ordered {
-            let group = &self.groups[id];
-            entries.push(DirectoryEntry::GroupCreated {
-                id: *id,
-                name: group.name.clone(),
-                description: group.description.clone(),
-                scopes: group.scopes.bits(),
-                founder: founders[id].clone(),
-            });
-        }
-        // All groups exist before any nested `MemberSet` references them.
-        // Directory replay refuses a membership naming a not-yet-created
-        // group, even when both IDs belong to one contiguous replica prefix.
-        // Founder downgrades are collected here and emitted only after
-        // every group's memberships exist (see the deferral below).
-        let mut founder_downgrades: Vec<DirectoryEntry> = Vec::new();
-        for id in &ordered {
-            // Subject memberships reproduce subject ceilings; nested links
-            // reproduce the paths levels flow through. Other accounts stay
-            // out: the founder above already keeps an admin in place.
-            let mut memberships: Vec<(Member, Level)> = self
-                .members
-                .range(
-                    (*id, Member::Account { id: String::new() })
-                        ..=(*id, Member::Group { id: u64::MAX }),
-                )
-                .map(|((_, member), level)| (member.clone(), *level))
-                .filter(|(member, _)| match member {
-                    Member::Account { id } => subjects.contains(id),
-                    Member::Group { .. } => true,
-                })
-                .collect();
-            memberships.sort_by(|a, b| a.0.cmp(&b.0));
-            for (member, level) in memberships {
-                // The founder's admin comes from `GroupCreated` itself.
-                if member
-                    == (Member::Account {
-                        id: founders[id].clone(),
-                    })
-                    && level == Level::Admin
-                {
-                    continue;
-                }
-                let is_founder = member
-                    == (Member::Account {
-                        id: founders[id].clone(),
-                    });
-                let entry = DirectoryEntry::MemberSet {
-                    group: *id,
-                    member,
-                    level: Some(level),
-                };
-                // A founder whose direct level is below `Admin` was chosen
-                // because they hold the group's admin through an inherited
-                // path. Sorted order emits account memberships before
-                // nested-group ones, so the downgrade could land before
-                // the nested membership carrying that path exists, leaving
-                // the group momentarily admin-less — `checked_mode`
-                // rejects it through `ensure_admins` and replica startup
-                // fails. Defer founder downgrades until all memberships
-                // are in place.
-                if is_founder {
-                    founder_downgrades.push(entry);
-                } else {
-                    entries.push(entry);
-                }
-            }
-        }
-        entries.extend(founder_downgrades);
-        // Current friendships among the exported accounts. Preserve the
-        // request ID when one exists: a signed FriendRemove artifact uses
-        // it to distinguish this friendship from an older relationship
-        // between the same pair after the directory is projected.
-        let sorted: Vec<&String> = accounts.iter().collect();
-        let mut pairs: Vec<(&String, &String)> = Vec::new();
-        for (index, a) in sorted.iter().enumerate() {
-            for b in &sorted[index + 1..] {
-                if self.are_friends(a, b) {
-                    pairs.push((a, b));
-                }
-            }
-        }
-        for (a, b) in pairs {
-            let request = self.friend_requests.get(&pair(a, b)).cloned();
-            entries.push(DirectoryEntry::FriendRequested {
-                from: (*a).clone(),
-                to: (*b).clone(),
-                id: request.clone(),
-            });
-            entries.push(DirectoryEntry::FriendAccepted {
-                from: (*a).clone(),
-                to: (*b).clone(),
-                request,
-                id: None,
-            });
-        }
-        Ok(entries)
     }
 
     /// The group with this ID, if it exists.
@@ -2062,7 +1949,9 @@ impl Directory {
                 );
                 if let Some(id) = id {
                     refuse_unless!(
-                        !self.removed_requests.contains(id),
+                        !self
+                            .removed_requests
+                            .contains(&(pair(from, to), id.clone())),
                         Conflict,
                         "request {id} was voided by a friend removal"
                     );
@@ -2099,7 +1988,13 @@ impl Directory {
                 self.friend_requests.remove(&pair(a, b));
                 self.requests
                     .retain(|(from, to), _| pair(from, to) != pair(a, b));
-                self.removed_requests.extend(requests.iter().cloned());
+                // #23269: the void is pair-bound — an unknown ID named
+                // by this pair's removal voids only a later request for
+                // this pair, never another pair's request that arrives
+                // later carrying the same ID string.
+                let removed_pair = pair(a, b);
+                self.removed_requests
+                    .extend(requests.iter().map(|id| (removed_pair.clone(), id.clone())));
             }
             DirectoryEntry::FriendRemovalNoted { .. } => {
                 // A record that a removal artifact was stored without
@@ -2320,6 +2215,10 @@ impl Directory {
     /// formed-by request. Unknown IDs are kept so a legitimate
     /// never-delivered removal still voids its own future delivery; a pair
     /// with no friendship and no surviving IDs of its own is stored alone.
+    /// The void itself is pair-bound too (#23269): `removed_requests` keys
+    /// each ID by its pair, so a kept unknown ID can only void a later
+    /// request for this pair — never another pair's request that arrives
+    /// later carrying the same ID string.
     fn pair_bound_requests(&self, a: &str, b: &str, requests: &[String]) -> Vec<String> {
         use std::collections::BTreeSet;
         let target = pair(a, b);
@@ -2391,147 +2290,43 @@ impl Directory {
     }
 }
 
-fn artifact_path(journal: &Path) -> PathBuf {
-    journal.with_file_name(artifact::FILE)
-}
-
-fn signing_key(secret: &[u8; 32]) -> SigningKey {
-    let mut hasher = Sha256::new();
-    hasher.update(KEY_DOMAIN);
-    hasher.update(secret);
-    SigningKey::from_bytes(&hasher.finalize().into())
-}
-
-fn may_act_for(actor: Actor<'_>, account: &str) -> bool {
-    match actor {
-        Actor::Server => true,
-        Actor::Account(me) => me == account,
+/// [`Directory::append`] with the parent-directory sync step supplied by
+/// the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing journal are durable once the file data is synced, but a
+/// freshly created journal is a new directory entry: without a parent
+/// sync after creation, a crash can lose the whole journal even though
+/// the append reported success — and the replay path treats a missing
+/// journal as an empty log, so the entry would disappear. The creation
+/// path therefore syncs the parent and propagates a failure.
+fn append_with_parent_sync(
+    path: &Path,
+    entry: &DirectoryEntry,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_vec(entry)?;
+    line.push(b'\n');
+    let created = !path.exists();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(&line)?;
+    file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
     }
-}
-
-/// A public key as lower-case hex, if it is an Ed25519 public key.
-///
-/// # Errors
-///
-/// Fails if the text is not 64 hex characters or not a valid key.
-pub fn normalize_key(key: &str) -> Result<String> {
-    let key = key.trim().to_ascii_lowercase();
-    let bytes = hex_to_array::<32>(&key).context("a public key is 64 hex characters")?;
-    VerifyingKey::from_bytes(&bytes).context("not an Ed25519 public key")?;
-    Ok(key)
-}
-
-/// An email address in lower case, checked for shape but not deliverability.
-///
-/// # Errors
-///
-/// Fails if the text does not look like `local@domain.tld`.
-pub fn normalize_email(address: &str) -> Result<String> {
-    let address = address.trim().to_ascii_lowercase();
-    ensure!(address.len() <= 254, "email address is too long");
-    let (local, domain) = address
-        .split_once('@')
-        .context("an email address has one @")?;
-    let local_ok = !local.is_empty()
-        && local.len() <= 64
-        && !local.starts_with('.')
-        && !local.ends_with('.')
-        && !local.contains("..")
-        && local
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c));
-    let domain_ok = domain.contains('.')
-        && domain.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        });
-    ensure!(local_ok && domain_ok, "not an email address");
-    Ok(address)
-}
-
-fn pair(a: &str, b: &str) -> (String, String) {
-    if a <= b {
-        (a.to_owned(), b.to_owned())
-    } else {
-        (b.to_owned(), a.to_owned())
-    }
-}
-
-fn ensure_account_id(id: &str) -> Result<()> {
-    ensure!(
-        hex_to_array::<32>(id).is_some(),
-        "account ID must be 64 hex characters"
-    );
     Ok(())
-}
-
-fn permissions(bits: u8) -> Result<WorldScopes> {
-    WorldScopes::from_bits(bits).context("unknown permission bits")
-}
-
-fn clean_name(name: &str) -> Result<String> {
-    clean_name_mode(name, true)
-}
-
-fn clean_name_mode(name: &str, refuse_format: bool) -> Result<String> {
-    let name = name.trim();
-    ensure!(!name.is_empty(), "name must not be empty");
-    ensure!(
-        name.chars().count() <= MAX_NAME_CHARS,
-        "name must be at most {MAX_NAME_CHARS} characters"
-    );
-    ensure!(
-        !name.chars().any(char::is_control),
-        "name must not contain control characters"
-    );
-    if refuse_format {
-        ensure!(
-            !name.chars().any(id_core::petname::is_format_char),
-            "name must not contain format characters"
-        );
-    }
-    Ok(name.to_owned())
-}
-
-fn clean_description(description: &str) -> Result<String> {
-    clean_description_mode(description, true)
-}
-
-fn clean_description_mode(description: &str, refuse_format: bool) -> Result<String> {
-    let description = description.trim();
-    ensure!(
-        description.chars().count() <= MAX_DESCRIPTION_CHARS,
-        "description must be at most {MAX_DESCRIPTION_CHARS} characters"
-    );
-    ensure!(
-        !description.chars().any(|c| c.is_control() && c != '\n'),
-        "description must not contain control characters"
-    );
-    if refuse_format {
-        ensure!(
-            !description.chars().any(id_core::petname::is_format_char),
-            "description must not contain format characters"
-        );
-    }
-    Ok(description.to_owned())
-}
-
-pub fn hex_to_array<const N: usize>(text: &str) -> Option<[u8; N]> {
-    // Every byte must be an ASCII hex digit (#2517): u8::from_str_radix
-    // also accepts a leading '+', so without this gate a byte 0x00-0x0f
-    // has two accepted spellings ('0x' and '+x') and key strings stop
-    // being canonical.
-    if text.len() != N * 2 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0_u8; N];
-    for (index, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 #[cfg(test)]
@@ -2949,7 +2744,11 @@ mod tests {
         assert!(!directory.are_friends(&ann, &bo));
         // The stored ID was carried verbatim into the local removal entry
         // and voided.
-        assert!(directory.removed_requests.contains("r1"));
+        assert!(
+            directory
+                .removed_requests
+                .contains(&(pair(&ann, &bo), "r1".to_owned()))
+        );
         // The signed artifact stays inside the #3146 contract: it parses
         // strictly and names no noncanonical ID, so receiving servers can
         // still apply it and end the friendship by pair.
@@ -2973,7 +2772,11 @@ mod tests {
             })
             .unwrap();
         directory.remove_friend(&cy_credential, &di).unwrap();
-        assert!(directory.removed_requests.contains("r2"));
+        assert!(
+            directory
+                .removed_requests
+                .contains(&(pair(&cy, &di), "r2".to_owned()))
+        );
         assert!(directory.pending_id(&cy, &di).is_none());
     }
 
@@ -3274,7 +3077,9 @@ mod tests {
                 let replayed = Directory::replay_read_only(&path).unwrap();
                 prop_assert!(!replayed.are_friends(&ann, &bo));
                 if let Some(id) = &id {
-                    prop_assert!(replayed.removed_requests.contains(id));
+                    prop_assert!(replayed
+                    .removed_requests
+                    .contains(&(pair(&ann, &bo), id.clone())));
                 }
                 drop(replayed);
 
@@ -3497,12 +3302,20 @@ mod tests {
 
         let replayed = Directory::replay_read_only(&path).unwrap();
         assert!(replayed.are_friends(&ann, &bo));
-        assert!(!replayed.removed_requests.contains(&canonical));
+        assert!(
+            !replayed
+                .removed_requests
+                .contains(&(pair(&ann, &bo), canonical.clone()))
+        );
         drop(replayed);
 
         let reopened = Directory::open(&path).unwrap();
         assert!(reopened.are_friends(&ann, &bo));
-        assert!(!reopened.removed_requests.contains(&canonical));
+        assert!(
+            !reopened
+                .removed_requests
+                .contains(&(pair(&ann, &bo), canonical.clone()))
+        );
     }
 
     #[test]
@@ -3528,7 +3341,11 @@ mod tests {
             .unwrap();
         directory.remove_friend(&ann_credential, &bo).unwrap();
         assert!(directory.pending_id(&ann, &bo).is_none());
-        assert!(directory.removed_requests.contains(&first));
+        assert!(
+            directory
+                .removed_requests
+                .contains(&(pair(&ann, &bo), first.clone()))
+        );
         let second = "fedcba9876543210fedcba9876543210".to_owned();
         directory
             .apply(&DirectoryEntry::FriendRequested {
@@ -3667,7 +3484,11 @@ mod tests {
         assert_eq!(receiver.pending_id(&ann, &bo).as_deref(), Some("r2"));
         receiver.receive_artifact(&removal).unwrap();
         assert!(receiver.pending_id(&ann, &bo).is_none());
-        assert!(receiver.removed_requests.contains("r2"));
+        assert!(
+            receiver
+                .removed_requests
+                .contains(&(pair(&ann, &bo), "r2".to_owned()))
+        );
     }
 
     #[test]
@@ -3707,12 +3528,20 @@ mod tests {
 
         let replayed = Directory::replay_read_only(&path).unwrap();
         assert!(replayed.pending_id(&ann, &bo).is_none());
-        assert!(replayed.removed_requests.contains("r2"));
+        assert!(
+            replayed
+                .removed_requests
+                .contains(&(pair(&ann, &bo), "r2".to_owned()))
+        );
         drop(replayed);
 
         let reopened = Directory::open(&path).unwrap();
         assert!(reopened.pending_id(&ann, &bo).is_none());
-        assert!(reopened.removed_requests.contains("r2"));
+        assert!(
+            reopened
+                .removed_requests
+                .contains(&(pair(&ann, &bo), "r2".to_owned()))
+        );
     }
 
     #[test]
@@ -3745,13 +3574,94 @@ mod tests {
         .unwrap();
 
         assert_eq!(receiver.receive_artifact(&removal).unwrap(), Stored::New);
-        assert!(!receiver.removed_requests.contains(&genuine.id));
+        assert!(
+            !receiver
+                .removed_requests
+                .contains(&(pair(&ann, &bo), genuine.id.clone()))
+        );
         assert!(!receiver.are_friends(&ann, &bo));
         // The genuine pending request survives: Di can still accept it.
         receiver
             .accept_friend(&di_credential, &cy, "receiver", 2)
             .unwrap();
         assert!(receiver.are_friends(&cy, &di));
+    }
+
+    #[test]
+    fn a_removal_for_one_pair_cannot_tombstone_another_pairs_unseen_request_id() {
+        // #23269 (complement of the #4849 test above): the other pair's
+        // request has NOT arrived yet, so the receiving server cannot
+        // know the named ID belongs to it. The void is recorded for
+        // the named pair only: the other pair's later request carrying
+        // the same ID is accepted, while the named pair's own later
+        // request with that ID is still refused.
+        let mut directory = Directory::new();
+        let (ann, _ann_credential) = account(&mut directory, "Ann");
+        let (bo, _bo_credential) = account(&mut directory, "Bo");
+        let (cy, _cy_credential) = account(&mut directory, "Cy");
+        let (di, _di_credential) = account(&mut directory, "Di");
+
+        // Ann/Bo are friends (formed with no request ID), so a
+        // removal can name an ID this server has never seen.
+        directory
+            .apply(&DirectoryEntry::FriendRequested {
+                from: ann.clone(),
+                to: bo.clone(),
+                id: None,
+            })
+            .unwrap();
+        directory
+            .apply(&DirectoryEntry::FriendAccepted {
+                from: ann.clone(),
+                to: bo.clone(),
+                request: None,
+                id: None,
+            })
+            .unwrap();
+        assert!(directory.are_friends(&ann, &bo));
+
+        // The removal names an ID that in fact belongs to Cy/Di's
+        // not-yet-delivered request. The server records the void for
+        // Ann/Bo only.
+        let unknown = "0123456789abcdef0123456789abcdef".to_owned();
+        directory
+            .apply(&DirectoryEntry::FriendRemoved {
+                a: ann.clone(),
+                b: bo.clone(),
+                requests: vec![unknown.clone()],
+                artifact: None,
+            })
+            .unwrap();
+        assert!(!directory.are_friends(&ann, &bo));
+        assert!(
+            directory
+                .removed_requests
+                .contains(&(pair(&ann, &bo), unknown.clone()))
+        );
+
+        // Cy/Di's request carrying the same ID is accepted.
+        directory
+            .apply(&DirectoryEntry::FriendRequested {
+                from: cy.clone(),
+                to: di.clone(),
+                id: Some(unknown.clone()),
+            })
+            .unwrap();
+        assert_eq!(
+            directory.pending_id(&cy, &di).as_deref(),
+            Some(unknown.as_str())
+        );
+
+        // Ann/Bo's own later request with the voided ID is refused.
+        assert!(
+            directory
+                .apply(&DirectoryEntry::FriendRequested {
+                    from: ann.clone(),
+                    to: bo.clone(),
+                    id: Some(unknown.clone()),
+                })
+                .is_err()
+        );
     }
 
     #[test]
@@ -3830,7 +3740,7 @@ mod tests {
         .unwrap();
         assert_eq!(away.receive_artifact(&future).unwrap(), Stored::New);
         assert_eq!(away.artifacts().head_seq(&ann), 1);
-        assert!(away.friends_of(&ann).is_empty());
+        assert_eq!(away.friends_of(&ann), [] as [String; 0]);
         assert_eq!(away.receive_artifact(&future).unwrap(), Stored::Duplicate);
     }
 
@@ -3939,7 +3849,11 @@ mod tests {
 
         let reopened = Directory::open(&path).unwrap();
         assert!(!reopened.are_friends(&ann, &bo));
-        assert!(reopened.removed_requests.contains(&request));
+        assert!(
+            reopened
+                .removed_requests
+                .contains(&(pair(&ann, &bo), request.clone()))
+        );
     }
 
     #[test]
@@ -4297,7 +4211,7 @@ mod tests {
         assert_eq!(directory.friends_of(&ann), vec![bo.clone()]);
         assert_eq!(directory.friends_of(&bo), vec![ann.clone()]);
         directory.remove_friend(&ann_credential, &bo).unwrap();
-        assert!(directory.friends_of(&ann).is_empty());
+        assert_eq!(directory.friends_of(&ann), [] as [String; 0]);
     }
 
     #[test]
@@ -4717,6 +4631,212 @@ mod tests {
         error.downcast_ref::<Refusal>().unwrap()
     }
 
+    /// A boundary gate whose outcome the test flips between calls, and
+    /// which records the enforcement points it was consulted at (#7787).
+    struct SwitchGate {
+        outcome: std::sync::Mutex<FrameworkOutcome>,
+        points: std::sync::Mutex<Vec<EnforcementPoint>>,
+    }
+
+    impl SwitchGate {
+        fn new(outcome: FrameworkOutcome) -> Arc<Self> {
+            Arc::new(Self {
+                outcome: std::sync::Mutex::new(outcome),
+                points: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn set(&self, outcome: FrameworkOutcome) {
+            *self.outcome.lock().unwrap() = outcome;
+        }
+
+        fn points(&self) -> Vec<EnforcementPoint> {
+            self.points.lock().unwrap().clone()
+        }
+    }
+
+    impl BoundaryGate for SwitchGate {
+        fn check(&self, point: EnforcementPoint, _subject: &str) -> FrameworkOutcome {
+            self.points.lock().unwrap().push(point);
+            self.outcome.lock().unwrap().clone()
+        }
+    }
+
+    fn deny_outcome() -> FrameworkOutcome {
+        FrameworkOutcome::Deny {
+            placement: Vec::new(),
+            assurance: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn boundary_gate_refuses_account_creation_and_creates_nothing() {
+        // Oracle (#7787): with a gate whose outcome is Deny, account
+        // creation through either signup path is refused as Forbidden
+        // and leaves no account behind — the same key signs up cleanly
+        // once the gate allows, which a created account would prevent.
+        let gate = SwitchGate::new(deny_outcome());
+        let mut directory = Directory::new();
+        directory.set_boundary_gate(gate.clone());
+
+        let key = public_key(7);
+        let error = directory.sign_up_keyed(&key, "Kay").unwrap_err();
+        assert!(
+            matches!(refusal(&error), Refusal::Forbidden(message) if message.contains("outcome: deny"))
+        );
+        let error = directory.sign_up("Kay").unwrap_err();
+        assert!(matches!(refusal(&error), Refusal::Forbidden(_)));
+        assert_eq!(
+            gate.points(),
+            vec![
+                EnforcementPoint::AccountCreation,
+                EnforcementPoint::AccountCreation
+            ]
+        );
+
+        gate.set(FrameworkOutcome::Allow);
+        directory.sign_up_keyed(&key, "Kay").unwrap();
+        assert_eq!(directory.account_for_key(&key), Some(key.clone()));
+    }
+
+    #[test]
+    fn boundary_gate_refuses_login_and_only_login_is_consulted() {
+        // Oracle (#7787): a refused login reads exactly like an invalid
+        // credential, and `account_for` consults the gate at the login
+        // point only.
+        let gate = SwitchGate::new(FrameworkOutcome::Allow);
+        let mut directory = Directory::new();
+        directory.set_boundary_gate(gate.clone());
+        let (credential, _) = directory.sign_up("Ada").unwrap();
+        let id = directory.account_for(&credential).unwrap();
+        assert_eq!(
+            gate.points(),
+            vec![EnforcementPoint::AccountCreation, EnforcementPoint::Login]
+        );
+
+        gate.set(deny_outcome());
+        assert_eq!(directory.account_for(&credential), None);
+        assert_eq!(gate.points().last(), Some(&EnforcementPoint::Login));
+
+        gate.set(FrameworkOutcome::Allow);
+        assert_eq!(directory.account_for(&credential), Some(id));
+    }
+
+    #[test]
+    fn boundary_gate_warn_outcome_proceeds() {
+        // Oracle (#7787): Warn allows the action (the user is told; the
+        // gate has logged the decision).
+        let gate = SwitchGate::new(FrameworkOutcome::Warn {
+            placement: Vec::new(),
+            assurance: Vec::new(),
+        });
+        let mut directory = Directory::new();
+        directory.set_boundary_gate(gate);
+        let (credential, _) = directory.sign_up("Ada").unwrap();
+        assert!(directory.account_for(&credential).is_some());
+    }
+
+    struct OkVerifier;
+
+    impl id_core::residency::EvidenceVerifier for OkVerifier {
+        fn signature_valid(&self, _evidence: &id_core::residency::Evidence) -> bool {
+            true
+        }
+
+        fn revoked(&self, _evidence: &id_core::residency::Evidence) -> bool {
+            false
+        }
+    }
+
+    /// A gate backed by the one shared adapter (#7787): it runs
+    /// `check_surface` itself, with no evaluation of its own, and offers
+    /// no subject evidence — so an enabled declaration denies.
+    struct SharedPathGate {
+        effective: id_core::boundary::EffectiveBoundary,
+        policy: id_core::residency::Policy,
+    }
+
+    impl BoundaryGate for SharedPathGate {
+        fn check(&self, point: EnforcementPoint, subject: &str) -> FrameworkOutcome {
+            id_core::boundary_surfaces::check_surface(
+                point,
+                &self.effective,
+                7,
+                &id_core::boundary::ScopeRef::Server("srv".to_owned()),
+                &id_core::boundary::ActorId("admin".to_owned()),
+                subject,
+                &id_core::residency::Scope::Scoped(self.policy.clone()),
+                &[],
+                50,
+                &OkVerifier,
+            )
+            .outcome
+        }
+    }
+
+    fn boundary_policy() -> id_core::residency::Policy {
+        let mut policy = id_core::residency::Policy::new(["root".to_string()]);
+        for plane in id_core::residency::Plane::ALL {
+            policy = policy
+                .allow(plane, &["eu"], &["r"])
+                .trust_evidence_source(plane, "control-plane");
+        }
+        policy
+    }
+
+    fn boundary_effective(
+        enforcement: &[EnforcementPoint],
+    ) -> id_core::boundary::EffectiveBoundary {
+        use id_core::boundary::{
+            BoundaryDeclaration, BoundaryDeclarationBody, CapabilityKind, EvidenceRequirement,
+            FailureBehaviour, ScopeRef, SubjectClass,
+        };
+        let declaration = BoundaryDeclaration::new(BoundaryDeclarationBody {
+            capability: CapabilityKind::Residency,
+            scope: ScopeRef::Server("srv".to_owned()),
+            subject_class: SubjectClass::User,
+            evidence_req: EvidenceRequirement {
+                minimum_assurance: id_core::boundary::AssuranceLevel::OrgAttested,
+                accepted_sources: BTreeSet::new(),
+            },
+            enforcement: enforcement.iter().copied().collect(),
+            failure: FailureBehaviour::Deny,
+            data_ref: None,
+            enabled: true,
+            version: 7,
+            declared_by: id_core::boundary::ActorId("admin".to_owned()),
+            declared_at: 1,
+        })
+        .unwrap();
+        id_core::boundary::effective(Some(&declaration), None, None).unwrap()
+    }
+
+    #[test]
+    fn shared_path_gate_covers_only_the_points_the_declaration_names() {
+        // Oracle (#7787 acceptance): the surface calls the shared path,
+        // and coverage is per enforcement point — a declaration naming
+        // only account creation refuses signup and leaves login alone;
+        // one naming only login does the reverse.
+        let mut directory = Directory::new();
+        let (credential, _) = directory.sign_up("Ada").unwrap();
+        let id = directory.account_for(&credential).unwrap();
+
+        directory.set_boundary_gate(Arc::new(SharedPathGate {
+            effective: boundary_effective(&[EnforcementPoint::AccountCreation]),
+            policy: boundary_policy(),
+        }));
+        let error = directory.sign_up("Bo").unwrap_err();
+        assert!(matches!(refusal(&error), Refusal::Forbidden(_)));
+        assert_eq!(directory.account_for(&credential), Some(id.clone()));
+
+        directory.set_boundary_gate(Arc::new(SharedPathGate {
+            effective: boundary_effective(&[EnforcementPoint::Login]),
+            policy: boundary_policy(),
+        }));
+        directory.sign_up("Bo").unwrap();
+        assert_eq!(directory.account_for(&credential), None);
+    }
+
     #[test]
     fn a_keyed_account_signs_up_without_an_email() {
         let mut directory = Directory::new();
@@ -4883,6 +5003,62 @@ mod tests {
             signature: hex_encode(&identity_forgery()),
         };
         assert!(envelope.verify().is_err());
+    }
+
+    // Oracle (#16718): creating the directory journal is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing journal does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn append_syncs_the_parent_only_when_it_creates_the_journal() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("directory.jsonl");
+        let mut scratch = Directory::new();
+        let (_, first) = scratch.sign_up("Ann").unwrap();
+        let (_, second) = scratch.sign_up("Bo").unwrap();
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_with_parent_sync(&path, &first, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_with_parent_sync(&path, &second, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing journal must not re-sync"
+        );
+
+        let replayed = Directory::replay(&path).unwrap();
+        assert_eq!(replayed.accounts().count(), 2);
+    }
+
+    // Oracle (#16718): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("directory.jsonl");
+        let mut scratch = Directory::new();
+        let (_, entry) = scratch.sign_up("Ann").unwrap();
+        let error = append_with_parent_sync(&path, &entry, |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }
 

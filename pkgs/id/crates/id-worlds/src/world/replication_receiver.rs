@@ -41,11 +41,30 @@
 //! stores, at `<dir>/journal.jsonl`. Serving spectators from it is phase
 //! 4; this module only receives, verifies, and persists.
 //!
-//! One scope note: the v1 frame contract carries journal bytes only —
-//! there is no module-bytes frame kind. Module hashes named by journal
-//! entries (e.g. `BuilderInstalled`) are covered by the chain like every
-//! other entry byte; transferring the module bytes themselves is not
-//! part of the phase-1/2 contract this receiver verifies against.
+//! One scope note: the phase-1/2 frame contract carried journal bytes
+//! only — there was no module-bytes frame kind, so module hashes named
+//! by journal entries were covered by the chain like every other entry
+//! byte but the module bytes themselves never transferred. Phase 5
+//! (below) closed that gap, and the commit path now also verifies the
+//! transferred bytes per-module: when the journal the batch leaves
+//! behind names one or more module hashes (install entries), staged
+//! module bytes whose content hash is none of them refuse the commit
+//! ([`ReceiverError::ModuleHashMismatch`]) instead of being stored.
+//!
+//! Phase 5 adds the authenticated sidecars that note deferred:
+//! [`ReplicationKind::Directory`] and [`ReplicationKind::Module`] frames
+//! ride inside a journal batch, chained by the frame digest and bound
+//! to the batch's verified cursor by the tracker. Their payloads stage
+//! alongside the journal bytes and install only at the batch's terminal
+//! commit — the directory facts atomically replace `directory.jsonl`,
+//! the module bytes are stored content-addressed under `modules/` — so
+//! a truncated or refused batch leaves the previous committed sidecars
+//! exactly as they were, and the sidecars on disk always belong to a
+//! verified cursor. The journal remains the commit point: sidecars
+//! install first, and a crash between the two leaves the old journal
+//! paired with sidecars the journal's own subjects/hash filter at open
+//! (facts are selected per journal subject; a module loads only when
+//! its bytes hash to the journal-named hash).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -60,6 +79,18 @@ use super::{JOURNAL_VERSION, JournalEntry, MAX_JOURNAL_VERSION};
 /// File name of the committed replica journal inside the receiver's
 /// directory: the exact JSONL bytes the writer's journal stores.
 pub const REPLICA_JOURNAL_FILE: &str = "journal.jsonl";
+
+/// File name of the committed replica directory facts inside the
+/// receiver's directory: the JSONL the replica open path replays
+/// read-only, replaced atomically at a batch commit when the batch
+/// carried [`ReplicationKind::Directory`] frames.
+pub const REPLICA_DIRECTORY_FILE: &str = "directory.jsonl";
+
+/// Scratch file a directory sidecar is staged on disk under while it
+/// is being installed; renamed over [`REPLICA_DIRECTORY_FILE`] once
+/// fully written and fsynced. A leftover at open time is crash debris
+/// and is removed.
+const DIRECTORY_INSTALLING_FILE: &str = "directory.jsonl.installing";
 
 /// Scratch file a snapshot is staged on disk under while it is being
 /// installed; renamed over [`REPLICA_JOURNAL_FILE`] once fully written
@@ -118,6 +149,24 @@ pub enum ReceiverError {
     /// journal, so the receiver refuses it before the tracker sees it.
     #[error("replication session does not start with a snapshot frame")]
     SessionMustStartWithSnapshot,
+    /// A batch carried module bytes whose content hash is not any of
+    /// the module hashes the journal's install entries name
+    /// (`BuilderInstalled` / `ProgramInstalled`, in the journal as it
+    /// stands after the batch). The sender only
+    /// ever sends the active module's bytes, loaded by the journal's
+    /// own hash, so a mismatch means the bytes are not the module the
+    /// verified journal installs; the commit is refused before any
+    /// sidecar or journal byte is installed, leaving the previous
+    /// committed replica exactly as it was.
+    #[error(
+        "replication module bytes hash {actual} is not named by the journal (named: {named:?})"
+    )]
+    ModuleHashMismatch {
+        /// Content hash of the staged module bytes.
+        actual: String,
+        /// Module hashes the post-batch journal names.
+        named: Vec<String>,
+    },
 }
 
 /// What one accepted frame did to the receiver.
@@ -179,6 +228,8 @@ pub struct DurableReceiver {
     session: Option<ReplicationTracker>,
     session_started: bool,
     staged: Option<Staged>,
+    staged_directory: Option<Vec<u8>>,
+    staged_module: Option<Vec<u8>>,
 }
 
 impl DurableReceiver {
@@ -206,6 +257,10 @@ impl DurableReceiver {
         if installing.exists() {
             fs::remove_file(&installing)?;
         }
+        let directory_installing = dir.join(DIRECTORY_INSTALLING_FILE);
+        if directory_installing.exists() {
+            fs::remove_file(&directory_installing)?;
+        }
         let journal_path = dir.join(REPLICA_JOURNAL_FILE);
         let (committed_cursor, header_version) = if journal_path.exists() {
             let bytes = fs::read(&journal_path)?;
@@ -223,6 +278,8 @@ impl DurableReceiver {
             session: None,
             session_started: false,
             staged: None,
+            staged_directory: None,
+            staged_module: None,
         })
     }
 
@@ -288,6 +345,8 @@ impl DurableReceiver {
         .ok();
         self.session_started = false;
         self.staged = None;
+        self.staged_directory = None;
+        self.staged_module = None;
     }
 
     /// Abandon the live session (disconnect): staged bytes are dropped
@@ -296,6 +355,8 @@ impl DurableReceiver {
         self.session = None;
         self.session_started = false;
         self.staged = None;
+        self.staged_directory = None;
+        self.staged_module = None;
     }
 
     /// Verify one encoded frame and stage or commit its payload.
@@ -327,6 +388,16 @@ impl DurableReceiver {
                 }
             }
         }
+        // Directory payloads are validated before the tracker sees the
+        // frame, like the snapshot-first ordering above: a facts chunk
+        // that is not complete directory-entry lines can never commit,
+        // and refusing it here leaves the session state untouched.
+        if let Some(signed) = SignedReplicationEnvelope::decode_frame(frame_bytes) {
+            if signed.envelope.kind == ReplicationKind::Directory {
+                validate_directory_payload(&signed.envelope.payload)
+                    .map_err(|error| ReceiverError::Replication(error))?;
+            }
+        }
         let (accepted, session_cursor, session_version) = {
             let tracker = self.session.as_mut().ok_or(ReceiverError::NoSession)?;
             let accepted = tracker.accept(frame_bytes)?;
@@ -353,11 +424,35 @@ impl DurableReceiver {
                     cursor_after: accepted.cursor_after,
                 })
             }
+            ReplicationKind::Directory => {
+                match self.staged_directory.as_mut() {
+                    Some(staged) => staged.extend_from_slice(&accepted.payload),
+                    None => self.staged_directory = Some(accepted.payload),
+                }
+                self.check_staged_bound()?;
+                Ok(ReceiverProgress::Staged {
+                    kind: accepted.kind,
+                    cursor_after: accepted.cursor_after,
+                })
+            }
+            ReplicationKind::Module => {
+                match self.staged_module.as_mut() {
+                    Some(staged) => staged.extend_from_slice(&accepted.payload),
+                    None => self.staged_module = Some(accepted.payload),
+                }
+                self.check_staged_bound()?;
+                Ok(ReceiverProgress::Staged {
+                    kind: accepted.kind,
+                    cursor_after: accepted.cursor_after,
+                })
+            }
             ReplicationKind::Terminal => {
                 if let Err(error) = self.commit_staged() {
                     self.session = None;
                     self.session_started = false;
                     self.staged = None;
+                    self.staged_directory = None;
+                    self.staged_module = None;
                     return Err(error);
                 }
                 self.committed_cursor = Some(session_cursor);
@@ -373,20 +468,77 @@ impl DurableReceiver {
         let len = self
             .staged
             .as_ref()
-            .map_or(0, |staged| staged.bytes().len());
+            .map_or(0, |staged| staged.bytes().len())
+            + self.staged_directory.as_ref().map_or(0, Vec::len)
+            + self.staged_module.as_ref().map_or(0, Vec::len);
         if len > MAX_STAGED_TRANSFER_BYTES {
             self.session = None;
             self.session_started = false;
             self.staged = None;
+            self.staged_directory = None;
+            self.staged_module = None;
             return Err(ReceiverError::StagedTransferTooLarge);
         }
         Ok(())
+    }
+
+    /// The journal bytes as they will stand once the staged batch
+    /// commits: a snapshot replaces the committed journal wholesale, a
+    /// tail batch appends to it, and a sidecar-only batch leaves it
+    /// unchanged.
+    fn journal_after_commit(&self) -> Result<Vec<u8>, ReceiverError> {
+        match &self.staged {
+            Some(Staged::Snapshot(bytes)) => Ok(bytes.clone()),
+            Some(Staged::Tails(bytes)) => {
+                let mut journal = self.read_journal()?;
+                journal.extend_from_slice(bytes);
+                Ok(journal)
+            }
+            None => self.read_journal(),
+        }
     }
 
     /// Make the staged batch durable. Snapshot batches install
     /// atomically (scratch file + fsync + rename + directory fsync);
     /// tail batches append and fsync.
     fn commit_staged(&mut self) -> Result<(), ReceiverError> {
+        // Per-module hash verification (#20529) runs before anything
+        // installs: when the journal as it stands after this batch
+        // names module hashes, staged module bytes must hash to one of
+        // them. A mismatch refuses the commit with the previous
+        // committed replica untouched (the terminal-frame arm poisons
+        // the session on any commit error). A journal that names no
+        // module hash carries no expectation, so un-named sidecar
+        // bytes keep the phase-5 behaviour (content-addressed store,
+        // load-time hash filter).
+        if let Some(module) = &self.staged_module {
+            if !module.is_empty() {
+                let named = journal_named_module_hashes(&self.journal_after_commit()?);
+                if !named.is_empty() {
+                    let actual = crate::world_session::module_hash(module);
+                    if !named.iter().any(|hash| hash == &actual) {
+                        return Err(ReceiverError::ModuleHashMismatch { actual, named });
+                    }
+                }
+            }
+        }
+        // Sidecars install before the journal: the journal is the
+        // commit point, so a crash here leaves the previous committed
+        // journal paired with newer sidecars — a pairing the open path
+        // filters by the journal's own subjects and module hash —
+        // never a new journal silently served with stale facts.
+        if let Some(directory) = self.staged_directory.take() {
+            self.install_directory(&directory)?;
+        }
+        if let Some(module) = self.staged_module.take() {
+            if !module.is_empty() {
+                crate::world_store::ModuleDir::new(self.dir.join("modules"))
+                    .save(&module)
+                    .map_err(|error| {
+                        ReceiverError::Io(std::io::Error::other(format!("{error:#}")))
+                    })?;
+            }
+        }
         let Some(staged) = self.staged.take() else {
             return Ok(());
         };
@@ -452,6 +604,21 @@ impl DurableReceiver {
         Ok(())
     }
 
+    /// Atomically replace the committed directory facts (scratch file
+    /// + fsync + rename + directory fsync), mirroring the snapshot
+    /// journal install.
+    fn install_directory(&self, bytes: &[u8]) -> Result<(), ReceiverError> {
+        let installing = self.dir.join(DIRECTORY_INSTALLING_FILE);
+        {
+            let mut file = File::create(&installing)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
+        fs::rename(&installing, self.dir.join(REPLICA_DIRECTORY_FILE))?;
+        self.sync_dir()?;
+        Ok(())
+    }
+
     fn sync_dir(&self) -> Result<(), ReceiverError> {
         File::open(&self.dir)?.sync_all()?;
         Ok(())
@@ -482,6 +649,56 @@ impl DurableReceiver {
         }
         Ok(())
     }
+}
+
+/// Every module hash a journal's install entries name, in journal
+/// order: the `module_hash` of each `BuilderInstalled` entry and of
+/// each committed (or host-delivered) `ProgramInstalled` event. Lines
+/// that do not decode are skipped — the journal bytes here have
+/// already passed the tracker's chain verification (staged) or
+/// [`validate_committed_journal`] (committed), so a decode failure is
+/// not this check's to re-litigate.
+fn journal_named_module_hashes(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            id_core::json_unique::from_slice_without_duplicate_keys::<JournalEntry>(line).ok()
+        })
+        .filter_map(|entry| match entry {
+            JournalEntry::BuilderInstalled { module_hash, .. } => Some(module_hash),
+            JournalEntry::Committed { event } | JournalEntry::System { event } => {
+                match event.kind {
+                    super::WorldEventKind::ProgramInstalled { module_hash, .. } => {
+                        Some(module_hash)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A directory sidecar chunk must be complete directory-entry lines:
+/// the writer chunks at entry boundaries, so a chunk that does not end
+/// at a line boundary, or whose lines do not decode as
+/// [`crate::directory::DirectoryEntry`], is malformed in the same way a
+/// journal payload would be.
+fn validate_directory_payload(payload: &[u8]) -> Result<(), super::replication::ReplicationError> {
+    use super::replication::ReplicationError;
+    if payload.is_empty() {
+        return Ok(());
+    }
+    if !payload.ends_with(b"\n") {
+        return Err(ReplicationError::MalformedPayload);
+    }
+    for line in payload.split_inclusive(|byte| *byte == b'\n') {
+        id_core::json_unique::from_slice_without_duplicate_keys::<crate::directory::DirectoryEntry>(
+            line,
+        )
+            .map_err(|_| ReplicationError::MalformedPayload)?;
+    }
+    Ok(())
 }
 
 /// If a previous tail append was interrupted (its append-pending record
@@ -534,7 +751,7 @@ fn validate_committed_journal(
     let mut header_version = None;
     let mut cursor = None;
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
-        let entry: JournalEntry = serde_json::from_slice(line)
+        let entry: JournalEntry = id_core::json_unique::from_slice_without_duplicate_keys(line)
             .map_err(|_| corrupt("a journal line does not decode as a journal entry"))?;
         match (header_version, &entry) {
             (
@@ -591,6 +808,28 @@ mod tests {
 
     fn source_of(key: &SigningKey) -> [u8; 32] {
         *key.verifying_key().as_bytes()
+    }
+
+    /// `line` (one JSON object) with an unknown key given twice in front,
+    /// which a lenient decode would collapse and ignore (#8794).
+    fn with_duplicated_key(line: &[u8]) -> Vec<u8> {
+        let mut out = br#"{"x":1,"x":2,"#.to_vec();
+        out.extend_from_slice(&line[1..]);
+        out
+    }
+
+    #[test]
+    fn a_committed_journal_line_with_a_duplicated_key_is_corrupt() {
+        let source = source_of(&signing_key(1));
+        let journal = journal_payload(1);
+        assert!(validate_committed_journal(&journal, WORLD, &source).is_ok());
+        let mut lines: Vec<&[u8]> = journal.split_inclusive(|byte| *byte == b'\n').collect();
+        let duplicated = with_duplicated_key(lines[1]);
+        lines[1] = &duplicated;
+        assert!(matches!(
+            validate_committed_journal(&lines.concat(), WORLD, &source),
+            Err(ReceiverError::CorruptReplica(_))
+        ));
     }
 
     /// Journal bytes: a `Created` header at `version` plus two entries.
@@ -725,6 +964,266 @@ mod tests {
         assert_eq!(receiver.committed_cursor(), Some(expected));
         assert_eq!(receiver.header_version(), Some(1));
         assert_eq!(receiver.read_journal().unwrap(), payload);
+    }
+
+    #[test]
+    fn sidecars_commit_with_the_snapshot_and_only_then() {
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let source = source_of(&key);
+        let mut receiver = receiver(&dir, &key);
+        receiver.begin_session(NONCE);
+        let payload = journal_payload(1);
+        let envelope =
+            ReplicationEnvelope::snapshot(WORLD, source, 1, NONCE, [0; 32], payload.clone())
+                .unwrap();
+        let cursor = envelope.cursor_after;
+        let frame = sign(envelope, &key);
+        let mut prev = frame_digest(&frame);
+        receiver.accept_frame(&frame).unwrap();
+
+        // Directory facts and module bytes ride the batch, chunked.
+        let facts = {
+            let entry = crate::directory::DirectoryEntry::TierSet {
+                tier: crate::directory::Tier::Verified,
+                scopes: 3,
+            };
+            let mut bytes = serde_json::to_vec(&entry).unwrap();
+            bytes.push(b'\n');
+            bytes
+        };
+        let directory =
+            ReplicationEnvelope::directory(WORLD, source, 1, NONCE, cursor, prev, facts.clone());
+        let frame = sign(directory, &key);
+        prev = frame_digest(&frame);
+        receiver.accept_frame(&frame).unwrap();
+
+        let wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x42];
+        for chunk in wasm.chunks(4) {
+            let module =
+                ReplicationEnvelope::module(WORLD, source, 1, NONCE, cursor, prev, chunk.to_vec());
+            let frame = sign(module, &key);
+            prev = frame_digest(&frame);
+            receiver.accept_frame(&frame).unwrap();
+        }
+
+        // Nothing is durable before the terminal frame.
+        assert!(!dir.path().join(REPLICA_DIRECTORY_FILE).exists());
+        assert!(!dir.path().join("modules").exists());
+        assert_eq!(receiver.committed_cursor(), None);
+
+        let terminal = ReplicationEnvelope::terminal(WORLD, source, 1, NONCE, cursor, prev);
+        assert_eq!(
+            receiver.accept_frame(&sign(terminal, &key)).unwrap(),
+            ReceiverProgress::Committed { cursor }
+        );
+        assert_eq!(receiver.read_journal().unwrap(), payload);
+        assert_eq!(
+            std::fs::read(dir.path().join(REPLICA_DIRECTORY_FILE)).unwrap(),
+            facts
+        );
+        let hash = crate::world_session::module_hash(&wasm);
+        assert_eq!(
+            std::fs::read(dir.path().join("modules").join(format!("{hash}.wasm"))).unwrap(),
+            wasm
+        );
+
+        // A later batch whose sidecars never reach a terminal leaves
+        // the committed sidecars exactly as they were.
+        receiver.begin_session(NONCE);
+        let envelope =
+            ReplicationEnvelope::snapshot(WORLD, source, 1, NONCE, [0; 32], payload.clone())
+                .unwrap();
+        let frame = sign(envelope, &key);
+        let prev = frame_digest(&frame);
+        receiver.accept_frame(&frame).unwrap();
+        let other_facts = {
+            let entry = crate::directory::DirectoryEntry::TierSet {
+                tier: crate::directory::Tier::Verified,
+                scopes: 1,
+            };
+            let mut bytes = serde_json::to_vec(&entry).unwrap();
+            bytes.push(b'\n');
+            bytes
+        };
+        let directory =
+            ReplicationEnvelope::directory(WORLD, source, 1, NONCE, cursor, prev, other_facts);
+        receiver.accept_frame(&sign(directory, &key)).unwrap();
+        receiver.abort_session();
+        assert_eq!(
+            std::fs::read(dir.path().join(REPLICA_DIRECTORY_FILE)).unwrap(),
+            facts
+        );
+    }
+
+    /// Journal bytes whose install entry names `module_hash`:
+    /// a `Created` header, a `BuilderInstalled` for the hash, and a
+    /// capability grant. The header version is
+    /// `JOURNAL_VERSION_EXECUTION_PROFILE` (2), the version
+    /// `BuilderInstalled` entries require.
+    const MODULE_JOURNAL_VERSION: u32 = 2;
+
+    fn journal_payload_with_module(module_hash: &str) -> Vec<u8> {
+        let entries = [
+            JournalEntry::Created {
+                world_id: WORLD.to_string(),
+                version: MODULE_JOURNAL_VERSION,
+            },
+            JournalEntry::BuilderInstalled {
+                by: 0,
+                module_hash: module_hash.to_string(),
+                seed: 0,
+            },
+            JournalEntry::CapsGranted {
+                granted: vec!["chat".to_string()],
+            },
+        ];
+        entries.iter().flat_map(journal_entry_line).collect()
+    }
+
+    /// Drive one snapshot batch carrying `payload` plus `wasm` as
+    /// module-frame chunks, returning the terminal frame's result.
+    fn feed_snapshot_with_module(
+        receiver: &mut DurableReceiver,
+        key: &SigningKey,
+        nonce: [u8; SESSION_NONCE_BYTES],
+        payload: &[u8],
+        wasm: &[u8],
+    ) -> Result<ReceiverProgress, ReceiverError> {
+        let source = source_of(key);
+        let envelope = ReplicationEnvelope::snapshot(
+            WORLD,
+            source,
+            MODULE_JOURNAL_VERSION,
+            nonce,
+            [0; 32],
+            payload.to_vec(),
+        )
+        .unwrap();
+        let cursor = envelope.cursor_after;
+        let frame = sign(envelope, key);
+        let mut prev = frame_digest(&frame);
+        receiver.accept_frame(&frame).unwrap();
+        for chunk in wasm.chunks(4) {
+            let module = ReplicationEnvelope::module(
+                WORLD,
+                source,
+                MODULE_JOURNAL_VERSION,
+                nonce,
+                cursor,
+                prev,
+                chunk.to_vec(),
+            );
+            let frame = sign(module, key);
+            prev = frame_digest(&frame);
+            receiver.accept_frame(&frame).unwrap();
+        }
+        let terminal = ReplicationEnvelope::terminal(
+            WORLD,
+            source,
+            MODULE_JOURNAL_VERSION,
+            nonce,
+            cursor,
+            prev,
+        );
+        receiver.accept_frame(&sign(terminal, key))
+    }
+
+    #[test]
+    fn module_bytes_matching_the_journal_named_hash_commit_and_persist() {
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let mut receiver = receiver(&dir, &key);
+        let wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x42];
+        let hash = crate::world_session::module_hash(&wasm);
+        let payload = journal_payload_with_module(&hash);
+        receiver.begin_session(NONCE);
+        let progress =
+            feed_snapshot_with_module(&mut receiver, &key, NONCE, &payload, &wasm).unwrap();
+        assert!(matches!(progress, ReceiverProgress::Committed { .. }));
+        assert_eq!(receiver.read_journal().unwrap(), payload);
+        assert_eq!(
+            std::fs::read(dir.path().join("modules").join(format!("{hash}.wasm"))).unwrap(),
+            wasm
+        );
+    }
+
+    #[test]
+    fn module_bytes_with_a_mismatched_hash_are_refused_and_the_previous_journal_is_preserved() {
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let mut receiver = receiver(&dir, &key);
+        // Commit a first replica with no module sidecar.
+        let first = journal_payload(1);
+        receiver.begin_session(NONCE);
+        let committed = feed_snapshot(&mut receiver, &key, NONCE, 1, &first);
+        assert!(matches!(committed, ReceiverProgress::Committed { .. }));
+
+        // The next batch's journal installs module A, but the module
+        // frames carry different bytes (module B): the commit must be
+        // refused, the previous journal preserved, and B never stored.
+        let wasm_a: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x42];
+        let wasm_b: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x05, 0x00, 0x00, 0x00, 0x99];
+        let hash_a = crate::world_session::module_hash(&wasm_a);
+        let hash_b = crate::world_session::module_hash(&wasm_b);
+        let payload = journal_payload_with_module(&hash_a);
+        receiver.begin_session(NONCE2);
+        let error =
+            feed_snapshot_with_module(&mut receiver, &key, NONCE2, &payload, &wasm_b).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ReceiverError::ModuleHashMismatch { ref actual, ref named }
+                    if actual == &hash_b && named == &vec![hash_a.clone()]
+            ),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(receiver.read_journal().unwrap(), first);
+        assert!(
+            !dir.path()
+                .join("modules")
+                .join(format!("{hash_b}.wasm"))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn malformed_directory_frame_is_refused_before_the_tracker() {
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let source = source_of(&key);
+        let mut receiver = receiver(&dir, &key);
+        receiver.begin_session(NONCE);
+        let payload = journal_payload(1);
+        let envelope =
+            ReplicationEnvelope::snapshot(WORLD, source, 1, NONCE, [0; 32], payload).unwrap();
+        let cursor = envelope.cursor_after;
+        let frame = sign(envelope, &key);
+        let prev = frame_digest(&frame);
+        receiver.accept_frame(&frame).unwrap();
+
+        let directory = ReplicationEnvelope::directory(
+            WORLD,
+            source,
+            1,
+            NONCE,
+            cursor,
+            prev,
+            b"{\"entry\":\"nope\"}\n".to_vec(),
+        );
+        let error = receiver.accept_frame(&sign(directory, &key)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ReceiverError::Replication(
+                    super::super::replication::ReplicationError::MalformedPayload
+                )
+            ),
+            "unexpected error: {error:?}"
+        );
+        // The refusal touched neither the committed state nor the disk.
+        assert_eq!(receiver.committed_cursor(), None);
+        assert!(!dir.path().join(REPLICA_DIRECTORY_FILE).exists());
     }
 
     #[test]

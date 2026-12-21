@@ -27,10 +27,14 @@
 //   itself and its run log names "requested via dashboard, action
 //   da-…".
 // - kind "session" — routed by the action's sessionSource: the
-//   orchestration pass consumes the OpenCode sources
-//   ("opencode-sandbox", "opencode-laptop") for poke/answer/stop.
-//   Sources with no live control channel (claude-code, cron) render
-//   no enabled controls.
+//   fast session-action consumer (a dedicated minutely cron,
+//   #10118) consumes the OpenCode laptop source
+//   ("opencode-laptop") for poke/answer/stop, so an answer lands
+//   inside the question tool's ~600 s live window; it also rejects
+//   "opencode-sandbox" actions (that server is retired). The
+//   orchestration pass no longer polls this slice. Sources with no
+//   live control channel (claude-code, cron) render no enabled
+//   controls.
 // - kind "preference" — the orchestration pass: set-delegation-default
 //   records the standing auto toggle (#1290; Drew's 2026-10-27 decision
 //   is the initial record). The aggregator also reads these records to
@@ -138,7 +142,7 @@ export const VERBS_BY_KIND: Record<DashActionKind, readonly DashActionVerb[]> = 
 const ACTION_KINDS = new Set<DashActionKind>(["triage", "status-request", "session", "preference"]);
 export const ACTION_STATES = new Set(["new", "applied", "rejected", "superseded"]);
 
-function actionRecordProblem(value: unknown): string | null {
+export function actionRecordProblem(value: unknown): string | null {
   if (!isRecord(value)) return "record must be an object";
   if (!isNonEmptyString(value.id)) return "id must be a non-empty string";
   if (!isObjectRef(value.objectRef)) return "objectRef must be a non-empty ref string";
@@ -159,6 +163,11 @@ function actionRecordProblem(value: unknown): string | null {
   // a string so dedupe comparisons have their intended semantics.
   if (value.clientToken !== undefined && !isNonEmptyString(value.clientToken)) {
     return "clientToken must be a non-empty string when present";
+  }
+  // Pre-origin audit rows remain readable; a present origin must carry
+  // all three correlation IDs (#18559).
+  if (value.origin !== undefined && !validateOrigin(value.origin)) {
+    return "origin must have non-empty sessionId, turnId, and proposalId when present";
   }
   // Historical payloads are intentionally only required to be records;
   // individual verbs tolerate older payload shapes at their consumers.
@@ -194,6 +203,16 @@ export interface DashActionPayload {
    *  with the still-live proposal. */
   proposalRunId?: string;
   proposalUpdatedAt?: string;
+  /** dismiss (#24434): the deterministic snapshot of the published
+   *  item's decision-bearing material facts at dismissal time, plus
+   *  its fingerprint (JSON of the snapshot). Captured by the action
+   *  route from the current published TierItem — no store schema
+   *  change, it rides the payload. A later render whose item
+   *  fingerprint differs resurfaces the card with the changed fact
+   *  cited; a dismiss WITHOUT these fields is a legacy dismissal and
+   *  resurfaces once with that explained (see card-state.ts). */
+  dismissedFacts?: Record<string, unknown>;
+  dismissedFingerprint?: string;
   /** set-delegation-default: the standing auto toggle value. */
   standingAuto?: boolean;
   /** set-needs-order: the Needs-you card ordering (#1456). "urgency" is
@@ -206,6 +225,32 @@ export interface DashActionPayload {
   /** rename-view / delete-view / set-default-view: the view id in the
    *  views store (#1276). Absent on set-default-view = clear default. */
   viewId?: string;
+}
+
+/** #18559 (#1255 v1 slice 2): where a confirmed action came from, when
+ *  it was confirmed from a conversational proposal. Carries only the
+ *  correlation IDs — never the raw transcript — so an auditor can move
+ *  from the action to the turn's cited source references. */
+export interface DashActionOrigin {
+  /** Conversation session ID (browser-owned, #1255 design). */
+  sessionId: string;
+  /** The turn that produced the proposal. */
+  turnId: string;
+  /** The proposal that was confirmed. */
+  proposalId: string;
+}
+
+export function validateOrigin(value: unknown): DashActionOrigin | null {
+  if (typeof value !== "object" || value === null) return null;
+  const o = value as Record<string, unknown>;
+  for (const key of ["sessionId", "turnId", "proposalId"] as const) {
+    if (!isNonEmptyString(o[key]) || (o[key] as string).length > 200) return null;
+  }
+  return {
+    sessionId: o.sessionId as string,
+    turnId: o.turnId as string,
+    proposalId: o.proposalId as string,
+  };
 }
 
 export interface DashAction {
@@ -235,6 +280,8 @@ export interface DashAction {
   supersedes?: string;
   /** Existing answer action this rejected attempt duplicates. */
   duplicateOf?: string;
+  /** #18559: conversational origin, when confirmed from an /ask proposal. */
+  origin?: DashActionOrigin;
 }
 
 export interface ActionsFile {
@@ -253,6 +300,8 @@ export interface NewAction {
   payload: DashActionPayload;
   author: DashAuthor;
   supersedes?: string;
+  /** #18559: conversational origin, when confirmed from an /ask proposal. */
+  origin?: DashActionOrigin;
 }
 
 /** The question slots an answer action claims. Survey and option answers
@@ -461,6 +510,16 @@ export function validateNewAction(body: unknown): { ok: true; value: NewAction }
     sessionSource = b.sessionSource as NewAction["sessionSource"];
   }
   const supersedes = cleanText(b.supersedes, 200);
+  // #18559: a conversational origin is optional, but when present it
+  // must carry all three correlation IDs.
+  let origin: DashActionOrigin | undefined;
+  if (b.origin !== undefined) {
+    const parsed = validateOrigin(b.origin);
+    if (!parsed) {
+      return { ok: false, error: "origin must have non-empty sessionId, turnId, and proposalId" };
+    }
+    origin = parsed;
+  }
 
   // Per-verb required payload — the boundary rules the consumers rely on.
   if (verb === "snooze" && payload.until === undefined) {
@@ -540,6 +599,7 @@ export function validateNewAction(body: unknown): { ok: true; value: NewAction }
       payload,
       author,
       ...(supersedes ? { supersedes } : {}),
+      ...(origin ? { origin } : {}),
     },
   };
 }
@@ -557,16 +617,29 @@ export function newClientToken(): string {
   return `ct-${Date.now().toString(36)}-${rand}`;
 }
 
+export interface ActionsRemote {
+  loadAll(): Promise<DashAction[]>;
+  /** Upsert the store's full current record set. History is never
+   *  deleted; state transitions ride the same rows. */
+  saveAll(actions: readonly DashAction[]): Promise<void>;
+}
+
 export class ActionsStore {
   private actions: DashAction[] = [];
   private fileExtras: Record<string, unknown> = {};
   private loadPromise: Promise<void> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
   private writeSeq = 0;
+  // Serializes add() so a candidate built from the current state cannot
+  // be committed over a concurrent add built from the same base (#24807).
+  private addChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly file: string,
     private readonly archive: StoreArchive = archiveStoreBytes,
+    /** #6815: when set, the store uses this backend instead of the file.
+     *  The file is then never read or written (no dual write). */
+    private readonly remote?: ActionsRemote,
   ) {}
 
   // The load is memoized as a single promise (#1509): the old
@@ -579,6 +652,11 @@ export class ActionsStore {
   }
 
   private async doLoad(): Promise<void> {
+    if (this.remote) {
+      this.actions = await this.remote.loadAll();
+      this.fileExtras = {};
+      return;
+    }
     // #1452: a missing file is the only silent empty start ("no store
     // yet"). An unparseable or wrongly-shaped file is NOT an empty
     // store: it is the append-only audit history, so quarantine the
@@ -645,10 +723,28 @@ export class ActionsStore {
     );
     const valid: DashAction[] = [];
     const invalid: InvalidStoreRecord[] = [];
+    // Cross-row check (#9580, following the ViewsStore precedent in
+    // views.ts): the per-record validator cannot see that two valid
+    // rows share one id. Id-addressed consumers use find-first, so a
+    // duplicate silently shadows the later row while counts include
+    // both. Treat each later duplicate as an invalid record: it goes
+    // through the same #4151 quarantine (archive + diagnostics naming
+    // the row index and id) and never reaches the active store.
+    const firstIndexById = new Map<string, number>();
     parsed.actions.forEach((action, index) => {
       const reason = actionRecordProblem(action);
-      if (reason) invalid.push({ index, reason });
-      else valid.push(action as DashAction);
+      if (reason) {
+        invalid.push({ index, reason });
+        return;
+      }
+      const id = (action as DashAction).id;
+      const firstIndex = firstIndexById.get(id);
+      if (firstIndex !== undefined) {
+        invalid.push({ index, reason: `duplicates id "${id}" (first occurrence at row ${firstIndex})` });
+        return;
+      }
+      firstIndexById.set(id, index);
+      valid.push(action as DashAction);
     });
     this.actions = valid;
     if (invalid.length > 0) {
@@ -664,10 +760,19 @@ export class ActionsStore {
   }
 
   // Serialized persists + unique temp path per write - see
-  // CommentsStore.persist (#1509).
-  private persist(): Promise<void> {
+  // CommentsStore.persist (#1509). The record set is snapshotted at
+  // call time (#24807): a persist queued behind another write must not
+  // pick up records that have not themselves been committed yet — the
+  // caller passes its candidate set explicitly when the live set is
+  // not yet the committed one.
+  private persist(snapshot?: readonly DashAction[]): Promise<void> {
+    const records = [...(snapshot ?? this.actions)];
     const run = this.writeChain.then(async () => {
-      const data = { ...this.fileExtras, version: 1 as const, actions: this.actions };
+      if (this.remote) {
+        await this.remote.saveAll(records);
+        return;
+      }
+      const data = { ...this.fileExtras, version: 1 as const, actions: records };
       await mkdir(dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp-${process.pid}-${++this.writeSeq}`;
       await writeFile(tmp, JSON.stringify(data, null, 2));
@@ -680,6 +785,11 @@ export class ActionsStore {
   async all(): Promise<DashAction[]> {
     await this.load();
     return [...this.actions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async byClientToken(clientToken: string): Promise<DashAction | null> {
+    await this.load();
+    return this.actions.find((action) => action.clientToken === clientToken) ?? null;
   }
 
   async forObject(objectRef: string): Promise<DashAction[]> {
@@ -719,6 +829,15 @@ export class ActionsStore {
    * reply is new work, not a duplicate (Codex P1 on PR #4024).
    */
   async add(input: NewAction): Promise<{ action: DashAction; created: boolean; duplicateOf?: string }> {
+    const run = this.addChain.then(() => this.doAdd(input));
+    this.addChain = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  }
+
+  private async doAdd(input: NewAction): Promise<{ action: DashAction; created: boolean; duplicateOf?: string }> {
     await this.load();
     const existing = this.actions.find((a) => a.clientToken === input.clientToken);
     if (existing) return { action: existing, created: false };
@@ -758,6 +877,7 @@ export class ActionsStore {
       createdAt: new Date().toISOString(),
       state: duplicate ? "rejected" : "new",
       ...(input.supersedes ? { supersedes: input.supersedes } : {}),
+      ...(input.origin ? { origin: input.origin } : {}),
       ...(duplicate
         ? {
             duplicateOf: duplicate.id,
@@ -765,12 +885,21 @@ export class ActionsStore {
           }
         : {}),
     };
-    this.actions.push(action);
+    // #24807: build the candidate state and persist IT before it
+    // becomes visible. The live array is only replaced after the
+    // persist succeeds, so a failed add is never readable, never
+    // supersedes its predecessor, and can never be written by a later
+    // successful persist; retrying the same clientToken afterwards
+    // starts from the un-published state and creates exactly one
+    // record.
+    const candidate: DashAction[] = [...this.actions, action];
     if (!duplicate && input.supersedes) {
-      const old = this.actions.find((a) => a.id === input.supersedes);
-      if (old && old.state === "new") old.state = "superseded";
+      const idx = candidate.findIndex((a) => a.id === input.supersedes);
+      const old = candidate[idx];
+      if (old && old.state === "new") candidate[idx] = { ...old, state: "superseded" };
     }
-    await this.persist();
+    await this.persist(candidate);
+    this.actions = candidate;
     return { action, created: true, ...(duplicate ? { duplicateOf: duplicate.id } : {}) };
   }
 

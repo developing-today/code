@@ -398,9 +398,13 @@ func DaemonSearchDirs(primary string) []string {
 	return out
 }
 
-// ProcessAlive reports whether pid names a process that still exists.
-// Signal 0 probes without delivering anything; EPERM means the process is
-// there but owned by somebody else, which is still alive.
+// ProcessAlive reports whether pid names a process that is still
+// running. Signal 0 probes without delivering anything; EPERM means the
+// process is there but owned by somebody else, which is still alive. A
+// zombie — a process that has exited but not been reaped — probes as
+// present under signal 0 yet will never run again, so it reads as dead
+// (#16312): where PID 1 does not reap orphans, a stopped daemon would
+// otherwise read as alive forever.
 func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -410,7 +414,10 @@ func ProcessAlive(pid int) bool {
 		return false
 	}
 	err = proc.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
+	if err != nil {
+		return errors.Is(err, syscall.EPERM)
+	}
+	return !processExited(pid)
 }
 
 // PruneStale removes this state directory's daemon records whose process
@@ -519,8 +526,14 @@ func (p Paths) ListDaemons() []Info {
 	return out
 }
 
+// envJoin is sub under the XDG base directory env names, or "" when the
+// variable is unset, empty or relative. The XDG base-directory spec says a
+// relative value is invalid and must be ignored, and the home-resolution
+// contract (#5762, #11205) agrees: a relative override would put state
+// under whatever directory the process happens to run in. The plugin's
+// stateDir (plugin/core/daemon.ts) mirrors this.
 func envJoin(env, sub string) string {
-	if v := os.Getenv(env); v != "" {
+	if v := os.Getenv(env); v != "" && filepath.IsAbs(v) {
 		return filepath.Join(v, sub)
 	}
 	return ""

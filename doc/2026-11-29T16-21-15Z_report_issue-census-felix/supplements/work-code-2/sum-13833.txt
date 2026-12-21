@@ -1,0 +1,10 @@
+=== ISSUE 13833 ===
+fleet gh: no cache daemon answered (tried 127.0.0.1:4802, 100.99.113.103:4802: cache daemon 127.0.0.1:4802: connect failed: Connection refused (os error 111); cache daemon 100.99.113.103:4802: connect failed: Operation not permitted (os error 1)); resolving in-process
+
+--- COMMENTS (last 4) ---
+2026-11-29T13:21:55Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-S state=claimed --> Felix lane 0640-S CLAIM (2026-11-29): taking the remaining bounded slice of #13833 criterion 3 — the edge-side half PR #15960 did not implement: compare the ed
+2026-11-29T13:44:32Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-S state=pr-open --> Felix lane 0640-S progress (2026-11-29): PR #16804 open with the criterion-3 comparison slice.  - `release.mjs` stamps the released commit's tree beside VERSIO
+2026-11-29T13:48:28Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=archer lane=0737-E kind=resolution --> Lane 0737-E (alpha DRIVE, 2026-11-29) landed PR #16804 MERGED 0fc743b2bf310aeedd7a123232d26bb6c8a59a4b under standing merge authority after full-diff verifi
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh

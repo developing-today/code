@@ -11,6 +11,7 @@ Run: python3 -I uri_codec_reference.py self-test
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import random
 import re
 import sys
@@ -28,6 +29,12 @@ _UNRESERVED = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 )
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+# SHA-256 of the deterministic self-test corpus: the 10,000 array URIs then
+# the 10,000 content URIs, each followed by "\n". The Rust
+# (crates/id-core/tests/id_uri_property.rs) and TypeScript
+# (hosted-worker/test/id-uri-vectors.test.ts) conformance suites replay the
+# same draws and pin the same digest.
+CORPUS_SHA256 = "390eaa67a9f94e9034fb8ba77596b14be2765403606b52abfb6c1a4ff9af7fac"
 
 
 @dataclass(frozen=True)
@@ -61,7 +68,11 @@ def _pct_decode(component: str) -> bytes:
     while i < len(component):
         ch = component[i]
         if ch == "%":
-            if i + 2 >= len(component) or component[i + 1] not in _HEX or component[i + 2] not in _HEX:
+            if (
+                i + 2 >= len(component)
+                or component[i + 1] not in _HEX
+                or component[i + 2] not in _HEX
+            ):
                 raise UriError("malformed_percent_escape")
             out.append(int(component[i + 1 : i + 3], 16))
             i += 3
@@ -189,7 +200,9 @@ def self_test() -> int:
         "id://local/main/v1/array/~": ArrayId("local", "main", (None,)),
         "id://local/main/v1/array/b.": ArrayId("local", "main", (b"",)),
         "id://local/main/v1/array/b.%2F": ArrayId("local", "main", (b"/",)),
-        "id://local/wiki/v1/array/b.us%20president.md": ArrayId("local", "wiki", (b"us president.md",)),
+        "id://local/wiki/v1/array/b.us%20president.md": ArrayId(
+            "local", "wiki", (b"us president.md",)
+        ),
         "id://local/%E9%9B%AA%2F%C3%A9/v1/array": ArrayId("local", "雪/é", ()),
     }
     for uri, expected in vectors.items():
@@ -198,8 +211,7 @@ def self_test() -> int:
         assert format_array(got) == uri
 
     empty_blake3 = bytes.fromhex(
-        "af1349b9f5f9a1a6a0404dea36dcc949"
-        "9bcb25c9adc112b7cc9a93cae41f3262"
+        "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     )
     content_uri = (
         "id://local/main/v1/content/raw-blake3-256."
@@ -237,6 +249,7 @@ def self_test() -> int:
             raise AssertionError(f"accepted malformed URI: {uri!r}")
 
     rng = random.Random(0x9117_2026)
+    corpus = hashlib.sha256()
     alphabet = [None, b"", b"/", b"%", b"~", bytes(range(256)), "雪/é".encode()]
     for _ in range(10_000):
         namespace = rng.choice(["ns", "雪/é", "café%path"]) + "".join(
@@ -244,7 +257,9 @@ def self_test() -> int:
         )
         count = rng.randrange(0, 10)
         slots = tuple(
-            rng.choice(alphabet) if rng.randrange(0, 3) else rng.randbytes(rng.randrange(0, 17))
+            rng.choice(alphabet)
+            if rng.randrange(0, 3)
+            else rng.randbytes(rng.randrange(0, 17))
             for _ in range(count)
         )
         address = ArrayId("local", namespace, slots)
@@ -252,6 +267,7 @@ def self_test() -> int:
         reparsed = parse(uri)
         assert reparsed == address, (address, uri, reparsed)
         assert format_array(reparsed) == uri
+        corpus.update(uri.encode("ascii") + b"\n")
 
     # Content syntax has its own deterministic generator and typed formatter.
     for _ in range(10_000):
@@ -260,6 +276,9 @@ def self_test() -> int:
         reparsed = parse(uri)
         assert reparsed == content, (content, uri, reparsed)
         assert format_content(reparsed) == uri
+        corpus.update(uri.encode("ascii") + b"\n")
+    if corpus.hexdigest() != CORPUS_SHA256:
+        raise AssertionError(f"corpus digest changed: {corpus.hexdigest()}")
 
     for invalid_content in (
         ContentId("local", "main", _PROFILE, b"short"),
@@ -285,7 +304,8 @@ def self_test() -> int:
 
     print(
         f"PASS: {len(vectors)} array vectors + 1 content golden, {len(bad)} malformed cases, "
-        "10000 deterministic array and 10000 content round trips"
+        "10000 deterministic array and 10000 content round trips, "
+        f"corpus sha256 {CORPUS_SHA256}"
     )
     return 0
 

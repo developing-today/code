@@ -1,25 +1,10 @@
 name: research-workflow
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - ".agents/**"
-      - "planning/**"
-      - "doc/README.md"
-      - "doc/DOCUMENTATION_PROTOCOL.md"
-      - "doc/**/main.md"
-      - "doc/**/transcript.txt"
-      - "doc/**/concepts/**"
-      - "doc/**/notes/**"
-      - "doc/**/receipts/**"
-      - "doc/**/decisions/**"
-      - "scripts/*research*workflow*.py"
-      - "scripts/tests/test_*workflow*.py"
-      - "scripts/tests/test_plan_check.py"
-      - ".github/workflows/research-workflow.yml"
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -46,8 +31,8 @@ jobs:
       matrix:
         python-version: ["3.12", "3.14"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Exercise lossless intake and validation failures

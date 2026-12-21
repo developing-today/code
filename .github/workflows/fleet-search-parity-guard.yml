@@ -8,10 +8,21 @@ name: fleet-search-parity-guard
 # parity headers, or the fleet verb silently stops rendering service
 # envelopes byte-identically to atlas-search. Pure bash -- no nix, no
 # toolchain -- so this stays a seconds-long basic check.
+#
+# Runs on any push to main or PR touching the paired copies or the
+# guard itself (#15653: the dispatch-only era missed two silent
+# divergences), and still by hand.
 
 on:
   workflow_dispatch:
-
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/atlas-search/crates/atlas-search/src/**"
+      - "pkgs/fleet/crates/fleet-search/src/**"
+      - ".github/scripts/check-fleet-search-parity.sh"
+      - ".github/scripts/check-fleet-search-parity.test.sh"
+      - ".github/workflows/fleet-search-parity-guard.yml"
 permissions:
   contents: read
 
@@ -21,11 +32,11 @@ concurrency:
 
 jobs:
   parity-guard:
-    name: "basic: fleet-search pyjson/render parity (#5920)"
+    name: "basic: fleet-search/atlas-search parity (#5920)"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Guard contract tests (#5920)
         run: bash .github/scripts/check-fleet-search-parity.test.sh
       - name: Check fleet-search writers match atlas-search (#5433)

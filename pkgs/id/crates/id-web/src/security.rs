@@ -125,12 +125,28 @@ fn host_only(authority: &str) -> String {
 fn authority_normalized(authority: &str) -> String {
     let a = authority.trim().to_lowercase();
     if let Some(rest) = a.strip_prefix('[') {
-        // IPv6 literal: [::1]:3000 or [::1]
-        let mut parts = rest.splitn(2, ']');
-        let host = parts.next().unwrap_or("");
-        return match parts.next().and_then(|tail| tail.strip_prefix(':')) {
-            Some(port) if !port.is_empty() => format!("[{host}]:{port}"),
-            _ => format!("[{host}]"),
+        // IPv6 literal: [::1]:3000 or [::1] -- validate the WHOLE bracketed
+        // authority before normalizing (#8880), exactly as host_only does
+        // for the Host side (#8776). Only an empty tail or a colon +
+        // numeric port may follow the closing bracket; anything else
+        // (trailing host text, a non-numeric or empty port, a missing
+        // bracket) is malformed and must not reduce to the bracketed
+        // authority, or a malformed Origin such as
+        // http://[::1]attacker.example would normalize to [::1] and pass
+        // the guard against Host [::1]. Malformed authorities return the
+        // full text, which matches no valid normalized authority.
+        let Some((host, tail)) = rest.split_once(']') else {
+            return a.clone();
+        };
+        if tail.is_empty() {
+            return format!("[{host}]");
+        }
+        return match tail
+            .strip_prefix(':')
+            .filter(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        {
+            Some(port) => format!("[{host}]:{port}"),
+            None => a.clone(),
         };
     }
     match a
@@ -199,7 +215,12 @@ fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
 /// (#5746). Built only from the request URI, so the result is always a
 /// same-origin relative reference and never an open redirect.
 fn clean_bootstrap_target(uri: &axum::http::Uri) -> String {
-    let path = uri.path();
+    // A leading `//` (or `/\`, which browsers normalise to `//`) would make
+    // the Location a network-path reference to another host (#8383), so
+    // collapse any leading run of slashes/backslashes to a single `/`.
+    let raw = uri.path();
+    let rest = raw.trim_start_matches(['/', '\\']);
+    let path = format!("/{rest}");
     let kept: Vec<&str> = uri
         .query()
         .map(|q| {
@@ -372,6 +393,31 @@ mod tests {
         assert_eq!(host_only("[::1]:3000"), "::1");
     }
 
+    #[test]
+    fn authority_normalized_rejects_malformed_bracketed_authorities() {
+        // Oracle (#8880): a bracketed authority normalizes to the bracketed
+        // form ONLY when it is well-formed -- bracketed host, optionally
+        // followed by a colon and a numeric port. A malformed authority
+        // must NOT reduce to the bracketed authority, or the Origin guard
+        // would trust a mere prefix (Origin http://[::1]attacker.example
+        // vs Host [::1]).
+        for malformed in [
+            "[::1]attacker.example",
+            "[::1]attacker.example:3000",
+            "[::1]:abc",
+            "[::1]:",
+            "[::1",
+            "[::1]]",
+        ] {
+            assert_ne!(authority_normalized(malformed), "[::1]", "{malformed}");
+            assert_ne!(authority_normalized(malformed), "[::1]:3000", "{malformed}");
+        }
+        // Valid controls still normalize, port included (#814).
+        assert_eq!(authority_normalized("[::1]"), "[::1]");
+        assert_eq!(authority_normalized("[::1]:3000"), "[::1]:3000");
+        assert_eq!(authority_normalized("[::1]:9999"), "[::1]:9999");
+    }
+
     use proptest::prelude::*;
 
     proptest! {
@@ -400,6 +446,43 @@ mod tests {
                 prop_assert_eq!(host_only(&authority), host.to_owned(), "{}", authority);
             } else {
                 prop_assert_ne!(host_only(&authority), host.to_owned(), "{}", authority);
+            }
+        }
+
+        #[test]
+        fn bracketed_authority_normalizes_only_for_valid_tails(
+            host in proptest::sample::select(vec!["::1", "::", "fe80::1", "2001:db8::1"]),
+            tail in "[!-~]{0,12}",
+        ) {
+            // Oracle (#8880): authority_normalized of a bracketed authority
+            // returns the bracketed normalized form ONLY when the tail
+            // after the closing bracket is empty or a colon followed by a
+            // non-empty all-digit port. Every other tail leaves the
+            // authority unreduced, so it can never equal a valid Host
+            // authority. The fixed examples in
+            // authority_normalized_rejects_malformed_bracketed_authorities
+            // are the regression smoke tests for this invariant.
+            let authority = format!("[{host}]{tail}");
+            let valid_tail = tail.is_empty()
+                || tail
+                    .strip_prefix(':')
+                    .is_some_and(|port| {
+                        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                    });
+            if valid_tail {
+                prop_assert_eq!(
+                    authority_normalized(&authority),
+                    authority.to_lowercase(),
+                    "{}",
+                    authority
+                );
+            } else {
+                prop_assert_ne!(
+                    authority_normalized(&authority),
+                    format!("[{host}]"),
+                    "{}",
+                    authority
+                );
             }
         }
 
@@ -469,7 +552,7 @@ mod tests {
     #[tokio::test]
     async fn public_bind_skips_host_check() {
         let sec = WebSecurity::for_bind("0.0.0.0".parse().unwrap(), None, &[]);
-        assert!(sec.allowed_hosts.is_empty());
+        assert_eq!(sec.allowed_hosts, [] as [String; 0]);
         let r = call(
             app(sec),
             get_req("anything.example").body(Body::empty()).unwrap(),
@@ -649,6 +732,43 @@ mod tests {
         assert_eq!(bad.status(), StatusCode::FORBIDDEN);
     }
 
+    #[tokio::test]
+    async fn malformed_bracketed_origin_is_refused() {
+        // #8880 regression: a malformed bracketed Origin authority must
+        // not normalize to the bracketed host and pass against Host [::1].
+        for origin in [
+            "http://[::1]attacker.example",
+            "http://[::1]attacker.example:3000",
+            "http://[::1]:abc",
+            "http://[::1",
+        ] {
+            let r = call(
+                app(loopback()),
+                get_req("[::1]")
+                    .header(header::ORIGIN, origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{origin}");
+        }
+        // Valid bracketed controls still pass the Origin guard (#814).
+        for (host, origin) in [
+            ("[::1]", "http://[::1]"),
+            ("[::1]:3000", "http://[::1]:3000"),
+        ] {
+            let r = call(
+                app(loopback()),
+                get_req(host)
+                    .header(header::ORIGIN, origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(r.status(), StatusCode::OK, "{origin} vs {host}");
+        }
+    }
+
     fn with_token() -> WebSecurity {
         WebSecurity {
             token: Some("s3cret".to_owned()),
@@ -781,6 +901,31 @@ mod tests {
         assert!(set.starts_with("id_token=s3cret"), "{set}");
         assert!(set.contains("HttpOnly"));
         assert!(set.contains("SameSite=Strict"));
+    }
+
+    #[tokio::test]
+    async fn query_bootstrap_redirect_never_leaves_origin_for_multi_slash_paths() {
+        for (target, want) in [
+            ("//evil.example/path?token=s3cret", "/evil.example/path"),
+            ("///evil.example?x=1&token=s3cret", "/evil.example?x=1"),
+            ("//?token=s3cret", "/"),
+            ("/\\evil.example/p?token=s3cret", "/evil.example/p"),
+        ] {
+            let r = call(
+                app(with_token()),
+                Request::builder()
+                    .uri(target)
+                    .header(header::HOST, "h")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(r.status(), StatusCode::SEE_OTHER, "{target}");
+            let loc = r.headers().get(header::LOCATION).unwrap().to_str().unwrap();
+            assert_eq!(loc, want, "{target}");
+            assert!(!loc.starts_with("//") && !loc.starts_with("/\\"), "{loc}");
+            assert!(!loc.contains("token="), "{loc}");
+        }
     }
 
     #[tokio::test]

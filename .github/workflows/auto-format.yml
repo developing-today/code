@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.REPO_AUTOMATION_TOKEN }}
           fetch-depth: 0
@@ -119,6 +119,7 @@ jobs:
             printf 'Formatting %s file(s):\n' "${#format_files[@]}"
             printf '  %s\n' "${format_files[@]}"
             nix run .#format -- "${format_files[@]}"
+            # The deployed V1 plugin mirror is retired; the V2 adapter imports its packaged source directly.
             # Stage every tracked change treefmt actually made, not just
             # the listed files: formatters rewrite companions of listed
             # files (rustfmt reformats out-of-line mod children of a

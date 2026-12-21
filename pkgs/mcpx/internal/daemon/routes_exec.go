@@ -208,17 +208,21 @@ func (s *Server) ExecService() *execsvc.Service {
 	lim := execsvc.DefaultLimits()
 	lim.Timeout = set.Duration("exec.timeout")
 	lim.Runtime = set.String("script.runtime")
+	lim.Language = set.String("script.language")
 	lim.Permissions = set.String("script.permissions")
 	lim.Interpreter = set.String("script.interpreter")
 	lim.CwdPolicy = set.String("script.cwd")
+	lim.Devshell = set.String("script.devshell")
 	// A malformed definition is reported by the run that needs it, rather
 	// than failing every other route that builds a service.
 	lim.Setup, lim.SetupErr = runner.ParseSetup(set.String("script.runtimes"),
 		set.List("script.runtimeOrder"), set.String("script.profiles"))
 	lim.CaptureConsole = set.Bool("script.captureConsole")
 	lim.Typecheck = set.String("script.check")
+	lim.Compile = set.String("script.compile")
 	lim.TypeCheckOnError = set.String("script.checkOnError")
 	lim.TypeCheckOnUnsupported = set.String("script.checkOnUnsupported")
+	lim.CheckJs = set.Bool("script.checkJs")
 	lim.Imports = set.String("script.imports")
 	lim.ImportsOnDynamic = set.String("script.importsOnDynamic")
 	lim.ImportsOnMissing = set.String("script.importsOnMissing")
@@ -229,6 +233,7 @@ func (s *Server) ExecService() *execsvc.Service {
 	lim.ChunkBytes = set.Bytes("artifacts.chunkBytes")
 	lim.InterceptImages = set.Bool("artifacts.interceptImages")
 	lim.StdoutLimit = set.Bytes("exec.maxOutputBytes")
+	lim.ResultBudget = set.Bytes("script.resultBudget")
 
 	// script.cwd=config resolves against the directory holding the
 	// configuration the exec policy was built from -- the file
@@ -305,6 +310,7 @@ func (s *Server) modelLayerForExec(ctx context.Context, svc *execsvc.Service, se
 	pol := s.policyFor(ctx)
 	svc.ModelMaxTokens = modelMaxTokens(pol.PromptMaxTokens, pol.ModelBudget)
 	svc.ModelDefault = pol.ModelDefault
+	svc.PromptModel = strings.TrimSpace(pol.PromptModel)
 	// (nil, nil) — no layer configured — leaves ModelProvider nil,
 	// and a prompt hook reports its advice unavailable in its frame;
 	// a build error is kept on the service so the frame can name it
@@ -334,6 +340,9 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("source is required"))
 		return
 	}
+	// The script's generated client is rendered from the cached catalogue;
+	// on a cold daemon that would be empty (same hazard as handleClient).
+	s.warmIfCold(r.Context())
 	// Before any run path below, so a script that reaches a server waiting for
 	// a secret is refused now and not after its first statement has run.
 	if refusal := s.refuseUnreadyScript(req); refusal != nil {
@@ -346,7 +355,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	// via X-Mcpx-Settings) must govern this execution. ExecService builds
 	// from the daemon's cached startup settings and cannot see it; apply
 	// the request-resolved value to the service this request runs through.
-	svc.Limits.StdoutLimit = s.callSettings(r).Bytes("exec.maxOutputBytes")
+	callSet := s.callSettings(r)
+	svc.Limits.StdoutLimit = callSet.Bytes("exec.maxOutputBytes")
+	// script.resultBudget is call-scoped for the same reason (#21058).
+	svc.Limits.ResultBudget = callSet.Bytes("script.resultBudget")
 	// Prompt hooks (#5276) resolve through this request's model layer.
 	s.modelLayerForExec(r.Context(), svc, req.Options.Session)
 

@@ -104,7 +104,7 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             node_json
         }
 
-        NodeValue::ThematicBreak => {
+        NodeValue::ThematicBreak(_) => {
             json!({"type": "horizontal_rule"})
         }
 
@@ -163,7 +163,7 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             text_node_with_marks(&code.literal, &marks)
         }
 
-        NodeValue::Emph => {
+        NodeValue::Emph(_) => {
             // Emphasis - collect children with em mark added
             let mut marks = active_marks.to_vec();
             marks.push(Mark {
@@ -174,7 +174,7 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             json!(collect_inline_children(node, &marks))
         }
 
-        NodeValue::Strong => {
+        NodeValue::Strong(_) => {
             // Strong - collect children with strong mark added
             let mut marks = active_marks.to_vec();
             marks.push(Mark {
@@ -314,10 +314,18 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             // atom node carrying the raw tag, so the save direction emits
             // it verbatim (NodeValue::HtmlInline) instead of the comrak
             // text renderer backslash-escaping it as literal text.
-            json!({
+            // #24497: preserve the parser's actual mark membership instead
+            // of guessing it from neighbouring text on save. The flag also
+            // preserves a known-EMPTY set through PM's omission of empty
+            // `marks` arrays. Marks themselves stay native so Rich edits work.
+            let mut atom = json!({
                 "type": "html_inline",
-                "attrs": {"html": html}
-            })
+                "attrs": {"html": html, "markdownMarksKnown": true}
+            });
+            if let Some(marks) = text_node_with_marks("html", active_marks).get("marks") {
+                atom["marks"] = marks.clone();
+            }
+            atom
         }
 
         NodeValue::Table(table) => {
@@ -354,8 +362,8 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             table_json
         }
 
-        NodeValue::TableRow(is_header) => {
-            let cell_type = if *is_header {
+        NodeValue::TableRow(row) => {
+            let cell_type = if row.header {
                 "table_header"
             } else {
                 "table_cell"
@@ -412,7 +420,7 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             })
         }
 
-        NodeValue::Strikethrough => {
+        NodeValue::Strikethrough(_) => {
             // Strikethrough - collect children with strikethrough mark added
             let mut marks = active_marks.to_vec();
             marks.push(Mark {
@@ -688,7 +696,10 @@ pub(crate) fn collect_inline_children<'a>(
         // Check if this is a mark wrapper (Emph, Strong, Link)
         let is_mark_wrapper = matches!(
             child_data.value,
-            NodeValue::Emph | NodeValue::Strong | NodeValue::Link(_) | NodeValue::Strikethrough
+            NodeValue::Emph(_)
+                | NodeValue::Strong(_)
+                | NodeValue::Link(_)
+                | NodeValue::Strikethrough(_)
         );
         drop(child_data);
 
@@ -743,6 +754,12 @@ pub(crate) fn collect_text<'a>(node: &'a AstNode<'a>, text: &mut String) {
 /// escaped `\\*`) stay literal when the stored form is re-parsed on
 /// save. Nested images/links inside an alt are serialized recursively,
 /// so a nested-link alt round-trips instead of flattening.
+///
+/// #24441: literal tilde runs and entity-like `&...;` text are escaped
+/// too (an unescaped `~~` reparses as strikethrough and an unescaped
+/// `&amp;` as a decoded `&`), and a nested link/image destination
+/// containing spaces is emitted in CommonMark angle form — emitted
+/// bare it reparses as plain text and the nested node is lost.
 pub(crate) fn get_alt_markdown<'a>(node: &'a AstNode<'a>) -> String {
     let mut out = String::new();
     for child in node.children() {
@@ -755,11 +772,14 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
     let data = node.data.borrow();
     match &data.value {
         NodeValue::Text(t) => {
-            for ch in t.chars() {
-                if matches!(ch, '\\' | '*' | '_' | '`' | '[' | ']') {
+            let chars: Vec<char> = t.chars().collect();
+            for (i, ch) in chars.iter().enumerate() {
+                if matches!(ch, '\\' | '*' | '_' | '`' | '[' | ']' | '~')
+                    || (*ch == '&' && is_entity_like(&chars[i + 1..]))
+                {
                     out.push('\\');
                 }
-                out.push(ch);
+                out.push(*ch);
             }
         }
         NodeValue::Code(c) => {
@@ -784,7 +804,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
         NodeValue::SoftBreak => out.push(' '),
         NodeValue::LineBreak => out.push('\n'),
         NodeValue::HtmlInline(html) => out.push_str(html),
-        NodeValue::Emph => {
+        NodeValue::Emph(_) => {
             drop(data);
             out.push('*');
             for child in node.children() {
@@ -792,7 +812,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
             }
             out.push('*');
         }
-        NodeValue::Strong => {
+        NodeValue::Strong(_) => {
             drop(data);
             out.push_str("**");
             for child in node.children() {
@@ -800,7 +820,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
             }
             out.push_str("**");
         }
-        NodeValue::Strikethrough => {
+        NodeValue::Strikethrough(_) => {
             drop(data);
             out.push_str("~~");
             for child in node.children() {
@@ -817,7 +837,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
             out.push_str("](");
-            out.push_str(&url);
+            out.push_str(&alt_destination(&url));
             if !title.is_empty() {
                 out.push_str(" \"");
                 out.push_str(&title.replace('"', "\\\""));
@@ -834,7 +854,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
             out.push_str("](");
-            out.push_str(&url);
+            out.push_str(&alt_destination(&url));
             if !title.is_empty() {
                 out.push_str(" \"");
                 out.push_str(&title.replace('"', "\\\""));
@@ -848,6 +868,57 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
         }
+    }
+}
+
+/// #24441: does the text after a literal `&` form an entity reference
+/// (`&name;`, `&#123;`, `&#x1F;`)? Only then can an unescaped `&` be
+/// decoded on re-parse, so only then is the `&` itself escaped; a bare
+/// `&` (e.g. "fish & chips") stays bare, as before.
+fn is_entity_like(rest: &[char]) -> bool {
+    if rest.first() == Some(&'#') {
+        let body = &rest[1..];
+        let (digits, hex) = if body.first() == Some(&'x') || body.first() == Some(&'X') {
+            (&body[1..], true)
+        } else {
+            (body, false)
+        };
+        let n = digits
+            .iter()
+            .take_while(|c| {
+                if hex {
+                    c.is_ascii_hexdigit()
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+            .count();
+        return n >= 1 && digits.get(n) == Some(&';');
+    }
+    let n = rest
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    n >= 2 && rest.first().is_some_and(|c| c.is_ascii_alphabetic()) && rest.get(n) == Some(&';')
+}
+
+/// #24441: serialize a nested link/image destination for an alt. A
+/// destination containing spaces must use the CommonMark angle form;
+/// emitted bare it reparses as plain text and the nested node is lost.
+/// Angle brackets and backslashes must be escaped inside angle form;
+/// otherwise they terminate the destination or consume a literal backslash.
+/// A line break cannot occur in angle form, so those URLs keep the bare form.
+fn alt_destination(url: &str) -> String {
+    let needs_angle = url.contains(' ') || url.contains('\t');
+    let angle_ok = !url.contains(['\n', '\r']);
+    if needs_angle && angle_ok {
+        let escaped = url
+            .replace('\\', "\\\\")
+            .replace('<', "\\<")
+            .replace('>', "\\>");
+        format!("<{escaped}>")
+    } else {
+        url.to_owned()
     }
 }
 
@@ -1145,12 +1216,20 @@ pub(crate) fn parse_img_tag(html: &str) -> Option<Value> {
 /// reference, a fragment, a query, or a protocol-relative `//host/path`
 /// reference, none of which can name an executable scheme — or its
 /// scheme is exactly `http`, `https`, or `mailto` (case-insensitive).
+/// The one exception is a validated `id://` Reference degradation
+/// (see [`id_reference_url_is_valid`]). The probe also removes the
+/// `idweb-newline-<n>-token` placeholders that
+/// `protect_newline_destinations` substitutes for newlines inside
+/// angle-form destinations, so a protected destination is judged by
+/// the scheme its newline interrupted (see
+/// [`remove_newline_placeholders`]).
 /// Everything else (`javascript:`, `data:`, `vbscript:`, any unknown
 /// scheme, and any obfuscation of those the stripping above exposes)
 /// is unsafe. This explicit allowed set is the oracle every link test
 /// for #5745 checks against; do not rely on browser sanitization.
 pub(crate) fn link_url_is_safe(url: &str) -> bool {
-    let probe: String = url
+    let unplaceholdered = remove_newline_placeholders(url);
+    let probe: String = unplaceholdered
         .chars()
         .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
         .collect();
@@ -1180,10 +1259,75 @@ pub(crate) fn link_url_is_safe(url: &str) -> bool {
         // (e.g. a relative path containing a colon) is not a scheme.
         return true;
     }
-    matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "http" | "https" | "mailto"
-    )
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" | "mailto" => true,
+        // #5745 remainder (task 19948): the validated `id://`
+        // degradation `Reference::to_markdown` emits is a native
+        // reference target, not an executable scheme.
+        "id" => id_reference_url_is_valid(&probe, colon),
+        _ => false,
+    }
+}
+
+/// #5745 remainder (task 19948): remove every
+/// `idweb-newline-<n>-token` placeholder (the shape
+/// `protect_newline_destinations` substitutes for a newline inside an
+/// angle-form destination) from `url`, returning the string the
+/// scheme probe should judge. The placeholder stands for a newline,
+/// which the probe strips anyway, so removing it outright is the
+/// same judgment with the token's characters unable to hide inside
+/// a scheme name: `https<token>://` judges as `https`, while
+/// `java<token>script:` still judges as `javascript`. A literally
+/// authored token gets no special power from this: stripping can
+/// only expose the scheme the surrounding characters already spell,
+/// never turn an executable scheme into an allowed one, and the
+/// judged string is never the returned one (a safe URL is returned
+/// verbatim, token included, for `restore_attr_newlines` to restore).
+fn remove_newline_placeholders(url: &str) -> String {
+    if !url.contains("idweb-newline-") {
+        return url.to_owned();
+    }
+    let mut out = String::with_capacity(url.len());
+    let mut rest = url;
+    while let Some(idx) = rest.find("idweb-newline-") {
+        out.push_str(&rest[..idx]);
+        let tail = &rest[idx + "idweb-newline-".len()..];
+        let digits = tail.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 {
+            if let Some(after) = tail[digits..].strip_prefix("-token") {
+                rest = after;
+                continue;
+            }
+        }
+        // Not a placeholder shape: keep the literal text and move on.
+        out.push_str("idweb-newline-");
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// #5745 remainder (task 19948): is `probe` (already placeholder- and
+/// control-stripped by [`link_url_is_safe`], with its scheme colon at
+/// byte index `colon`) exactly a validated `id://` Reference
+/// degradation? The grammar is the one `Reference::from_markdown`
+/// parses and `Reference::to_markdown` emits: `id://<hex>` or
+/// `id://<hex>@<hex>`, where each `<hex>` is the hex form of a
+/// `p2panda_core::Hash` — exactly 64 ASCII hex digits. Anything else
+/// carrying an `id` scheme (non-hex, a short or over-long hex, extra
+/// path segments, an empty target, more than one `@`, a missing
+/// `//`) is not a degradation and stays neutralized.
+fn id_reference_url_is_valid(probe: &str, colon: usize) -> bool {
+    let Some(rest) = probe[colon + 1..].strip_prefix("//") else {
+        return false;
+    };
+    let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut parts = rest.split('@');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(target), None, None) => valid_hash(target),
+        (Some(target), Some(revision), None) => valid_hash(target) && valid_hash(revision),
+        _ => false,
+    }
 }
 
 /// #5745: return `url` unchanged when [`link_url_is_safe`], else the

@@ -23,9 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
-	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -95,6 +95,10 @@ type Instance struct {
 	// started by the pool itself (restart, exec watch, subscription
 	// monitor) has no caller to re-resolve it from.
 	cwd string
+	// owner is the per-user daemon key whose call created this instance,
+	// "" when the daemon owner created it (#21056). Session resume and the
+	// session inventory answer a per-user key only for its own instances.
+	owner string
 	// execStamp and execIdentity identify the executable actually used by
 	// this instance. Scope-rooted relative commands can differ per instance,
 	// so their exec watch cannot use one pool-wide identity.
@@ -139,8 +143,14 @@ func (i *Instance) Trace() string { return i.trace }
 func (i *Instance) Root() string { return i.root }
 
 // PID returns the child process id for stdio instances, 0 otherwise.
+// A supervised instance's child belongs to its supervisor, not to this
+// daemon, but the PID is still the child's: the attach handshake reports
+// it, and status/takeover observers use it to tell attach from respawn.
 func (i *Instance) PID() int {
-	if st, ok := i.transport.(*mcpclient.StdioTransport); ok {
+	switch st := i.transport.(type) {
+	case *mcpclient.StdioTransport:
+		return st.PID()
+	case *mcpclient.SupervisedTransport:
 		return st.PID()
 	}
 	return 0
@@ -208,6 +218,13 @@ type Pool struct {
 	reqLimMu   sync.Mutex
 	reqLimiter *mcpclient.ServerRequestLimiter
 
+	// foMu guards foIdentity: the failover identity this pool last
+	// respawned an instance for (#8017, failover.go). Empty until the
+	// first failover call records the identity connection start
+	// already resolved.
+	foMu       sync.Mutex
+	foIdentity string
+
 	mu        sync.Mutex
 	cond      *sync.Cond
 	instances []*Instance
@@ -238,11 +255,10 @@ type Pool struct {
 	// stores the scope; enforcing it is Phase 2).
 	schemaDeadline time.Time
 	schemaPrivate  bool
-	// refreshMu serialises catalogue refreshes so concurrent readers of
-	// an expired cache collapse into one re-list instead of each running
-	// their own (#1602: Acquire hands out concurrent leases, so nothing
-	// else serialised this).
-	refreshMu sync.Mutex
+	// refreshMu protects lazy initialization of refreshGate. The gate itself
+	// makes refresh waiting cancellable while coalescing concurrent readers.
+	refreshMu   sync.Mutex
+	refreshGate chan struct{}
 
 	// watched counts, per upstream resource URI, the subscribers that want
 	// its updates; watchKey is the scope key they were resolved under.
@@ -260,6 +276,9 @@ type Pool struct {
 	failCount int
 	// cooldownUntil throttles restart storms after repeated start failures.
 	cooldownUntil time.Time
+	// StateDir overrides the state directory supervised transports bind
+	// their sockets under. Empty defaults to mcpclient.StateDir().
+	StateDir string
 }
 
 // New creates an empty pool. No process is started until first use.
@@ -302,7 +321,7 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 			return nil, errClosed
 		}
-		p.reapDeadLocked()
+		reaped := p.reapDeadLocked()
 
 		// An instance already serving this key is the only correct choice:
 		// the key is the caller's identity, and a second process would mean a
@@ -323,7 +342,13 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 		}
 
 		if p.laneSizeLocked(legacy) < p.cfg.Max {
-			if cd := p.cooldownUntil; time.Now().Before(cd) {
+			// A crash is not a start failure: when this acquire just
+			// reaped a dead instance, its restart attempt is the first
+			// post-crash acquire and must not be refused by a cooldown
+			// earned by unrelated start failures (#7846). The cooldown
+			// still throttles every later attempt, and a failed restart
+			// re-enters it through the start-failure path below.
+			if cd := p.cooldownUntil; !reaped && time.Now().Before(cd) {
 				err := p.lastErr
 				p.mu.Unlock()
 				return nil, fmt.Errorf("server %q is in restart cooldown for %s: %w",
@@ -336,6 +361,34 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy {
+				// A supervisor can still have the previous transport attached
+				// briefly after its pool entry was retired. Once it detaches, its
+				// stdin pump may report a partial write and mark the child dirty.
+				// Retry that refusal by restarting the child; both refusals are
+				// transient handoff states, not pool-wide start failures.
+				deadline := time.Now().Add(probeRedialBudget)
+				for time.Now().Before(deadline) {
+					if stdinContaminatedRefusal(err) {
+						in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
+						if err == nil {
+							break
+						}
+					}
+					if !alreadyAttachedRefusal(err) {
+						break
+					}
+					select {
+					case <-ctx.Done():
+					case <-time.After(probeRedialInterval):
+					}
+					if ctx.Err() != nil {
+						err = ctx.Err()
+						break
+					}
+					in, err = p.startLane(ctx, legacy, rs)
+				}
+			}
 
 			p.mu.Lock()
 			p.starting--
@@ -365,6 +418,12 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.failCount = 0
 			p.lastErr = nil
 			p.cooldownUntil = time.Time{}
+			if p.closed {
+				p.cond.Broadcast()
+				p.mu.Unlock()
+				_ = in.Client.Close()
+				return nil, errClosed
+			}
 			// Another caller may have created this key while the lock was
 			// released; keep theirs and retire the duplicate.
 			if dup := p.findLaneLocked(key, legacy); dup != nil {
@@ -403,6 +462,16 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 	}
 }
 
+func alreadyAttachedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "already attached")
+}
+
+func stdinContaminatedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "child stdin stream contaminated")
+}
+
 // followLegacy reports whether this acquisition should get a legacy-only
 // session: the server is configured protocol: follow, the caller speaks a
 // legacy revision, and the server has not already refused initialize.
@@ -424,7 +493,7 @@ func (p *Pool) findLaneLocked(key string, legacy bool) *Instance {
 		if in.key != key || in.retiring {
 			continue
 		}
-		if legacy && (in.legacyLane || in.Client.Era == mcpclient.EraLegacy) || !legacy && !in.legacyLane {
+		if legacy && (in.legacyLane || in.Client.Metadata().Era == mcpclient.EraLegacy) || !legacy && !in.legacyLane {
 			return in
 		}
 	}
@@ -542,19 +611,80 @@ func (p *Pool) ReleaseKey(key string) int {
 	return 1
 }
 
-func (p *Pool) reapDeadLocked() {
+// ResumeKey renews the idle lifetime of an existing live instance without
+// acquiring a holder or spawning a replacement (#1931). The next ordinary
+// call acquires normally, including the exclusive-sharing wait. Retiring and
+// dead instances cannot be resumed.
+func (p *Pool) ResumeKey(key string) int { return p.ResumeKeyFor(key, "") }
+
+// ResumeKeyFor is ResumeKey limited to the instances a per-user daemon key
+// created (#21056). An empty owner is the daemon owner, who may resume any
+// instance; a key never renews another key's instance or the owner's.
+func (p *Pool) ResumeKeyFor(key, owner string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	now := time.Now()
+	// Both modern and legacy lanes can serve the same scope key.
+	for _, in := range p.instances {
+		if owner != "" && in.owner != owner {
+			continue
+		}
+		if in.key == key && !in.retiring && in.Client.Alive() {
+			in.lastUsed = now
+			n++
+		}
+	}
+	return n
+}
+
+// KillKey ends the instance serving a key even when it is in use (#1931).
+// ReleaseKey detaches an idle instance and leaves a busy one alone; KillKey
+// is the force path: the instance is removed, its client is closed (ending
+// its streams and subscriptions with it), and a later call starts a fresh
+// one. Used by session kill, which addresses the caller session and ends
+// what it created rather than waiting for it to go idle.
+func (p *Pool) KillKey(key string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	in := p.findLocked(key)
+	if in == nil {
+		p.mu.Unlock()
+		return 0
+	}
+	p.removeLocked(in)
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	p.stopped(in, "killed")
+	p.forgetUpstreamSession(in)
+	_ = in.Client.Close()
+	return 1
+}
+
+// reapDeadLocked drops instances whose process has died and reports
+// whether any were reaped, so the caller can tell a crash (a server
+// that was running and terminated unexpectedly) from an idle pool.
+func (p *Pool) reapDeadLocked() bool {
 	kept := p.instances[:0]
+	reaped := false
 	for _, in := range p.instances {
 		if in.Client.Alive() {
 			kept = append(kept, in)
 			continue
 		}
+		reaped = true
 		if p.lastErr == nil {
 			p.lastErr = in.Client.Err()
 		}
 		go func() { _ = in.Client.Close() }()
 	}
 	p.instances = kept
+	return reaped
 }
 
 // installServerHooks wires what a server may ask of mcpx into the options its
@@ -623,6 +753,14 @@ func (p *Pool) subscribeServerEvents(cl *mcpclient.Client) {
 // serves: its root is stored on the instance at creation and read back
 // for every restart, never re-resolved (decision 0004 §2).
 func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedScope) (*Instance, error) {
+	return p.startLaneMode(ctx, legacy, rs, dialSpawn)
+}
+
+// startLaneMode is startLane with the dial kind threaded through:
+// dialAttachOnly adopts a supervised server from its running
+// supervisor or does not start it at all (#9962); dialRestart
+// restarts its child through the supervisor (#9963).
+func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.ResolvedScope, kind dialKind) (*Instance, error) {
 	sctx, cancel := context.WithTimeout(ctx, p.cfg.StartTimeout)
 	defer cancel()
 	launched := time.Now()
@@ -644,7 +782,8 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 	}
 	execStamp, execIdentity, _ := eff.ExecStateAt(spawnCwd)
 
-	tr, err := p.dial(sctx, eff, rs.Root)
+	supKey := SupervisedLaneKey(rs.Key, legacy)
+	tr, err := p.dialMode(sctx, eff, rs.Root, kind, supKey)
 	if err != nil {
 		return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 	}
@@ -688,7 +827,7 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 		// transport; going straight there saves the two refused POSTs.
 		if cl, tr, err = p.connectSSE(sctx, tr, opts); err == nil {
 			source = mcpclient.SourceCache
-		} else if tr, err = p.dial(sctx, eff, rs.Root); err != nil {
+		} else if tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey); err != nil {
 			return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 		}
 	}
@@ -733,13 +872,18 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 		// that hears initialize first -- and the cache is what keeps this
 		// from happening on every start.
 		_ = tr.Close()
-		if tr, err = p.dial(sctx, eff, rs.Root); err != nil {
+		if eff.Stdio() && eff.Mcpx.SupervisedEnabled() && kind != dialAttachOnly {
+			tr, err = p.redialAfterProbeExit(sctx, eff, rs.Root, supKey)
+		} else {
+			tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 		}
 		opts.Preference, opts.Cached = mcpclient.ForceLegacy, ""
 		cl, err = mcpclient.NewWithOptions(sctx, tr, opts)
 		source = mcpclient.SourceProbe
-		if err == nil && cached.Era != "" && cached.Era != cl.Era {
+		if err == nil && cached.Era != "" && cached.Era != cl.Metadata().Era {
 			cl.CachedEraWrong = true
 		}
 	}
@@ -747,8 +891,9 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 		_ = tr.Close()
 		return nil, fmt.Errorf("server %q: %w", p.cfg.Name, p.oauthWaitError(err))
 	}
+	metadata := cl.Metadata()
 	// Self-connection loop guard (#1877): see guardSelfConnection.
-	if cl.ServerInfo.Name == ownServerName {
+	if metadata.ServerInfo.Name == ownServerName {
 		if err := p.guardSelfConnection(sctx, cl, tr); err != nil {
 			return nil, err
 		}
@@ -756,11 +901,11 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 	if cl.CachedEraWrong {
 		lifecycle("server.era.stale", map[string]any{
 			"server": p.cfg.Name, "cached": string(cached.Era), "cachedAt": cached.At,
-			"era": string(cl.Era), "negotiated": cl.Negotiated,
+			"era": string(metadata.Era), "negotiated": metadata.Negotiated,
 		})
 	}
 	if eras != nil && !forced && source != mcpclient.SourceCache {
-		rec := EraRecord{Era: cl.Era, Version: cl.Negotiated, At: time.Now(), Source: source}
+		rec := EraRecord{Era: metadata.Era, Version: metadata.Negotiated, At: time.Now(), Source: source}
 		if _, ok := tr.(*mcpclient.LegacySSETransport); ok {
 			rec.Transport = TransportHTTPSSE
 		}
@@ -789,6 +934,7 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 		key:          rs.Key,
 		root:         rs.Root,
 		cwd:          rs.Cwd,
+		owner:        rs.Owner,
 		execStamp:    execStamp,
 		execIdentity: execIdentity,
 		trace:        newTraceID("srv"),
@@ -806,13 +952,13 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 	})
 	// A replacement instance -- after a restart, a crash, an eviction --
 	// knows nothing of what its predecessor was subscribed to.
-	p.resubscribe(sctx, in)
+	p.resubscribe(sctx, in, false)
 	lifecycle("server.start", map[string]any{
 		"server": p.cfg.Name, "instance": in.ID, "pid": in.PID(),
 		"trace": in.trace, "sharing": string(p.cfg.Sharing), "scope": string(p.cfg.Scope),
 		"transport": transportName(p.cfg),
 		"key":       rs.Key, "root": rs.Root, "cwdSource": cwdSource,
-		"era": string(cl.Era), "negotiated": cl.Negotiated, "eraSource": source,
+		"era": string(metadata.Era), "negotiated": metadata.Negotiated, "eraSource": source,
 		// Time to ready, not time to spawn: the event fires after the
 		// handshake has answered, so this is when the server could first
 		// take a call.
@@ -822,7 +968,7 @@ func (p *Pool) startLane(ctx context.Context, legacy bool, rs config.ResolvedSco
 	// session this start established, and keep saving whenever the
 	// transport adopts a new session id mid-flight. Installed on the
 	// final transport, after every redial path above has settled.
-	p.installSessionPersistence(eff, rs.Key, legacy, ref, cl, tr)
+	p.installSessionPersistence(eff, rs.Key, legacy, ref, in, cl, tr)
 	if resumedSession {
 		// Startup-only probes and configuration notifications are complete;
 		// the next request is the first one exposed to the caller.
@@ -867,19 +1013,20 @@ var ownReactiveTools = []string{"request_tools", "batch_call"}
 // serving mcpx's meta tools with no distinguishable identity is
 // treated as self, the safe side of the ambiguity.
 func (p *Pool) guardSelfConnection(ctx context.Context, cl *mcpclient.Client, tr mcpclient.Transport) error {
-	own, peer := OwnInstanceID, cl.ServerInfo.Instance
+	metadata := cl.Metadata()
+	own, peer := OwnInstanceID, metadata.ServerInfo.Instance
 	if own != "" && peer != "" {
 		if peer != own {
 			lifecycle("server.peer_mcpx_admitted", map[string]any{
-				"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-				"serverInfoVersion": cl.ServerInfo.Version, "instance": peer,
+				"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+				"serverInfoVersion": metadata.ServerInfo.Version, "instance": peer,
 			})
 			return nil
 		}
 		err := fmt.Errorf("server %q: refusing self-connection: upstream is this daemon itself (instance %q matches this process); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, peer)
 		lifecycle("server.self_connection_refused", map[string]any{
-			"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-			"serverInfoVersion": cl.ServerInfo.Version, "instance": peer, "via": "instance",
+			"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+			"serverInfoVersion": metadata.ServerInfo.Version, "instance": peer, "via": "instance",
 		})
 		p.dropSchemas(err)
 		_ = cl.Close()
@@ -898,6 +1045,7 @@ func (p *Pool) guardSelfConnection(ctx context.Context, cl *mcpclient.Client, tr
 // identity check could not clear it, and a catalogue that cannot be
 // listed could not be served either.
 func (p *Pool) refuseIfAggregate(ctx context.Context, cl *mcpclient.Client, tr mcpclient.Transport) error {
+	metadata := cl.Metadata()
 	tools, lerr := cl.ListTools(ctx)
 	meta := ""
 	if lerr == nil {
@@ -922,19 +1070,19 @@ func (p *Pool) refuseIfAggregate(ctx context.Context, cl *mcpclient.Client, tr m
 		}
 		if meta == "" {
 			lifecycle("server.namesake_admitted", map[string]any{
-				"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-				"serverInfoVersion": cl.ServerInfo.Version,
+				"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+				"serverInfoVersion": metadata.ServerInfo.Version,
 			})
 			return nil
 		}
 	}
-	err := fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and serves mcpx's aggregate surface (%s); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, cl.ServerInfo.Name, meta)
+	err := fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and serves mcpx's aggregate surface (%s); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, metadata.ServerInfo.Name, meta)
 	if lerr != nil {
-		err = fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and its tools could not be listed to clear the identity check: %w (#1877)", p.cfg.Name, cl.ServerInfo.Name, lerr)
+		err = fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and its tools could not be listed to clear the identity check: %w (#1877)", p.cfg.Name, metadata.ServerInfo.Name, lerr)
 	}
 	lifecycle("server.self_connection_refused", map[string]any{
-		"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-		"serverInfoVersion": cl.ServerInfo.Version, "metaTool": meta,
+		"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+		"serverInfoVersion": metadata.ServerInfo.Version, "metaTool": meta,
 	})
 	p.dropSchemas(err)
 	_ = cl.Close()
@@ -988,6 +1136,21 @@ func SpawnCwd(configCwd, root string) (cwd, source string) {
 	}
 }
 
+// dialKind selects how a supervised server's transport is obtained.
+type dialKind int
+
+const (
+	// dialSpawn attaches to the server's supervisor, spawning it when
+	// it is not live (the ordinary start).
+	dialSpawn dialKind = iota
+	// dialAttachOnly attaches to an already-running supervisor or
+	// fails — it never spawns one (#9962 adoption scan).
+	dialAttachOnly
+	// dialRestart has the supervisor restart its child and attaches
+	// to the new child (#9963 restart-through-supervisor).
+	dialRestart
+)
+
 // dial creates the transport for one instance. ctx is the caller's
 // startup context: it bounds any nix: program-spec resolution at spawn,
 // so a slow build cannot outlive the startup budget that owns it. root
@@ -996,22 +1159,59 @@ func SpawnCwd(configCwd, root string) (cwd, source string) {
 // eff is the instance's effective (substituted) spawn definition; for
 // callers with no instance being spawned (HTTP session adoption) it is
 // simply the pool's stored config.
-func (p *Pool) dial(ctx context.Context, eff *config.Resolved, root string) (mcpclient.Transport, error) {
+func (p *Pool) dial(ctx context.Context, eff *config.Resolved, root string, scopeKey string) (mcpclient.Transport, error) {
+	return p.dialMode(ctx, eff, root, dialSpawn, scopeKey)
+}
+
+// SupervisedLaneKey maps a pool lane to its supervisor socket instance:
+// the legacy follow lane runs its own supervisor and child beside the
+// modern one, so the two era sessions never share a process. Both lanes
+// share the pool's scope key, so without this the legacy lane's attach
+// hits the modern lane's supervisor ("already attached"), fails, sets
+// noLegacy, and serves legacy callers from the modern session.
+func SupervisedLaneKey(key string, legacy bool) string {
+	if !legacy {
+		return key
+	}
+	if key == "" {
+		return "legacy-follow"
+	}
+	return key + "\x00legacy-follow"
+}
+
+// dialMode is dial with the supervised variation selected by kind:
+// dialAttachOnly never spawns a supervisor, dialRestart restarts the
+// child through its supervisor. Unsupervised paths ignore the kind.
+// scopeKey is the spawning instance's scope key: it keys the
+// supervisor socket per instance (#9963), so two scoped instances of
+// one server never share a supervisor. Callers with no instance being
+// spawned (HTTP session adoption) pass "" — the primary instance.
+func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, kind dialKind, scopeKey string) (mcpclient.Transport, error) {
 	spawnCwd, _ := SpawnCwd(eff.Cwd, root)
 	auth, err := p.resolveAuth()
 	if err != nil {
 		return nil, err
 	}
-	if eff.Stdio() && eff.Mcpx != nil && eff.Mcpx.Supervised {
-		return mcpclient.NewSupervised(mcpclient.SupervisedOptions{
+	if eff.Stdio() && eff.Mcpx.SupervisedEnabled() {
+		opts := mcpclient.SupervisedOptions{
 			Name:       eff.Name,
+			Instance:   scopeKey,
+			StateDir:   p.StateDir,
 			Command:    eff.Command,
 			Args:       eff.Args,
 			Env:        overlay(overlay(eff.Env, p.runtimeEnv()), auth.Env),
 			Cwd:        spawnCwd,
 			InheritEnv: true,
 			Context:    ctx,
-		})
+		}
+		switch kind {
+		case dialAttachOnly:
+			return mcpclient.AttachSupervised(opts)
+		case dialRestart:
+			return mcpclient.RestartSupervised(opts)
+		default:
+			return mcpclient.NewSupervised(opts)
+		}
 	}
 	if eff.Stdio() {
 		return mcpclient.NewStdio(mcpclient.StdioOptions{
@@ -1028,6 +1228,52 @@ func (p *Pool) dial(ctx context.Context, eff *config.Resolved, root string) (mcp
 		return nil, err
 	}
 	return mcpclient.NewHTTP(ho)
+}
+
+// probeRedialBudget caps how long redialAfterProbeExit retries a transient
+// supervisor detach/closing refusal before giving up or falling back to a
+// fresh supervisor spawn.
+const (
+	probeRedialBudget   = 2 * time.Second
+	probeRedialInterval = 50 * time.Millisecond
+)
+
+// redialAfterProbeExit obtains a fresh supervised transport after a child
+// exited during the era probe (ErrClosedDuringProbe). Closing the previous
+// transport detaches asynchronously and the supervisor may remain listening
+// during its exited-child report grace window (#16797), so calling dialSpawn
+// immediately can re-attach to the exited child. RestartSupervised revives the
+// child inside the live supervisor; if the supervisor has already exited
+// (non-refusal error), we fall back to dialSpawn.
+func (p *Pool) redialAfterProbeExit(ctx context.Context, eff *config.Resolved, root, supKey string) (mcpclient.Transport, error) {
+	deadline := time.Now().Add(probeRedialBudget)
+	for {
+		tr, err := p.dialMode(ctx, eff, root, dialRestart, supKey)
+		if err == nil {
+			return tr, nil
+		}
+		if !mcpclient.IsSupervisorRefusal(err) {
+			return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+		}
+		msg := err.Error()
+		transient := strings.Contains(msg, "already attached") ||
+			strings.Contains(msg, "supervisor in use") ||
+			strings.Contains(msg, "supervisor closing")
+		if !transient {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			if strings.Contains(msg, "supervisor closing") {
+				return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+			}
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(probeRedialInterval):
+		}
+	}
 }
 
 // variable is the value this server's configuration reads for name: the value
@@ -1074,19 +1320,11 @@ func (p *Pool) resolveAuth() (*mcpauth.Resolved, error) {
 	// StatePath, so a (re)start after a rotation resumes on the rotated
 	// identity. Servers without a failover block are untouched.
 	if p.cfg.Auth != nil && p.cfg.Auth.Failover != nil && len(p.cfg.Auth.Failover.Identities) > 0 {
-		fo := p.cfg.Auth.Failover
-		rot := mcpauth.NewRotator(fo, nil)
-		secrets := func(name string) (string, error) {
-			if v := p.variable(name); v != "" {
-				return v, nil
-			}
-			return "", fmt.Errorf("secret %s not set in the daemon's environment", name)
-		}
+		rot, secrets, minter, _ := p.failoverRotator()
 		envNames := make([]string, 0, len(p.cfg.Auth.Env))
 		for name := range p.cfg.Auth.Env {
 			envNames = append(envNames, name)
 		}
-		minter := &mcpauth.Minter{HTTP: &http.Client{Timeout: 15 * time.Second}}
 		_, r, err := rot.ResolveCurrent(context.Background(), envNames, secrets, minter)
 		if err != nil {
 			return nil, fmt.Errorf("%s: auth: failover: %w", p.cfg.Name, err)
@@ -1117,6 +1355,27 @@ func (p *Pool) httpOptions() (mcpclient.HTTPOptions, error) {
 		return mcpclient.HTTPOptions{}, err
 	}
 	u := p.cfg.URL
+	socket := ""
+	if p.cfg.Transport == "unix" || strings.HasPrefix(u, "unix://") {
+		parsed, err := url.Parse(u)
+		if err != nil {
+			return mcpclient.HTTPOptions{}, fmt.Errorf("%s: unix url: %w", p.cfg.Name, err)
+		}
+		if parsed.Scheme == "unix" {
+			socket = parsed.Path
+			if socket == "" && parsed.Host != "" {
+				socket = "/" + parsed.Host
+			}
+		} else {
+			socket = u
+		}
+		if socket == "" || !filepath.IsAbs(socket) {
+			return mcpclient.HTTPOptions{}, fmt.Errorf("%s: unix transport requires an absolute socket path", p.cfg.Name)
+		}
+		// net/http requires an HTTP origin; all network connections are
+		// redirected by the transport's private DialContext to the socket.
+		u = "http://mcpx-unix.invalid/mcp"
+	}
 	if len(auth.Query) > 0 {
 		parsed, err := url.Parse(u)
 		if err != nil {
@@ -1129,7 +1388,7 @@ func (p *Pool) httpOptions() (mcpclient.HTTPOptions, error) {
 		parsed.RawQuery = q.Encode()
 		u = parsed.String()
 	}
-	return mcpclient.HTTPOptions{URL: u, Headers: overlay(p.cfg.Headers, auth.Headers)}, nil
+	return mcpclient.HTTPOptions{URL: u, UnixSocket: socket, Headers: overlay(p.cfg.Headers, auth.Headers)}, nil
 }
 
 // overlay returns base with over applied on top, without mutating either.
@@ -1211,7 +1470,17 @@ func (p *Pool) refreshSchemas(ctx context.Context, staleGen *time.Time) ([]mcpcl
 
 func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.ResolvedScope, staleGen *time.Time) ([]mcpclient.Tool, []mcpclient.Resource, error) {
 	p.refreshMu.Lock()
-	defer p.refreshMu.Unlock()
+	if p.refreshGate == nil {
+		p.refreshGate = make(chan struct{}, 1)
+	}
+	gate := p.refreshGate
+	p.refreshMu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
 	if staleGen != nil {
 		p.schemaMu.RLock()
 		if !p.schemaAt.IsZero() && !p.schemaAt.Equal(*staleGen) {
@@ -1238,6 +1507,9 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 		// caller-backed refresh rather than starting rootless and
 		// recording a guaranteed failure as the server's state.
 		return p.refreshFailed(staleGen, fmt.Errorf("server %q: schema refresh deferred: definition requires a caller scope", p.cfg.Name))
+	}
+	if err := ctx.Err(); err != nil {
+		return p.refreshFailed(staleGen, err)
 	}
 	lease, err := p.Acquire(ctx, acquireScope)
 	if err != nil {
@@ -1290,17 +1562,17 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 	// prevent overflow. Legacy refreshes keep a zero deadline: their cache
 	// never expires.
 	fetchedAt := time.Now()
+	metadata := cl.Metadata()
 	var deadline time.Time
 	var private bool
-	if cl.Era == mcpclient.EraModern {
-		minTTL := int64(-1) // sentinel: no fetched list yet
+	if metadata.Era == mcpclient.EraModern {
+		var earliest time.Time
 		consider := func(h mcpclient.CacheHints) {
-			eff := int64(0)
-			if h.HasTTL && h.TTLMs > 0 {
-				eff = h.TTLMs
+			if h.FreshUntil.IsZero() {
+				h.FreshUntil = fetchedAt
 			}
-			if minTTL < 0 || eff < minTTL {
-				minTTL = eff
+			if earliest.IsZero() || h.FreshUntil.Before(earliest) {
+				earliest = h.FreshUntil
 			}
 			private = private || h.Private
 		}
@@ -1311,20 +1583,17 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 		if promptsFetched {
 			consider(promptHints)
 		}
-		if minTTL < 0 {
-			minTTL = 0
+		deadline = earliest
+		if cap := fetchedAt.Add(maxSchemaTTL); deadline.After(cap) {
+			deadline = cap
 		}
-		if maxTTL := maxSchemaTTL.Milliseconds(); minTTL > maxTTL {
-			minTTL = maxTTL
-		}
-		deadline = fetchedAt.Add(time.Duration(minTTL) * time.Millisecond)
 	}
 
 	p.schemaMu.Lock()
 	p.prompts = prompts
 	p.tools, p.resources, p.schemaErr, p.schemaAt = tools, resources, nil, fetchedAt
 	p.schemaDeadline, p.schemaPrivate = deadline, private
-	p.instructions = cl.Instructions
+	p.instructions = metadata.Instructions
 	p.schemaMu.Unlock()
 
 	lease.Release()
@@ -1565,8 +1834,10 @@ func (p *Pool) Preference() mcpclient.Preference {
 	return mcpclient.Preference(defaults.UpstreamProtocol)
 }
 
-// Call runs a tool on a leased instance.
-func (p *Pool) Call(ctx context.Context, rs config.ResolvedScope, tool string, args any) (json.RawMessage, error) {
+// callOnce runs a tool on a leased instance: one attempt, exactly
+// as the pool has always made it. Call (failover.go) wraps it with
+// identity failover for failover-configured servers (#8017).
+func (p *Pool) callOnce(ctx context.Context, rs config.ResolvedScope, tool string, args any) (json.RawMessage, error) {
 	sessionKey := rs.Key
 	lease, err := p.Acquire(ctx, rs)
 	if err != nil {
@@ -1589,6 +1860,9 @@ func (p *Pool) Call(ctx context.Context, rs config.ResolvedScope, tool string, a
 	catalogue := p.tools
 	p.schemaMu.RUnlock()
 	lease.Client().SeedToolExec(catalogue)
+	// Schema validators are client-local too; the serving connection may be
+	// a different lease from the one that refreshed this catalogue.
+	lease.Client().SeedToolSchemas(catalogue)
 
 	cctx, finish := p.upstream(ctx, sessionKey, lease)
 	started := time.Now()
@@ -1695,11 +1969,14 @@ func keyPIDAliveProbed(key string, probe func(int) error) bool {
 
 // InstanceStatus is a diagnostic snapshot.
 type InstanceStatus struct {
-	ID        string `json:"id"`
-	PID       int    `json:"pid,omitempty"`
-	Holders   int    `json:"holders"`
-	Key       string `json:"key,omitempty"`
-	Root      string `json:"root,omitempty"`
+	ID      string `json:"id"`
+	PID     int    `json:"pid,omitempty"`
+	Holders int    `json:"holders"`
+	Key     string `json:"key,omitempty"`
+	Root    string `json:"root,omitempty"`
+	// Owner is the per-user daemon key that created the instance, omitted
+	// for one the daemon owner created (#21056).
+	Owner     string `json:"owner,omitempty"`
 	Calls     int64  `json:"calls"`
 	UptimeSec int    `json:"uptimeSec"`
 	IdleSec   int    `json:"idleSec"`
@@ -1745,6 +2022,7 @@ func (p *Pool) Status() Status {
 			Holders:   in.holders,
 			Key:       in.key,
 			Root:      in.root,
+			Owner:     in.owner,
 			Calls:     in.calls.Load(),
 			UptimeSec: int(now.Sub(in.startedAt).Seconds()),
 			IdleSec:   int(now.Sub(in.lastUsed).Seconds()),
@@ -1870,6 +2148,108 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 		}
 		keys = []string{"global"}
 	}
+	// Supervised servers restart THROUGH their supervisor (#9963):
+	// the instances above were retired (a supervised close is a
+	// detach), and each lane now restarts with a restart dial, so
+	// the supervisor kills and respawns the child instead of the
+	// pool reattaching to the very child it was asked to restart.
+	// Busy instances keep the generic path below: their calls drain
+	// on the old child first, as for any restart.
+	if p.cfg.Stdio() && p.cfg.Mcpx.SupervisedEnabled() && busy == 0 {
+		for _, key := range keys {
+			switch {
+			case strings.HasPrefix(key, "call:"):
+				res.Skipped = append(res.Skipped, RestartFailure{Key: key, Error: "per-call instance; its call is over"})
+				continue
+			case p.cfg.Scope.WatchesPID() && !keyPIDAlive(key):
+				res.Skipped = append(res.Skipped, RestartFailure{Key: key, Error: "owning process has exited"})
+				continue
+			}
+			rs := config.ResolvedScope{Key: key, Root: roots[key], Cwd: cwds[key]}
+			p.mu.Lock()
+			p.starting++
+			p.mu.Unlock()
+			in, err := p.startLaneMode(ctx, false, rs, dialRestart)
+			if err != nil && mcpclient.IsSupervisorRefusal(err) && strings.Contains(err.Error(), "already attached") {
+				// The retire above detaches (a supervised close is a
+				// detach), and the supervisor clears its attach slot
+				// asynchronously: the restart dial can race the
+				// detach. Retry within a bounded budget, mirroring
+				// the default-lane adopt retry and the phase3
+				// restart-through-supervisor test.
+				deadline := time.Now().Add(2 * time.Second)
+				for err != nil && mcpclient.IsSupervisorRefusal(err) && strings.Contains(err.Error(), "already attached") && time.Now().Before(deadline) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialRestart)
+				}
+			}
+			if err != nil && !mcpclient.IsSupervisorRefusal(err) {
+				// No live supervisor (a restart with nothing running,
+				// or a supervisor socket gone missing): a restart
+				// dial never spawns, so its dial error would hide
+				// the spawn failure the restart is meant to report
+				// (e.g. "refusing to start" with the child's
+				// stderr). Fall back to a spawn dial, which starts
+				// the supervisor and surfaces the real failure. A
+				// live supervisor's refusal stays a failure: spawning
+				// another supervisor would be wrong.
+				//
+				// That non-refusal error is often the restarted child
+				// failing at once, on a transport this lane has just
+				// closed; the close is a detach the supervisor clears
+				// asynchronously, so the spawn dial's plain attach can
+				// race it and be refused "already attached", which
+				// would replace the child's stderr in the report
+				// (#18294). Retry that refusal within the same bounded
+				// budget as the restart dial above.
+				p.mu.Lock()
+				p.starting++
+				p.mu.Unlock()
+				in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				deadline := time.Now().Add(2 * time.Second)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) && ctx.Err() == nil {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				}
+				p.mu.Lock()
+				p.starting--
+				p.mu.Unlock()
+			}
+			p.mu.Lock()
+			p.starting--
+			if err != nil {
+				p.cond.Broadcast()
+				p.mu.Unlock()
+				res.Failed = append(res.Failed, RestartFailure{Key: key, Error: err.Error()})
+				continue
+			}
+			if p.closed || p.findLaneLocked(key, false) != nil {
+				p.cond.Broadcast()
+				p.mu.Unlock()
+				go func() { _ = in.Client.Close() }()
+				continue
+			}
+			in.key = key
+			in.lastUsed = time.Now()
+			p.instances = append(p.instances, in)
+			p.cond.Broadcast()
+			p.mu.Unlock()
+			res.Started = append(res.Started, in.ID)
+		}
+		return res
+	}
 	for _, key := range keys {
 		switch {
 		case strings.HasPrefix(key, "call:"):
@@ -1959,7 +2339,7 @@ func (p *Pool) CloseGraceful(timeout time.Duration) {
 // tuning change or a removed server cut a call that ran past that grace.
 // WaitDrained covers this as well as a lazy restart.
 func (p *Pool) CloseDrained() {
-	p.closeDrained(ExecDrainTimeout, "reconfigured", "replaced by a configuration change", true)
+	p.closeDrained(ExecDrainTimeout, "reconfigured", "replaced by a configuration change", true, false)
 }
 
 // CloseDrainedWithin is CloseDrained for a daemon that is shutting down. drain
@@ -1967,10 +2347,19 @@ func (p *Pool) CloseDrained() {
 // its drain window once the HTTP server has stopped taking calls. The window
 // is ExecDrainTimeout, the same as a reload's, so a stop is bounded by it.
 func (p *Pool) CloseDrainedWithin(drain time.Duration) {
-	p.closeDrained(drain, "shutdown", "stopped because the daemon is shutting down", false)
+	p.closeDrained(drain, "shutdown", "stopped because the daemon is shutting down", false, false)
 }
 
-func (p *Pool) closeDrained(drain time.Duration, stopReason, callErr string, forgetSessions bool) {
+// CloseDrainedWithinForRestart is CloseDrainedWithin for a daemon that is
+// restarting rather than stopping for good (#1414). Each instance's transport
+// is told the close is a restart, so an upstream HTTP session is kept alive
+// and the record persisted for it stays resumable by the next daemon process
+// instead of being ended by a DELETE the successor could never use.
+func (p *Pool) CloseDrainedWithinForRestart(drain time.Duration) {
+	p.closeDrained(drain, "restart", "stopped because the daemon is restarting", false, true)
+}
+
+func (p *Pool) closeDrained(drain time.Duration, stopReason, callErr string, forgetSessions, restartIntent bool) {
 	p.mu.Lock()
 	if !p.closed {
 		p.closed = true
@@ -1989,6 +2378,13 @@ func (p *Pool) closeDrained(drain time.Duration, stopReason, callErr string, for
 	if forgetSessions {
 		for _, in := range stop {
 			p.forgetUpstreamSession(in)
+		}
+	}
+	if restartIntent {
+		// Before any child closes: Close skips the upstream DELETE and
+		// keeps the persisted record resumable (#1414).
+		for _, in := range stop {
+			in.Client.MarkRestartIntent()
 		}
 	}
 	for _, in := range stop {

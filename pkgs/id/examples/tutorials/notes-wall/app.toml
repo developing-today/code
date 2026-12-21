@@ -1,0 +1,21 @@
+[app]
+id = "notes-wall"
+name = "Notes wall"
+version = "0.1.0"
+description = "App development tutorial: one pure Roc package served on web, terminal, HTTP and Gemini, plus one declared specialization."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/notes-wall"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/notes-wall-web.wasm"
+purity = "pure"
+permissions = []

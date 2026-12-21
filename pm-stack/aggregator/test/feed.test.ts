@@ -231,6 +231,9 @@ describe("feed project-pool section gate (#2399)", () => {
                   url: "https://github.com/developing-today/code/issues/2407",
                   repository: { nameWithOwner: "developing-today/code" },
                   updatedAt: "2026-10-29T00:00:00Z",
+                  parent: null,
+                  blockedBy: { nodes: [] },
+                  blocking: { nodes: [] },
                 },
                 fieldValues: { nodes: [] },
               },
@@ -459,6 +462,27 @@ describe("feed quota section gate + sanitization (#2429)", () => {
       burnTokensPerMin: 0,
     });
     expect(() => renderQuota(out.view, {} as never)).not.toThrow();
+  });
+
+  // #25920: a present-but-non-array credentialLifecycle was counted
+  // as dropped yet survived into the view on the ...quota spread —
+  // the sanitizer reported a drop it never performed. It must fail
+  // closed like every other section.
+  test("a present non-array credentialLifecycle is removed from the view and counts once", () => {
+    const out = sanitizeQuotaView(quotaWith([POOL], { credentialLifecycle: "not-an-array" }) as never);
+
+    expect(out.droppedCredentialLifecycle).toBe(1);
+    expect(out.view.credentialLifecycle).toEqual([]);
+    expect(out.view.dropped?.credentialLifecycle).toBe(1);
+    expect(() => renderQuota(out.view, {} as never)).not.toThrow();
+  });
+
+  test("an absent credentialLifecycle stays absent and counts zero", () => {
+    const out = sanitizeQuotaView(quotaWith([POOL]) as never);
+
+    expect(out.droppedCredentialLifecycle).toBe(0);
+    expect(out.view.credentialLifecycle).toBeUndefined();
+    expect(out.view.dropped).toBeUndefined();
   });
 
   test("well-formed credential and active-session rows remain unchanged", () => {

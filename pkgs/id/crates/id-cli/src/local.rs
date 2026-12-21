@@ -30,6 +30,7 @@ use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol, api::Store};
 use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
 
+use crate::blob_gate::{BlobPolicy, RefreshingWorlds};
 use crate::protocol::{MetaProtocol, MetaRequest, MetaResponse};
 use id_core::access::AccessPolicy;
 use id_core::access::blobs_events;
@@ -52,6 +53,8 @@ pub struct LocalNode {
     endpoint: Endpoint,
     meta: Arc<MetaProtocol>,
     node_id: EndpointId,
+    /// The blob membership gate the embedder supplied, if any (#173).
+    blob_gate: Option<(Arc<RefreshingWorlds>, BlobPolicy)>,
 }
 
 impl LocalNode {
@@ -72,8 +75,25 @@ impl LocalNode {
         Self::open_with_key(ephemeral, key).await
     }
 
+    /// Open without importing legacy metadata or creating unrelated tags.
+    ///
+    /// Explicit-consent flows use this so opening their store cannot silently
+    /// apply metadata writes before the user accepts an individual operation.
+    pub async fn open_without_legacy_migration(ephemeral: bool) -> Result<Self> {
+        let key = if ephemeral {
+            SecretKey::generate()
+        } else {
+            load_or_create_keypair(KEY_FILE).await?
+        };
+        Self::open_with_key_options(ephemeral, key, false).await
+    }
+
     /// Like [`LocalNode::open`] with an explicit node key.
     pub async fn open_with_key(ephemeral: bool, key: SecretKey) -> Result<Self> {
+        Self::open_with_key_options(ephemeral, key, true).await
+    }
+
+    async fn open_with_key_options(ephemeral: bool, key: SecretKey, migrate: bool) -> Result<Self> {
         let node_id = key.public();
         let store = open_store(ephemeral).await?;
         let blobs = store.as_store();
@@ -112,9 +132,11 @@ impl LocalNode {
             }
             None => TagStore::init(&docs, &node_id.to_string()).await?,
         };
-        let imported = tags.migrate_legacy_meta(&blobs).await?;
-        if imported > 0 {
-            tracing::info!("imported {imported} legacy metadata tag(s) into iroh-docs");
+        if migrate {
+            let imported = tags.migrate_legacy_meta(&blobs).await?;
+            if imported > 0 {
+                tracing::info!("imported {imported} legacy metadata tag(s) into iroh-docs");
+            }
         }
 
         let tags = Arc::new(tags);
@@ -131,6 +153,9 @@ impl LocalNode {
             // Nothing is in flight for an in-process node: a missing blob is missing.
             if let Some(inner) = Arc::get_mut(&mut m) {
                 inner.blob_wait = std::time::Duration::ZERO;
+                // The in-process handler answers with this node's own
+                // endpoint, so an offline `send` behaves like an online one.
+                inner.endpoint = Some(endpoint.clone());
             }
             m
         };
@@ -145,7 +170,19 @@ impl LocalNode {
             endpoint,
             meta,
             node_id,
+            blob_gate: None,
         })
+    }
+
+    /// Supplies the blob membership gate [`LocalNode::serve`] enforces (#173).
+    ///
+    /// `LocalNode` holds no group log or event store of its own, so the embedder —
+    /// which owns the worlds and documents — builds the gate (see
+    /// [`crate::blob_gate::RefreshingWorlds`]) and keeps it refreshed. Without a
+    /// gate, `serve` keeps its historical behavior: pushes are policy-checked and
+    /// reads are open.
+    pub fn set_blob_gate(&mut self, gate: Arc<RefreshingWorlds>, policy: BlobPolicy) {
+        self.blob_gate = Some((gate, policy));
     }
 
     /// Handle to the blob store (cheap to clone).
@@ -179,6 +216,12 @@ impl LocalNode {
         self.node_id
     }
 
+    /// This node's QUIC endpoint (bound on loopback; its identity is the
+    /// node's key). Used by the transfer module to dial peers as this node.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
     /// Dialable address of this node on loopback (for in-process tests and
     /// same-machine clients; no discovery is involved).
     pub fn addr(&self) -> EndpointAddr {
@@ -197,7 +240,7 @@ impl LocalNode {
     /// Used by tests and by programs embedding an `id` node. Shut the returned
     /// router down before [`LocalNode::shutdown`].
     pub fn serve(&self, access: AccessPolicy) -> Router {
-        let meta = MetaProtocol::new(
+        let mut meta = MetaProtocol::new(
             &self.blobs,
             None,
             Arc::clone(&self.tags),
@@ -205,7 +248,23 @@ impl LocalNode {
             self.node_id,
             None,
         );
-        let blobs = BlobsProtocol::new(&self.blobs, Some(blobs_events(access)));
+        if let Some(inner) = Arc::get_mut(&mut meta) {
+            inner.endpoint = Some(self.endpoint.clone());
+        }
+        // With a gate, blob fetches and observes are membership-checked (#173) and
+        // pushes keep this policy; without one, pushes alone are gated, as before.
+        let blobs = match &self.blob_gate {
+            Some((gate, policy)) => BlobsProtocol::new(
+                &self.blobs,
+                Some(crate::blob_gate::blob_events(
+                    Arc::clone(gate),
+                    policy.clone(),
+                    access,
+                    std::collections::BTreeSet::from([self.node_id]),
+                )),
+            ),
+            None => BlobsProtocol::new(&self.blobs, Some(blobs_events(access))),
+        };
         Router::builder(self.endpoint.clone())
             .accept(META_ALPN, meta)
             .accept(BLOBS_ALPN, blobs)

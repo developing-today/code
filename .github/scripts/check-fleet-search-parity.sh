@@ -28,8 +28,39 @@
 # REPO_ROOT defaults to the tree two directories above this script.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${1:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any file is read. An explicitly empty or
+# option-like REPO_ROOT is unaccounted for, not a request for the
+# default root: silently substituting the script's own tree would
+# certify a tree the caller never named.
+usage_error() {
+  echo "Usage: check-fleet-search-parity.sh [REPO_ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
+  usage_error
+fi
+
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    printf 'check-fleet-search-parity: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
+if [ ! -d "$ROOT" ]; then
+  printf 'check-fleet-search-parity: REPO_ROOT is not a directory: %q\n' "$ROOT" >&2
+  exit 2
+fi
 
 ATLAS_DIR="$ROOT/pkgs/atlas-search/crates/atlas-search/src"
 FLEET_DIR="$ROOT/pkgs/fleet/crates/fleet-search/src"
@@ -54,7 +85,54 @@ FLEET_HEADER_SERVER='//! Rehomed verbatim from pkgs/atlas-search'\''s bin crate 
 //! under either name, so mirror every change in both copies.
 //! Drift guard: .github/scripts/check-fleet-search-parity.sh.'
 
-TMP="$(mktemp -d)"
+ATLAS_HEADER_FEEDBACK='//! Source of the verbatim copy in pkgs/fleet'\''s fleet-search crate,
+//! split from server.rs in #10446 to satisfy the production-line
+//! limit: mirror every change there. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+
+FLEET_HEADER_FEEDBACK='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_feedback.rs,
+//! split from server.rs in #10446 to satisfy the production-line
+//! limit: mirror every change in both copies. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+
+ATLAS_HEADER_HTTP='//! Source of the verbatim copy in pkgs/fleet'\''s fleet-search crate,
+//! split from server.rs in #12671 to satisfy the production-line
+//! limit: mirror every change there. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+
+FLEET_HEADER_HTTP='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_http.rs,
+//! split from server.rs in #12671 to satisfy the production-line
+//! limit: mirror every change in both copies. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+# server/server_error.rs is a verbatim pair too (#16255 slice 5 split
+# it out of server.rs in the atlas copy only, which silently broke
+# this guard until #15653): the two copies are fully identical,
+# header included, so both pins below are the same text.
+ATLAS_HEADER_ERROR='//!
+//! Split from [`super`] (#16255) to keep `server` under the
+//! production line limit.'
+
+FLEET_HEADER_ERROR='//!
+//! Split from [`super`] (#16255) to keep `server` under the
+//! production line limit.'
+
+ATLAS_HEADER_CONFIG='//! Source of the verbatim copy in pkgs/fleet'\''s fleet-search crate,
+//! split from server.rs in #16255 to satisfy the production-line
+//! limit: mirror every change there. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+
+FLEET_HEADER_CONFIG='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_config.rs,
+//! split from server.rs in #16255 to satisfy the production-line
+//! limit: mirror every change in both copies. Drift guard:
+//! .github/scripts/check-fleet-search-parity.sh.'
+
+# Guard the mktemp result before use (#24127): an empty result
+# would turn every "$TMP/..." path into a root-relative write.
+TMP="$(mktemp -d)" || TMP=""
+if [[ -z $TMP || ! -d $TMP ]]; then
+  echo "check-fleet-search-parity: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 fail=0
@@ -68,7 +146,7 @@ normalize_server_home_error() { # <file> <binary-name>
   count="$(grep -F -o "$expected" "$file" | wc -l || true)"
   count="${count//[[:space:]]/}"
   if [ "$count" != "1" ]; then
-    echo "::error::check-fleet-search-parity: expected exactly one #5640 HOME diagnostic for $binary in $file (found $count)"
+    printf '::error::check-fleet-search-parity: expected exactly one #5640 HOME diagnostic for %q in %q (found %q)\n' "$binary" "$file" "$count"
     return 1
   fi
   sed -i "s|$expected|$normalized|" "$file"
@@ -82,7 +160,7 @@ check_pair() {
   local f
   for f in "$atlas" "$fleet"; do
     if [ ! -f "$f" ]; then
-      echo "::error::check-fleet-search-parity: missing file: $f (#5920)"
+      printf '::error::check-fleet-search-parity: missing file: %q (#5920)\n' "$f"
       fail=1
       return
     fi
@@ -93,15 +171,16 @@ check_pair() {
   got_atlas="$(sed -n '2,5p' "$atlas")"
   got_fleet="$(sed -n '2,5p' "$fleet")"
   if [ "$got_atlas" != "$ATLAS_HEADER" ]; then
-    echo "::error::check-fleet-search-parity: parity header changed or missing in $atlas -- the header is pinned by this guard; update the header and this script together (#5920)"
+    printf '::error::check-fleet-search-parity: parity header changed or missing in %q -- the header is pinned by this guard; update the header and this script together (#5920)\n' "$atlas"
     fail=1
   fi
   if [ "$got_fleet" != "$FLEET_HEADER" ]; then
-    echo "::error::check-fleet-search-parity: parity header changed or missing in $fleet -- the header is pinned by this guard; update the header and this script together (#5920)"
+    printf '::error::check-fleet-search-parity: parity header changed or missing in %q -- the header is pinned by this guard; update the header and this script together (#5920)\n' "$fleet"
     fail=1
   fi
 
   # Everything except the parity header (line 1 + lines 6+) must match.
+  mkdir -p "$(dirname "$TMP/$name")"
   sed '2,5d' "$atlas" >"$TMP/$name.atlas"
   sed '2,5d' "$fleet" >"$TMP/$name.fleet"
   if [ "$name" = "server.rs" ]; then
@@ -120,8 +199,12 @@ check_pair() {
 check_pair pyjson.rs "$ATLAS_HEADER_WRITERS" "$FLEET_HEADER_WRITERS"
 check_pair render.rs "$ATLAS_HEADER_WRITERS" "$FLEET_HEADER_WRITERS"
 check_pair server.rs "$ATLAS_HEADER_SERVER" "$FLEET_HEADER_SERVER"
+check_pair server/server_feedback.rs "$ATLAS_HEADER_FEEDBACK" "$FLEET_HEADER_FEEDBACK"
+check_pair server/server_http.rs "$ATLAS_HEADER_HTTP" "$FLEET_HEADER_HTTP"
+check_pair server/server_error.rs "$ATLAS_HEADER_ERROR" "$FLEET_HEADER_ERROR"
+check_pair server/server_config.rs "$ATLAS_HEADER_CONFIG" "$FLEET_HEADER_CONFIG"
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "fleet-search parity: OK - pyjson.rs, render.rs and server.rs match atlas-search byte-for-byte outside the pinned parity headers (#5433 contract, guard #5920)"
+echo "fleet-search parity: OK - pyjson.rs, render.rs, server.rs, server/server_feedback.rs, server/server_http.rs, server/server_error.rs and server/server_config.rs match atlas-search byte-for-byte outside the pinned parity headers (#5433 contract, guard #5920)"

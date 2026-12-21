@@ -19,7 +19,11 @@
 //!    only skips. The dialer opens the stream and sends the full range's fingerprint.
 //! 2. **Data.** Each side knows the symmetric difference, so it knows what the peer lacks and
 //!    what it holds that the peer lacks. Each side sends its events in key order: a count
-//!    frame, then one frame per event. Both sides send at once.
+//!    frame, then one frame per event. Both sides send at once. The one exception to key
+//!    order is a note's policy events (`note.set_access`, #16789): they are sent before
+//!    everything else, so a peer applying the delivered events in delivery order never
+//!    folds a scoped note's revision under the default public policy, and a resumed
+//!    session re-states a note's governing policy before any new revision of it.
 //! 3. **Apply.** The receiver verifies each event, checks it was expected, and decides the
 //!    events in batches, in one write transaction per batch, as the store's ingest does.
 //! 4. **Completion.** Each side, once it has applied what it received, sends one completion
@@ -38,23 +42,21 @@
 //! event: the connection closes with an application code, and the peer's next read fails.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use id_store::event_rows::RowRead;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
-use redb::{ReadableDatabase, ReadableTable};
 
 use super::range::{
     self, Entry, Id, Key, Params, Party, all_skip, check_bounds, decode_frame, frames,
 };
-use super::{
-    EVENTS, EventStore, HASHES, Ingest, PROOF_HEADERS, StoreError, corrupt, decode_stored,
-    position_key,
-};
+use super::{EventStore, Ingest, StoreError, corrupt, decode_stored, position_key};
 use crate::pull_policy::{PullGate, PullRefused};
 use id_store::chain::{self, Event};
+use id_store::notes::NoteOp;
 use id_store::store_traits::SharedEventStore;
 
 /// The shared handle over this crate's [`EventStore`](super::EventStore):
@@ -162,12 +164,34 @@ impl Tally {
 /// The events one side has committed, shared between the two sides of a loopback session so
 /// a cut can wait for a commit instead of guessing from a record count. Test plumbing only:
 /// production sessions ([`sync_over`]) never create one.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct CommitSignal {
     count: Arc<AtomicUsize>,
+    pause_after: Option<usize>,
+    cut_complete: Arc<AtomicBool>,
+    cut_notified: Arc<tokio::sync::Notify>,
+}
+
+impl Default for CommitSignal {
+    fn default() -> Self {
+        Self {
+            count: Arc::new(AtomicUsize::new(0)),
+            pause_after: None,
+            cut_complete: Arc::new(AtomicBool::new(false)),
+            cut_notified: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
 }
 
 impl CommitSignal {
+    /// Test signal that pauses the receiver after the first matching committed batch until the sender cuts.
+    fn pause_after(committed: usize) -> Self {
+        Self {
+            pause_after: Some(committed),
+            ..Self::default()
+        }
+    }
+
     /// Records that `events` more events were committed, in one batch.
     fn note(&self, events: usize) {
         self.count.fetch_add(events, Ordering::SeqCst);
@@ -176,6 +200,25 @@ impl CommitSignal {
     /// How many events have been committed so far.
     fn committed(&self) -> usize {
         self.count.load(Ordering::SeqCst)
+    }
+
+    /// Hold a test receiver at its first qualifying page until the concurrent sender cuts the connection.
+    async fn wait_for_cut(&self) -> Result<()> {
+        if !self
+            .pause_after
+            .is_some_and(|count| self.committed() >= count)
+        {
+            return Ok(());
+        }
+        if !self.cut_complete.load(Ordering::SeqCst) {
+            self.cut_notified.notified().await;
+        }
+        bail!("test cut after committed batch");
+    }
+
+    fn complete_cut(&self) {
+        self.cut_complete.store(true, Ordering::SeqCst);
+        self.cut_notified.notify_one();
     }
 }
 
@@ -242,6 +285,97 @@ pub async fn sync_over(
             Cut::Never,
             gate,
             None,
+            BATCH_BYTES,
+        ),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_elapsed) => bail!("the range session did not finish within {deadline:?}"),
+    }
+}
+
+/// Runs one range-sync session over `conn` against a shared store:
+/// [`sync_over`] with the store behind the shared handle. The session
+/// takes the handle's lock per step ([`RangeStore`] for [`Shared`]),
+/// never for the session's whole life, so other users of the store —
+/// the node's own writes, the relay gate's frontier reads — are not
+/// blocked behind a network wait. This is the entry `LocalEvents`
+/// uses since it began holding the store through the handle (#5534).
+pub async fn sync_over_shared(
+    store: &mut Shared,
+    conn: &Connection,
+    initiator: bool,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+) -> Result<Outcome> {
+    sync_over_shared_inner(
+        store,
+        conn,
+        initiator,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::Never,
+        None,
+    )
+    .await
+}
+
+/// Test support for interrupting the acceptor after it commits a received event,
+/// but before it sends its first offered event or the completion frame.
+pub(crate) async fn sync_over_shared_with_commit_cut(
+    store: &mut Shared,
+    conn: &Connection,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+) -> Result<Outcome> {
+    let signal = CommitSignal::pause_after(1);
+    sync_over_shared_inner(
+        store,
+        conn,
+        false,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::AfterRecordsWhenCommitted {
+            records: 0,
+            signal: signal.clone(),
+            committed: 1,
+        },
+        Some(signal),
+    )
+    .await
+}
+
+async fn sync_over_shared_inner(
+    store: &mut Shared,
+    conn: &Connection,
+    initiator: bool,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+    cut: Cut,
+    commits: Option<CommitSignal>,
+) -> Result<Outcome> {
+    match tokio::time::timeout(
+        deadline,
+        run(
+            store,
+            conn,
+            initiator,
+            params,
+            now_ms,
+            cut,
+            gate,
+            commits,
             BATCH_BYTES,
         ),
     )
@@ -360,33 +494,45 @@ pub async fn sync_on_streams<S: RangeStore>(
     .await
 }
 
-impl EventStore {
+impl<B: super::EventStoreStorage> EventStore<B> {
     /// The sync set, sorted by key: each stored event, and each fork proof header, once.
+    ///
+    /// Compacted events are not advertised (#13401): a compacted event is
+    /// present — its `hashes` row stays — but its bytes are reclaimed, and
+    /// the advertisement is exactly the set whose bytes [`EventStore::sync_bytes`]
+    /// can serve. An offer the sender cannot serve aborts the session, so
+    /// advertising a compacted ID would break sync with any peer that lacks
+    /// the event. A peer that holds the event anyway still offers it here,
+    /// and ingest answers Duplicate from the `hashes` row.
     ///
     /// # Errors
     ///
     /// Returns a redb error if the read fails, or [`StoreError::Corrupt`].
     pub(crate) fn sync_entries(&self) -> Result<Vec<(Key, Id)>, StoreError> {
-        let txn = self.db.begin_read()?;
-        let hashes = txn.open_table(HASHES)?;
-        let headers = txn.open_table(PROOF_HEADERS)?;
-        let mut entries: Vec<(Key, Id)> = Vec::new();
-        for row in hashes.iter()? {
-            let (id, position) = row?;
-            let id = id_of(id.value())?;
-            entries.push((sync_key(position.value(), &id)?, id));
-        }
-        for row in headers.iter()? {
-            let (_id, bytes) = row?;
-            let header = decode_stored(bytes.value())?;
-            let author = *header.header.verifying_key.as_bytes();
-            let position = position_key(&author, header.header.seq_num);
-            let id = *header.id.as_bytes();
-            entries.push((sync_key(&position, &id)?, id));
-        }
-        entries.sort_unstable_by_key(|e| e.0);
-        entries.dedup_by(|a, b| a.0 == b.0);
-        Ok(entries)
+        self.db.with_read(|rows| {
+            let compacted: HashSet<Vec<u8>> = super::compaction::load_residue_rows(rows)?
+                .iter()
+                .map(|item| position_key(&item.author, item.seq).to_vec())
+                .collect();
+            let mut entries: Vec<(Key, Id)> = Vec::new();
+            for (id_bytes, position) in rows.scan_all("hashes")? {
+                if compacted.contains(&position) {
+                    continue;
+                }
+                let id = id_of(&id_bytes)?;
+                entries.push((sync_key(&position, &id)?, id));
+            }
+            for (_id, bytes) in rows.scan_all("proof_headers")? {
+                let header = decode_stored(&bytes)?;
+                let author = *header.header.verifying_key.as_bytes();
+                let position = position_key(&author, header.header.seq_num);
+                let id = *header.id.as_bytes();
+                entries.push((sync_key(&position, &id)?, id));
+            }
+            entries.sort_unstable_by_key(|e| e.0);
+            entries.dedup_by(|a, b| a.0 == b.0);
+            Ok(entries)
+        })
     }
 
     /// The encoded bytes of the event with this ID, if the store holds it as a stored event or as
@@ -396,16 +542,12 @@ impl EventStore {
     ///
     /// Returns a redb error if the read fails, or [`StoreError::Corrupt`].
     pub(crate) fn sync_bytes(&self, id: &Id) -> Result<Option<Vec<u8>>, StoreError> {
-        let txn = self.db.begin_read()?;
-        let hashes = txn.open_table(HASHES)?;
-        if let Some(position) = hashes.get(id.as_slice())? {
-            let events = txn.open_table(EVENTS)?;
-            let stored = events.get(position.value())?;
-            return Ok(stored.map(|bytes| bytes.value().to_vec()));
-        }
-        let headers = txn.open_table(PROOF_HEADERS)?;
-        let kept = headers.get(id.as_slice())?;
-        Ok(kept.map(|bytes| bytes.value().to_vec()))
+        self.db.with_read(|rows| {
+            if let Some(position) = rows.get("hashes", id)? {
+                return rows.get("events", &position);
+            }
+            rows.get("proof_headers", id)
+        })
     }
 }
 
@@ -431,6 +573,12 @@ fn sync_key(position: &[u8], id: &Id) -> Result<Key, StoreError> {
 /// empty rest. The header commits to the body by hash and size, and the receiver checks
 /// the body against that commitment before storing it, so a body can never be attached
 /// to the wrong event.
+///
+/// An empty rest cannot hide a present empty body (#14907): a header whose payload size
+/// is 0 carries no payload hash on the wire (p2panda's header encoding writes the hash
+/// only for a non-zero size, and its decoder reads it back as `None`), so no header can
+/// commit to an empty body, and the store refuses one at ingest. A stored body is never
+/// empty, and "no body" is the only thing an empty rest can mean.
 fn encode_record(event: &[u8], body: Option<&[u8]>) -> Result<Vec<u8>> {
     let mut record = Vec::with_capacity(4 + event.len() + body.map_or(0, <[u8]>::len));
     record.extend_from_slice(&u32::try_from(event.len())?.to_be_bytes());
@@ -601,8 +749,63 @@ fn apply_batch<S: RangeStore>(
     Ok(())
 }
 
-async fn run(
-    store: &mut EventStore,
+/// The order one session delivers its offers in (#16789, design #16717 §4).
+///
+/// Key order is author-major, so a note's `note.set_access` policy events can sit
+/// behind that note's revisions in the log — another author's revisions, or the same
+/// author's later chain positions — and a peer syncing the range would receive and
+/// fold the revisions first, reading a scoped note as public until the policy
+/// arrived. The offers are therefore stably re-partitioned: every note policy event
+/// before everything else, each class keeping its key order. A policy event for a
+/// note then lands in the same or an earlier receiver batch than the first revision
+/// of that note, in both directions (both sides run this session code), and a
+/// resumed session whose peer already holds revisions but not their policy
+/// re-states the policy ahead of any new revision, because the policy events it
+/// lacks are offers like any other.
+///
+/// The reorder is safe for the receiver: ingest is arrival-order independent, so a
+/// policy event delivered ahead of its own chain predecessors waits in the waiting
+/// pool and is released when they land, in the same batch flow. What the order
+/// changes is only what a delivered prefix can contain — never a revision whose
+/// governing policy has not been delivered.
+///
+/// # Errors
+///
+/// Returns an error if an offered event's bytes cannot be read from the store.
+fn delivery_order<S: RangeStore>(store: &S, offers: Vec<Id>) -> Result<Vec<Id>> {
+    let mut policy: Vec<Id> = Vec::new();
+    let mut rest: Vec<Id> = Vec::new();
+    for id in offers {
+        if is_note_policy_event(store, &id)? {
+            policy.push(id);
+        } else {
+            rest.push(id);
+        }
+    }
+    policy.extend(rest);
+    Ok(policy)
+}
+
+/// Whether the stored event names a note operation that sets an access policy: a
+/// `note.set_access` event, the events design #16717 puts in the log so a note's
+/// policy replicates with the note. An event whose bytes are gone or do not decode
+/// is not one — ingest refuses it on the far side either way, so its place in the
+/// order does not matter.
+fn is_note_policy_event<S: RangeStore>(store: &S, id: &Id) -> Result<bool> {
+    let Some(bytes) = store.sync_bytes(id)? else {
+        return Ok(false);
+    };
+    let Ok(event) = chain::decode(&bytes) else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        event.header.extensions.note,
+        Some(NoteOp::SetAccess { .. })
+    ))
+}
+
+async fn run<S: RangeStore>(
+    store: &mut S,
     conn: &Connection,
     initiator: bool,
     params: Params,
@@ -696,6 +899,7 @@ async fn run_session<S: RangeStore>(
         .filter(|id| learned.contains(*id))
         .copied()
         .collect();
+    let offers = delivery_order(store, offers)?;
     out.learned = learned;
     let store = Mutex::new(store);
 
@@ -729,6 +933,9 @@ async fn run_session<S: RangeStore>(
                     }
                     if let Some(conn) = conn {
                         conn.close(1u32.into(), b"cut");
+                    }
+                    if let Some((signal, _)) = wait {
+                        signal.complete_cut();
                     }
                     bail!("cut before event {}", sent + 1);
                 }
@@ -827,21 +1034,21 @@ async fn receive_data<S: RangeStore>(
         // always takes the event, so one larger than the bound forms a batch of
         // its own rather than being refused.
         if !pending.is_empty() && pending_bytes + record_len > batch_bytes {
-            flush(store, &mut pending, now_ms, &mut tally, commits)?;
+            flush(store, &mut pending, now_ms, &mut tally, commits).await?;
             pending_bytes = 0;
         }
         pending.push((event, body));
         pending_bytes += record_len;
         if pending.len() == BATCH_EVENTS {
-            flush(store, &mut pending, now_ms, &mut tally, commits)?;
+            flush(store, &mut pending, now_ms, &mut tally, commits).await?;
             pending_bytes = 0;
         }
     }
-    flush(store, &mut pending, now_ms, &mut tally, commits)?;
+    flush(store, &mut pending, now_ms, &mut tally, commits).await?;
     Ok((count, tally))
 }
 
-fn flush<S: RangeStore>(
+async fn flush<S: RangeStore>(
     store: &Mutex<&mut S>,
     pending: &mut Vec<(Event, Option<Vec<u8>>)>,
     now_ms: u64,
@@ -853,12 +1060,16 @@ fn flush<S: RangeStore>(
     }
     let events = std::mem::take(pending);
     let committed = events.len();
-    let mut guard = lock(store)?;
-    apply_batch(&mut **guard, events, now_ms, tally)?;
+    {
+        let mut guard = lock(store)?;
+        apply_batch(&mut **guard, events, now_ms, tally)?;
+    }
     // Only a batch that committed is reported: an error above ends the batch, and
-    // nothing in it commits.
+    // nothing in it commits. The test-only signal can hold this receiver here so the
+    // concurrent sender closes the session before another batch is read.
     if let Some(signal) = commits {
         signal.note(committed);
+        signal.wait_for_cut().await?;
     }
     Ok(())
 }
@@ -869,10 +1080,19 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::event_store::DEVICE_OPS;
+    use crate::groups::event::encode as encode_group_event;
+    use crate::groups::{Body as GroupBody, DeviceOp, Event as GroupEvent, Role as GroupRole};
     use crate::pull_policy::{PullPolicy, PullRefused, testing};
-    use id_core::waiting::WaitingLimits;
+    use id_core::waiting::{AuthorKey, WaitingLimits};
     use id_store::chain::ChainExt;
+    use id_store::documents::DocumentRef;
+    use id_store::notes::{
+        AppliedNote, CREATE_KIND, NoteAccess, NoteGrant, NotePrincipal, NoteRole, REVISE_KIND,
+        SET_ACCESS_KIND, fold_notes,
+    };
     use p2panda_core::{Hash, SigningKey};
+    use redb::{ReadableDatabase, ReadableTable};
     use std::sync::Arc;
 
     use iroh::endpoint::{Endpoint, presets};
@@ -944,6 +1164,8 @@ mod tests {
                 checkpoint: None,
                 rotation: None,
                 chat: None,
+                anchor: None,
+                thread: None,
             };
             events.push(chain::sign(&key, seq, backlink, Some(body), ext).unwrap());
         }
@@ -1208,6 +1430,302 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn range_sync_retains_signed_writer_objects_and_repairs_legacy_index() {
+        use crate::event_store::WRITER_SET_BODIES;
+        use crate::idset::{
+            Entry, Excludes, RESCIND_KIND, Rescind, SetRef, VIEW_KIND, ViewDescriptor, WRITER_KIND,
+            WriterSet, encode_rescind_body, encode_view_body, encode_writer_body,
+        };
+        use std::num::NonZeroUsize;
+
+        let (_source_dir, mut source) = open();
+        let (peer_dir, mut peer) = open();
+        let key = signer(78);
+        let owner = *key.verifying_key().as_bytes();
+        let set_id = Hash::digest(b"writer-object set");
+        let set = WriterSet {
+            set_id,
+            version: 0,
+            owner,
+            scope: None,
+            entries: vec![],
+            excludes: Excludes::default(),
+        };
+        let set_body = encode_writer_body(&set).unwrap();
+        let publish = |seq, backlink, kind: &str, body: &[u8]| {
+            chain::sign(
+                &key,
+                seq,
+                backlink,
+                Some(body),
+                ChainExt {
+                    kind: kind.to_owned(),
+                    group: None,
+                    after: vec![],
+                    tag: None,
+                    document: None,
+                    removes: None,
+                    note: None,
+                    link: None,
+                    checkpoint: None,
+                    rotation: None,
+                    chat: None,
+                    anchor: None,
+                    thread: None,
+                },
+            )
+            .unwrap()
+        };
+        let set_event = publish(0, None, WRITER_KIND, &set_body);
+        let rescind = Rescind {
+            set_id,
+            from_version: 0,
+            target: Entry::Public {
+                include_history: false,
+            },
+            through: None,
+        };
+        let rescind_body = encode_rescind_body(&rescind).unwrap();
+        let rescind_event = publish(1, Some(set_event.id), RESCIND_KIND, &rescind_body);
+        let view = ViewDescriptor {
+            view_id: Hash::digest(b"writer-object view"),
+            owner,
+            set_ref: SetRef {
+                set_id,
+                seq: 0,
+                head_hash: set_event.id,
+            },
+            config_hash: Hash::digest(b"writer-object config"),
+            frontier: vec![rescind_event.id],
+        };
+        let view_body = encode_view_body(&view).unwrap();
+        let view_event = publish(2, Some(rescind_event.id), VIEW_KIND, &view_body);
+
+        for (event, body) in [
+            (&set_event, &set_body),
+            (&rescind_event, &rescind_body),
+            (&view_event, &view_body),
+        ] {
+            assert!(matches!(
+                source
+                    .ingest_with_body(&event.bytes, Some(body), NOW)
+                    .unwrap(),
+                Ingest::Accepted { .. }
+            ));
+        }
+        let (dialer, acceptor) = loopback(
+            &mut source,
+            &mut peer,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        dialer.unwrap();
+        acceptor.unwrap();
+
+        let resolution = Hash::digest(b"writer-object resolution");
+        let verify = |store: &EventStore| {
+            assert_eq!(
+                store.stored_writer_set(&set_event.id).unwrap().as_ref(),
+                Some(&set)
+            );
+            assert_eq!(
+                store.stored_rescind(&rescind_event.id).unwrap().as_ref(),
+                Some(&rescind)
+            );
+            assert_eq!(
+                store
+                    .stored_view_descriptor(&view_event.id)
+                    .unwrap()
+                    .as_ref(),
+                Some(&view)
+            );
+            let hits = store.discover_writer_sets(None, &resolution).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].event_id, set_event.id);
+        };
+        verify(&peer);
+        drop(peer);
+        let peer = EventStore::open(peer_dir.path(), WaitingLimits::default(), NOW).unwrap();
+        verify(&peer);
+
+        // Model a pre-fix store: the retained generic payload exists, but a
+        // writer body was never indexed. Point reads work and a bounded
+        // maintenance pass restores discovery without reopening/replaying.
+        let txn = peer.db.begin_write().unwrap();
+        txn.open_table(WRITER_SET_BODIES)
+            .unwrap()
+            .remove(set_event.id.as_bytes().as_slice())
+            .unwrap();
+        txn.commit().unwrap();
+        assert_eq!(
+            peer.stored_writer_set(&set_event.id).unwrap().as_ref(),
+            Some(&set)
+        );
+        assert!(
+            peer.discover_writer_sets(None, &resolution)
+                .unwrap()
+                .is_empty()
+        );
+        let mut cursor = None;
+        let mut repaired = 0;
+        let limit = NonZeroUsize::new(1).unwrap();
+        for _ in 0..4 {
+            let (rows, next) = peer
+                .reindex_writer_bodies_page(cursor.as_ref(), limit)
+                .unwrap();
+            repaired += rows;
+            cursor = next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(cursor.is_none());
+        assert_eq!(repaired, 1);
+        verify(&peer);
+
+        // The ordinary receiver's duplicate-event path also attaches an
+        // authenticated body that follows an already accepted header.
+        let (_late_dir, mut late) = open();
+        assert!(matches!(
+            late.ingest(&set_event.bytes, NOW).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        assert!(late.stored_writer_set(&set_event.id).unwrap().is_none());
+        assert!(matches!(
+            late.ingest_events_with_bodies(vec![(set_event.clone(), Some(set_body))], NOW)
+                .unwrap()
+                .as_slice(),
+            [Ingest::Duplicate { .. }]
+        ));
+        assert_eq!(late.stored_writer_set(&set_event.id).unwrap(), Some(set));
+        assert_eq!(
+            late.discover_writer_sets(None, &resolution).unwrap().len(),
+            1
+        );
+    }
+
+    /// The invariant behind the record framing (#14907): an event with an empty payload has
+    /// no payload hash, so the store refuses an empty body for it rather than keeping one.
+    /// An empty record rest can therefore only mean "no body", and the event syncs as the
+    /// header-only event it is stored as.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_empty_body_is_never_stored_so_an_empty_record_rest_means_no_body() {
+        let (_da, mut a) = open();
+        let (_db, mut b) = open();
+        let empty = chain_of(81, 1, b"").remove(0);
+        assert_eq!(empty.header.payload_size, 0);
+        assert_eq!(
+            empty.header.payload_hash, None,
+            "a zero-size payload carries no hash, so no header commits to an empty body"
+        );
+        let decoded = chain::decode(&empty.bytes).unwrap();
+        assert_eq!(decoded.header.payload_hash, None);
+
+        assert!(matches!(
+            a.ingest_with_body(&empty.bytes, Some(b""), NOW).unwrap(),
+            Ingest::Refused(crate::event_store::Refusal::Malformed(_))
+        ));
+        assert!(matches!(
+            a.ingest_with_body(&empty.bytes, None, NOW).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        assert_eq!(a.stored_body(&empty.id).unwrap(), None);
+        assert_eq!(
+            encode_record(&empty.bytes, None).unwrap(),
+            encode_record(&empty.bytes, Some(b"")).unwrap()
+        );
+
+        let (da, db) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        da.unwrap();
+        db.unwrap();
+        assert!(b.event_by_id(&empty.id).unwrap().is_some());
+        assert!(matches!(
+            b.event_body(&empty.id),
+            Err(StoreError::MissingBody { .. })
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_range_sync_ingests_device_operation_body_on_receiver() {
+        let (_da, mut a) = open();
+        let (_db, mut b) = open();
+        let key = signer(71);
+        let group = Hash::digest(b"range-sync device operation group");
+        let body = encode_group_event(&GroupEvent {
+            id: Hash::digest(b"range-sync device grant body"),
+            author: *key.verifying_key().as_bytes(),
+            after: vec![],
+            group: Some(group),
+            at: None,
+            body: GroupBody::Device(DeviceOp::Add {
+                device: *signer(72).verifying_key().as_bytes(),
+                scope: GroupRole::Admin,
+            }),
+        })
+        .unwrap();
+        let event = chain::sign(
+            &key,
+            0,
+            None,
+            Some(&body),
+            ChainExt {
+                kind: "group.event".to_owned(),
+                group: Some(group),
+                after: vec![],
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            a.ingest_with_body(&event.bytes, Some(&body), NOW).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+
+        let (dialer, acceptor) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        dialer.unwrap();
+        acceptor.unwrap();
+
+        assert_eq!(b.event_body(&event.id).unwrap(), body.as_slice());
+        let txn = b.db.begin_read().unwrap();
+        assert!(
+            txn.open_table(DEVICE_OPS)
+                .unwrap()
+                .get(event.id.as_bytes().as_slice())
+                .unwrap()
+                .is_some(),
+            "receiver must extract the operation through batch ingest"
+        );
+    }
+
     #[test]
     fn test_sync_set_holds_stored_events_and_fork_proof_headers_once() {
         let (_d, mut store) = open();
@@ -1231,6 +1749,8 @@ mod tests {
                 checkpoint: None,
                 rotation: None,
                 chat: None,
+                anchor: None,
+                thread: None,
             },
         )
         .unwrap();
@@ -1278,6 +1798,8 @@ mod tests {
                 checkpoint: None,
                 rotation: None,
                 chat: None,
+                anchor: None,
+                thread: None,
             },
         )
         .unwrap();
@@ -1301,11 +1823,11 @@ mod tests {
     /// not store (Codex finding on PR 2214: the tally had a voided count the outcome dropped).
     ///
     /// The shape matters. An event above its author's fork point that arrives *after* the
-    /// fork is refused as frozen (`ingest.rs`, "Known limit: a rival refused as frozen"), so
-    /// it is counted as refused, and the voided count stays zero: voided labels an event the
-    /// store keeps without applying, not an arrival it turns away.
+    /// fork is kept as voided evidence (#12050; `ingest.rs`, "Events above a fork point are
+    /// kept as evidence"), so it is counted as voided, and the refused count stays zero:
+    /// voided labels an event the store keeps without applying.
     #[tokio::test(flavor = "multi_thread")]
-    async fn test_a_range_session_counts_frozen_arrivals_as_refused() {
+    async fn test_a_range_session_counts_post_fork_arrivals_as_voided() {
         let (_da, mut a) = open();
         let (_db, mut b) = open();
         let events = chain_of(1, 5, b"x");
@@ -1330,6 +1852,8 @@ mod tests {
                 checkpoint: None,
                 rotation: None,
                 chat: None,
+                anchor: None,
+                thread: None,
             },
         )
         .unwrap();
@@ -1348,16 +1872,21 @@ mod tests {
         assert_eq!(da.sent, 2, "events 4 and 5 are missing on B's side");
         assert_eq!(
             db.received, 2,
-            "both above the fork point are received and turned away: {db:?}"
+            "both above the fork point are received and kept: {db:?}"
         );
         assert_eq!(
-            db.refused, 2,
-            "events 4 and 5 arrive above the fork point, so they are frozen: {db:?}"
+            db.refused, 0,
+            "no arrival is refused: the fork no longer turns its later events away: {db:?}"
         );
-        assert_eq!(db.accepted, 0, "a frozen arrival is not accepted: {db:?}");
+        assert_eq!(db.accepted, 0, "a post-fork arrival is not applied: {db:?}");
         assert_eq!(
-            db.voided, 0,
-            "voided counts stored-but-unapplied events, not refused arrivals: {db:?}"
+            db.voided, 2,
+            "events 4 and 5 arrive above the fork point, so they are kept as voided evidence: {db:?}"
+        );
+        assert!(
+            b.event_by_id(&events[3].id).unwrap().is_some()
+                && !b.event_applied(&events[3].id).unwrap(),
+            "the kept arrival is present on B but does not apply"
         );
     }
 
@@ -1366,9 +1895,9 @@ mod tests {
     /// that names a voided group operation in its `after` set: the membership
     /// layer voids an event that names a voided event when its author is not a
     /// member of the group at that position (resolve rule 3), so the receiver
-    /// keeps the event without applying it. This is the stored-but-unapplied
-    /// shape the frozen-arrival test above cannot reach: a frozen arrival is
-    /// turned away, while this one is kept.
+    /// keeps the event without applying it. This is a second stored-but-unapplied
+    /// shape, beside the post-fork one above: there the fork voids the arrival,
+    /// here the membership layer does.
     #[tokio::test(flavor = "multi_thread")]
     async fn test_a_range_session_counts_a_stored_but_unapplied_arrival_as_voided() {
         use id_core::membership::AuthId;
@@ -1395,6 +1924,8 @@ mod tests {
                 checkpoint: None,
                 rotation: None,
                 chat: None,
+                anchor: None,
+                thread: None,
             }
         }
         // The group create, by A, listing A, B and C as managers. The group is
@@ -1503,8 +2034,17 @@ mod tests {
             let (la, lb) = lengths(seed as u32);
             let (_da, mut a) = open();
             let (_db, mut b) = open();
-            populate(&mut a, &la);
-            populate(&mut b, &lb);
+            // Both sides hold prefixes of the same chains: sign each chain
+            // once at the longer length and fill each side with its own
+            // prefix, instead of signing every chain twice (#15142). The
+            // events are byte-identical to the two separate signings —
+            // `chain_of` is deterministic — so the stores, the difference
+            // and every assertion below are unchanged.
+            for ((n, len_a), (_, len_b)) in la.iter().zip(lb.iter()) {
+                let chain = chain_of(*n, (*len_a).max(*len_b), b"body");
+                fill(&mut a, &chain[..*len_a as usize]);
+                fill(&mut b, &chain[..*len_b as usize]);
+            }
             let truth = difference(&a, &b);
             let union: HashSet<Id> = ids(&a).union(&ids(&b)).copied().collect();
             let label = format!("A K={ka} T={ta}, B K={kb} T={tb}");
@@ -1632,6 +2172,489 @@ mod tests {
         );
         assert_eq!(second_b.duplicates + second_a.duplicates, 0, "no duplicate");
         assert_eq!(second_a.accepted, 0);
+    }
+
+    /// One author's note events for #16789: a create, a revision on it, and a
+    /// `note.set_access` scoping the note to `reader` (write) — signed as one chain,
+    /// so the store log's key order is create, revision, policy: the policy event
+    /// sits behind the revision it governs, the order the fix must correct.
+    fn scoped_note_events(author: &SigningKey, reader: AuthorKey) -> (Event, Event, Event) {
+        fn ext(kind: &str, note: NoteOp) -> ChainExt {
+            ChainExt {
+                kind: kind.to_owned(),
+                group: None,
+                after: Vec::new(),
+                tag: None,
+                document: None,
+                removes: None,
+                note: Some(note),
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            }
+        }
+        let create = chain::sign(
+            author,
+            0,
+            None,
+            None,
+            ext(
+                CREATE_KIND,
+                NoteOp::Create {
+                    content: DocumentRef::for_bytes("text/plain", b"first").unwrap(),
+                },
+            ),
+        )
+        .unwrap();
+        let note = create.id;
+        let revise = chain::sign(
+            author,
+            1,
+            Some(create.id),
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: DocumentRef::for_bytes("text/plain", b"second").unwrap(),
+                    parents: vec![create.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let policy = chain::sign(
+            author,
+            2,
+            Some(revise.id),
+            None,
+            ext(
+                SET_ACCESS_KIND,
+                NoteOp::SetAccess {
+                    note,
+                    access: NoteAccess::Scoped(vec![NoteGrant {
+                        principal: NotePrincipal::User(reader),
+                        role: NoteRole::Write,
+                    }]),
+                    parents: Vec::new(),
+                },
+            ),
+        )
+        .unwrap();
+        (create, revise, policy)
+    }
+
+    /// #16789 (design #16717 §4): the delivered order itself is the oracle. A's log
+    /// holds a scoped note's create, revision and policy events in that key order.
+    /// The session is cut after the sender has written two records and the receiver
+    /// has committed one solo batch, so the receiver's state after the cut is
+    /// exactly the first delivered event, decided: it must be the policy event —
+    /// held waiting for its chain, not stored — and the revision must not have
+    /// been delivered at all. Before the fix the first delivered event was the
+    /// create and the receiver committed the revision in the second batch.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_range_sync_delivers_a_notes_policy_before_its_revisions_16789() {
+        let (_da, mut a) = open();
+        let (_db, mut b) = open();
+        let author = signer(41);
+        let reader = *signer(42).verifying_key().as_bytes();
+        let (create, revise, policy) = scoped_note_events(&author, reader);
+        fill(&mut a, &[create.clone(), revise.clone(), policy.clone()]);
+        // The premise, checked against the store log: key order is create,
+        // revision, policy.
+        let log: Vec<Id> = a
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .collect();
+        assert_eq!(
+            log,
+            vec![
+                *create.id.as_bytes(),
+                *revise.id.as_bytes(),
+                *policy.id.as_bytes()
+            ],
+            "the fixture's log order is create, revision, policy"
+        );
+        // A batch bound under one record: every event is decided alone, so the
+        // receiver's commits mark the delivered sequence one event at a time.
+        let bound = [create.bytes.len(), revise.bytes.len(), policy.bytes.len()]
+            .into_iter()
+            .min()
+            .unwrap()
+            - 1;
+        let (first_a, first_b) = loopback_gated_bounded(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::AfterRecordsWhenCommitted {
+                records: 2,
+                signal: CommitSignal::default(),
+                committed: 1,
+            },
+            &testing::open_gate(),
+            testing::key(0xd9),
+            bound,
+        )
+        .await
+        .unwrap();
+        assert!(first_a.is_err(), "the cut ends the dialer's session");
+        assert!(first_b.is_err(), "the acceptor sees the connection close");
+        assert!(
+            b.is_waiting(&policy.id),
+            "the first delivered event is the policy event, held for its chain"
+        );
+        assert!(
+            !ids(&b).contains(policy.id.as_bytes()),
+            "a waiting policy event is held, not stored"
+        );
+        assert!(
+            !ids(&b).contains(revise.id.as_bytes()) && !b.is_waiting(&revise.id),
+            "no revision of the note was delivered before the cut"
+        );
+
+        // The session then completes: the receiver ends with the whole note, and
+        // its fold reads the scoped policy the delivery carried first.
+        let (done_a, done_b) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        done_a.unwrap();
+        done_b.unwrap();
+        assert_eq!(ids(&b), ids(&a), "the restart completes the store");
+        let records = folded_notes(&b);
+        let record = records
+            .iter()
+            .find(|record| record.id == create.id)
+            .expect("the note folded on the receiver");
+        assert_eq!(
+            record.policy,
+            Some(NoteAccess::Scoped(vec![NoteGrant {
+                principal: NotePrincipal::User(reader),
+                role: NoteRole::Write,
+            }])),
+            "the receiver folds the note under its scoped policy"
+        );
+    }
+
+    /// The note events a store holds, folded: the receiver-side read the delivery
+    /// order protects (#16789). Built from the store's own entries and bytes, so
+    /// the fold runs over what sync actually delivered.
+    fn folded_notes(store: &EventStore) -> Vec<id_store::notes::NoteRecord> {
+        let applied: Vec<AppliedNote> = store
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, id)| {
+                let bytes = store.sync_bytes(&id).unwrap()?;
+                let event = chain::decode(&bytes).ok()?;
+                let op = event.header.extensions.note.clone()?;
+                Some(AppliedNote {
+                    id: event.id,
+                    author: *event.header.verifying_key.as_bytes(),
+                    op,
+                })
+            })
+            .collect();
+        fold_notes(&applied).unwrap()
+    }
+
+    /// #16789: `delivery_order` is a stable partition of the offers — every note
+    /// policy event ahead of everything else, key order kept within each class —
+    /// checked against the positions the events hold in the store log.
+    #[test]
+    fn test_delivery_order_puts_note_policy_events_first_16789() {
+        let (_dir, mut store) = open();
+        let author = signer(43);
+        let reader = *signer(44).verifying_key().as_bytes();
+        let (create, revise, policy) = scoped_note_events(&author, reader);
+        let mut other = chain_of(9, 2, b"body");
+        let mut events = vec![create.clone(), revise.clone(), policy.clone()];
+        events.append(&mut other);
+        fill(&mut store, &events);
+        // Offers in the order the session computes them: the sync set's key order.
+        let offers: Vec<Id> = store
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .collect();
+        let ordered = delivery_order(&store, offers.clone()).unwrap();
+        let policy_at = ordered
+            .iter()
+            .position(|id| id == policy.id.as_bytes())
+            .unwrap();
+        let revise_at = ordered
+            .iter()
+            .position(|id| id == revise.id.as_bytes())
+            .unwrap();
+        assert!(
+            policy_at < revise_at,
+            "the policy event is delivered before the revision it governs"
+        );
+        assert_eq!(policy_at, 0, "the policy event leads the delivery");
+        let mut sorted = ordered.clone();
+        sorted.sort_unstable();
+        let mut input = offers;
+        input.sort_unstable();
+        assert_eq!(sorted, input, "the delivery is a permutation of the offers");
+        let rest: Vec<Id> = ordered
+            .into_iter()
+            .filter(|id| id != policy.id.as_bytes())
+            .collect();
+        let expected_rest: Vec<Id> = store
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .filter(|id| id != policy.id.as_bytes())
+            .collect();
+        assert_eq!(rest, expected_rest, "key order is kept behind the policy");
+    }
+
+    /// #16789, the resumed range: B already holds a note's create and first
+    /// revision — the state an interrupted sync under the old order leaves,
+    /// revisions folded under the default public policy — while A has since
+    /// scoped the note and added two revisions. The resumed session's offers
+    /// are the two new revisions and the policy event; checked against A's
+    /// store log, the reviser's key sorts ahead of the owner's, so key order
+    /// alone would deliver both revisions before the policy. A cut after the
+    /// first committed batch shows the resume still delivers the policy first:
+    /// it is stored on B (its chain is already satisfied there), and the last
+    /// revision has not been delivered. The session then completes, and B's
+    /// fold ends scoped, with every revision present.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_range_sync_restates_policy_before_new_revisions_on_resume_16789() {
+        let (_da, mut a) = open();
+        let (_db, mut b) = open();
+        // The reviser's key must sort ahead of the owner's, or key order already
+        // puts the owner's policy event first and the test proves nothing.
+        let (reviser, owner) = {
+            let one = signer(51);
+            let two = signer(52);
+            if one.verifying_key().as_bytes() < two.verifying_key().as_bytes() {
+                (one, two)
+            } else {
+                (two, one)
+            }
+        };
+        let reviser_key: AuthorKey = *reviser.verifying_key().as_bytes();
+        let content = |text: &[u8]| DocumentRef::for_bytes("text/plain", text).unwrap();
+        let ext = |kind: &str, note: NoteOp| ChainExt {
+            kind: kind.to_owned(),
+            group: None,
+            after: Vec::new(),
+            tag: None,
+            document: None,
+            removes: None,
+            note: Some(note),
+            link: None,
+            checkpoint: None,
+            rotation: None,
+            chat: None,
+            anchor: None,
+            thread: None,
+        };
+        let create = chain::sign(
+            &owner,
+            0,
+            None,
+            None,
+            ext(
+                CREATE_KIND,
+                NoteOp::Create {
+                    content: content(b"first"),
+                },
+            ),
+        )
+        .unwrap();
+        let note = create.id;
+        let revise1 = chain::sign(
+            &reviser,
+            0,
+            None,
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: content(b"second"),
+                    parents: vec![create.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let revise2 = chain::sign(
+            &reviser,
+            1,
+            Some(revise1.id),
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: content(b"third"),
+                    parents: vec![revise1.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let revise3 = chain::sign(
+            &reviser,
+            2,
+            Some(revise2.id),
+            None,
+            ext(
+                REVISE_KIND,
+                NoteOp::Revise {
+                    note,
+                    content: content(b"fourth"),
+                    parents: vec![revise2.id],
+                    proposal: None,
+                },
+            ),
+        )
+        .unwrap();
+        let access = NoteAccess::Scoped(vec![NoteGrant {
+            principal: NotePrincipal::User(reviser_key),
+            role: NoteRole::Write,
+        }]);
+        let policy = chain::sign(
+            &owner,
+            1,
+            Some(create.id),
+            None,
+            ext(
+                SET_ACCESS_KIND,
+                NoteOp::SetAccess {
+                    note,
+                    access: access.clone(),
+                    parents: Vec::new(),
+                },
+            ),
+        )
+        .unwrap();
+        // B's pre-state: the create and the first revision, no policy — folded
+        // public.
+        fill(&mut b, &[create.clone(), revise1.clone()]);
+        let before = folded_notes(&b);
+        assert_eq!(
+            before
+                .iter()
+                .find(|record| record.id == note)
+                .map(|record| record.policy.clone()),
+            Some(None),
+            "before the resume, B folds the note with no recorded policy"
+        );
+        fill(
+            &mut a,
+            &[
+                create.clone(),
+                revise1.clone(),
+                revise2.clone(),
+                revise3.clone(),
+                policy.clone(),
+            ],
+        );
+        // The premise, checked against A's store log: the two new revisions and
+        // the policy are A's only offers to B, and key order puts both revisions
+        // before the policy.
+        let log: Vec<Id> = a
+            .sync_entries()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.1)
+            .filter(|id| !ids(&b).contains(id))
+            .collect();
+        assert_eq!(
+            log,
+            vec![
+                *revise2.id.as_bytes(),
+                *revise3.id.as_bytes(),
+                *policy.id.as_bytes()
+            ],
+            "key order alone would deliver both revisions before the policy"
+        );
+        // Cut the resumed session after its first committed solo batch: the
+        // policy must be that batch — stored, since B already holds its chain —
+        // and the last revision must not have been delivered at all.
+        let bound = [
+            create.bytes.len(),
+            revise1.bytes.len(),
+            revise2.bytes.len(),
+            revise3.bytes.len(),
+            policy.bytes.len(),
+        ]
+        .into_iter()
+        .min()
+        .unwrap()
+            - 1;
+        let (first_a, first_b) = loopback_gated_bounded(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::AfterRecordsWhenCommitted {
+                records: 2,
+                signal: CommitSignal::default(),
+                committed: 1,
+            },
+            &testing::open_gate(),
+            testing::key(0xd9),
+            bound,
+        )
+        .await
+        .unwrap();
+        assert!(first_a.is_err(), "the cut ends the dialer's session");
+        assert!(first_b.is_err(), "the acceptor sees the connection close");
+        assert!(
+            ids(&b).contains(policy.id.as_bytes()),
+            "the resumed session delivered the policy event first"
+        );
+        assert!(
+            !ids(&b).contains(revise3.id.as_bytes()) && !b.is_waiting(&revise3.id),
+            "the last revision was not delivered before the cut"
+        );
+        let (done_a, done_b) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        let done_b = done_b.unwrap();
+        done_a.unwrap();
+        assert_eq!(done_b.sent, 0, "B had nothing A lacked");
+        assert_eq!(ids(&b), ids(&a), "the resume completes the store");
+        let after = folded_notes(&b);
+        let record = after
+            .iter()
+            .find(|record| record.id == note)
+            .expect("the note still folds on the receiver");
+        assert_eq!(
+            record.policy,
+            Some(access),
+            "after the resume, B folds the note under its scoped policy"
+        );
+        assert_eq!(
+            record.revisions.len(),
+            4,
+            "the create and all three revisions folded on the receiver"
+        );
     }
 
     /// #180: the data phase decides batches bounded by bytes as well as by count.
@@ -2104,5 +3127,127 @@ mod tests {
             "{refused:#}"
         );
         assert_eq!(ids(&b), before, "the refused pull sent nothing");
+    }
+
+    /// Oracle (#13401): the advertised sync set is exactly the set whose
+    /// bytes `sync_bytes` can serve. After compaction the compacted IDs are
+    /// absent from the advertisement and unservable, the surviving stored
+    /// event is advertised and servable, and the store's invariants hold.
+    #[test]
+    fn test_compacted_events_are_not_advertised() {
+        let (_dir, mut store) = open();
+        let events = chain_of(1, 6, b"body");
+        fill(&mut store, &events);
+        let policy = crate::event_store::CompactionPolicy {
+            live_kinds: ["message".to_owned()].into_iter().collect(),
+            retain_recent: 1,
+        };
+        assert_eq!(store.compact(&policy).unwrap(), 5);
+        let advertised = ids(&store);
+        assert_eq!(
+            advertised,
+            HashSet::from([*events[5].id.as_bytes()]),
+            "only the surviving stored event is advertised"
+        );
+        for id in &advertised {
+            assert!(
+                store.sync_bytes(id).unwrap().is_some(),
+                "an advertised ID has no servable bytes"
+            );
+        }
+        for event in &events[..5] {
+            assert!(
+                store.sync_bytes(event.id.as_bytes()).unwrap().is_none(),
+                "a compacted event still has servable bytes"
+            );
+        }
+        store.check_invariants().unwrap();
+    }
+
+    /// Oracle (#13401): the two session outcomes and the receiver's tally.
+    /// A compacted store completes a session with a peer that lacks the
+    /// compacted events (before the fix the session died on the first
+    /// unservable offer): the one servable event crosses and waits at the
+    /// receiver on its reclaimed backlink, and nothing else moves.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_compacted_store_syncs_with_peer_missing_compacted_events() {
+        let (_dir_a, mut a) = open();
+        let events = chain_of(1, 6, b"body");
+        fill(&mut a, &events);
+        let policy = crate::event_store::CompactionPolicy {
+            live_kinds: ["message".to_owned()].into_iter().collect(),
+            retain_recent: 1,
+        };
+        assert_eq!(a.compact(&policy).unwrap(), 5);
+        let (_dir_b, mut b) = open();
+        let (dialer, acceptor) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        let dialer = dialer.expect("the compacted store's session failed");
+        let acceptor = acceptor.expect("the empty peer's session failed");
+        assert_eq!(dialer.sent, 1, "only the servable event is offered");
+        assert_eq!(acceptor.received, 1);
+        assert_eq!(
+            acceptor.waiting, 1,
+            "the received tail waits on its reclaimed backlink"
+        );
+        assert!(
+            ids(&b).is_empty(),
+            "a waiting event is not stored at the receiver"
+        );
+        a.check_invariants().unwrap();
+        b.check_invariants().unwrap();
+    }
+
+    /// Oracle (#13401): the session outcomes and the holder's residue. A
+    /// peer that holds the events the compacted store reclaimed offers
+    /// them back; ingest answers Duplicate from the `hashes` rows, no
+    /// bytes are re-stored over residue positions, and both stores keep
+    /// their invariants.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_compacted_store_syncs_with_peer_holding_the_events() {
+        let events = chain_of(1, 6, b"body");
+        let (_dir_a, mut a) = open();
+        fill(&mut a, &events);
+        let policy = crate::event_store::CompactionPolicy {
+            live_kinds: ["message".to_owned()].into_iter().collect(),
+            retain_recent: 1,
+        };
+        assert_eq!(a.compact(&policy).unwrap(), 5);
+        let (_dir_b, mut b) = open();
+        fill(&mut b, &events);
+        let (dialer, acceptor) = loopback(
+            &mut a,
+            &mut b,
+            Params::default(),
+            Params::default(),
+            Cut::Never,
+        )
+        .await
+        .unwrap();
+        let dialer = dialer.expect("the compacted store's session failed");
+        let acceptor = acceptor.expect("the full peer's session failed");
+        assert_eq!(
+            acceptor.sent, 5,
+            "the peer offers what the holder reclaimed"
+        );
+        assert_eq!(dialer.received, 5);
+        assert_eq!(
+            dialer.duplicates, 5,
+            "re-offered compacted events answer Duplicate, not a re-store"
+        );
+        assert_eq!(
+            ids(&a),
+            HashSet::from([*events[5].id.as_bytes()]),
+            "the holder's advertised set is unchanged by the re-offers"
+        );
+        a.check_invariants().unwrap();
+        b.check_invariants().unwrap();
     }
 }
