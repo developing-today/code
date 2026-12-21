@@ -238,6 +238,8 @@ test("oracle: a release census matches stable app IDs and exposes a stale revisi
     deployedMissingFromBundle: ["web-preview"],
     deployedExtra: ["unexpected-app"],
     idSetsClean: true,
+    aliasCollisions: { source: [], bundled: [], deployed: [] },
+    aliasMappingsClean: true,
   });
 });
 

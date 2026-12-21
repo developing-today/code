@@ -280,7 +280,11 @@ update = |m, _pid, key|
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { { ..capped(tick(m)), inspect: "" } } }
     else if key == "v" and m.path == "" { { ..start(m.seed, 1 + m.difficulty % 3), attempts: m.attempts, inspect: "" } }
-    else if key == "x" { { ..capped({ ..m, engine: !m.engine, path: "${m.path}x" }), inspect: "" } }
+    # Momentary inputs record the same toggle byte as the keyboard whenever
+    # they change state. Existing saves and older replay readers stay valid.
+    else if key == "x" or (key == "thrust-on" and !m.engine) or (key == "thrust-off" and m.engine) {
+        { ..capped({ ..m, engine: !m.engine, path: "${m.path}x" }), inspect: "" }
+    }
     else { m }
 
 wants : Model -> Str
@@ -437,6 +441,17 @@ expect restore("CC1104") == init(0) and restore("CC1002") == init(0) and restore
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
 expect Str.contains(wants(play(init(0), "x")), "time.tick:250") and !Str.contains(wants(init(0)), "time.tick")
 
+expect {
+    m = init(0)
+    pressed = update(m, 1, "thrust-on")
+    held = update(pressed, 1, "thrust-on")
+    moved = update(held, 1, "tick")
+    released = update(moved, 1, "thrust-off")
+    update(m, 1, "thrust-off") == m and held == pressed and !released.engine and
+        update(released, 1, "thrust-off") == released and
+        snapshot(released) == snapshot(play(m, "x.x")) and restore(snapshot(released)) == released
+}
+
 ## Replay overlay trace schema, death marker, retry ghosts, and ID-graph export.
 expect {
     wreck = play(init(0), "xx${dots(20)}")
@@ -456,4 +471,3 @@ expect {
         Str.contains(rec, "\"graph_records\":{\"operations\":[")
 }
 expect json_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
-

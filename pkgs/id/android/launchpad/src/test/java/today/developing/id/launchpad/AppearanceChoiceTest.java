@@ -86,6 +86,21 @@ public class AppearanceChoiceTest {
         assertEquals(36, style.scaleSp(24, Role.TITLE), 0.01);
         assertEquals(12, style.scaleSp(12, Role.CODE), 0.01);
         assertEquals(24, AppearanceChoice.DEFAULT.scaleSp(24, Role.TITLE), 0.01);
+        assertEquals("mono", style.font(Role.CODE, null));
+        assertEquals("system", style.font(Role.TITLE, null));
+        assertEquals(0f, style.scaleSp(Float.NaN, Role.BODY), 0.001f);
+        assertEquals(0f, style.scaleSp(-12f, Role.TITLE), 0.001f);
+        assertEquals(0f, style.scaleSp(Float.POSITIVE_INFINITY, Role.CODE), 0.001f);
+    }
+
+    @Test public void decodeTrimsBoundedWhitespaceAndRejectsNonStringFields() throws Exception {
+        AppearanceChoice trimmed = AppearanceChoice.decode("  " + defaults().put("theme", "oled").toString() + " \n");
+        assertNotNull(trimmed);
+        assertEquals("oled", trimmed.theme);
+
+        assertNull(AppearanceChoice.decode(defaults().put("theme", 42).toString()));
+        assertNull(AppearanceChoice.decode(defaults().put("theme", JSONObject.NULL).toString()));
+        assertNull(AppearanceChoice.decode(defaults().put("body", true).toString()));
     }
 
     @Test public void allPalettesUseReadableSmallText() throws Exception {
