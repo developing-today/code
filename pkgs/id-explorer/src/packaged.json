@@ -105,6 +105,56 @@
     "screenshot": "/try/store/screenshots/ant-colony-sim.png"
   },
   {
+    "id": "aquarium-stocking",
+    "title": "Aquarium Stocking & Water-Change Calculator",
+    "version": "0.1.0",
+    "description": "Estimate water-change volume from a nitrate target; calculation only, not veterinary advice.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
+    "tags": [
+      "calculator",
+      "cli",
+      "everyday-tool",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/aquarium-stocking.svg",
+    "screenshot": "/try/store/screenshots/aquarium-stocking.png"
+  },
+  {
     "id": "artillery-wind",
     "title": "Artillery Duel",
     "version": "0.1.0",
@@ -14257,15 +14307,9 @@
     ],
     "surface": "semantic",
     "category": "utility",
-    "genres": [
-      "calculator",
-      "everyday-tool"
-    ],
+    "genres": [],
     "tags": [
-      "calculator",
       "cli",
-      "everyday-tool",
-      "presets",
       "semantic-ui",
       "tool",
       "utility",
@@ -14275,15 +14319,13 @@
     "playStyle": "tool",
     "era": "utility",
     "players": "1",
-    "mechanics": [
-      "exact-math",
-      "presets"
-    ],
+    "mechanics": [],
     "hasReplayOverlay": false,
     "hasProgression": false,
     "graphIntegrated": false,
     "qualityTier": "utility",
-    "qualityScore": 75,
-    "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg"
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg",
+    "screenshot": "/try/store/screenshots/yarn-yardage-scaler.png"
   }
 ]

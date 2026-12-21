@@ -77,6 +77,40 @@
     ],
     "title": "Ant Colony"
   },
+  "aquarium-stocking": {
+    "cabinetIcon": "/try/store/cabinet-icons/aquarium-stocking.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "aquarium-stocking",
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/aquarium-stocking.png",
+    "tags": [
+      "calculator",
+      "cli",
+      "everyday-tool",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Aquarium Stocking & Water-Change Calculator"
+  },
   "artillery-wind": {
     "cabinetIcon": "/try/store/cabinet-icons/artillery-wind.svg",
     "category": "game",
@@ -4177,6 +4211,37 @@
       "world"
     ],
     "title": "Hearts"
+  },
+  "hnefatafl": {
+    "cabinetIcon": "/try/store/cabinet-icons/hnefatafl.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "hnefatafl",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "screenshot": "/try/store/screenshots/hnefatafl.png",
+    "tags": [
+      "canvas-screen",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "world"
+    ],
+    "title": "Hnefatafl"
   },
   "holdem": {
     "cabinetIcon": "/try/store/cabinet-icons/holdem.svg",
@@ -10150,27 +10215,19 @@
     "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [
-      "calculator",
-      "everyday-tool"
-    ],
+    "genres": [],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "yarn-yardage-scaler",
-    "mechanics": [
-      "exact-math",
-      "presets"
-    ],
+    "mechanics": [],
     "playStyle": "tool",
     "players": "1",
-    "qualityScore": 75,
+    "qualityScore": 70,
     "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/yarn-yardage-scaler.png",
     "tags": [
-      "calculator",
       "cli",
-      "everyday-tool",
-      "presets",
       "semantic-ui",
       "tool",
       "utility",
