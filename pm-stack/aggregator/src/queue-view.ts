@@ -255,14 +255,16 @@ export function buildQueueView(input: QueueViewInput): QueueView {
   const isTerminalRef = (ref: string | undefined) =>
     !!ref && (terminal(poolByRef.get(ref as RefKey)) || terminal(itemByRef.get(ref as RefKey)));
   const unresolvedRefs = (refs: string[] | undefined): string[] => (refs ?? []).filter((ref) => !isTerminalRef(ref));
-  const unresolvedDependencies = (dependencies: OrchestrationSection["goals"][number]["linedUp"][number]["blockedBy"]) =>
-    dependencies?.filter((dependency) => !isTerminalRef(dependency.ref));
-  const dependencyLabels = (
+  const unresolvedDependencies = (
     dependencies: OrchestrationSection["goals"][number]["linedUp"][number]["blockedBy"],
-  ) => unresolvedDependencies(dependencies)?.map((dependency) => `${dependency.task} (${dependency.status})`);
+  ) => dependencies?.filter((dependency) => !isTerminalRef(dependency.ref));
+  const dependencyLabels = (dependencies: OrchestrationSection["goals"][number]["linedUp"][number]["blockedBy"]) =>
+    unresolvedDependencies(dependencies)?.map((dependency) => `${dependency.task} (${dependency.status})`);
 
   const blockersForRefs = (refs: string[] | undefined): string[] =>
-    unresolvedRefs(refs).map((ref) => poolByRef.get(ref as RefKey)?.title ?? itemByRef.get(ref as RefKey)?.title ?? ref);
+    unresolvedRefs(refs).map(
+      (ref) => poolByRef.get(ref as RefKey)?.title ?? itemByRef.get(ref as RefKey)?.title ?? ref,
+    );
   const epicFor = (poolItem: ProjectPoolItem | undefined) => {
     const ref = poolItem?.epicRef;
     if (!ref) return undefined;
@@ -323,17 +325,24 @@ export function buildQueueView(input: QueueViewInput): QueueView {
     for (const candidate of rows) {
       const titleRefs = refsFromTitle(candidate.title);
       const matchingRefs = titleRefs.filter((ref) => directRefs.has(ref));
-      const inferredRef = candidate.ref ?? (matchingRefs.length === 1 ? matchingRefs[0] : refFromTitle(candidate.title));
-      const normalized = inferredRef && !candidate.ref
-        ? { ...candidate, id: `gh:${inferredRef}`, ref: inferredRef, repo: repoForRef(inferredRef, candidate.repo) }
-        : candidate;
+      const inferredRef =
+        candidate.ref ?? (matchingRefs.length === 1 ? matchingRefs[0] : refFromTitle(candidate.title));
+      const normalized =
+        inferredRef && !candidate.ref
+          ? { ...candidate, id: `gh:${inferredRef}`, ref: inferredRef, repo: repoForRef(inferredRef, candidate.repo) }
+          : candidate;
       const key = inferredRef ? `ref:${inferredRef}` : `title:${norm(candidate.title)}:${candidate.repo}`;
       const existing = byKey.get(key);
       if (!existing) {
         byKey.set(key, normalized);
         continue;
       }
-      const preferred = normalized.source === "orchestration" ? normalized : existing.source === "orchestration" ? existing : normalized;
+      const preferred =
+        normalized.source === "orchestration"
+          ? normalized
+          : existing.source === "orchestration"
+            ? existing
+            : normalized;
       const fallback = preferred === normalized ? existing : normalized;
       byKey.set(key, {
         ...fallback,
@@ -380,12 +389,13 @@ export function buildQueueView(input: QueueViewInput): QueueView {
     ...input.pool
       .filter((item) => {
         const labels = [...(item.labels ?? []), ...(itemByRef.get(item.ref)?.labels ?? [])].map(norm);
-        return !isTerminalRef(item.ref) && (
-          statusMatches(item.status, ["in-progress", "in-review", "in-flight"]) ||
-          labels.includes("status/in-progress") ||
-          labels.includes("status:in-progress") ||
-          labels.includes("status/in-review") ||
-          labels.includes("status:in-review")
+        return (
+          !isTerminalRef(item.ref) &&
+          (statusMatches(item.status, ["in-progress", "in-review", "in-flight"]) ||
+            labels.includes("status/in-progress") ||
+            labels.includes("status:in-progress") ||
+            labels.includes("status/in-review") ||
+            labels.includes("status:in-review"))
         );
       })
       .map((item) =>
@@ -497,6 +507,8 @@ export function buildQueueView(input: QueueViewInput): QueueView {
                     ?.map((dependency) => dependency.workerLabel)
                     .filter(Boolean)
                     .join(", ") || undefined,
+                horizon: task.horizon,
+                why: task.horizonWhy,
                 source: "orchestration",
               }),
             ),

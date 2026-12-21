@@ -37,10 +37,10 @@
       "does": "The hosted pm-dispatch control plane (#16850): health/version, a read-only jobs API over the D1 fleet-dispatch-jobs store (via the d1-gateway binding), the driver door (single-driver lease, cycle records), and the 15-minute wake-cycle cron. The hosted plane holds the scheduling authority under the lease and records wake evaluations; it never launches.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "e4170e28b9b8fa81e4f5b5ae93ffe856eb8eaa79"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
     },
     {
       "name": "message-bridge",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "9081c0c4ce55714b20575adbd5239bf9598dc02b"
     },
     {
       "name": "voice-line",
@@ -117,7 +117,7 @@
       "deploy": "actions",
       "workflow": "voice-line-worker-deploy.yml",
       "address": "https://voice-line.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy. A spoken prompt goes in as any other prompt from the app does.",
+      "next": "Main pushes touching pm-stack/voice-line-worker upload an immutable candidate, wait for the protected production review, check candidate /health and /version against the full source SHA at 0%, then promote and record the deployed SHA. Manual upload and version promotion remain available. A spoken prompt goes in as any other prompt from the app does.",
       "lastDeployedCommit": null
     },
     {
@@ -154,10 +154,10 @@
       "does": "The hosted fleet's doors (stamping, query, queue, ingestion, sync) behind one sign-in and tenancy layer.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
+      "lastDeployedCommit": "cccd2e12acb42ff9cd6eb25bef1db99d872d3757"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +170,59 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "4cc1948013e76576804759e1a5333777f4ea40de"
+      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
+    },
+    {
+      "name": "agent-inbox",
+      "title": "Agent inbox",
+      "group": "fleet",
+      "path": "pm-stack/agent-inbox/worker",
+      "does": "Receives Cloudflare Email Routing mail for agent addresses, archives raw .eml messages in R2, extracts codes/links, and indexes them in Turso behind an ADMIN_TOKEN read API.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": "https://agent-inbox.developing-today.workers.dev",
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Verified HTTP 200 on 2026-12-21. Needs an Actions delivery workflow and verified deployed commit baseline (#28196).",
+      "lastDeployedCommit": null
+    },
+    {
+      "name": "webhook-gateway",
+      "title": "Webhook gateway",
+      "group": "fleet",
+      "path": "pm-stack/webhook-gateway",
+      "does": "Receives signed GitHub webhooks (HMAC X-Hub-Signature-256), stores raw payloads in R2, appends delivery rows via ledger-svc RPC, and delivers through a Queue + 5-min cron sweeper to SINK/TARGET_URL.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": "https://webhook-gateway.developing-today.workers.dev",
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Verified HTTP 200 on /health on 2026-12-21. Needs an Actions delivery workflow and verified deployed commit baseline (#28196); deploy webhook-gateway-sink and ledger-svc first.",
+      "lastDeployedCommit": null
+    },
+    {
+      "name": "webhook-gateway-sink",
+      "title": "Webhook gateway sink",
+      "group": "fleet",
+      "path": "pm-stack/webhook-gateway/sink",
+      "does": "Interim receiver Worker bound as SINK by webhook-gateway; records incoming webhook deliveries in the SINK_LOG KV namespace until the cluster tunnel target is wired.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": "https://webhook-gateway-sink.developing-today.workers.dev",
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Verified HTTP 404 on /version on 2026-12-21 (GET / timed out reading KV sequentially). Needs an Actions delivery workflow and verified deployed commit baseline (#28196).",
+      "lastDeployedCommit": null
+    },
+    {
+      "name": "ledger-svc",
+      "title": "Ledger service (RPC)",
+      "group": "fleet",
+      "path": "pm-stack/webhook-gateway/ledger-svc",
+      "does": "Internal-only RPC Worker (workers_dev = false, no fetch handler, no public URL or routes) exposing LedgerService over a service binding to webhook-gateway for appends to the shared webhook-gateway D1 database.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": null,
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Internal-only RPC Worker: do not assign a workers.dev address or HTTP probe binding. Needs an Actions delivery workflow and verified deployed commit baseline (#28196).",
+      "lastDeployedCommit": null
     },
     {
       "name": "drive-door",
@@ -180,9 +232,9 @@
       "does": "The fleet's hosted read door to the Google Drive patch-exchange folders: roots, folder children, file metadata and streamed file bytes, through a dedicated service account.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "drive-door-deploy.yml",
       "address": "https://drive-door.developing-today.workers.dev",
-      "next": "Deploys through the CF-1 versions standard only: versions upload, versions deploy, /health gate, with rollback as a version promotion. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault."
+      "next": "Main pushes touching pkgs/fleet/drive-door use the CF-1 versions build, health gate, and promotion path; manual workflow_dispatch remains the rollback surface. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault."
     },
     {
       "name": "atlas-search",
@@ -195,7 +247,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "2867d80654b161456729b20030aa2785883fbb96"
+      "lastDeployedCommit": "1851c3049b12604233e007f4b3d69b286c92f49f"
     },
     {
       "name": "d1-gateway",
@@ -208,7 +260,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "a404ef5e0684ad592ae0ff049663099296595ee2"
+      "lastDeployedCommit": "a3e6f9e76eabfec798e96e682eed6fe96e137d2f"
     },
     {
       "name": "cold-store-rehydrator",
@@ -267,12 +319,13 @@
       "title": "id hosted data plane",
       "group": "id",
       "path": "pkgs/id/hosted-worker",
-      "does": "The first local slice of id's hosted data plane.",
-      "state": "not deployed",
-      "deploy": "none",
-      "workflow": null,
-      "address": null,
-      "next": "Local only until its own issue deploys it."
+      "does": "Hosted data plane Worker for id backed by D1 (id-hosted-tenancy), US/EU R2 blob buckets, SQLite DOs, and a 6-hour GC cron. Deploys fail-closed (HTTP 503 on /v1/objects/smoke) until front-door auth is configured.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-hosted-worker-deploy.yml",
+      "address": "https://id-hosted-worker.developing-today.workers.dev",
+      "next": "Deployed via id-hosted-worker-deploy.yml using wrangler.deploy.toml (#27686). Verified HTTP 503 fail-closed on 2026-12-21. Omits WFP TENANT_WORKERS (10121) and FedRAMP R2 (10003) pending #28660; add /version SHA recording in follow-up.",
+      "lastDeployedCommit": null
     },
     {
       "name": "id-worker-poc",
@@ -348,6 +401,19 @@
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
       "lastDeployedCommit": "306408f8e367764ea1897babcc5b60dade08d132"
+    },
+    {
+      "name": "bedside-and-away-backend",
+      "title": "Bedside & Away backend",
+      "group": "lab",
+      "path": "pkgs/bedside-and-away",
+      "does": "Signed /api/* backend Worker for Bedside & Away, built into a prebuilt manifest by external/cf-build.mjs (no wrangler file) with Turso and gateway origin config.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "bedside-and-away-release.yml",
+      "address": "https://bedside-and-away-backend.developing-today.workers.dev",
+      "next": "Manual two-environment release via bedside-and-away-release.yml (cf workers versions create --prebuilt). Verified HTTP 401 fail-closed on 2026-12-21. Needs /version contract and baseline commit (#28195).",
+      "lastDeployedCommit": null
     }
   ]
 }

@@ -1,0 +1,40 @@
+import schedule.Focus
+
+Consumer := {}.{}
+
+status : Try(Focus.Phase, Focus.Failure) -> (U64, U64, U64)
+status = |result| match result {
+    Ok(Focus.Phase.Working(p)) => (1, p.block, p.remaining)
+    Ok(Focus.Phase.Resting(p)) => (2, p.block, p.remaining)
+    Ok(Focus.Phase.Finished) => (3, 0, 0)
+    Err(_) => (0, 0, 0)
+}
+
+expect {
+    plan = { work_seconds: 25, break_seconds: 5, blocks: 2 }
+    times : List(U64)
+    times = [0, 24, 25, 29, 30, 54, 55, 60, 18_446_744_073_709_551_615]
+    List.map(times, |t| status(Focus.position(plan, t))) ==
+        [(1, 1, 25), (1, 1, 1), (2, 1, 5), (2, 1, 1), (1, 2, 25), (1, 2, 1), (3, 0, 0), (3, 0, 0), (3, 0, 0)]
+}
+
+expect
+    status(Focus.position({ work_seconds: 9, break_seconds: 0, blocks: 2 }, 9)) == (1, 2, 9)
+    and status(Focus.position({ work_seconds: 9, break_seconds: 7, blocks: 1 }, 9)) == (3, 0, 0)
+
+expect match (
+    Focus.position({ work_seconds: 0, break_seconds: 2, blocks: 1 }, 0),
+    Focus.position({ work_seconds: 86_401, break_seconds: 2, blocks: 1 }, 0),
+    Focus.position({ work_seconds: 2, break_seconds: 86_401, blocks: 1 }, 0),
+    Focus.position({ work_seconds: 2, break_seconds: 2, blocks: 0 }, 0),
+    Focus.position({ work_seconds: 2, break_seconds: 2, blocks: 32 }, 0),
+) {
+    (Err(Focus.Failure.InvalidWork), Err(Focus.Failure.InvalidWork), Err(Focus.Failure.InvalidBreak), Err(Focus.Failure.InvalidBlockCount), Err(Focus.Failure.InvalidBlockCount)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    plan = { work_seconds: 86_400, break_seconds: 86_400, blocks: 31 }
+    status(Focus.position(plan, 5_270_399)) == (1, 31, 1)
+    and status(Focus.position(plan, 5_270_400)) == (3, 0, 0)
+}

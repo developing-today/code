@@ -434,7 +434,7 @@ usage: repo-queue complete <task-id> [--worker <id>] [--lane <id>] [--result <js
 | `--reason`               | text         | unset                                  | Required for rejection resolutions; included for resolution-bearing completion records.                                                                                                                                           |
 | `--ref`                  | target       | unset                                  | Required for redirection resolutions; names the successor task, issue, or PR.                                                                                                                                                     |
 
-**Behaviour.** Terminal `done`, via POST `/complete` on the fallback-switch path (a primary-store failure switches, exit 6). Output: row or `{task, lane_ledger[, follow_on_task_id]}` — a triage completion can spawn a follow-on task whose id rides the envelope. Completion closes the timeline binding window.
+**Behaviour.** Terminal `done`, via POST `/complete` on the fallback-switch path (a primary-store failure switches, exit 6). Output: row or `{task, lane_ledger[, follow_on_task_id]}` — a triage completion can spawn a follow-on task whose id rides the envelope. One exception (#27045): when the triage completion's verified disposition already records a `follow_up` successor, no fix-family clone is made from the triage key — the broker emits `triage_follow_on_skipped` with reason `disposition records a follow_up successor` instead, because the clone would carry the triage packet's scope and could only fail the fix-class evidence gate. Completion closes the timeline binding window.
 
 Client-side completion dressing (all fail-soft, explicit caller values win):
 
@@ -599,7 +599,7 @@ caller, or a concurrent change to retry).
 ## fleet queue lane-share
 
 ```text
-usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]
+usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]
 ```
 
 | Flag        | Argument   | Default       | Meaning                                                                                                                      |
@@ -608,6 +608,7 @@ usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--
 | `--through` | YYYY-MM-DD | today (UTC)   | Last day of the inclusive measurement range. Must be passed together with `--from`.                                          |
 | `--days`    | count      | 8             | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
 | `--out`     | path       | unset         | Also write the printed document to this file — the daily producer's `lane-share.json`.                                       |
+| `--summary` | flag       | unset         | Print one readout-ready 7-day share line instead of the JSON document; `--out` still writes the JSON document.               |
 
 **Behaviour.** Calls the broker's `POST /lane-share-rows`
 (#1657), which starts from every terminal task in the range and
@@ -623,7 +624,11 @@ reason — every tally reconciles, `opencode + direct + excluded
 alongside, never in the denominator), the dates on which the
 below-floor alert fires (rolling share under 50% on two
 consecutive days, exactly once per streak), and the latest
-day's rolling share as the headline.
+day's rolling share as the headline. With `--summary`, stdout is
+one human-readable line for the inclusive 7-day window ending at
+`--through` (or today); it includes executed counts and exclusions,
+and says `unmeasured` when no task executed in that window. When
+combined with `--out`, the file remains the full JSON report.
 
 Exit codes: 0 success · 1 output write failure · 2 usage
 (including only one of `--from`/`--through`, or a `--days`

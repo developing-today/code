@@ -2,11 +2,35 @@ import Decimal
 
 ## Round-trip elapsed seconds as H:MM:SS with hours that can exceed one day.
 Duration := {}.{
+    Parts := { hours : U64, minutes : U64, seconds : U64 }.{}
+
+    ## Decompose elapsed seconds into total hours, minutes (0..59), and seconds (0..59).
+    parts : U64 -> Parts
+    parts = |total| {
+        hours: total / 3600,
+        minutes: (total / 60) % 60,
+        seconds: total % 60,
+    }
+
+    ## Combine hours, minutes (0..59), and seconds (0..59) into elapsed seconds.
+    from_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
+    from_hms = |hours, minutes, seconds| combine_hms(hours, minutes, seconds)
+
     format : U64 -> Str
     format = |seconds| {
-        hours = seconds / 3600
-        minutes = (seconds / 60) % 60
-        Str.join_with([hours.to_str(), two(minutes), two(seconds % 60)], ":")
+        p = Duration.parts(seconds)
+        Str.join_with([p.hours.to_str(), two(p.minutes), two(p.seconds)], ":")
+    }
+
+    ## Format under one hour as M:SS, and one hour or more as H:MM:SS.
+    format_compact : U64 -> Str
+    format_compact = |seconds| {
+        p = Duration.parts(seconds)
+        if p.hours == 0 {
+            Str.join_with([p.minutes.to_str(), two(p.seconds)], ":")
+        } else {
+            Str.join_with([p.hours.to_str(), two(p.minutes), two(p.seconds)], ":")
+        }
     }
 
     parse : Str -> Try(U64, [InvalidDuration, Overflow])
@@ -22,6 +46,20 @@ Duration := {}.{
     }
 }
 
+combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
+combine_hms = |hours, minutes, seconds| {
+    if minutes >= 60 or seconds >= 60 {
+        Err(InvalidDuration)
+    } else {
+        tail = minutes * 60 + seconds
+        if hours > (18446744073709551615 - tail) / 3600 {
+            Err(Overflow)
+        } else {
+            Ok(hours * 3600 + tail)
+        }
+    }
+}
+
 from_parts : Str, Str, Str -> Try(U64, [InvalidDuration, Overflow])
 from_parts = |hours, minutes, seconds| {
     if Str.count_utf8_bytes(minutes) != 2 or Str.count_utf8_bytes(seconds) != 2 {
@@ -32,14 +70,10 @@ from_parts = |hours, minutes, seconds| {
         if m >= 60 or s >= 60 {
             Err(InvalidDuration)
         } else {
-            tail = m * 60 + s
             match Decimal.parse(hours, 0) {
                 Err(Overflow) => Err(Overflow)
                 Err(_) => Err(InvalidDuration)
-                Ok(h) => {
-                    if h > (18446744073709551615 - tail) / 3600 { Err(Overflow) }
-                    else { Ok(h * 3600 + tail) }
-                }
+                Ok(h) => combine_hms(h, m, s)
             }
         }
     }
