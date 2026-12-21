@@ -39,6 +39,41 @@ GridLine := {}.{
             }
         }
     }
+    PolylineFailure := [InvalidWaypointCount, SegmentFailure(Failure), OverCellBudget].{}
+
+    ## Join sampled segments, counting adjacent joints once. Later visits to
+    ## a cell are retained. Validate the full path before allocating samples.
+    trace_waypoints : Bounds, List(Cell), U64 -> Try(List(Cell), PolylineFailure)
+    trace_waypoints = |bounds, waypoints, max_cells| {
+        if List.len(waypoints) > 64 { Err(PolylineFailure.InvalidWaypointCount) }
+        else { match List.get(waypoints, 0) {
+            Err(_) => Err(PolylineFailure.InvalidWaypointCount)
+            Ok(first) => if bounds.columns == 0 or bounds.rows == 0 or bounds.columns > 4096 or bounds.rows > 4096 {
+                Err(PolylineFailure.SegmentFailure(Failure.InvalidBounds))
+            } else if List.any(waypoints, |point| !inside(bounds, point)) {
+                Err(PolylineFailure.SegmentFailure(Failure.Outside))
+            } else {
+                rest = List.drop_first(waypoints, 1)
+                (_, needed) = List.fold(rest, (first, 1.U64), |(previous, total), point|
+                    (point, total + chebyshev(previous, point)))
+                if needed > max_cells or needed > 65_536 { Err(PolylineFailure.OverCellBudget) }
+                else {
+                    stitched = List.fold(rest, Ok((first, [first])), |acc, point| match acc {
+                        Err(reason) => Err(reason)
+                        Ok((previous, samples)) => match trace(bounds, previous, point, 4096) {
+                            Err(reason) => Err(PolylineFailure.SegmentFailure(reason))
+                            Ok(segment) => Ok((point, List.concat(samples, List.drop_first(segment, 1))))
+                        }
+                    })
+                    match stitched {
+                        Err(reason) => Err(reason)
+                        Ok((_, samples)) => Ok(samples)
+                    }
+                }
+            }
+        } }
+    }
+
 }
 
 inside : GridLine.Bounds, GridLine.Cell -> Bool

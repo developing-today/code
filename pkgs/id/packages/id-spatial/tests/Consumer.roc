@@ -61,3 +61,32 @@ expect {
         }
     ))
 }
+
+expect match (
+    GridLine.trace_waypoints(bounds, [cell(0, 0), cell(2, 1), cell(2, 1), cell(2, 3)], 5),
+    GridLine.trace_waypoints(bounds, [cell(2, 3), cell(2, 1), cell(2, 1), cell(0, 0)], 5),
+    GridLine.trace_waypoints(bounds, [cell(0, 0), cell(2, 1), cell(2, 3)], 4),
+    GridLine.trace_waypoints(bounds, [cell(1, 1)], 1),
+) {
+    (Ok(outward), Ok(inward), Err(GridLine.PolylineFailure.OverCellBudget), Ok(singleton)) =>
+        coords(outward) == [(0, 0), (1, 1), (2, 1), (2, 2), (2, 3)]
+        and coords(inward) == [(2, 3), (2, 2), (2, 1), (1, 1), (0, 0)]
+        and coords(singleton) == [(1, 1)]
+    _ => Bool.False
+}
+
+expect {
+    long_waypoints = List.map_with_index(List.repeat(Bool.True, 18), |_, i| cell((i % 2) * 4095, 0))
+    match (
+        GridLine.trace_waypoints(bounds, [], 1),
+        GridLine.trace_waypoints(bounds, List.repeat(cell(0, 0), 65), 1),
+        GridLine.trace_waypoints(bounds, [cell(0, 0), cell(5, 1)], 0),
+        GridLine.trace_waypoints({ columns: 4096, rows: 1 }, long_waypoints, 18446744073709551615),
+        GridLine.trace_waypoints(bounds, [cell(0, 0), cell(1, 0), cell(0, 0)], 3),
+    ) {
+        (Err(GridLine.PolylineFailure.InvalidWaypointCount), Err(GridLine.PolylineFailure.InvalidWaypointCount),
+            Err(GridLine.PolylineFailure.SegmentFailure(GridLine.Failure.Outside)), Err(GridLine.PolylineFailure.OverCellBudget),
+            Ok(return_trip)) => coords(return_trip) == [(0, 0), (1, 0), (0, 0)]
+        _ => Bool.False
+    }
+}
