@@ -235,3 +235,30 @@ expect match (
     (Err(InvalidDate), Err(Outside)) => Bool.True
     _ => Bool.False
 }
+
+month_position_agrees_with_cells : U64, U64, Recurrence.Weekday, List(U64) -> Bool
+month_position_agrees_with_cells = |year, month, week_start, days|
+    match CivilDay.month_cells(year, month, week_start) {
+        Err(_) => Bool.False
+        Ok(cells) => List.all(days, |day| {
+            date = { year: year, month: month, day: day }
+            if !Recurrence.is_valid_date(date) { Bool.True }
+            else { match CivilDay.month_position(date, week_start) {
+                Err(_) => Bool.False
+                Ok(pos) => pos.column < 7 and pos.row < 6 and match List.get(cells, pos.row * 7 + pos.column) {
+                    Err(_) => Bool.False
+                    Ok(cell) => cell.in_month and cell.date.year == year and cell.date.month == month and cell.date.day == day
+                }
+            } }
+        })
+    }
+
+expect {
+    years = [4.U64, 100, 400, 1582, 1900, 2000, 2024, 9996]
+    months = [1.U64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    days = [1.U64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+    starts = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday,
+        Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday, Recurrence.Weekday.Saturday, Recurrence.Weekday.Sunday]
+    List.all(years, |year| List.all(months, |month| List.all(starts, |week_start|
+        month_position_agrees_with_cells(year, month, week_start, days))))
+}
