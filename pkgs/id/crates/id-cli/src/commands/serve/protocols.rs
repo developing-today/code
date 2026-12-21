@@ -1067,14 +1067,14 @@ impl ServeNativeAppExecutor {
     }
 
     /// Explicitly refresh the app metadata used by the running web host.
-    /// The test-first scaffold leaves the current snapshot unchanged.
     pub(super) fn reload(&self) -> AppCatalogDelta {
-        let snapshot = self
+        let mut snapshot = self
             .snapshot
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let _previous = snapshot.catalog.snapshot();
-        AppCatalogDelta::default()
+        let delta = snapshot.catalog.reload_with_delta();
+        snapshot.apps = Self::slots_from_discovered(&snapshot.catalog.snapshot().apps);
+        delta
     }
 }
 
