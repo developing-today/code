@@ -193,13 +193,89 @@ describe("Phaser ID world scene adapter", () => {
           },
         },
         pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-      })
+      }),
     ).toThrow("subscription unavailable");
 
     for (const event of ["start", "shutdown", "destroy"]) {
       expect(scene.events.listenerCount(event)).toBe(0);
     }
     expect(scene.input.listenerCount("pointerdown")).toBe(0);
+  });
+
+  it("sends one native button intent per activation and respects disabled and canceled clicks", () => {
+    const scene = fakeScene();
+    const host = new FakeWorldHost();
+    const button = document.createElement("button");
+    button.textContent = "Undo shape";
+    const intent = { type: "undo", x: 0, y: 0 };
+    const adapter = bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      semanticControls: [{ button, toIntent: () => intent }],
+    });
+    button.click();
+    expect(host.intents).toEqual([intent]);
+    expect(button.textContent).toBe("Undo shape");
+
+    button.disabled = true;
+    button.dispatchEvent(new MouseEvent("click", { cancelable: true }));
+    expect(host.intents).toEqual([intent]);
+    button.disabled = false;
+    const canceled = new MouseEvent("click", { cancelable: true });
+    canceled.preventDefault();
+    button.dispatchEvent(canceled);
+    scene.events.emit("shutdown");
+    button.click();
+    expect(host.intents).toEqual([intent]);
+
+    scene.events.emit("start");
+    scene.events.emit("start");
+    expect(button.dispatchEvent(new MouseEvent("click", { cancelable: true }))).toBe(false);
+    expect(host.intents).toEqual([intent, intent]);
+    adapter.destroy();
+    button.click();
+    expect(host.intents).toEqual([intent, intent]);
+  });
+
+  it("does not send when resolving a native button tears down the activation", () => {
+    const scene = fakeScene();
+    const host = new FakeWorldHost();
+    const button = document.createElement("button");
+    bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      semanticControls: [
+        {
+          button,
+          toIntent: () => {
+            scene.events.emit("shutdown");
+            return { type: "unused", x: 0, y: 0 };
+          },
+        },
+      ],
+    });
+    expect(button.dispatchEvent(new MouseEvent("click", { cancelable: true }))).toBe(true);
+    expect(host.intents).toEqual([]);
+    expect(host.activeRegistrations).toBe(0);
+  });
+
+  it("rejects duplicate button bindings without installing listeners", () => {
+    const scene = fakeScene();
+    const host = new FakeWorldHost();
+    const button = document.createElement("button");
+    const control = { button, toIntent: () => null };
+    expect(() =>
+      bindPhaserSceneToWorld({
+        scene,
+        session: host,
+        pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+        semanticControls: [control, control],
+      }),
+    ).toThrow("only once");
+    expect(host.activeRegistrations).toBe(0);
+    expect(scene.events.listenerCount("start")).toBe(0);
   });
 
   it("forwards frames only while the scene is active", () => {

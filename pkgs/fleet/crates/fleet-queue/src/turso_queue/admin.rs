@@ -1847,7 +1847,21 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            match follow_on_key(&triage_key) {
+            // A triage completion that already recorded a verified
+            // follow_up names the live successor, so no fix-family
+            // clone may be made from the triage key: the clone
+            // (fleet failures 28147/28159/28470/28479) carries the
+            // triage packet's scope and can only fail "fix-class
+            // completion requires merged PR evidence".
+            let follow_up_recorded = disposition
+                .as_ref()
+                .map(|d| d.follow_up.is_some())
+                .unwrap_or(false);
+            match if follow_up_recorded {
+                None
+            } else {
+                follow_on_key(&triage_key)
+            } {
                 Some(fix_key) => {
                     // #20632: a dispatch-suffixed key
                     // (`<fix key>:dispatch:<suffix>`) is the same
@@ -2028,7 +2042,11 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         Some(task_id),
                         "triage_follow_on_skipped",
                         &json!({
-                            "reason": "dedupe key has no fix-family counterpart",
+                            "reason": if follow_up_recorded {
+                                "disposition records a follow_up successor"
+                            } else {
+                                "dedupe key has no fix-family counterpart"
+                            },
                             "dedupe_key": triage_key,
                         }),
                     )?;

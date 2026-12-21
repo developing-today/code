@@ -45,11 +45,17 @@ fn fanout_defaults_and_timeout_clamping_to_deadline() {
 fn fanout_zero_and_above_limit_values_reject() {
     let cases: [(&str, fn(&mut Fanout)); 6] = [
         ("fanout.deadline_ms", |f| f.deadline_ms = 0),
-        ("fanout.deadline_ms", |f| f.deadline_ms = DEADLINE_MS_LIMIT + 1),
+        ("fanout.deadline_ms", |f| {
+            f.deadline_ms = DEADLINE_MS_LIMIT + 1
+        }),
         ("fanout.per_peer_timeout_ms", |f| f.per_peer_timeout_ms = 0),
-        ("fanout.per_peer_timeout_ms", |f| f.per_peer_timeout_ms = PER_PEER_TIMEOUT_MS_LIMIT + 1),
+        ("fanout.per_peer_timeout_ms", |f| {
+            f.per_peer_timeout_ms = PER_PEER_TIMEOUT_MS_LIMIT + 1
+        }),
         ("fanout.peer_breadth", |f| f.peer_breadth = 0),
-        ("fanout.peer_breadth", |f| f.peer_breadth = PEER_BREADTH_LIMIT + 1),
+        ("fanout.peer_breadth", |f| {
+            f.peer_breadth = PEER_BREADTH_LIMIT + 1
+        }),
     ];
     for (expected, mutate) in cases {
         let mut doc = base_doc();

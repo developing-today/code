@@ -1,0 +1,26 @@
+# id-utility-kit
+
+A zero-dependency pure Roc package providing shared workspace state for standalone utilities and tools: named presets, a bounded calculation history ring buffer, isolated side-by-side comparison slots A and B, bounded undo/redo over the active input/summary snapshot, escaping helpers, and safe exporters.
+
+Use `util: "../package.roc"` in a sibling consumer such as [the tests](tests/package.roc).
+
+## Module: `Workspace`
+
+- **Initialization**: `Workspace.initial(history_cap)` (default undo cap `64`) and `Workspace.with_caps(active, history_cap, undo_cap)`.
+- **Presets**: `save_preset(ws, name, input, summary)` trims outer ASCII whitespace, rejects blank names with `Err(EmptyPresetName)`, and updates existing entries in place on duplicate name. `load_preset(ws, name)` commits the saved snapshot to `active` (undoable, clearing redo). `delete_preset(ws, name)` removes a preset or returns `Err(PresetNotFound)`. `list_presets(ws)` returns presets in insertion order.
+- **History ring buffer**: `record_entry(ws, label, input, summary)` appends with a monotonic `seq` starting at `1` and evicts the oldest entries beyond `history_cap`. `recent_entries(ws)` returns entries newest-first. `clear_history(ws)` empties history without resetting `next_seq` or touching pinned slots.
+- **Comparison slots A & B**: `pin_slot_a(ws, entry)` and `pin_slot_b(ws, entry)` store independent value copies in `slot_a` and `slot_b`. `clear_slots(ws)` resets both to `Empty`. `has_comparison(ws)` is `Bool.True` only when both slots are pinned.
+- **Undo / Redo**: `commit(ws, snapshot)` pushes the previous `active` onto the bounded `undo_stack` and clears `redo_stack`. `undo(ws)` / `redo(ws)` return `Err(NothingToUndo)` / `Err(NothingToRedo)` when empty. `can_undo` and `can_redo` report stack availability.
+- **Escaping helpers**: `escape_json`, `quote_json`, `escape_csv` (RFC 4180), and `escape_markdown_cell`.
+- **Exporters**:
+  - `to_csv(ws)`: RFC 4180 CSV across `active`, `presets`, pinned `slot_a`/`slot_b`, and `recent_entries`.
+  - `to_markdown(ws)`: Markdown summary with escaped table cells.
+  - `to_json(ws)`: Canonical `id.utility-workspace/v1` JSON object.
+  - `to_graph_records(ws, app_id)`: Newline-delimited ID-graph triple lines (`subject<TAB>predicate<TAB>json_object`) for all presets and the latest recorded history entry, using injective percent-encoding on subject components so whitespace and punctuation cannot split lines or collide.
+
+## Tests
+
+```sh
+cd pkgs/id/packages/id-utility-kit
+roc test tests/package.roc
+```

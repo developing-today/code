@@ -105,3 +105,22 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match Qr.encode_d1_uri("id://any/graph/v2/obj/raw-blake3-256.000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f") {
+    Err(_) => Bool.False
+    Ok(qr) =>
+        qr.size == 37 and Str.contains(Qr.to_svg(qr), "viewBox=\"0 0 45 45\"") and
+        List.len(Str.split_on(Qr.to_ascii(qr), "\n")) == 45 and
+        List.len(Str.split_on(Qr.to_halfblock(qr), "\n")) == 23
+}
+
+expect match Qr.encode_d1_uri("id://any/graph/v2/obj/raw-blake3-256.000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f") {
+    Err(_) => Bool.False
+    Ok(qr) => {
+        wrong_side = { ..qr, size: qr.size - 1 }
+        wrong_version = { ..qr, version: qr.version + 1 }
+        missing_module = { ..qr, modules: List.drop_last(qr.modules, 1) }
+        List.all([wrong_side, wrong_version, missing_module], |invalid|
+            Qr.to_svg(invalid) == "" and Qr.to_ascii(invalid) == "" and Qr.to_halfblock(invalid) == "")
+    }
+}

@@ -25,7 +25,11 @@ fn builds_org_view_with_unavailable_schedule_and_validates_schema() {
     );
     let mut builder = AuthorIndexBuilder::new(&author, 10_000).unwrap();
     builder
-        .add_world("world-org", Cursor::new(header.as_bytes()), &Records::default())
+        .add_world(
+            "world-org",
+            Cursor::new(header.as_bytes()),
+            &Records::default(),
+        )
         .unwrap();
     let index = builder.finish();
 

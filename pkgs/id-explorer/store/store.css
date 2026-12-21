@@ -519,7 +519,7 @@ dialog::backdrop {
   width: 100%;
   height: 75vh;
   border: 0;
-  background: white;
+  background: var(--id-bg, #0b111c);
 }
 #external {
   padding: 25px;
@@ -1217,4 +1217,50 @@ dialog::backdrop {
   #directory-reset {
     justify-self: end;
   }
+}
+.art > img.cabinet-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+  background: transparent;
+}
+#detail > .art > img.cabinet-icon {
+  max-height: 220px;
+  width: auto;
+  padding: 14px;
+}
+.meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.meta-chip {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--id-raised, #16263d);
+  color: var(--id-text, #dbe7f7);
+  border: 1px solid var(--id-border, #2a4063);
+}
+.meta-chip.accent {
+  background: rgba(120, 240, 189, 0.14);
+  border-color: rgba(120, 240, 189, 0.45);
+  color: var(--id-accent, #78f0bd);
+}
+.meta-chip.warm {
+  background: rgba(255, 206, 136, 0.14);
+  border-color: rgba(255, 206, 136, 0.45);
+  color: var(--id-warm, #ffce88);
+}
+#directory-genre {
+  flex: 1;
+  min-height: 44px;
+  font-size: 1rem;
+}
+#random-app,
+#directory-random {
+  border-color: var(--id-accent, #6ad7b5);
 }

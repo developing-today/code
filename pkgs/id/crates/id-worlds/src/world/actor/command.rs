@@ -29,6 +29,7 @@ impl WorldCommand {
             Self::RevokeAuthorized { .. } => "RevokeAuthorized",
             Self::ParticipantId { .. } => "ParticipantId",
             Self::AuthorizeScope { .. } => "AuthorizeScope",
+            Self::BlobPut { .. } => "BlobPut",
             Self::BindAuthorKey { .. } => "BindAuthorKey",
             Self::Chat { .. } => "Chat",
             Self::Input { .. } => "Input",
@@ -184,6 +185,15 @@ pub(crate) enum WorldCommand {
         token: JoinCapability,
         required: WorldScopes,
         reply: oneshot::Sender<Result<u64>>,
+    },
+    /// Store a bounded content-addressed blob on behalf of a joined session.
+    BlobPut {
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+        reply: oneshot::Sender<Result<(String, usize)>>,
     },
     Chat {
         token: JoinCapability,

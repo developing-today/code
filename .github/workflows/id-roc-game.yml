@@ -158,6 +158,18 @@ jobs:
       - name: Build Slipstream Sleds stdio host
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.sh
 
+      - name: Tower Control game tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+
+      - name: Build Tower Control world host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.sh
+
+      - name: Build Tower Control WebAssembly host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
+
+      - name: Build Tower Control stdio host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
+
       - name: Playability smoke — drive the built module
         run: bash pkgs/id/apps/space-invaders/smoke/smoke.sh pkgs/id/apps/space-invaders/program/space-invaders.wasm
 
@@ -262,6 +274,9 @@ jobs:
       - name: Harbor Hex tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
 
+      - name: Hnefatafl rules-core oracles
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc
+
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
@@ -309,6 +324,9 @@ jobs:
 
       - name: Patience tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/program/main.roc
+
+      - name: Crazy Eights tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/eights/program/main.roc
 
       - name: Basalt Borough game tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
@@ -381,6 +399,9 @@ jobs:
 
       - name: Build Patience to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/patience/program/build.sh
+
+      - name: Build Crazy Eights to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/eights/program/build.sh
 
       - name: Record the modules in the job summary
         run: |
@@ -476,6 +497,9 @@ jobs:
 
       - name: Run Checklist resize continuity in headless Chromium
         run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; node node_modules/@playwright/test/cli.js test --config=checklist-resize.config.ts --project=chromium checklist-resize.spec.ts'
+
+      - name: Run Checklist locale selection in headless Chromium
+        run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; node node_modules/@playwright/test/cli.js test --config=checklist-locale.config.ts --project=chromium checklist-locale.spec.ts'
 
       - name: Drive all 4 built *-web.wasm modules through web/runtime.mjs
         run: node pkgs/id/examples/roc-web-wasm/test/smoke.mjs

@@ -222,7 +222,10 @@ pub(crate) fn restore_changelogs(
 ) -> Result<HashMap<Hash, Vec<ChangelogEntry>>, SessionEntryError> {
     let mut materials = HashMap::<(u64, ContentId), Vec<u8>>::new();
     for record in summary_materials {
-        if !matches!(record.record_version, LEGACY_RECORD_VERSION | RECORD_VERSION) {
+        if !matches!(
+            record.record_version,
+            LEGACY_RECORD_VERSION | RECORD_VERSION
+        ) {
             return Err(SessionEntryError::Entry(TalkPageError::Invalid(
                 "summary material has an unsupported record version",
             )));
