@@ -250,3 +250,24 @@ expect match Conversion.convert_power(-1000001, Conversion.PowerUnit.Megawatt, C
     Err(Conversion.Failure.OutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    ConversionText.convert("3.6 km/h -> m/s"),
+    ConversionText.convert("-1 mph -> ft/s"),
+    ConversionText.convert("1 kn -> km/h"),
+    ConversionText.convert("1000 m/s -> km/h"),
+) {
+    (Ok("1 m/s"), Ok("-22/15 ft/s"), Ok("463/250 km/h"), Ok("3600 km/h")) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1000.001 m/s -> km/h"),
+    ConversionText.convert("1 m -> m/s"),
+    ConversionText.convert("1 kn -> K"),
+    ConversionText.convert("1 M/S -> m/s"),
+) {
+    (Err(ConversionText.Failure.OutOfRange), Err(ConversionText.Failure.DifferentDimensions),
+        Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
+    _ => Bool.False
+}
