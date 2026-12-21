@@ -41,7 +41,9 @@ export const SYNC_COORD_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS sync_coord_session ON sync_coord(session_id)`,
 ];
 
-const LIVE_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+export const LIVE_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_ACTIVE_LIST_LIMIT = 100;
+const MAX_ACTIVE_LIST_LIMIT = 500;
 
 /**
  * Serializes one live session per (tenant, peer), while retaining the last
@@ -57,6 +59,9 @@ export class SyncCoord {
 
   /** Claim or refresh a session after its peer has authenticated. */
   own(peerId: string, sessionId: string, watermark: SyncWatermark[]): SyncCoordRow {
+    if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
+      throw new Error("invalid sync peer or session id");
+    }
     const now = this.now();
     const prior = this.get(peerId);
     if (
@@ -72,6 +77,29 @@ export class SyncCoord {
     // A newly owned session resumes from the database's last durable
     // watermark. Only advance() may replace that point after progress.
     const durableWatermark = prior && !sameSession ? prior.watermark : watermark;
+    return this.persistActive(peerId, sessionId, durableWatermark, started, now);
+  }
+
+  /** Advance the durable resume point after an accepted sync message. */
+  advance(peerId: string, sessionId: string, watermark: SyncWatermark[]): SyncCoordRow {
+    if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
+      throw new Error("invalid sync peer or session id");
+    }
+    const prior = this.get(peerId);
+    if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
+      throw new SyncCoordConflict();
+    }
+    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, this.now());
+  }
+
+  private persistActive(
+    peerId: string,
+    sessionId: string,
+    watermark: SyncWatermark[],
+    started: number,
+    now: number,
+  ): SyncCoordRow {
+    const canonical = canonicalWatermark(watermark);
     this.sql.exec(
       `INSERT INTO sync_coord (tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms)
        VALUES (?, ?, ?, 'active', ?, ?, ?)
@@ -84,20 +112,19 @@ export class SyncCoord {
       this.tenantId,
       peerId,
       sessionId,
-      JSON.stringify(canonicalWatermark(durableWatermark)),
+      JSON.stringify(canonical),
       started,
       now,
     );
-    return this.get(peerId)!;
-  }
-
-  /** Advance the durable resume point after an accepted sync message. */
-  advance(peerId: string, sessionId: string, watermark: SyncWatermark[]): SyncCoordRow {
-    const prior = this.get(peerId);
-    if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
-      throw new SyncCoordConflict();
-    }
-    return this.own(peerId, sessionId, watermark);
+    return {
+      tenant_id: this.tenantId,
+      peer_id: peerId,
+      session_id: sessionId,
+      state: "active",
+      watermark: canonical,
+      started_ms: started,
+      updated_ms: now,
+    };
   }
 
   /** End only the caller's session, preserving its last agreed watermark. */
@@ -122,21 +149,59 @@ export class SyncCoord {
       )
       .toArray();
     if (rows.length === 0) return null;
-    const row = rows[0];
-    const state = String(row.state);
-    if (state !== "active" && state !== "idle") throw new Error("invalid SyncCoord state");
-    const watermark = JSON.parse(String(row.watermark)) as unknown;
-    if (!Array.isArray(watermark)) throw new Error("invalid SyncCoord watermark");
-    return {
-      tenant_id: String(row.tenant_id),
-      peer_id: String(row.peer_id),
-      session_id: String(row.session_id),
-      state,
-      watermark: canonicalWatermark(watermark as SyncWatermark[]),
-      started_ms: Number(row.started_ms),
-      updated_ms: Number(row.updated_ms),
-    };
+    return parseSyncCoordRow(rows[0]);
   }
+
+  /** Count live, non-expired active peer sessions for this tenant in O(1) memory. */
+  countActive(nowMs: number = this.now()): number {
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT COUNT(*) AS n FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms > ?`,
+        this.tenantId,
+        cutoff,
+      )
+      .toArray();
+    return rows.length > 0 ? Number(rows[0].n) : 0;
+  }
+
+  /** List live, non-expired active peer sessions ordered by most recently updated. */
+  listActive(limit: number = DEFAULT_ACTIVE_LIST_LIMIT, nowMs: number = this.now()): SyncCoordRow[] {
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
+         FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms > ?
+         ORDER BY updated_ms DESC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    return rows.map(parseSyncCoordRow);
+  }
+}
+
+function parseSyncCoordRow(row: Record<string, unknown>): SyncCoordRow {
+  const state = String(row.state);
+  if (state !== "active" && state !== "idle") throw new Error("invalid SyncCoord state");
+  const watermark = JSON.parse(String(row.watermark)) as unknown;
+  if (!Array.isArray(watermark)) throw new Error("invalid SyncCoord watermark");
+  return {
+    tenant_id: String(row.tenant_id),
+    peer_id: String(row.peer_id),
+    session_id: String(row.session_id),
+    state,
+    watermark: canonicalWatermark(watermark as SyncWatermark[]),
+    started_ms: Number(row.started_ms),
+    updated_ms: Number(row.updated_ms),
+  };
 }
 
 function canonicalWatermark(watermark: SyncWatermark[]): SyncWatermark[] {

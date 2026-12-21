@@ -38,15 +38,27 @@
 //! promotion question is likewise decided (lane 2312-LN, PR #20651):
 //! a replica is never promoted — recovery after host loss is a new
 //! writer restore. What #20628 still owns after these decisions:
-//! hosted-side placement of replicas, and surfacing a replica's
-//! [`ReplicaCursor`] to members as the staleness contract (the
-//! cursor a replica stands at is exact: a replica restored from a
-//! verified journal prefix stands at that prefix and nothing past
-//! it).
+//! hosted-side placement of replicas. The staleness contract is
+//! surfaced (lane 4, 2026-12-09): every snapshot a replica serves
+//! carries [`ReplicaFreshness`], so a member learns it is reading a
+//! replica from its join answer, not from a refused mutation.
+//!
+//! ## Staleness contract (#20628)
+//!
+//! A replica advertises exactly one freshness fact: the last world
+//! sequence it verified. That figure is exact, never an estimate. A
+//! replica restored from a verified journal prefix stands at that prefix
+//! and nothing past it until it is reopened at a newer cursor, because
+//! every local mutation is refused. What a replica cannot know is how
+//! far the writer has moved since, so it claims nothing about lag: a
+//! member that needs the live head reconnects to the writer. A writer's
+//! snapshot carries no freshness field at all (`replica` is omitted from
+//! the wire), so the field's presence alone says "served by a replica".
 
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 
 use super::{
     JournalEntry, MAX_JOURNAL_VERSION, RestoredProgram, WorldCore, WorldEvent, WorldHandle,
@@ -71,6 +83,15 @@ pub struct ReplicaRestore {
     pub presence: std::collections::BTreeMap<u64, u64>,
     /// Where the verified journal stands.
     pub cursor: ReplicaCursor,
+}
+
+/// The staleness contract a replica advertises on every snapshot it
+/// serves (#20628). See the module docs: the sequence is exact, and the
+/// replica claims nothing about how far the writer has moved since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReplicaFreshness {
+    /// The last world sequence this replica verified and serves from.
+    pub verified_through_sequence: u64,
 }
 
 /// Recomputed position of a verified replica journal.
@@ -383,6 +404,17 @@ mod tests {
                 "Bo spectator",
             )
             .unwrap();
+        // Staleness contract (#20628): a writer's snapshot carries no
+        // freshness field, not even an empty one.
+        let writer_snapshot = source.snapshot(&owner_token).unwrap();
+        assert_eq!(writer_snapshot.replica, None);
+        assert!(
+            !serde_json::to_value(&writer_snapshot)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("replica")
+        );
         let source_directory = source.directory().clone();
         let entries = vec![
             JournalEntry::Created {
@@ -432,6 +464,18 @@ mod tests {
 
         let snapshot = replica.snapshot(spectator_token.clone()).await.unwrap();
         assert_eq!(snapshot.current_sequence, 0);
+        // Staleness contract (#20628): the member learns from its join
+        // answer that a replica serves it, and exactly how far it verified.
+        assert_eq!(
+            snapshot.replica,
+            Some(ReplicaFreshness {
+                verified_through_sequence: cursor.sequence,
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["replica"],
+            serde_json::json!({ "verified_through_sequence": 0 })
+        );
         assert_eq!(snapshot.events, [] as [WorldEvent; 0]);
         assert!(
             replica
@@ -1424,5 +1468,130 @@ mod tests {
             "spectator reads records: {frames:?}"
         );
         drop(to_server);
+    }
+
+    /// Oracle: a hosted member join must come from the configured replica's
+    /// verified cursor, while the writer's newer input remains unseen and
+    /// the replica refuses writes.
+    #[tokio::test]
+    async fn hosted_join_uses_configured_read_replica() {
+        use crate::world::WorldJournal;
+        use crate::world_hub::WorldHub;
+        use crate::world_session::{
+            Inbound, SessionConfig, SessionIo, WorldService, run_session_with,
+        };
+        use crate::world_store::FileJournal;
+        use tokio::sync::mpsc;
+
+        struct ChannelIo {
+            inbound: mpsc::Receiver<Inbound>,
+            outbound: mpsc::Sender<String>,
+        }
+
+        impl SessionIo for ChannelIo {
+            async fn recv(&mut self) -> Inbound {
+                self.inbound.recv().await.unwrap_or(Inbound::Closed)
+            }
+
+            async fn send(&mut self, frame: String) -> bool {
+                self.outbound.send(frame).await.is_ok()
+            }
+        }
+
+        let world_id = "hosted-read-replica-join";
+        let dir = tempfile::TempDir::new().unwrap();
+        let journal_path = dir.path().join("writer.jsonl");
+        let mut journal = FileJournal::open(&journal_path, world_id).unwrap().0;
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (ann, token) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        journal.append(&core.issued_entry(ann.id).unwrap()).unwrap();
+        let writer = WorldHandle::spawn_durable(
+            core,
+            Box::new(Counter { count: 0 }),
+            Some(Box::new(journal)),
+        );
+
+        writer
+            .input(token.clone(), b"replica prefix".to_vec())
+            .await
+            .unwrap();
+        let verified_prefix = std::fs::read(&journal_path).unwrap();
+        let restored = restore_replica_journal(
+            world_id,
+            WorldLimits::default(),
+            &verified_prefix,
+            &crate::directory::Directory::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let (replica, cursor) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
+        assert!(replica.is_read_only());
+        assert_eq!(cursor.sequence, 1);
+
+        writer
+            .input(token.clone(), b"writer is newer".to_vec())
+            .await
+            .unwrap();
+        let writer_sequence = writer.records().0;
+        assert_eq!(writer_sequence, 2);
+
+        let replica_service = WorldService::new(replica.clone(), None);
+        let writer_service = WorldService::new(writer.clone(), Some("admin".to_owned()))
+            .with_member_read_replica(replica_service)
+            .unwrap();
+        let hub = WorldHub::single(writer_service);
+        let (to_server, inbound) = mpsc::channel(16);
+        let (outbound, mut from_server) = mpsc::channel(64);
+        let server = tokio::spawn(async move {
+            let mut io = ChannelIo { inbound, outbound };
+            run_session_with(&hub, &mut io, SessionConfig::default()).await;
+        });
+
+        to_server
+            .send(Inbound::Text(
+                serde_json::json!({
+                    "type": "join",
+                    "capability": token.expose(),
+                    "after": null
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        let mut frames = Vec::new();
+        while let Ok(Some(text)) =
+            tokio::time::timeout(std::time::Duration::from_millis(300), from_server.recv()).await
+        {
+            frames.push(serde_json::from_str::<serde_json::Value>(&text).unwrap());
+        }
+        let snapshot = frames
+            .iter()
+            .find(|frame| frame["type"] == "snapshot")
+            .unwrap_or_else(|| panic!("hosted join did not return a snapshot: {frames:?}"));
+        assert_eq!(snapshot["snapshot"]["current_sequence"], cursor.sequence);
+        assert_eq!(
+            snapshot["snapshot"]["replica"]["verified_through_sequence"],
+            cursor.sequence
+        );
+        assert_ne!(
+            snapshot["snapshot"]["current_sequence"], writer_sequence,
+            "the join must use the configured replica, not the newer writer"
+        );
+
+        let before = replica.records().0;
+        let error = replica
+            .input(token, b"replica must not commit".to_vec())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("read-only"), "{error:#}");
+        assert_eq!(replica.records().0, before);
+        assert_eq!(writer.records().0, writer_sequence);
+
+        drop(to_server);
+        server.await.unwrap();
+        replica.shutdown().await.unwrap();
+        writer.shutdown().await.unwrap();
     }
 }

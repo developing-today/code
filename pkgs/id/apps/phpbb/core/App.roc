@@ -2,7 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 
-## phpBB Forums & Bulletin Boards.
+## Forums & Bulletin Boards.
 ##
 ## Features:
 ## - Nested boards/sub-boards, topics, threaded replies capped at display depth <= 32.
@@ -120,7 +120,7 @@ init = |_seed| {
     last_participant: 0,
     last_payload: "",
     outcome: "init",
-    stdio_reply: "READY phpbb boards=1 theme=default",
+    stdio_reply: "READY Forums boards=1 theme=default",
 }
 
 stdio_init : U64 -> Model
@@ -418,9 +418,9 @@ view = |model| {
         List.map(vis_posts, |p| Ui.item_text("#${U64.to_str(p.post_number)} [d=${U64.to_str(p.depth)}] ${p.author}: ${p.body}"))
     }
     doc = Ui.doc(
-        "phpBB Forums",
+        "Forums",
         Ui.document([
-            Ui.page("phpBB Forums", [
+            Ui.page("Forums", [
                 Ui.nav("Boards", board_links),
                 Ui.section("Topics", [Ui.table("Topics", List.concat([header], topic_rows))]),
                 Ui.section("Recent Replies", [Ui.list("unordered", post_items)]),
@@ -430,7 +430,7 @@ view = |model| {
                     Ui.button("post_topic", "Post Topic"),
                 ]),
                 Ui.status_bar_text(
-                    "phpbb",
+                    "Forums",
                     "theme=${model.active_theme} boards=${U64.to_str(List.len(model.boards))} topics=${U64.to_str(List.len(model.topics))} audit=${U64.to_str(List.len(model.audit_log))}",
                 ),
             ]),
@@ -538,7 +538,7 @@ restore = |text| match RocJson.decode(text) {
                 last_participant: u64_field(doc, "lp"),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
-                stdio_reply: "READY phpbb",
+                stdio_reply: "READY Forums",
             }
         }
 }

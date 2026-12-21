@@ -93,21 +93,55 @@ fn durable_upload_and_delete_both_resolve_already_committed_after_restart() {
     let mut store = BackupStore::new();
     {
         let adm = BackupAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk));
-        adm.admit_upload(&mut store, op_up.clone(), &up_env, &alice_pub, 1, &up_sig, &ctx(), 100)
-            .unwrap();
-        adm.admit_delete(&mut store, op_del.clone(), &del_env, &alice_pub, 1, &del_sig, &ctx())
-            .unwrap();
+        adm.admit_upload(
+            &mut store,
+            op_up.clone(),
+            &up_env,
+            &alice_pub,
+            1,
+            &up_sig,
+            &ctx(),
+            100,
+        )
+        .unwrap();
+        adm.admit_delete(
+            &mut store,
+            op_del.clone(),
+            &del_env,
+            &alice_pub,
+            1,
+            &del_sig,
+            &ctx(),
+        )
+        .unwrap();
     }
 
     let adm2 = BackupAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk));
     assert!(matches!(
-        adm2.admit_upload(&mut store, op_up, &up_env, &alice_pub, 1, &up_sig, &ctx(), 200)
-            .unwrap(),
+        adm2.admit_upload(
+            &mut store,
+            op_up,
+            &up_env,
+            &alice_pub,
+            1,
+            &up_sig,
+            &ctx(),
+            200
+        )
+        .unwrap(),
         BackupAdmissionOutcome::AlreadyCommitted { .. }
     ));
     assert!(matches!(
-        adm2.admit_delete(&mut store, op_del, &del_env, &alice_pub, 1, &del_sig, &ctx())
-            .unwrap(),
+        adm2.admit_delete(
+            &mut store,
+            op_del,
+            &del_env,
+            &alice_pub,
+            1,
+            &del_sig,
+            &ctx()
+        )
+        .unwrap(),
         BackupAdmissionOutcome::AlreadyCommitted { .. }
     ));
     assert!(store.tombstone(&alice_pub).is_some());

@@ -29,6 +29,7 @@ impl WorldCommand {
             Self::RevokeAuthorized { .. } => "RevokeAuthorized",
             Self::ParticipantId { .. } => "ParticipantId",
             Self::AuthorizeScope { .. } => "AuthorizeScope",
+            Self::BlobPut { .. } => "BlobPut",
             Self::BindAuthorKey { .. } => "BindAuthorKey",
             Self::Chat { .. } => "Chat",
             Self::Input { .. } => "Input",
@@ -83,6 +84,12 @@ impl WorldCommand {
             Self::AuthorizeGovernance { .. } => "AuthorizeGovernance",
             Self::Expel { .. } => "Expel",
             Self::Admit { .. } => "Admit",
+            Self::SetWorldLock { .. } => "SetWorldLock",
+            Self::ClearWorldLock { .. } => "ClearWorldLock",
+            Self::WorldLocks { .. } => "WorldLocks",
+            Self::TestWorldLock { .. } => "TestWorldLock",
+            Self::AddTag { .. } => "AddTag",
+            Self::RemoveTag { .. } => "RemoveTag",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
             Self::IsolationInfo { .. } => "IsolationInfo",
             Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
@@ -179,6 +186,15 @@ pub(crate) enum WorldCommand {
         required: WorldScopes,
         reply: oneshot::Sender<Result<u64>>,
     },
+    /// Store a bounded content-addressed blob on behalf of a joined session.
+    BlobPut {
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+        reply: oneshot::Sender<Result<(String, usize)>>,
+    },
     Chat {
         token: JoinCapability,
         text: String,
@@ -209,11 +225,7 @@ pub(crate) enum WorldCommand {
         reply: oneshot::Sender<Result<WorldEvent>>,
     },
     ExportEntity {
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
+        dispatch: crate::world::ExportDispatchPermit,
         reply: oneshot::Sender<Result<HandoffTransferState>>,
     },
     ImportEntity {
@@ -283,10 +295,11 @@ pub(crate) enum WorldCommand {
         sequence: u64,
         reply: oneshot::Sender<Result<EventPage>>,
     },
+    // The committed event stays with its listener. Revalidate once
+    // per delivery, without putting the payload on the actor queue.
     ProjectEvent {
         token: JoinCapability,
-        event: WorldEvent,
-        reply: oneshot::Sender<Result<Option<WorldEvent>>>,
+        reply: oneshot::Sender<Result<WorldScopes>>,
     },
     View {
         token: JoinCapability,
@@ -354,6 +367,7 @@ pub(crate) enum WorldCommand {
         /// Authenticated account for attribution of guest fuel during delivery.
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
         reply: oneshot::Sender<Result<FormSubmissionStatus>>,
     },
     /// Admin: change the granted capability set.
@@ -557,6 +571,50 @@ pub(crate) enum WorldCommand {
     Admit {
         authority: Authority,
         subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the `EDIT_LOCKS` power: set the world lock for a verb
+    /// (#21488). Replies with the lock's new version.
+    SetWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        lock: id_caps::admission_lock::LockExpr,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    /// A holder of the `EDIT_LOCKS` power: clear the world lock for a verb
+    /// (#21488).
+    ClearWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: read the world's locks (#21488).
+    WorldLocks {
+        authority: Authority,
+        reply: oneshot::Sender<Result<Vec<WorldLockInfo>>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: dry-run the world lock for a
+    /// verb against an account (#21488 slice 4b).
+    TestWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        scopes: Option<WorldScopes>,
+        reply: oneshot::Sender<Result<LockTest>>,
+    },
+    /// A holder of the `TAG` power (`MUTE` for the muted tag): put a tag on
+    /// an account (#21488).
+    AddTag {
+        authority: Authority,
+        subject: String,
+        tag: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// The same power as adding it: take a tag off an account (#21488).
+    RemoveTag {
+        authority: Authority,
+        subject: String,
+        tag: String,
         reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin or moderator: change the world's isolation.

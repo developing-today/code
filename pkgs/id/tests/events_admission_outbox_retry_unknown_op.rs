@@ -5,9 +5,7 @@ mod common;
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
-use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer,
-};
+use id::admission::{AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer};
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,

@@ -595,6 +595,73 @@ class CompletionModelTest(unittest.TestCase):
             )
         )
 
+    def test_experiment_detects_missing_completion_single_operation_guard(self):
+        # Oracle: component #9209 §4/§5 — an existing operation may never
+        # be replaced by a second prepare. Removing just the `or self.op`
+        # guard from prepare() must make the experiment fail at the named
+        # check, not leave a green report because another guard masks it.
+        source = EXPERIMENT.read_text()
+        guard = "            or self.op\n"
+        start = source.index("    def prepare(")
+        end = source.index("\n    def send(", start)
+        prepare = source[start:end]
+        self.assertEqual(prepare.count(guard), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            mutant = Path(directory) / "experiment.py"
+            mutant.write_text(
+                source[:start] + prepare.replace(guard, "", 1) + source[end:]
+            )
+            shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
+            result = _run_cli(mutant, "--cases", "25", "--draws", "200")
+        self.assertEqual(result.returncode, 1, result.stdout.decode())
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["result"], "fail")
+        self.assertEqual(
+            verdict["error"],
+            "completion_second_prepare_rejected_without_mutation: invariant failed at check 1",
+        )
+
+    def test_second_prepare_rejected_while_operation_exists_before_and_after_restart(
+        self,
+    ):
+        # Oracle: a second prepare must never replace an in-flight
+        # operation; serialized state is unchanged before and after a
+        # restart, and the first operation remains the one that can be
+        # sent, verified and finalized.
+        model = runner.CompletionModel()
+        self.assertTrue(
+            model.prepare(
+                "worker-A",
+                1,
+                authorized=True,
+                deps_clear=True,
+                operation="first-op",
+            )
+        )
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                if restart:
+                    model = runner.CompletionModel.reload(model.serialize())
+                self.assertEqual(model.op["id"], "first-op")
+                before = model.serialize()
+                self.assertFalse(
+                    model.prepare(
+                        "worker-A",
+                        1,
+                        authorized=True,
+                        deps_clear=True,
+                        operation="second-op",
+                    )
+                )
+                self.assertEqual(model.serialize(), before)
+                self.assertEqual(model.op["id"], "first-op")
+        self.assertTrue(model.send("worker-A", 1))
+        model.apply_remote("first-op")
+        self.assertTrue(model.readback("first-op"))
+        self.assertTrue(model.finalize("first-op"))
+        self.assertEqual(model.state, "completed")
+        self.assertEqual(model.remote, {"first-op"})
+
 
 class SamplerTest(unittest.TestCase):
     def test_seeded_sampler_probabilities(self):

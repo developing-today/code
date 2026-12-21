@@ -3014,11 +3014,7 @@ def _release_args(rest):
     it = iter(rest)
     for arg in it:
         flag = next(
-            (
-                f
-                for f in _RELEASE_VALUE_FLAGS
-                if arg == f or arg.startswith(f + "=")
-            ),
+            (f for f in _RELEASE_VALUE_FLAGS if arg == f or arg.startswith(f + "=")),
             None,
         )
         if flag is None:
@@ -3116,11 +3112,7 @@ def main(argv):
     it = iter(argv)
     for arg in it:
         flag = next(
-            (
-                f
-                for f in _GLOBAL_VALUE_FLAGS
-                if arg == f or arg.startswith(f + "=")
-            ),
+            (f for f in _GLOBAL_VALUE_FLAGS if arg == f or arg.startswith(f + "=")),
             None,
         )
         if flag is None:

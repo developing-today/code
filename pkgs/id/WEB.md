@@ -351,7 +351,7 @@ Every gallery route answers 404 unless a gallery was wired in with
 | Route                                        | Method | Description                           |
 | -------------------------------------------- | ------ | ------------------------------------- |
 | `/api/gallery/records`                       | GET    | Signed bundle records list            |
-| `/api/gallery/bundles/{content_hash}`        | GET    | Bundle bytes, immutable cache         |
+| `/api/gallery/bundles/{content_hash}`        | GET    | Bundle bytes as an attachment (`nosniff`), immutable cache; safe ASCII filename is derived from the content hash |
 | `/api/gallery/search`                        | GET    | Search bundles                        |
 | `/api/gallery/authors/{author}`              | GET    | Author page by key                    |
 | `/api/gallery/collections`                   | GET    | Operator-signed featured collections  |

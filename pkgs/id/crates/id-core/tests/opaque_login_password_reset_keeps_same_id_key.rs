@@ -46,7 +46,9 @@ fn password_reset_replaces_record_while_preserving_same_id_key() {
     let recovered = unwrapper.unwrap_id_key(&new_record.wrapped_id_key).unwrap();
     assert_eq!(recovered.to_bytes(), id_key.to_bytes());
     assert_eq!(
-        unwrapper.unwrap_id_key(&old_record.wrapped_id_key).unwrap_err(),
+        unwrapper
+            .unwrap_id_key(&old_record.wrapped_id_key)
+            .unwrap_err(),
         OpaqueError::Envelope
     );
 }

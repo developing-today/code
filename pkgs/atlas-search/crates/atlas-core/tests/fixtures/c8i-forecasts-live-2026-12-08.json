@@ -34,9 +34,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -72,9 +70,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -110,9 +106,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -160,12 +154,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "remaining amount",
-          "limit",
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["remaining amount", "limit", "next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -205,10 +194,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -244,9 +230,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -294,12 +278,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "remaining amount",
-          "limit",
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["remaining amount", "limit", "next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -339,10 +318,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -382,10 +358,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -421,9 +394,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -459,9 +430,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -497,9 +466,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -547,12 +514,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "remaining amount",
-          "limit",
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["remaining amount", "limit", "next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -588,9 +550,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "measured burn rate"
-        ]
+        "missing": ["measured burn rate"]
       },
       "exhaustion": null
     },
@@ -630,10 +590,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -681,12 +638,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "remaining amount",
-          "limit",
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["remaining amount", "limit", "next reset", "measured burn rate"]
       },
       "exhaustion": null
     },
@@ -734,12 +686,7 @@
       },
       "inputCoverage": {
         "rateKnown": false,
-        "missing": [
-          "remaining amount",
-          "limit",
-          "next reset",
-          "measured burn rate"
-        ]
+        "missing": ["remaining amount", "limit", "next reset", "measured burn rate"]
       },
       "exhaustion": null
     }

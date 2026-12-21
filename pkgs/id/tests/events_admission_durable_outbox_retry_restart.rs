@@ -1,7 +1,13 @@
 //! Durable FileOutboxJournal retry after restart oracle for EventsAdmission
 //! (P-ING-04, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -137,7 +143,9 @@ struct ToggleOutbox {
 }
 
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -150,7 +158,10 @@ impl OutboxHook for ToggleOutbox {
 
 #[test]
 fn durable_outbox_journal_retries_cleanly_after_restart() {
-    let dir = std::env::temp_dir().join(format!("id-b21-id-events-durable-outbox-retry-restart-10192-v1-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "id-b21-id-events-durable-outbox-retry-restart-10192-v1-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let ledger_dir = dir.join("ledger");
@@ -177,14 +188,17 @@ fn durable_outbox_journal_retries_cleanly_after_restart() {
         }));
         let admission = EventsAdmission::new(pipeline);
         let res = admission
-        .admit(
-            &mut store,
-            op("op-durable-outbox"),
-            &env,
-            &context("alice", TENANT_A),
-            1000,
-        ).unwrap();
-        assert!(matches!(res, EventsAdmissionOutcome::Committed { ref pending_outbox, .. } if pending_outbox.len() == 1));
+            .admit(
+                &mut store,
+                op("op-durable-outbox"),
+                &env,
+                &context("alice", TENANT_A),
+                1000,
+            )
+            .unwrap();
+        assert!(
+            matches!(res, EventsAdmissionOutcome::Committed { ref pending_outbox, .. } if pending_outbox.len() == 1)
+        );
     }
     assert_eq!(delivered.load(Ordering::SeqCst), 0);
 

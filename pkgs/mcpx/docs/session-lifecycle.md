@@ -139,6 +139,29 @@ the old epoch before accepting writes from a replacement, and leave
 the shared/global instances of other callers running. That operation
 does not exist yet; nothing here adds it.
 
+## Who may control a session
+
+Under per-user daemon keys (`auth.mode = permissive` or `required`),
+session control is bound to the key that created the session (#21056).
+The daemon stamps the authenticated key on each call's context
+(`CallContext.Owner`, never read from a body), records it on the caller
+lease and on every instance that call creates, and carries it through the
+lease table (`sessions.json`, `owner`) so a restarted daemon still knows.
+
+- `session_release` and `session_kill` from a per-user key refuse, with
+  `403 session %q was not created by this key`, a handle another key or the
+  daemon owner created. The refusal names the handle only. An unknown handle
+  keeps its usual answer.
+- `session_resume` from a per-user key renews only the instances that key
+  created; another key's session answers `404`, as if it had no warm
+  instances.
+- `sessions_read` from a per-user key lists only the instances that key
+  created (`owner` in each `InstanceStatus`). An instance a shared scope
+  serves is listed to the key whose call started it.
+- The daemon owner (the legacy shared token, the owner's unix socket, or any
+  caller when `auth.mode = off`) controls and sees every session, as before.
+  With auth off nothing changes.
+
 ## Resume as warm reattachment
 
 `session_resume` (`POST /v1/session/resume`, admin, mutating, idempotent,
