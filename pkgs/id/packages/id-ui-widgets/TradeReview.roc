@@ -26,6 +26,23 @@ TradeReview := {}.{
         }
     }
 
+    Change := { item : Str, previous : U64, current : U64 }.{}
+    Difference := { revision_changed : Bool, give : List(Change), receive : List(Change) }.{}
+
+    ## Explain a revised offer without authorizing or applying it. A zero
+    ## quantity means absence. Ignore display-only reorderings.
+    difference : Review, Offer -> Try(Difference, Failure)
+    difference = |old, current| match (validate(old.reviewed), validate(current)) {
+        (Err(reason), _) => Err(reason)
+        (_, Err(reason)) => Err(reason)
+        (Ok(_), Ok(_)) => {
+            viewed = old.reviewed
+            if viewed.trade_id != current.trade_id { Err(Failure.ChangedOffer) }
+            else { Ok({ revision_changed: viewed.revision != current.revision,
+                give: side_difference(viewed.give, current.give), receive: side_difference(viewed.receive, current.receive) }) }
+        }
+    }
+
     ## Sum unit quantities across one side of an offer.
     total_units : List(Line) -> U64
     total_units = |lines| List.fold(lines, 0, |total, line| total + line.units)
@@ -48,6 +65,21 @@ TradeReview := {}.{
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
+}
+
+units_for : List(TradeReview.Line), Str -> U64
+units_for = |lines, item_id| List.fold_until(lines, 0.U64, |_, line|
+    if line.item == item_id { Break(line.units) } else { Continue(0.U64) })
+
+side_difference : List(TradeReview.Line), List(TradeReview.Line) -> List(TradeReview.Change)
+side_difference = |before, after| {
+    changed = List.fold(before, [], |result, old_line| {
+        amount = units_for(after, old_line.item)
+        if amount == old_line.units { result }
+        else { List.append(result, { item: old_line.item, previous: old_line.units, current: amount }) }
+    })
+    List.fold(after, changed, |result, new_line| if units_for(before, new_line.item) != 0 { result }
+        else { List.append(result, { item: new_line.item, previous: 0, current: new_line.units }) })
 }
 
 valid_id : Str -> Bool
