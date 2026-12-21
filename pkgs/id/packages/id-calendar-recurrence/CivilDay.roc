@@ -97,7 +97,27 @@ CivilDay := {}.{
         }
     }
 
+    MonthCell := { date : Recurrence.Date, in_month : Bool }.{}
+
+    ## Calendar cells, left to right and then top to bottom, including
+    ## adjacent-month dates needed to fill the first and last rows.
+    month_cells : U64, U64, Recurrence.Weekday -> Try(List(MonthCell), [InvalidDate, Outside])
+    month_cells = |year, month, first_weekday| match month_grid(year, month, first_weekday) {
+        Err(err) => Err(err)
+        Ok(grid) => match Recurrence.day_index(grid.first) {
+            Err(_) => Err(InvalidDate)
+            Ok(first) => Ok(collect_cells(first, grid.weeks * 7, month))
+        }
+    }
+
 }
+
+collect_cells : U64, U64, U64 -> List(CivilDay.MonthCell)
+collect_cells = |index, remaining, month| if remaining == 0 { [] }
+    else {
+        date = Ordinal.date_at(index)
+        List.prepend(collect_cells(index + 1, remaining - 1, month), { date, in_month: date.month == month })
+    }
 
 last_valid_day : Recurrence.Date -> Recurrence.Date
 last_valid_day = |date| if Recurrence.is_valid_date(date) { date }

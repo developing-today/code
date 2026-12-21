@@ -187,3 +187,31 @@ expect match (
     (Err(Outside), Err(Outside), Err(InvalidDate)) => Bool.True
     _ => Bool.False
 }
+
+expect match CivilDay.month_cells(2024, 2, Recurrence.Weekday.Sunday) {
+    Ok(cells) => {
+        counts = List.fold(cells, { total: 0.U64, inside: 0.U64 }, |acc, cell|
+            { total: acc.total + 1, inside: acc.inside + (if cell.in_month { 1 } else { 0 }) })
+        match (List.get(cells, 0), List.get(cells, 4), List.get(cells, 32), List.get(cells, 34)) {
+            (Ok(first), Ok(feb_one), Ok(feb_end), Ok(last)) =>
+                counts.total == 35 and counts.inside == 29
+                and first.date.month == 1 and first.date.day == 28 and !first.in_month
+                and feb_one.date.day == 1 and feb_one.in_month
+                and feb_end.date.day == 29 and feb_end.in_month
+                and last.date.month == 3 and last.date.day == 2 and !last.in_month
+            _ => Bool.False
+        }
+    }
+    _ => Bool.False
+}
+
+expect match (
+    CivilDay.month_cells(2021, 2, Recurrence.Weekday.Monday),
+    CivilDay.month_cells(1, 1, Recurrence.Weekday.Sunday),
+    CivilDay.month_cells(2024, 0, Recurrence.Weekday.Monday),
+) {
+    (Ok(cells), Err(Outside), Err(InvalidDate)) =>
+        List.fold(cells, 0.U64, |n, _| n + 1) == 28
+        and List.all(cells, |cell| cell.in_month)
+    _ => Bool.False
+}
