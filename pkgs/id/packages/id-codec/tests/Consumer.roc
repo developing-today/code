@@ -39,3 +39,22 @@ expect match (
     (Ok(exact), Err(OverByteBudget), Err(OverByteBudget), Ok([])) => List.len(exact) == 65536
     _ => Bool.False
 }
+
+expect match Rle.normalize([
+    { value: 2, count: 2 }, { value: 2, count: 3 }, { value: 7, count: 1 }, { value: 2, count: 1 },
+], 7) {
+    Ok([{ value: 2, count: 5 }, { value: 7, count: 1 }, { value: 2, count: 1 }]) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    Rle.normalize([], 0),
+    Rle.normalize([{ value: 4, count: 0 }], 1),
+    Rle.normalize([{ value: 1, count: 32768 }, { value: 1, count: 32768 }], 100000),
+    Rle.normalize([{ value: 1, count: 65536 }, { value: 1, count: 1 }], 100000),
+    Rle.normalize([{ value: 1, count: 2 }, { value: 1, count: 2 }], 3),
+) {
+    (Ok([]), Err(Rle.Failure.EmptyRun), Ok([{ value: 1, count: 65536 }]),
+     Err(Rle.Failure.OverByteBudget), Err(Rle.Failure.OverByteBudget)) => Bool.True
+    _ => Bool.False
+}

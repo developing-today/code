@@ -54,3 +54,8 @@ validated against the intermediate frame, not against `old`. The result
 omits bytes restored to their original value and uses the same sorted,
 bounded representation. The caller still chooses the actual base and
 wire encoding; composition does not change either format or identity.
+
+`Rle.normalize(runs, max_bytes)` validates the same expanded length
+as `decode`, then merges adjacent equal runs without expanding
+them. Nonadjacent runs remain in order. The result is the same
+canonical sequence produced by encoding the decoded bytes.
