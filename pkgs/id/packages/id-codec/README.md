@@ -59,3 +59,9 @@ wire encoding; composition does not change either format or identity.
 as `decode`, then merges adjacent equal runs without expanding
 them. Nonadjacent runs remain in order. The result is the same
 canonical sequence produced by encoding the decoded bytes.
+
+`Rle.decode_window(runs, offset, length, max_bytes)` returns exactly the
+half-open decoded byte window without expanding the surrounding bytes.
+The complete stream must still be valid and fit the expanded-byte
+budget; corruption after the requested window is not ignored. Empty
+windows at the end are allowed. An out-of-bounds window is not clipped.

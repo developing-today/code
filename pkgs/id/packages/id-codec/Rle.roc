@@ -71,6 +71,31 @@ Rle := {}.{
         ))
     }
 
+    WindowFailure := [Malformed(Failure), Outside].{}
+
+    ## Validate the full stream and expand only the exact byte window.
+    decode_window : List(Run), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    decode_window = |runs, offset, length, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset > total { Err(WindowFailure.Outside) }
+            else if length > total - offset { Err(WindowFailure.Outside) }
+            else if length == 0 { Ok([]) }
+            else {
+                stop = offset + length
+                result = List.fold_until(runs, { at: 0.U64, bytes: List.with_capacity(length) }, |prior, run| {
+                    end = prior.at + run.count
+                    take_start = if prior.at > offset { prior.at } else { offset }
+                    take_end = if end < stop { end } else { stop }
+                    bytes = if take_end > take_start {
+                        List.concat(prior.bytes, List.repeat(run.value, take_end - take_start))
+                    } else { prior.bytes }
+                    next = { at: end, bytes }
+                    if end >= stop { Break(next) } else { Continue(next) }
+                })
+                Ok(result.bytes)
+            }
+    }
+
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
