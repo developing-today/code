@@ -1,45 +1,50 @@
 {
   "schema": "workers-migration-matrix/v1",
-  "generated_at": "2026-12-21T01:05:00Z",
-  "source_head": "26b92cd2bd",
+  "generated_at": "2026-12-21T01:45:00Z",
+  "source_head": "3c77cb76fa",
   "notes": "Family e-baseline-missing (#28197) is tracked as an orthogonal overlay via secondary_families[] and baseline_missing=true so structural families (a-wrapper, b-bespoke, c-unregistered) remain intact without double-counting.",
   "counts": {
     "total_entries": 38,
-    "units_json_workers": 26,
-    "units_json_record_only": 3,
-    "excluded_wrangler_configs": 6,
-    "census_live_only": 3,
+    "units_json_workers": 31,
+    "units_json_record_only": 0,
+    "excluded_wrangler_configs": 5,
+    "census_live_only": 2,
     "companion_configs": 6,
-    "baseline_missing_workers": 8,
-    "baseline_missing_registered_workers": 6,
+    "baseline_missing_workers": 15,
+    "baseline_missing_registered_workers": 13,
     "promote_before_health": 4,
-    "distinct_secret_names": 30,
+    "distinct_secret_names": 31,
     "by_family": {
       "a-wrapper": 11,
-      "b-bespoke": 13,
-      "c-unregistered": 2,
-      "d-external": 12
+      "b-bespoke": 16,
+      "d-external": 11
     },
     "by_status": {
       "bespoke": 8,
-      "bespoke-baseline-missing": 5,
-      "census-live-no-source": 3,
-      "excluded": 6,
-      "external-source": 3,
-      "unregistered": 2,
+      "bespoke-baseline-missing": 8,
+      "census-live-no-source": 2,
+      "excluded": 5,
+      "source-preserved-no-workflow": 4,
       "wrapper": 10,
       "wrapper-baseline-missing": 1
     }
   },
   "baseline_missing_unit_ids": [
+    "agent-inbox",
     "bedside-and-away-backend",
     "decision-events",
     "drive-door",
+    "fleet-gh-cache",
+    "id-hosted-worker",
     "id-launchpad-worker",
     "id-mail",
+    "ledger-svc",
     "muse-agent-handoff",
     "pm-console-edge",
-    "voice-line"
+    "queue-transport-alert",
+    "voice-line",
+    "webhook-gateway",
+    "webhook-gateway-sink"
   ],
   "distinct_secret_names": [
     "ACCESS_CLIENT_ID",
@@ -62,6 +67,7 @@
     "COLD_STORE_REHYDRATOR_STAGING_CF_API_TOKEN",
     "DESKTOP_COMMANDER_WORKER_CF_TOKEN",
     "GATE_TOKEN",
+    "GITHUB_SECRET",
     "ID_MAIL_WORKER_CF_TOKEN_MAIL_WORKER_PRODUCTION",
     "MACHINE_BEARER",
     "MCPX_WORKER_CF_TOKEN",
@@ -109,8 +115,8 @@
     {
       "unit_id": "agent-inbox",
       "family": "d-external",
-      "secondary_families": [],
-      "source_kind": "record-only",
+      "secondary_families": ["e-baseline-missing"],
+      "source_kind": "worker",
       "wrangler_config": "pm-stack/agent-inbox/worker/wrangler.toml",
       "current_workflow": null,
       "secondary_workflows": [],
@@ -121,13 +127,13 @@
       "health_url": null,
       "version_expect_field": null,
       "last_deployed_commit": null,
-      "baseline_missing": false,
+      "baseline_missing": true,
       "secrets_referenced": ["ADMIN_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "TURSO_TOKEN"],
       "target_adapter": "import-to-repo-or-retire",
       "migration_issue": 28196,
-      "migration_action": "Source preserved in pm-stack/agent-inbox/worker/ (#25907); reclassify from record-only/external-source in deploy/units.json and wire a real deploy workflow (#28196).",
-      "status": "external-source",
-      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/agent-inbox/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/agent-inbox/SOURCE.md (#25907). wrangler.toml binds R2 bucket agent-inbox-mail (MAIL_BUCKET) and vars MAIL_DOMAIN/TURSO_URL; secrets TURSO_TOKEN and ADMIN_TOKEN. Remains source_kind='record-only' to match deploy/units.json until #28196 reclassifies it."
+      "migration_action": "Source preserved in pm-stack/agent-inbox/worker/ and reclassified as kind='worker' in deploy/units.json and pm-stack/platform/workers.json; wire an Actions delivery workflow and seed baseline commit (#28196).",
+      "status": "source-preserved-no-workflow",
+      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/agent-inbox/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/agent-inbox/SOURCE.md (#25907). wrangler.toml binds R2 bucket agent-inbox-mail (MAIL_BUCKET) and vars MAIL_DOMAIN/TURSO_URL; secrets TURSO_TOKEN and ADMIN_TOKEN. Enrolled in pm-stack/platform/workers.json (deploy='by hand') and reclassified to kind='worker' in deploy/units.json."
     },
     {
       "unit_id": "atlas-search-worker",
@@ -161,7 +167,7 @@
     },
     {
       "unit_id": "bedside-and-away-backend",
-      "family": "c-unregistered",
+      "family": "b-bespoke",
       "secondary_families": ["e-baseline-missing"],
       "source_kind": "worker",
       "wrangler_config": "pkgs/bedside-and-away/external/cf-build.mjs",
@@ -178,9 +184,9 @@
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-protected-env",
       "migration_issue": 28195,
-      "migration_action": "Add row to pm-stack/platform/workers.json; preserve bedside-and-away-version-upload and bedside-and-away-production protected environments; decide /api/health URL contract.",
-      "status": "unregistered",
-      "notes": "Absent from pm-stack/platform/workers.json. Uses custom cf-build.mjs generator (no wrangler.toml/jsonc); prebuilt Worker manifest emitted at .cloudflare/output/v0/workers/default/worker.config.json. Uses repo vars BEDAWAY_TURSO_URL, BEDAWAY_GATEWAY_ORIGIN, BEDAWAY_WORKER_URL."
+      "migration_action": "Preserve bedside-and-away-version-upload and bedside-and-away-production protected environments; decide /api/health URL contract and seed baseline commit (#28195/#28197).",
+      "status": "bespoke-baseline-missing",
+      "notes": "Previously c-unregistered (#28195); now registered in pm-stack/platform/workers.json. Uses custom cf-build.mjs generator (no wrangler.toml/jsonc); prebuilt Worker manifest emitted at .cloudflare/output/v0/workers/default/worker.config.json. Uses repo vars BEDAWAY_TURSO_URL, BEDAWAY_GATEWAY_ORIGIN, BEDAWAY_WORKER_URL."
     },
     {
       "unit_id": "cf-container-hello",
@@ -525,29 +531,26 @@
     },
     {
       "unit_id": "id-hosted-worker",
-      "family": "d-external",
-      "secondary_families": [],
-      "source_kind": "excluded-wrangler",
+      "family": "b-bespoke",
+      "secondary_families": ["e-baseline-missing"],
+      "source_kind": "worker",
       "wrangler_config": "pkgs/id/hosted-worker/wrangler.toml",
-      "current_workflow": null,
-      "secondary_workflows": [
-        ".github/workflows/id-hosted-worker-deploy.yml",
-        ".github/workflows/id-hosted-worker-tests.yml"
-      ],
-      "workflow_triggers": [],
+      "current_workflow": ".github/workflows/id-hosted-worker-deploy.yml",
+      "secondary_workflows": [".github/workflows/id-hosted-worker-tests.yml"],
+      "workflow_triggers": ["push:main", "workflow_dispatch"],
       "uses_versions_api": false,
       "promote_before_health": false,
       "protected_environments": [],
-      "health_url": null,
+      "health_url": "https://id-hosted-worker.developing-today.workers.dev/v1/objects/smoke",
       "version_expect_field": null,
       "last_deployed_commit": null,
-      "baseline_missing": false,
-      "secrets_referenced": [],
-      "target_adapter": "none-excluded",
+      "baseline_missing": true,
+      "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_CONTAINERS_TOKEN"],
+      "target_adapter": "fleet-deploy-cf-versions",
       "migration_issue": 28196,
-      "migration_action": "Reclassify out of excluded in deploy/units.json and pm-stack/platform/workers.json now that .github/workflows/id-hosted-worker-deploy.yml deploys pkgs/id/hosted-worker/wrangler.deploy.toml (#27686, #28660).",
-      "status": "excluded",
-      "notes": "Production config pkgs/id/hosted-worker/wrangler.deploy.toml and .github/workflows/id-hosted-worker-deploy.yml added via #27686 (omitting WFP TENANT_WORKERS 10121 and R2 fedramp 10003 pending #28660; fails closed). Remains source_kind='excluded-wrangler' to match deploy/units.json until follow-up reclassification. Companion configs: wrangler.deploy.toml, wrangler.test.toml."
+      "migration_action": "Migrate .github/workflows/id-hosted-worker-deploy.yml onto staged versions + /version SHA recording (#28196/#28197); restore WFP TENANT_WORKERS (10121) and FedRAMP R2 (10003) once entitlements resolve (#28660).",
+      "status": "bespoke-baseline-missing",
+      "notes": "Reclassified out of exclusions into deploy/units.json kind='worker' and updated to state='in service' in pm-stack/platform/workers.json. Deploys via wrangler.deploy.toml (#27686); fails closed with HTTP 503 on /v1/objects/smoke (front_door_auth_unconfigured) and /v1/internal/migrations/status (migration_operator_disabled). Companion configs: wrangler.deploy.toml, wrangler.test.toml."
     },
     {
       "unit_id": "id-launchpad-worker",
@@ -574,7 +577,7 @@
     },
     {
       "unit_id": "id-mail",
-      "family": "c-unregistered",
+      "family": "b-bespoke",
       "secondary_families": ["e-baseline-missing"],
       "source_kind": "worker",
       "wrangler_config": "nixos/services/id-mail/worker/cloudflare.config.ts",
@@ -591,9 +594,9 @@
       "secrets_referenced": ["ID_MAIL_WORKER_CF_TOKEN_MAIL_WORKER_PRODUCTION"],
       "target_adapter": "fleet-deploy-cf-protected-env",
       "migration_issue": 28195,
-      "migration_action": "Add row to pm-stack/platform/workers.json; consume #23060 mail-worker-production bootstrap; add health/version probe strategy for POST-only Worker and migrate publish/promote workflows.",
-      "status": "unregistered",
-      "notes": "Absent from pm-stack/platform/workers.json. Uses cf/config (cloudflare.config.ts + config.json, worker name 'mail', retiring 'id-mail'). POST-only mail worker (no GET /version). Blocked on #23060 mail-worker-production env bootstrap."
+      "migration_action": "Consume #23060 mail-worker-production bootstrap; add health/version probe strategy for POST-only Worker and migrate publish/promote workflows (#28195/#28197).",
+      "status": "bespoke-baseline-missing",
+      "notes": "Previously c-unregistered (#28195); now registered in pm-stack/platform/workers.json. Uses cf/config (cloudflare.config.ts + config.json, worker name 'mail', retiring 'id-mail'). POST-only mail worker (no GET /version). Blocked on #23060 mail-worker-production env bootstrap."
     },
     {
       "unit_id": "id-roc-kit-room-poc",
@@ -667,8 +670,8 @@
     {
       "unit_id": "ledger-svc",
       "family": "d-external",
-      "secondary_families": [],
-      "source_kind": "census-live-only",
+      "secondary_families": ["e-baseline-missing"],
+      "source_kind": "worker",
       "wrangler_config": "pm-stack/webhook-gateway/ledger-svc/wrangler.toml",
       "current_workflow": null,
       "secondary_workflows": [],
@@ -681,11 +684,11 @@
       "last_deployed_commit": null,
       "baseline_missing": true,
       "secrets_referenced": [],
-      "target_adapter": "import-to-repo-or-retire",
+      "target_adapter": "fleet-deploy-cf-versions",
       "migration_issue": 28196,
-      "migration_action": "Source preserved in pm-stack/webhook-gateway/ledger-svc/ (#25907); enroll in deploy/units.json, wire a real deploy workflow, and verify live bindings via CF API (#28196).",
-      "status": "census-live-no-source",
-      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/webhook-gateway/ledger-svc/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/webhook-gateway/SOURCE.md (#25907). Internal-only Worker (workers_dev=false, RPC entrypoint LedgerService called by webhook-gateway), D1 binding DB (webhook-gateway, 67a80707-b130-47e3-9283-f75f5cb5fd82). Remains status='census-live-no-source' until #28196 enrolls it in deploy/units.json."
+      "migration_action": "Source preserved in pm-stack/webhook-gateway/ledger-svc/ and enrolled as kind='worker' in deploy/units.json and pm-stack/platform/workers.json (address=null, workers_dev=false); wire an Actions delivery workflow and verify live bindings via CF API (#28196).",
+      "status": "source-preserved-no-workflow",
+      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/webhook-gateway/ledger-svc/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/webhook-gateway/SOURCE.md (#25907). Internal-only Worker (workers_dev=false, no public URL, RPC entrypoint LedgerService called by webhook-gateway), D1 binding DB (webhook-gateway, 67a80707-b130-47e3-9283-f75f5cb5fd82)."
     },
     {
       "unit_id": "mcpx-worker",
@@ -986,8 +989,8 @@
     {
       "unit_id": "webhook-gateway",
       "family": "d-external",
-      "secondary_families": [],
-      "source_kind": "record-only",
+      "secondary_families": ["e-baseline-missing"],
+      "source_kind": "worker",
       "wrangler_config": "pm-stack/webhook-gateway/wrangler.toml",
       "current_workflow": null,
       "secondary_workflows": [],
@@ -998,19 +1001,19 @@
       "health_url": null,
       "version_expect_field": null,
       "last_deployed_commit": null,
-      "baseline_missing": false,
-      "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
+      "baseline_missing": true,
+      "secrets_referenced": ["ADMIN_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "GITHUB_SECRET"],
       "target_adapter": "import-to-repo-or-retire",
       "migration_issue": 28196,
-      "migration_action": "Source preserved in pm-stack/webhook-gateway/ (#25907); reclassify from record-only/external-source in deploy/units.json and wire a real deploy workflow (#28196).",
-      "status": "external-source",
-      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/webhook-gateway/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/webhook-gateway/SOURCE.md (#25907). wrangler.toml binds services SINK (webhook-gateway-sink) and LEDGER (ledger-svc/LedgerService), D1 DB (webhook-gateway), R2 PAYLOADS (webhook-gateway-payloads), queue DELIVERY_QUEUE (webhook-gateway-delivery), cron */5 * * * *. Remains source_kind='record-only' to match deploy/units.json until #28196 reclassifies it."
+      "migration_action": "Source preserved in pm-stack/webhook-gateway/ and reclassified as kind='worker' in deploy/units.json and pm-stack/platform/workers.json; wire an Actions delivery workflow and seed baseline commit (#28196). Deploy webhook-gateway-sink and ledger-svc first.",
+      "status": "source-preserved-no-workflow",
+      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/webhook-gateway/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/webhook-gateway/SOURCE.md (#25907). wrangler.toml binds services SINK (webhook-gateway-sink) and LEDGER (ledger-svc/LedgerService), D1 DB (webhook-gateway), R2 PAYLOADS (webhook-gateway-payloads), queue DELIVERY_QUEUE (webhook-gateway-delivery), cron */5 * * * *; src/index.js reads ADMIN_TOKEN and GITHUB_SECRET. Enrolled in pm-stack/platform/workers.json (deploy='by hand') and reclassified to kind='worker' in deploy/units.json with depends_on=[ledger-svc, webhook-gateway-sink]."
     },
     {
       "unit_id": "webhook-gateway-sink",
       "family": "d-external",
-      "secondary_families": [],
-      "source_kind": "record-only",
+      "secondary_families": ["e-baseline-missing"],
+      "source_kind": "worker",
       "wrangler_config": "pm-stack/webhook-gateway/sink/wrangler.toml",
       "current_workflow": null,
       "secondary_workflows": [],
@@ -1021,13 +1024,13 @@
       "health_url": null,
       "version_expect_field": null,
       "last_deployed_commit": null,
-      "baseline_missing": false,
+      "baseline_missing": true,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "import-to-repo-or-retire",
       "migration_issue": 28196,
-      "migration_action": "Source preserved in pm-stack/webhook-gateway/sink/ (#25907); reclassify from record-only/external-source in deploy/units.json and wire a real deploy workflow (#28196).",
-      "status": "external-source",
-      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/webhook-gateway/sink/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/webhook-gateway/SOURCE.md (#25907). wrangler.toml binds KV namespace SINK_LOG (de71535ffc1a48dc98ffc70343c7b9c1). Remains source_kind='record-only' to match deploy/units.json until #28196 reclassifies it."
+      "migration_action": "Source preserved in pm-stack/webhook-gateway/sink/ and reclassified as kind='worker' in deploy/units.json and pm-stack/platform/workers.json; wire an Actions delivery workflow and seed baseline commit (#28196).",
+      "status": "source-preserved-no-workflow",
+      "notes": "Source copied verbatim 2026-12-15 from dezren39/hatch-personal workspace/webhook-gateway/sink/ (main 14f4d7aad3, last touching commit 16a9729afa) per pm-stack/webhook-gateway/SOURCE.md (#25907). wrangler.toml binds KV namespace SINK_LOG (de71535ffc1a48dc98ffc70343c7b9c1). Enrolled in pm-stack/platform/workers.json (deploy='by hand') and reclassified to kind='worker' in deploy/units.json."
     }
   ]
 }
