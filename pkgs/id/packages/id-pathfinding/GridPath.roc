@@ -114,30 +114,27 @@ GridPath := {}.{
     ## The cell budget includes start and goal. No partial path is returned.
     route_from_flow : Bounds, Cell, U64, List(Flow) -> Try(WeightedPath, FlowRouteFailure)
     route_from_flow = |bounds, start, max_cells, field| {
-        if bounds.columns == 0 or bounds.rows == 0 or bounds.rows > 256 / bounds.columns {
-            Err(FlowRouteFailure.InvalidBounds)
-        } else if !inside(bounds, start) {
-            Err(FlowRouteFailure.Outside)
-        } else if List.len(field) > bounds.rows * bounds.columns {
-            Err(FlowRouteFailure.InvalidField)
-        } else {
-            indexed = List.fold(field, Ok(Dict.empty()), |acc, row| match acc {
-                Err(reason) => Err(reason)
-                Ok(entries) => if !inside(bounds, row.cell) { Err(FlowRouteFailure.InvalidField) }
-                    else {
-                        at = key(bounds, row.cell)
-                        if Dict.contains(entries, at) { Err(FlowRouteFailure.InvalidField) }
-                        else { Ok(Dict.insert(entries, at, row)) }
-                    }
-            })
-            match indexed {
-                Err(reason) => Err(reason)
-                Ok(entries) => match Dict.get(entries, key(bounds, start)) {
-                    Err(_) => Err(FlowRouteFailure.Unreachable)
-                    Ok(first) => follow_flow(bounds, first, first.cost, entries, max_cells, [])
-                }
-            }
-        }
+        if !valid_flow_bounds(bounds) { Err(FlowRouteFailure.InvalidBounds) }
+        else if !inside(bounds, start) { Err(FlowRouteFailure.Outside) }
+        else { match index_flow(bounds, field) {
+            Err(reason) => Err(reason)
+            Ok(entries) => route_indexed(bounds, start, max_cells, entries)
+        } }
+    }
+
+    BatchRouteFailure := [TooManyStarts, Field(FlowRouteFailure)].{}
+
+    ## Index one flow field for up to 16 previews, in start order.
+    ## The cell budget applies independently to each preview.
+    routes_from_flow : Bounds, List(Cell), U64, List(Flow) ->
+        Try(List(Try(WeightedPath, FlowRouteFailure)), BatchRouteFailure)
+    routes_from_flow = |bounds, starts, max_cells, field| {
+        if List.len(starts) > 16 { Err(BatchRouteFailure.TooManyStarts) }
+        else if !valid_flow_bounds(bounds) { Err(BatchRouteFailure.Field(FlowRouteFailure.InvalidBounds)) }
+        else { match index_flow(bounds, field) {
+            Err(reason) => Err(BatchRouteFailure.Field(reason))
+            Ok(entries) => Ok(List.map(starts, |start| route_indexed(bounds, start, max_cells, entries)))
+        } }
     }
 
 }
@@ -161,6 +158,33 @@ neighbors = |b, i| {
     south = if p.y + 1 < b.rows { [i + b.columns] } else { [] }
     west = if p.x > 0 { [i - 1] } else { [] }
     List.concat(List.concat(north, east), List.concat(south, west))
+}
+
+valid_flow_bounds : GridPath.Bounds -> Bool
+valid_flow_bounds = |bounds| bounds.columns != 0 and bounds.rows != 0 and bounds.rows <= 256 / bounds.columns
+
+index_flow : GridPath.Bounds, List(GridPath.Flow) -> Try(Dict(U64, GridPath.Flow), GridPath.FlowRouteFailure)
+index_flow = |bounds, field| {
+    if List.len(field) > bounds.rows * bounds.columns { Err(GridPath.FlowRouteFailure.InvalidField) }
+    else { List.fold_until(field, Ok(Dict.empty()), |acc, row| match acc {
+        Err(reason) => Break(Err(reason))
+        Ok(entries) => if !inside(bounds, row.cell) { Break(Err(GridPath.FlowRouteFailure.InvalidField)) }
+            else {
+                at = key(bounds, row.cell)
+                if Dict.contains(entries, at) { Break(Err(GridPath.FlowRouteFailure.InvalidField)) }
+                else { Continue(Ok(Dict.insert(entries, at, row))) }
+            }
+    }) }
+}
+
+route_indexed : GridPath.Bounds, GridPath.Cell, U64, Dict(U64, GridPath.Flow) ->
+    Try(GridPath.WeightedPath, GridPath.FlowRouteFailure)
+route_indexed = |bounds, start, max_cells, entries| {
+    if !inside(bounds, start) { Err(GridPath.FlowRouteFailure.Outside) }
+    else { match Dict.get(entries, key(bounds, start)) {
+        Err(_) => Err(GridPath.FlowRouteFailure.Unreachable)
+        Ok(first) => follow_flow(bounds, first, first.cost, entries, max_cells, [])
+    } }
 }
 
 follow_flow : GridPath.Bounds, GridPath.Flow, U64, Dict(U64, GridPath.Flow), U64, List(GridPath.Cell)

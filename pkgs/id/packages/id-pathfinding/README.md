@@ -55,3 +55,9 @@ explicit cell budget and reports the field's entry cost from the start.
 Duplicate/outside field entries or a missing, non-cardinal, or
 non-decreasing step on the chosen route are refused. This is not a
 substitute for recomputing the field when map costs change.
+
+`GridPath.routes_from_flow(bounds, starts, max_cells, field)` indexes one
+field for up to 16 starts. It returns per-start results in input order,
+with an independent cell budget for each route. An individual outside,
+unreachable, malformed route chain or over-budget start does not discard
+the others. Invalid shared bounds or field indexing fail the whole batch.
