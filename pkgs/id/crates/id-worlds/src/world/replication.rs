@@ -90,8 +90,8 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    journal_version_required_by, JournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_PORTALS,
-    MAX_CHECKPOINT_PART_BYTES, MAX_JOURNAL_VERSION,
+    JOURNAL_VERSION, JOURNAL_VERSION_PORTALS, JournalEntry, MAX_CHECKPOINT_PART_BYTES,
+    MAX_JOURNAL_VERSION, journal_version_required_by,
 };
 
 /// Domain separator bound into every signature and hash-chain step, so a
@@ -1725,12 +1725,16 @@ mod tests {
         }
         let chunks = split_entry_payload(&big).unwrap();
         assert!(chunks.len() >= 2);
-        assert!(chunks
-            .iter()
-            .all(|chunk| chunk.len() <= MAX_REPLICATION_PAYLOAD_BYTES));
-        assert!(chunks
-            .iter()
-            .all(|chunk| chunk.ends_with(b"\n") && !chunk.is_empty()));
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.len() <= MAX_REPLICATION_PAYLOAD_BYTES)
+        );
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.ends_with(b"\n") && !chunk.is_empty())
+        );
         assert_eq!(chunks.concat(), big);
         // One entry larger than the bound can never be replicated.
         let giant_line = vec![b'y'; MAX_REPLICATION_PAYLOAD_BYTES + 1];
@@ -1776,9 +1780,11 @@ mod tests {
         let journal_bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
         let chunks = split_entry_payload(&journal_bytes).unwrap();
         assert!(chunks.len() > 1);
-        assert!(chunks
-            .iter()
-            .all(|chunk| chunk.len() <= MAX_REPLICATION_PAYLOAD_BYTES));
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.len() <= MAX_REPLICATION_PAYLOAD_BYTES)
+        );
 
         let key = signing_key(9);
         let source = source_of(&key);

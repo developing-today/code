@@ -71,10 +71,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::replication::{
-    advance_cursor, chain_base_cursor, ReplicationCursor, ReplicationError, ReplicationKind,
-    ReplicationTracker, SignedReplicationEnvelope, SESSION_NONCE_BYTES,
+    ReplicationCursor, ReplicationError, ReplicationKind, ReplicationTracker, SESSION_NONCE_BYTES,
+    SignedReplicationEnvelope, advance_cursor, chain_base_cursor,
 };
-use super::{JournalEntry, JOURNAL_VERSION, MAX_JOURNAL_VERSION};
+use super::{JOURNAL_VERSION, JournalEntry, MAX_JOURNAL_VERSION};
 
 /// File name of the committed replica journal inside the receiver's
 /// directory: the exact JSONL bytes the writer's journal stores.
@@ -833,8 +833,8 @@ fn validate_committed_journal(
 mod tests {
     use super::*;
     use crate::world::replication::{
-        chain_payload, frame_digest, journal_entry_line, split_entry_payload, ReplicationEnvelope,
-        SignedReplicationEnvelope,
+        ReplicationEnvelope, SignedReplicationEnvelope, chain_payload, frame_digest,
+        journal_entry_line, split_entry_payload,
     };
     use ed25519_dalek::{Signer, SigningKey};
     use tempfile::TempDir;
