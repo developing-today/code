@@ -3,7 +3,8 @@ import Conversion
 ## Bounded offline grammar: NUMBER UNIT -> UNIT (one ASCII space between tokens).
 ## NUMBER is [+-]?[0-9]+ with an optional dot and one to three following digits.
 ## Exact case-sensitive units: mm cm m km in ft mi mg g kg oz lb C F K,
-## m/s km/h mph ft/s kn for speed, and us ms s min h d wk for duration.
+## m/s km/h mph ft/s kn for speed, us ms s min h d wk for duration,
+## cm2 m2 in2 ft2 acre ha for area, and mL L gal-us cup-us fl-oz-us for volume.
 ## Result is a reduced fraction or integer followed by the target unit.
 ConversionText := {}.{
     Failure := [TooLong, BadStructure, BadNumber, UnknownUnit, DifferentDimensions, OutOfRange, BelowAbsoluteZero].{}
@@ -26,7 +27,7 @@ ConversionText := {}.{
     }
 }
 
-TextUnit := [Physical(Conversion.Unit), Temperature(Conversion.TemperatureUnit), Speed(Conversion.SpeedUnit), Duration(Conversion.DurationUnit)].{}
+TextUnit := [Physical(Conversion.Unit), Temperature(Conversion.TemperatureUnit), Speed(Conversion.SpeedUnit), Duration(Conversion.DurationUnit), Area(Conversion.AreaUnit), Volume(Conversion.VolumeUnit)].{}
 
 field : List(Str), U64 -> Str
 field = |fields, index| List.get(fields, index) ?? ""
@@ -57,6 +58,17 @@ parse_unit = |raw| match raw {
     "h" => Ok(TextUnit.Duration(Conversion.DurationUnit.Hour))
     "d" => Ok(TextUnit.Duration(Conversion.DurationUnit.Day))
     "wk" => Ok(TextUnit.Duration(Conversion.DurationUnit.Week))
+    "cm2" => Ok(TextUnit.Area(Conversion.AreaUnit.SquareCentimeter))
+    "m2" => Ok(TextUnit.Area(Conversion.AreaUnit.SquareMeter))
+    "in2" => Ok(TextUnit.Area(Conversion.AreaUnit.SquareInch))
+    "ft2" => Ok(TextUnit.Area(Conversion.AreaUnit.SquareFoot))
+    "acre" => Ok(TextUnit.Area(Conversion.AreaUnit.InternationalAcre))
+    "ha" => Ok(TextUnit.Area(Conversion.AreaUnit.Hectare))
+    "mL" => Ok(TextUnit.Volume(Conversion.VolumeUnit.Milliliter))
+    "L" => Ok(TextUnit.Volume(Conversion.VolumeUnit.Liter))
+    "gal-us" => Ok(TextUnit.Volume(Conversion.VolumeUnit.UsLiquidGallon))
+    "cup-us" => Ok(TextUnit.Volume(Conversion.VolumeUnit.UsCustomaryCup))
+    "fl-oz-us" => Ok(TextUnit.Volume(Conversion.VolumeUnit.UsFluidOunce))
     "C" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Celsius))
     "F" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Fahrenheit))
     "K" => Ok(TextUnit.Temperature(Conversion.TemperatureUnit.Kelvin))
@@ -80,6 +92,16 @@ convert_units = |amount, source, destination| match parse_unit(source) {
                 Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
             }
             (TextUnit.Duration(from_time), TextUnit.Duration(to_time)) => match Conversion.convert_duration(amount, from_time, to_time) {
+                Ok(value) => Ok(render(value, destination))
+                Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
+                Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
+            }
+            (TextUnit.Area(from_area), TextUnit.Area(to_area)) => match Conversion.convert_area(amount, from_area, to_area) {
+                Ok(value) => Ok(render(value, destination))
+                Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
+                Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)
+            }
+            (TextUnit.Volume(from_volume), TextUnit.Volume(to_volume)) => match Conversion.convert_volume(amount, from_volume, to_volume) {
                 Ok(value) => Ok(render(value, destination))
                 Err(Conversion.Failure.OutOfRange) => Err(ConversionText.Failure.OutOfRange)
                 Err(Conversion.Failure.DifferentDimensions) => Err(ConversionText.Failure.DifferentDimensions)

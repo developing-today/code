@@ -35,3 +35,10 @@ The text form also accepts the fixed-duration units `us`, `ms`,
 `-1/1000 s`. The unit `m` remains meters. Days are fixed at
 24 hours and weeks at seven days; this does not convert civil time or
 account for daylight savings.
+
+Area text units are `cm2`, `m2`, `in2`, `ft2`, `acre`,
+and `ha`. Acre and foot use the international definitions. Volume text
+units are `mL`, `L`, `gal-us`, `cup-us`, and `fl-oz-us`.
+These last three are US customary volume, not imperial volumes or mass
+ounces. For example, `1 ft2 -> in2` returns `144 in2`, and
+`1 cup-us -> fl-oz-us` returns `8 fl-oz-us`.

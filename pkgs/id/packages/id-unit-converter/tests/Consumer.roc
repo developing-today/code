@@ -293,3 +293,28 @@ expect match (
         Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    ConversionText.convert("1 ft2 -> in2"),
+    ConversionText.convert("-0.5 ha -> m2"),
+    ConversionText.convert("1 m2 -> cm2"),
+    ConversionText.convert("1 acre -> ft2"),
+    ConversionText.convert("1 gal-us -> cup-us"),
+    ConversionText.convert("1 cup-us -> fl-oz-us"),
+    ConversionText.convert("0.125 L -> mL"),
+) {
+    (Ok("144 in2"), Ok("-5000 m2"), Ok("10000 cm2"), Ok("43560 ft2"),
+        Ok("16 cup-us"), Ok("8 fl-oz-us"), Ok("125 mL")) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1000.001 m2 -> cm2"),
+    ConversionText.convert("1 m -> m2"),
+    ConversionText.convert("1 oz -> fl-oz-us"),
+    ConversionText.convert("1 gal -> L"),
+) {
+    (Err(ConversionText.Failure.OutOfRange), Err(ConversionText.Failure.DifferentDimensions),
+        Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
+    _ => Bool.False
+}
