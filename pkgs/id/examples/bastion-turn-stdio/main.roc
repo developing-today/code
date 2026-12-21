@@ -52,8 +52,9 @@ update = |model, input| match Str.trim(input) {
     "relay" => start(Bastion.Mission.Relay)
     "tidegate" => start(Bastion.Mission.Tidegate)
     "restart" => start(model.state.mission)
+    "orders" => { ..model, reply: legal_orders(model.state) }
     "checkpoint" => { ..model, reply: checkpoint(model) }
-    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; checkpoint and load resume a run." }
+    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; orders previews safe choices; checkpoint and load resume a run." }
     "quit" => { ..model, reply: "BYE bastion-turn" }
     "look" | "" => model
     command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
@@ -77,6 +78,12 @@ order_key = |order| match order {
         Bastion.Direction.South => "s"
         Bastion.Direction.West => "w"
     }
+}
+
+legal_orders : Bastion.State -> Str
+legal_orders = |state| match Bastion.legal(state) {
+    [] => "ORDERS none"
+    orders => Str.join_with(["ORDERS ", Str.join_with(List.map(orders, order_key), ", ")], "")
 }
 
 parse_order : Str -> Try(Bastion.Order, Str)

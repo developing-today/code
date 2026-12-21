@@ -67,6 +67,18 @@ Bastion := {}.{
         }
         _ => Err(Failure.Finished)
     }
+    ## Accepted next orders in a stable display order, without changing
+    ## the supplied state or consuming a turn.
+    legal : State -> List(Order)
+    legal = |state| {
+        orders = [Order.Step(Direction.North), Order.Step(Direction.East), Order.Step(Direction.South),
+            Order.Step(Direction.West), Order.Wait, Order.Seal]
+        List.keep_if(orders, |order| match play(state, order) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        })
+    }
+
     ReplayFailure := [TooLong, Rejected({ ordinal : U64, reason : Failure })].{}
 
     ## Rebuild an accepted run without exposing partial state on failure.

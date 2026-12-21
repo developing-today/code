@@ -70,3 +70,12 @@ opened = transcript(("load|" + token, "s", "restart", "checkpoint", "quit"))
 assert opened[1][:-1] == tidegate[14][:-1] and opened[1][-1] == "CHECKPOINT restored", opened
 assert opened[2][-1].startswith("Mission ended") and opened[4][-1] == "BT1|tidegate|-", opened
 print("ID_BASTION_TIDEGATE_NATIVE_OK")
+
+orders = transcript(("orders", "s", "orders", "seal", "orders", "load|BT1|tidegate|s,seal,wait,w,s,seal",
+                     "orders", "load|" + token, "orders", "quit"))
+assert orders[1][:-1] == orders[0][:-1] and orders[1][-1] == "ORDERS s, wait", orders
+assert orders[3][:-1] == orders[2][:-1] and orders[3][-1] == "ORDERS n, s, wait, seal", orders
+assert orders[5][:-1] == orders[4][:-1] and orders[5][-1] == "ORDERS n, s, wait", orders
+assert orders[7][:-1] == orders[6][:-1] and orders[7][-1] == "ORDERS n, wait", orders
+assert orders[9][:-1] == orders[8][:-1] and orders[9][-1] == "ORDERS none", orders
+print("ID_BASTION_ORDERS_NATIVE_OK")
