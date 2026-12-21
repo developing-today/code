@@ -45,7 +45,7 @@ export const midway = new Map([
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["h","Across"],["u","Upright"],["r","Up-right"],["l","Up-left"],["x","Send truck"]], ["time.tick"])],
   ["window-tax", playhouse("puzzles","Window Tax",
     "Shutter rooms to match each row and column count; shutters never share a wall. A tenant's number counts its diagonals that reach the sky, and a shutter blocks any diagonal through it.",
-    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"],["v","Level"]])],
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Shutter"],["z","Dot"]])],
   ["lantern-logic", playhouse("puzzles","Lantern Logic",
     "Light a lantern on every hidden switch. Row and column numbers count the switches, switches never touch, and windows count the switches around them.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Lantern"],["z","Dot"]])],
@@ -54,10 +54,10 @@ export const midway = new Map([
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Open"],["f","Flag"]])],
   ["reef-rush", playhouse("puzzles","Reef Rush",
     "Steer a school of 48 fish with a lure around a shrinking reef into four kelp beds in turn. Each swim is ten ticks. Half the school must be in a bed to feed it.",
-    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"]])],
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Swim"],["r","Retry"]])],
   ["cave-copter", playhouse("arcade","Cave Copter",
-    "X starts the engine and X again cuts it. Climb while it runs, fall while it is off, and keep clear of the rock. The cave narrows every 50 columns. Fly 240 to win.",
-    [["x","Engine"]], ["time.tick"])],
+    "Hold Thrust to climb or release to fall. X toggles thrust on a keyboard. Keep clear of the rock as the cave narrows every 50 columns. Fly 240 to win.",
+    [["x","Thrust"]], ["time.tick"])],
   ["maze-race", playhouse("arcade","Maze Race",
     "Collect every key, then reach the door before the solver ghost. It walks the shortest route through the keys at a fixed pace. Your first move starts the clock.",
     [["a","Left"],["w","Up"],["s","Down"],["d","Right"]], ["time.tick"])],
@@ -275,16 +275,20 @@ export function gameKey(key) {
 // generates one order, even when the browser paints faster than the game.
 export function gamepadEdges(pads, previous, dual) {
   const held = new Set(), events = [];
+  if (!pads || typeof pads[Symbol.iterator] !== "function") return {held,events};
+  const prev = previous && typeof previous.has === "function" ? previous : new Set();
   const bindings = [[14,"a","j"],[12,"w","i"],[13,"s","k"],[15,"d","l"],
     [0,"x","m"],[1,"z"],[2,"f"],[3,"b"],[4,"h"],[5,"p"]];
   let seat = 1;
   for (const pad of pads) {
     if (!pad || pad.mapping !== "standard") continue;
+    const buttons = pad.buttons;
+    if (!buttons || typeof buttons !== "object") continue;
     for (const binding of bindings) {
       const key = binding[seat];
-      if (!key || !pad.buttons[binding[0]]?.pressed) continue;
+      if (!key || !buttons[binding[0]]?.pressed) continue;
       held.add(key);
-      if (!previous.has(key)) events.push(key);
+      if (!prev.has(key)) events.push(key);
     }
     if (!dual || ++seat > 2) break;
   }
@@ -292,18 +296,35 @@ export function gamepadEdges(pads, previous, dual) {
 }
 
 export function watchControllers(surface, id, send) {
-  if (!navigator.getGamepads) return;
-  let held = new Set(), frame;
+  if (!surface || typeof globalThis.navigator?.getGamepads !== "function") return () => {};
+  let held = new Set(), frame = null;
   function poll() {
+    frame = null;
     let pads;
-    try { pads = navigator.getGamepads(); } catch { return; }
+    try { pads = globalThis.navigator.getGamepads(); } catch { return; }
     const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash" || midway.get(id)?.mode === "Simultaneous");
     held = state.held;
     for (const key of state.events) send(key);
     frame = requestAnimationFrame(poll);
   }
-  surface.addEventListener("focus",()=>{ frame=requestAnimationFrame(poll); });
-  surface.addEventListener("blur",()=>{ cancelAnimationFrame(frame); held.clear(); });
+  const onFocus = () => {
+    if (frame !== null) return;
+    frame = requestAnimationFrame(poll);
+  };
+  const onBlur = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    held.clear();
+  };
+  surface.addEventListener("focus", onFocus);
+  surface.addEventListener("blur", onBlur);
+  return () => {
+    onBlur();
+    surface.removeEventListener?.("focus", onFocus);
+    surface.removeEventListener?.("blur", onBlur);
+  };
 }
 
 // Decorate the guest's text without reconstructing game state. Keep the

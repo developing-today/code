@@ -18,7 +18,6 @@ fn atlas_github_objects_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-github-objects")))
 }
 
-
 const FAKE_GH: &str = r#"#!/usr/bin/env python3
 import json, os, re, sys
 root = os.environ["FAKE_GH_ROOT"]

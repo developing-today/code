@@ -121,6 +121,25 @@ class RankedCitationContract(unittest.TestCase):
         self.assertEqual(reproduced.read_bytes(), received)
         self.assertFalse(self.sender.exists())
 
+    def test_score_changes_keep_reference_pin_when_selected_citation_is_unchanged(self):
+        self.ranking("migration", "east", "west")
+        first = self.cli(*self.select)
+        self.cli(*self.select, "--expect-pin", first["pin"], "--pack", self.pack)
+        self.assertEqual(set(first["objects"]),
+                         {self.origin, self.first, self.east, self.east_topic})
+
+        # Both cosine scores move, but east stays above west. The selected
+        # graph descriptors, not the embedding values, define the reference pin.
+        changed = json.loads(self.vectors.read_text(encoding="utf-8"))
+        changed["documents"][hashlib.sha256(b'topic "east"').hexdigest()] = [3, 1]
+        changed["documents"][hashlib.sha256(b'topic "west"').hexdigest()] = [1, 3]
+        self.vectors.write_text(json.dumps(changed), encoding="utf-8")
+        self.assertEqual(self.cli(*self.select), first)
+
+        later_pack = self.root / "same-selection.idpack"
+        self.cli(*self.select, "--expect-pin", first["pin"], "--pack", later_pack)
+        self.assertEqual(later_pack.read_bytes(), self.pack.read_bytes())
+
     def test_changed_top_hit_refuses_export_with_old_pin(self):
         self.ranking("migration", "east", "west")
         before = self.cli(*self.select)

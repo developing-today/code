@@ -38,7 +38,7 @@ public final class OfflineBundleTest {
                         files.anyMatch(Files::isRegularFile));
             }
         }
-        for (String file : new String[]{"appearance.css", "appearance.mjs", "portraits.mjs"}) {
+        for (String file : new String[]{"appearance.css", "appearance.mjs", "portraits.mjs", "audio.mjs"}) {
             String name = "try/community/" + file;
             String url = "https://appassets.androidplatform.net/" + name;
             assertEquals(name, OfflineAssets.resolve(url, false, Set.of()));

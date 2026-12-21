@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,6 +74,30 @@ func TestAskPollMissingCapabilityKeepsItsData(t *testing.T) {
 	}
 	if out.Upstream == nil || string(out.Upstream.Data) != string(up.Data) {
 		t.Fatalf("outcome upstream not verbatim: %+v", out.Upstream)
+	}
+}
+
+func TestDaemonHTTPErrorReconstructsLocalInvalidParams(t *testing.T) {
+	daemonSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"invalid tool arguments","clientFaultCode":-32602}`, http.StatusBadGateway)
+	}))
+	defer daemonSrv.Close()
+	app := &App{client: NewClientAt(daemon.Paths{}, "", daemonSrv.URL), connected: true}
+	_, err := app.client.do(context.Background(), http.MethodPost, "/v1/call", nil)
+	var coded interface{ RPCCode() int }
+	if !errors.As(err, &coded) || coded.RPCCode() != -32602 {
+		t.Fatalf("daemon HTTP error = %T %v, want RPCCode -32602", err, err)
+	}
+}
+
+func TestAskPollPreservesLocalInvalidParamsAsProtocolError(t *testing.T) {
+	out := pollWith(t, `{"done":true,"error":"invalid tool arguments",`+
+		`"clientFaultCode":-32602}`)
+	if out.Err == nil || !errors.Is(out.Err, mcpserver.ErrInvalidParams) {
+		t.Fatalf("Err = %v, want protocol Invalid Params", out.Err)
+	}
+	if !out.IsError {
+		t.Fatalf("failed call should retain its tool result as fallback: %+v", out)
 	}
 }
 

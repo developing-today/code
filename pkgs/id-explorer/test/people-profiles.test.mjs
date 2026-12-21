@@ -139,3 +139,97 @@ test("oracle: viewer can read group snippets only while an active member",async 
   await manage({op:"remove",circle,member:member.actor});
   assert.deepEqual((await read(member)).items.map(i=>i.id),[sharedPage,guestPage]);
 });
+
+test("oracle: multiple nicknames/up-names and per-app showTrueNameByApp validate, persist, and resolve cleanly",async t=>{
+  const { MAX_NICKNAMES, normalizeNicknames, normalizeShowTrueNameByApp, resolveDisplayIdentity } = await import("../src/people.mjs");
+  assert.deepEqual(normalizeNicknames(["  Moss  ", "Moss", "Fern"]).value, ["Moss", "Fern"]);
+  assert.equal(normalizeNicknames([]).ok, true);
+  assert.equal(normalizeNicknames("Moss").ok, false);
+  assert.equal(normalizeNicknames([""]).ok, false);
+  assert.equal(normalizeNicknames(["a".repeat(21)]).ok, false);
+  assert.equal(normalizeNicknames(Array.from({length: MAX_NICKNAMES + 1}, (_, i) => "N" + i)).ok, false);
+
+  assert.deepEqual(normalizeShowTrueNameByApp({ forums: true, chat: false }).value, { forums: true, chat: false });
+  assert.equal(normalizeShowTrueNameByApp(JSON.parse('{"__proto__":true}')).ok, false);
+  assert.equal(normalizeShowTrueNameByApp({ forums: "yes" }).ok, false);
+  assert.equal(normalizeShowTrueNameByApp([]).ok, false);
+
+  const profile = {
+    id: a,
+    alias: "RealAlice",
+    trueName: "RealAlice",
+    nicknames: ["StreamAlice", "BuildAlice"],
+    defaultNickname: "StreamAlice",
+    showTrueNameByApp: { forums: true, chat: false },
+  };
+  assert.deepEqual(resolveDisplayIdentity(profile, { appId: "forums" }),
+    { name: "RealAlice", id: a, masked: false, source: "true-name", showTrueName: true });
+  assert.deepEqual(resolveDisplayIdentity(profile, { appId: "chat" }),
+    { name: "StreamAlice", id: a, masked: false, source: "nickname", showTrueName: false });
+  assert.deepEqual(resolveDisplayIdentity(profile),
+    { name: "StreamAlice", id: a, masked: false, source: "nickname", showTrueName: false });
+  assert.deepEqual(resolveDisplayIdentity({ ...profile, pet: "TrustedPal" }, { appId: "forums" }),
+    { name: "TrustedPal", id: a, masked: false, source: "pet", showTrueName: false });
+  assert.deepEqual(resolveDisplayIdentity({ ...profile, pet: "TrustedPal" }, { appId: "forums", streamerMode: true }),
+    { name: "Streamer · ••••aaaa", id: "••••aaaa", masked: true, source: "streamer", showTrueName: false });
+
+  const db = catalogDb(); t.after(db.close);
+  const save = fields => post(db, async () => ({ id: a }), { op: "profile", owner: a, alias: "RealAlice", hue: 12, ...fields });
+  assert.equal((await save({ nicknames: ["StreamAlice", "BuildAlice"], defaultNickname: "Unknown" })).status, 400);
+  assert.equal((await save({ nicknames: ["StreamAlice", "BuildAlice"], defaultNickname: "StreamAlice", showTrueNameByApp: { forums: true } })).status, 200);
+  const read = async () => (await (await post(db, async () => ({ id: a }), { op: "lookup", ids: [a] })).json()).people[0];
+  assert.deepEqual(await read(), {
+    id: a, alias: "RealAlice", hue: 12,
+    nicknames: ["StreamAlice", "BuildAlice"],
+    defaultNickname: "StreamAlice",
+    showTrueNameByApp: { forums: true },
+  });
+  // Removing the active default nickname promotes the first remaining nickname.
+  assert.equal((await save({ nicknames: ["BuildAlice"] })).status, 200);
+  assert.equal((await read()).defaultNickname, "BuildAlice");
+  // Clearing all identity extras restores the compact legacy payload shape.
+  assert.equal((await save({ nicknames: [], defaultNickname: "", showTrueNameByApp: {} })).status, 200);
+  assert.deepEqual(await read(), { id: a, alias: "RealAlice", hue: 12 });
+});
+
+test("oracle: Streamer Mode localStorage helpers and Super obscured instance name reveal toggle mask sensitive values", async () => {
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: k => store.has(k) ? store.get(k) : null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  try {
+    const { isStreamerMode, setStreamerMode, maskId, maskName, STREAMER_MODE_KEY } = await import("../store/account.mjs");
+    const { createRevealState, formatInstanceName, formatRoomIdentity, generateObscuredInstanceName, OBSCURED_INSTANCE_PLACEHOLDER } = await import("../super/places.mjs");
+    assert.equal(STREAMER_MODE_KEY, "id.streamerMode");
+    assert.equal(isStreamerMode(), false);
+    assert.equal(setStreamerMode(true), true);
+    assert.equal(isStreamerMode(), true);
+    assert.equal(maskId("u-1234567890abcdef5bc5"), "••••5bc5");
+    assert.equal(maskName("Alice", "u-1234567890abcdef5bc5"), "Streamer · ••••5bc5");
+    assert.deepEqual(formatRoomIdentity("u-1234567890abcdef5bc5", "Alice", true),
+      { id: "••••5bc5", name: "Streamer · ••••5bc5", masked: true });
+    assert.deepEqual(formatRoomIdentity("u-1234567890abcdef5bc5", "Alice", false),
+      { id: "u-1234567890abcdef5bc5", name: "Alice", masked: false });
+
+    const generated = generateObscuredInstanceName(new Uint8Array([0xab, 0xcd, 0xef, 0x01]));
+    assert.equal(generated, "room-abcdef01");
+    assert.equal(formatInstanceName(generated, false), OBSCURED_INSTANCE_PLACEHOLDER);
+    assert.equal(formatInstanceName(generated, true), generated);
+    const reveal = createRevealState(false);
+    assert.equal(reveal.isRevealed(), false);
+    assert.equal(reveal.display(generated), OBSCURED_INSTANCE_PLACEHOLDER);
+    assert.equal(reveal.toggle(), true);
+    assert.equal(reveal.display(generated), generated);
+    assert.equal(reveal.toggle(), false);
+    assert.equal(reveal.display(generated), OBSCURED_INSTANCE_PLACEHOLDER);
+
+    assert.equal(setStreamerMode(false), false);
+    assert.equal(isStreamerMode(), false);
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});

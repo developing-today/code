@@ -44,7 +44,7 @@ class GhCacheGateTest(unittest.TestCase):
             root = Path(directory)
             fleet = root / "fleet"
             fleet.write_text(
-                '#!/usr/bin/env bash\n'
+                "#!/usr/bin/env bash\n"
                 '[ "$1 $2" = "gh cache-status" ] || exit 9\n'
                 'printf "%s\\n" "$STATUS_OUT"\n'
                 'exit "$STATUS_RC"\n'

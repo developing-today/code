@@ -274,6 +274,9 @@ jobs:
       - name: Harbor Hex tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
 
+      - name: Hnefatafl rules-core oracles
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc
+
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
@@ -327,6 +330,9 @@ jobs:
 
       - name: Basalt Borough game tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
+
+      - name: Cart Runner replay and restore tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc
 
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc
@@ -491,6 +497,9 @@ jobs:
 
       - name: Run Checklist resize continuity in headless Chromium
         run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; node node_modules/@playwright/test/cli.js test --config=checklist-resize.config.ts --project=chromium checklist-resize.spec.ts'
+
+      - name: Run Checklist locale selection in headless Chromium
+        run: nix develop ./pkgs/id --command bash -c 'set -euo pipefail; cd pkgs/id/e2e; bun install --frozen-lockfile; node node_modules/@playwright/test/cli.js test --config=checklist-locale.config.ts --project=chromium checklist-locale.spec.ts'
 
       - name: Drive all 4 built *-web.wasm modules through web/runtime.mjs
         run: node pkgs/id/examples/roc-web-wasm/test/smoke.mjs

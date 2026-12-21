@@ -225,6 +225,17 @@ describe("age-feed drill: a real run ages, notices, and restores", () => {
     expect(result.watchdog_item_seen).toBe(true);
     expect(result.restoration_confirmed).toBe(true);
     expect(result.aged_ms).toBeGreaterThan(result.stale_threshold_ms);
+    // #25862 oracle: the drill's threshold is FEED_STALE_MS from
+    // src/feed.ts (the single source of truth), never a mirrored
+    // literal — the hardcoded 900000 drifted twice from the real bound.
+    const feedTs = readFileSync(join(import.meta.dir, "..", "src", "feed.ts"), "utf8");
+    const num = (s: string) => Number(s.replaceAll("_", ""));
+    const cadenceMatch = feedTs.match(/^export const FEED_COLLECTOR_CADENCE_MS = ([\d_]+) \* ([\d_]+);$/m)!;
+    const cadence = num(cadenceMatch[1]!) * num(cadenceMatch[2]!);
+    const staleFactor = num(
+      feedTs.match(/^export const FEED_STALE_MS = ([\d_]+) \* FEED_COLLECTOR_CADENCE_MS;$/m)![1]!,
+    );
+    expect(result.stale_threshold_ms).toBe(staleFactor * cadence);
     const evidence = JSON.parse(readFileSync(r.evidenceFile, "utf8"));
     expect(evidence.degraded).toBe(true);
   });
