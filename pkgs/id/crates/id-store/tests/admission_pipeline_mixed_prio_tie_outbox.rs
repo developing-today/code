@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PipelineOutcome, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -114,5 +114,8 @@ fn outbox_hooks_break_priority_ties_lexically_by_hook_id() {
     let env = carrier("alice", &alice, b"payload-1");
     let res = pipeline.run(op("op-tie-out"), &env, &c, |_c| Ok(()));
     assert!(matches!(res.unwrap(), PipelineOutcome::Committed { .. }));
-    assert_eq!(*order.lock().unwrap(), vec!["first", "tie-a", "tie-b", "tie-c"]);
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["first", "tie-a", "tie-b", "tie-c"]
+    );
 }

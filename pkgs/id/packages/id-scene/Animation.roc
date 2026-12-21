@@ -67,6 +67,79 @@ Animation := {}.{
             }
         }
     }
+
+    ## Return the checked single-cycle duration for fixed-duration frames.
+    ## PingPong spans both directions before repeating; a single frame spans one duration.
+    total_duration : U64, U64, Mode -> Try(U64, [EmptyClip, ZeroDuration, DurationOverflow])
+    total_duration = |frames, duration, mode| {
+        if frames == 0 {
+            Err(EmptyClip)
+        } else if duration == 0 {
+            Err(ZeroDuration)
+        } else {
+            max_u64 = 18446744073709551615
+            match mode {
+                Mode.Once =>
+                    if frames > max_u64 / duration { Err(DurationOverflow) }
+                    else { Ok(frames * duration) }
+                Mode.Loop =>
+                    if frames > max_u64 / duration { Err(DurationOverflow) }
+                    else { Ok(frames * duration) }
+                Mode.PingPong =>
+                    if frames == 1 {
+                        Ok(duration)
+                    } else {
+                        leg = frames - 1
+                        if leg > (max_u64 / 2) / duration { Err(DurationOverflow) }
+                        else { Ok(leg * 2 * duration) }
+                    }
+            }
+        }
+    }
+
+    ## Return the checked total duration of a variable-duration frame list.
+    timed_total : List(U64) -> Try(U64, [EmptyClip, ZeroDuration, DurationOverflow])
+    timed_total = |durations| {
+        if List.len(durations) == 0 {
+            Err(EmptyClip)
+        } else {
+            span = List.fold(durations, { total: 0, zero: Bool.False, overflow: Bool.False }, |state, duration| {
+                if duration == 0 {
+                    { ..state, zero: Bool.True }
+                } else if duration > 18446744073709551615 - state.total {
+                    { ..state, overflow: Bool.True }
+                } else {
+                    { ..state, total: state.total + duration }
+                }
+            })
+            if span.zero {
+                Err(ZeroDuration)
+            } else if span.overflow {
+                Err(DurationOverflow)
+            } else {
+                Ok(span.total)
+            }
+        }
+    }
+
+    ## Return elapsed time remaining until the next frame boundary, or 0 once a Once clip finishes.
+    frame_remaining : U64, U64, Mode, U64 -> Try(U64, [EmptyClip, ZeroDuration])
+    frame_remaining = |frames, duration, mode, elapsed| {
+        if frames == 0 {
+            Err(EmptyClip)
+        } else if duration == 0 {
+            Err(ZeroDuration)
+        } else {
+            tick = elapsed / duration
+            match mode {
+                Mode.Once =>
+                    if tick >= frames { Ok(0) }
+                    else { Ok(duration - (elapsed % duration)) }
+                Mode.Loop => Ok(duration - (elapsed % duration))
+                Mode.PingPong => Ok(duration - (elapsed % duration))
+            }
+        }
+    }
 }
 
 timed_frame : List(U64), U64 -> U64

@@ -231,3 +231,164 @@ export function stepFlock(flock) {
   flock.tick++;
   return flock;
 }
+
+
+// Flock steering expresses intent. One shared reservation grid then gives
+// every body a footprint in the same airspace, regardless of flock or color.
+// Scale in world units only, never from viewport size or rendering fidelity.
+export function bodyDiameter(n) {
+  return Math.min(15, 216 / Math.sqrt(n));
+}
+
+let grid;
+function reservations(flocks) {
+  let n = 0;
+  for (const f of flocks) n += f.config.count;
+  const d = bodyDiameter(n);
+  const cell = Math.max(1.5, d + .001);
+  const stride = Math.floor(WIDTH / cell) + 3;
+  const size = stride * (Math.floor(HEIGHT / cell) + 3);
+  if (!grid || grid.x.length <= n || grid.head.length < size) {
+    grid = {
+      head: new Int32Array(size), next: new Int32Array(n + 1),
+      x: new Float32Array(n + 1), y: new Float32Array(n + 1),
+    };
+  } else grid.head.fill(0, 0, size);
+  const {head, next, x, y} = grid;
+  const key = (u,v) => 1 + Math.floor(u / cell) + stride * (1 + Math.floor(v / cell));
+  function place(i,u,v) {
+    x[i] = u;
+    y[i] = v;
+    const k = key(u,v);
+    next[i] = head[k];
+    head[k] = i;
+  }
+  function move(i,u,v) {
+    const k = key(x[i], y[i]);
+    if (k === key(u,v)) { x[i] = u; y[i] = v; return; }
+    if (head[k] === i) head[k] = next[i];
+    else {
+      let j = head[k];
+      while (next[j] !== i) j = next[j];
+      next[j] = next[i];
+    }
+    place(i,u,v);
+  }
+  // At high population the minimum cell is wider than a body. In that
+  // case, visit only buckets intersecting the candidate disk's bounds.
+  // Padding preserves the existing order and covers boundary rounding.
+  const compact = d * 1.5 < cell;
+  const reach = d + 1e-6;
+  const d2 = d*d;
+  function blocker(i,u,v) {
+    const k = key(u,v);
+    let from = k - stride, to = k + stride, left = -1, right = 1;
+    if (compact) {
+      const col = Math.floor(u / cell), row = Math.floor(v / cell);
+      if (Math.floor((v - reach) / cell) === row) from = k;
+      if (Math.floor((v + reach) / cell) === row) to = k;
+      if (Math.floor((u - reach) / cell) === col) left = 0;
+      if (Math.floor((u + reach) / cell) === col) right = 0;
+    }
+    for (let row = from; row <= to; row += stride) {
+      for (let b = row + left; b <= row + right; b++) {
+        for (let j = head[b]; j; j = next[j]) {
+          if (i === j) continue;
+          const dx = x[j] - u, dy = y[j] - v;
+          if (dx*dx + dy*dy < d2) return j;
+        }
+      }
+    }
+    return 0;
+  }
+  return {d, x, y, place, move, blocker};
+}
+
+// Repair overlaps once on spawn, population edits and legacy imports. Keep
+// unaffected flocks first, and try short offsets before wider displacements.
+// For pathological stacks each occupied point can block at most one fallback
+// slot (spacing > 2d). There are more slots than birds even at the limit.
+export function settleScene(flocks, edited = null) {
+  const {d, place, blocker} = reservations(flocks);
+  const spacing = 2.1 * d, columns = Math.floor(WIDTH / spacing);
+  let cursor = 0, i = 0;
+  const order = edited ? [...flocks.filter(f => f !== edited), edited] : flocks;
+  for (const f of order) {
+    const a = f.data;
+    for (let k = 0; k < a.length; k += 4) {
+      let u = a[k], v = a[k+1];
+      const phase = mix(++i ^ f.config.seed);
+      let probe = 0;
+      while (blocker(0,u,v)) {
+        if (probe < 18) {
+          const angle = (phase + probe * 391) & 1023;
+          // Last probes spread even coincident birds around their own start.
+          const r = probe < 9 ? d*(1.01 + probe*.32) :
+            d * Math.sqrt(i) * (.6 + (mix(phase + probe) & 1023)/700);
+          u = Math.fround(Math.abs(a[k] + r * wave[angle]));
+          v = Math.fround(Math.abs(a[k+1] + r * wave[(angle+256)&1023]));
+          if (u > WIDTH) u = Math.fround(2*WIDTH-u);
+          if (v > HEIGHT) v = Math.fround(2*HEIGHT-v);
+          probe++;
+        } else {
+          u = Math.fround((cursor % columns + .5) * spacing);
+          v = Math.fround((Math.floor(cursor / columns) + .5) * spacing);
+          cursor++;
+        }
+      }
+      place(i,u,v);
+      a[k] = u;
+      a[k+1] = v;
+    }
+  }
+}
+
+// Reserve every old position before integrating. A bird may use its ideal
+// step, slide along a neighbor, or keep its own protected position. Every
+// accepted point is checked at Float32 precision. Even an entirely jammed
+// bird therefore has a legal fallback. No history outside a save is needed.
+export function stepScene(flocks) {
+  const {d, x, y, place, move, blocker} = reservations(flocks);
+  let i = 0;
+  for (const f of flocks) {
+    const a = f.data;
+    for (let k = 0; k < a.length; k += 4) place(++i,a[k],a[k+1]);
+    stepFlock(f);
+  }
+  i = 0;
+  for (const f of flocks) {
+    const a = f.data;
+    for (let k = 0; k < a.length; k += 4) {
+      i++;
+      let u = a[k], v = a[k+1];
+      const j = blocker(i,u,v);
+      if (j) {
+        const dx = u - x[i], dy = v - y[i];
+        const nx = x[i] - x[j], ny = y[i] - y[j];
+        const length = Math.max(d, Math.sqrt(nx*nx + ny*ny));
+        // Project the desired velocity onto the tangent. Opposing birds
+        // both keep right for a head-on encounter. Try the other side if
+        // the preferred lane is occupied, then brake without teleporting.
+        const along = (dy*nx - dx*ny) / length;
+        const speed = Math.sqrt(dx*dx + dy*dy);
+        const slide = (along <= 0 ? -1 : 1) * Math.max(Math.abs(along), speed*.65);
+        let accepted = false;
+        for (let trial = 0; trial < 3; trial++) {
+          const t = (trial === 0 ? slide : trial === 1 ? -slide : slide*.35) / length;
+          u = Math.fround(x[i] - ny*t);
+          v = Math.fround(y[i] + nx*t);
+          if (u >= 0 && u <= WIDTH && v >= 0 && v <= HEIGHT && !blocker(i,u,v)) {
+            accepted = true;
+            break;
+          }
+        }
+        if (!accepted) { u = x[i]; v = y[i]; }
+        a[k] = u;
+        a[k+1] = v;
+        a[k+2] = (u-x[i]) / DT;
+        a[k+3] = (v-y[i]) / DT;
+      }
+      move(i,u,v);
+    }
+  }
+}

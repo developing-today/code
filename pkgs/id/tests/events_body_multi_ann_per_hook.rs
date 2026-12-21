@@ -16,9 +16,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -155,7 +154,16 @@ fn multi_annotation_prepare_hooks_preserve_hook_and_intra_hook_order() {
     let env = carrier("alice", &alice, &ev_env);
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    let outcome = admission.admit_with_body(&mut store, op("op-multi-ann"), &env, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
+    let outcome = admission
+        .admit_with_body(
+            &mut store,
+            op("op-multi-ann"),
+            &env,
+            Some(body_bytes),
+            &ctx("alice"),
+            1_000,
+        )
+        .unwrap();
     let EventsAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };

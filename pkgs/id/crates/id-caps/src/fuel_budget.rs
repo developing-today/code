@@ -767,6 +767,50 @@ mod tests {
     }
 
     #[test]
+    fn parent_and_child_conserve_the_largest_issued_balance() {
+        fn total(ledger: &FuelLedger) -> u128 {
+            ["parent", "child"]
+                .iter()
+                .filter_map(|id| ledger.balance(id))
+                .map(|b| u128::from(b.available) + u128::from(b.reserved) + u128::from(b.consumed))
+                .sum()
+        }
+
+        let maximum = u64::MAX;
+        let mut ledger = FuelLedger::new();
+        ledger.issue(root("parent"), maximum).unwrap();
+        ledger.split(child("child", "parent"), 2, NOW).unwrap();
+        assert_eq!(total(&ledger), u128::from(maximum));
+
+        let parent_quote = quote("parent-quote", maximum - 2, 0);
+        let child_quote = quote("child-quote", 1, 1);
+        ledger.reserve("parent-call", "parent", &parent_quote, NOW).unwrap();
+        ledger.reserve("child-cancelled", "child", &child_quote, NOW).unwrap();
+        assert_eq!(ledger.balance("parent"), Some(bal(0, maximum - 2, 0)));
+        assert_eq!(ledger.balance("child"), Some(bal(0, 2, 0)));
+        assert_eq!(total(&ledger), u128::from(maximum));
+
+        let cancelled = Measurement {
+            outcome: ExecutionOutcome::NotStarted,
+            guest_units: 0,
+            host_units: 0,
+            effect_receipts: Vec::new(),
+        };
+        let receipt = ledger.settle("child-cancelled", &cancelled).unwrap();
+        assert_eq!((receipt.debited_guest, receipt.debited_host, receipt.released), (0, 0, 2));
+        assert_eq!(ledger.settle("child-cancelled", &cancelled), Ok(receipt));
+        assert_eq!(ledger.balance("child"), Some(bal(2, 0, 0)));
+        assert_eq!(total(&ledger), u128::from(maximum));
+
+        ledger.reserve("child-retry", "child", &child_quote, NOW).unwrap();
+        ledger.settle("parent-call", &ran(maximum - 2, 0)).unwrap();
+        ledger.settle("child-retry", &ran(1, 1)).unwrap();
+        assert_eq!(ledger.balance("parent"), Some(bal(0, 0, maximum - 2)));
+        assert_eq!(ledger.balance("child"), Some(bal(0, 0, 2)));
+        assert_eq!(total(&ledger), u128::from(maximum));
+    }
+
+    #[test]
     fn malformed_quotes_are_refused() {
         let mut ledger = FuelLedger::new();
         ledger.issue(root("g"), u64::MAX).unwrap();

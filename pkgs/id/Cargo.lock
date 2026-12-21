@@ -5691,6 +5691,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "id-pcap"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek 3.0.0",
+ "id-core",
+ "id-sync",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "id-pg"
 version = "0.1.0"
 dependencies = [
@@ -5745,6 +5759,10 @@ dependencies = [
 [[package]]
 name = "id-render"
 version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "serde_json",
+]
 
 [[package]]
 name = "id-store"
@@ -5831,6 +5849,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
+ "udp-addr-index",
+ "udp-addr-index-proto",
  "unicode-normalization",
 ]
 
@@ -5857,6 +5877,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tokio",
+ "unicode-segmentation",
 ]
 
 [[package]]

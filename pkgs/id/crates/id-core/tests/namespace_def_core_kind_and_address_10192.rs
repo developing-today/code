@@ -30,8 +30,14 @@ fn exactly_two_cores_and_derived_shape_is_rejected() {
     assert_eq!(CoreKind::Content.to_string(), "content");
     assert_eq!(CoreKind::Array.to_string(), "array");
 
-    assert_eq!(CoreKind::from_shape(IdShape::Content).unwrap(), CoreKind::Content);
-    assert_eq!(CoreKind::from_shape(IdShape::Array).unwrap(), CoreKind::Array);
+    assert_eq!(
+        CoreKind::from_shape(IdShape::Content).unwrap(),
+        CoreKind::Content
+    );
+    assert_eq!(
+        CoreKind::from_shape(IdShape::Array).unwrap(),
+        CoreKind::Array
+    );
     let err = CoreKind::from_shape(IdShape::Derived).unwrap_err();
     assert_eq!(err.class(), "unknown_core");
     assert_eq!(
@@ -50,7 +56,10 @@ fn admit_accepts_matching_core_and_rejects_opposite_core() {
     assert_eq!(array_addr.core(), CoreKind::Array);
 
     let content_ns = def_for(CoreKind::Content);
-    assert_eq!(content_ns.admit(content_addr.clone()).unwrap(), content_addr);
+    assert_eq!(
+        content_ns.admit(content_addr.clone()).unwrap(),
+        content_addr
+    );
     assert_eq!(
         content_ns.admit(array_addr.clone()).unwrap_err(),
         NamespaceError::CoreMismatch {

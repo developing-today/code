@@ -16,8 +16,10 @@ function read() {
 }
 export function pacifismReplay(url) {
   const seed=url.searchParams.get("seed"), walls=url.searchParams.get("walls");
+  const curve=url.searchParams.get("curve");
   if (/^\d{1,20}$/.test(seed) && BigInt(seed)<=18446744073709551615n &&
-      (walls==="classic" || walls==="safe")) return {seed:BigInt(seed),walls};
+      (walls==="classic" || walls==="safe") && (curve===null || curve==="ramp-v1"))
+    return {seed:BigInt(seed),walls,curve};
 }
 
 function element(tag,text) {
@@ -109,7 +111,8 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
     field("hand","Stick side"),field("feel","Stick response"),field("backdrop","Arena"),
     link,address,actions);
   let options=read();
-  const event=walls=>JSON.stringify({cap:"pacifism.start",walls});
+  const curve=replay ? replay.curve : "ramp-v1";
+  const event=(walls,profile=curve)=>JSON.stringify({action:"pacifism.start",walls,...(profile ? {curve:profile} : {})});
   const reflect=()=>{ document.body.dataset.stickSide=options.hand; };
   reflect();
   function describe() {
@@ -139,6 +142,8 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
     url.searchParams.set("app","pacifism");
     url.searchParams.set("seed",current().seed);
     url.searchParams.set("walls",controls.walls.value);
+    const profile=current().initial.curve;
+    if (profile==="ramp-v1") url.searchParams.set("curve",profile);
     try {
       await navigator.clipboard.writeText(url.href);
       link.textContent="Link copied";
@@ -172,6 +177,7 @@ export function installPacifism({current,suspend,play,redraw,cancel,replay,canLi
   });
   return {
     initial:event(replay?.walls ?? options.walls),
+    newEvent:()=>event(current().initial.walls),
     response:()=>options.feel,
     backdrop:()=>options.backdrop,
     close(){ if (dialog.open) dialog.close(); exit(); },
