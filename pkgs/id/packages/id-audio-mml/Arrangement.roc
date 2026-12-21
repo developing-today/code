@@ -70,6 +70,31 @@ Arrangement := {}.{
         } }
     }
 
+    ClipFailure := [InvalidWindow, InvalidInput(Failure)].{}
+
+    ## Clip to the half-open tick window and rebase its start to zero.
+    ## Intersecting notes are shortened. Internal and edge silence is kept.
+    clip : Track.Timeline, U64, U64 -> Try(Track.Timeline, ClipFailure)
+    clip = |phrase, start, stop| {
+        if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            Err(ClipFailure.InvalidInput(Failure.InvalidPhrase))
+        } else if start > stop or stop > phrase.length_ticks { Err(ClipFailure.InvalidWindow) }
+        else { match validate(phrase) {
+            Err(reason) => Err(ClipFailure.InvalidInput(reason))
+            Ok(_) => {
+                events = List.fold(phrase.events, [], |selected, note| {
+                    note_stop = note.start_tick + note.duration_ticks
+                    lo = if note.start_tick < start { start } else { note.start_tick }
+                    hi = if note_stop > stop { stop } else { note_stop }
+                    if lo < hi {
+                        List.append(selected, { ..note, start_tick: lo - start, duration_ticks: hi - lo })
+                    } else { selected }
+                })
+                Ok({ length_ticks: stop - start, events })
+            }
+        } }
+    }
+
     StretchFailure := [InvalidFactor, InvalidInput(Failure), OutputTooLong].{}
 
     ## Scale starts, durations and silence by a bounded whole-number factor.

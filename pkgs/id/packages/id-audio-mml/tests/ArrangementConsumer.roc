@@ -254,3 +254,32 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    clip_phrase : Track.Timeline
+    clip_phrase = { length_ticks: 20, events: [
+        { start_tick: 2, duration_ticks: 6, midi: 60 },
+        { start_tick: 10, duration_ticks: 5, midi: 64 },
+    ] }
+    match (Arrangement.clip(clip_phrase, 4, 12), Arrangement.clip(clip_phrase, 8, 10), Arrangement.clip(clip_phrase, 1, 18)) {
+        (Ok(cut), Ok(rest), Ok(full)) =>
+            cut.length_ticks == 8 and List.map(cut.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(0, 4, 60), (6, 2, 64)]
+            and rest.length_ticks == 2 and List.len(rest.events) == 0 and full.length_ticks == 17
+            and List.map(full.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(1, 6, 60), (9, 5, 64)]
+        _ => Bool.False
+    }
+}
+
+expect {
+    clip_invalid : Track.Timeline
+    clip_invalid = { length_ticks: 20, events: [{ start_tick: 2, duration_ticks: 0, midi: 60 }] }
+    clip_quiet : Track.Timeline
+    clip_quiet = { length_ticks: 20, events: [] }
+    match (Arrangement.clip(clip_quiet, 20, 20), Arrangement.clip(clip_quiet, 4, 2), Arrangement.clip(clip_quiet, 0, 21),
+        Arrangement.clip(clip_invalid, 20, 20)) {
+        (Ok(empty), Err(Arrangement.ClipFailure.InvalidWindow), Err(Arrangement.ClipFailure.InvalidWindow),
+         Err(Arrangement.ClipFailure.InvalidInput(Arrangement.Failure.BadEvent(0)))) =>
+            empty.length_ticks == 0 and List.len(empty.events) == 0
+        _ => Bool.False
+    }
+}
