@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { boardRows, draw, portrait } from "../player/club/playhouse.mjs";
+import { extractTextGrid } from "../player/club/grid-canvas.mjs";
 
 // Record drawing operations without depending on fonts, antialiasing or
 // native canvas bindings. Actual canvas output is checked in player-browser.
@@ -36,6 +37,12 @@ const grid=["TEST   B to play","1 human + 3 CPU  Normal",
 const table=["EUCHRE","Hand 1  Tricks 0-0","Dealer P4   Up JC   Trump S",
   "P1 called","","Table 1:9H 2:TH","Hand [AS] TD  KC  QH  JD ","P3   a/d card   x play"];
 const samples=[
+  ["ice-crown",["ICE CROWN   A to play","1 human + 3 CPU","(A)[.] B  C  D  .  # ",...Array(6).fill(" . ".repeat(7))],[2,8]],
+  ["domino-docks",["DOMINO DOCKS   B to play","1 human + 3 CPU","[1][4] A  B  C  D  3 ",...Array(6).fill(" 2 ".repeat(7))],[2,8]],
+  ["ribbon-rush",["R","@ o o * # ! + . . . .",...Array(8).fill(". . . . . . . . . . .")],[1,9]],
+  ["orbit-sweep",["O",...Array(8).fill(". . * . . ! ."),". . @ . . . ."],[1,9]],
+  ["vault-dice",["V",scores,"Dice  1 4 5 6 2","Locks  . H H . .","Die  3   Rolls  1"],[2,4]],
+  ["brass-darts",["D",scores,"Aim  D 20","Left  101   Darts  3"],[2,3]],
   ["tide-merge",["T","Score 0"," . [.] 1  2  # "," 3  4  5  6  . ",...Array(3).fill(" . ".repeat(5))],[2,6]],
   ["rune-caverns",["C","Stats","Inventory","#.@$k>!*gO~.#",...Array(8).fill("#".repeat(13))],[3,11]],
   ["lantern-lanes",["LANTERN LANES  P1  1/10","|O   .   O   .|","|  O   O   O  |","|    O   O    |",
@@ -122,4 +129,93 @@ test("oracle: illustration keeps rank values and refuses an unknown cave tile",(
   draw(out.c,"tide-merge",shells);
   assert.deepEqual(out.labels,["1","2","#","3","4","5","6"]);
   assert.equal(draw(out.c,"rune-caverns",cave.map(s=>s.replace("@","?"))),null);
+});
+
+test("oracle: darts sectors match the clockwise wheel and bull labels stay distinct",()=>{
+  for (const [aim,title] of [["D 20","Double"],["S 1","Single"],["T 18","Triple"],["B 25","Outer bull"],["B 50","Inner bull"]]) {
+    const out=recorder();
+    const input=["D",scores,"Aim  "+aim,"Left  101   Darts  3"];
+    assert.deepEqual(draw(out.c,"brass-darts",input),[2,3]);
+    assert.equal(out.labels.slice(8,28).join(" "),"20 1 18 4 13 6 10 15 2 17 3 19 7 16 8 11 14 9 12 5");
+    assert.ok(out.labels.includes(title));
+    assert.ok(out.labels.includes(aim));
+  }
+  assert.equal(draw(recorder().c,"brass-darts",["D",scores,"Aim  D 21","Left  101   Darts  3"]),null);
+});
+
+test("oracle: blank dice have no pips and a held pair stays visible",()=>{
+  const blank=recorder(), rolled=recorder();
+  assert.deepEqual(draw(blank.c,"vault-dice",["V",scores,"Dice  - - - - -","Locks  . . . . .","Die  1   Rolls  0"]),[2,4]);
+  assert.equal(blank.labels.filter(x=>x==="—").length,5);
+  draw(rolled.c,"vault-dice",samples.find(([id])=>id==="vault-dice")[1]);
+  assert.equal(rolled.labels.filter(x=>x==="Held").length,2);
+  assert.equal(rolled.labels.filter(x=>x==="Free").length,3);
+  assert.ok(rolled.labels.includes("Die 3     Rolls 1"));
+});
+
+test("oracle: cargo values, owners, open ice and holes are different tile types",()=>{
+  const docks=samples.find(([id])=>id==="domino-docks")[1];
+  const ice=samples.find(([id])=>id==="ice-crown")[1];
+  const first=boardRows(docks,"domino-docks")[0];
+  assert.deepEqual(first.filter(cell=>cell.target).map(cell=>cell.tile),["1","4"]);
+  assert.equal(first[2].owner,0);
+  assert.equal(boardRows(ice,"ice-crown")[0][6].tile,"#");
+  assert.equal(boardRows(ice,"ice-crown")[0][1].target,true);
+  assert.equal(boardRows(ice,"domino-docks"),null);
+  assert.equal(boardRows(docks,"ice-crown"),null);
+});
+
+test("oracle: a previous bank notice never moves the turn marker away from the active seat",()=>{
+  const input=samples.find(([id])=>id==="vault-dice")[1];
+  const render=(notice,next)=>{
+    const out=recorder();
+    draw(out.c,"vault-dice",[...input,"Preview",notice,"A/D die  Z hold  X roll",next]);
+    return out.calls;
+  };
+  const prompt="P2 CPU  /  C advance";
+  assert.deepEqual(render("P1  House +20",prompt),render("",prompt));
+  assert.notDeepEqual(render("",prompt),render("","P3 CPU  /  C advance"));
+});
+
+test("oracle: default playhouse fallback renders themed sprite tiles for games without bespoke scenes",()=>{
+  const caveLines = [
+    "CAVE COPTER  Normal  0 pts",
+    "########################",
+    "#......................#",
+    "#..H...................#",
+    "#......................#",
+    "########################",
+    "Distance 0 of 240",
+  ];
+  const dusk = recorder(), mint = recorder();
+  assert.deepEqual(draw(dusk.c,"cave-copter",caveLines,{tiles:"dusk"}),[1,5]);
+  dusk.balanced();
+  assert.ok(dusk.calls.length > 40);
+  assert.deepEqual(draw(mint.c,"cave-copter",caveLines,{tiles:"mint"}),[1,5]);
+  mint.balanced();
+  assert.notEqual([...dusk.colors].sort().join(),[...mint.colors].sort().join());
+
+  const binairoLines = [
+    "BINAIRO",
+    "0 1 . .",
+    ". . 0 1",
+    "1 . . 0",
+    ". 0 1 .",
+  ];
+  const binOut = recorder();
+  assert.deepEqual(draw(binOut.c,"binairo",binairoLines,{tiles:"ember"}),[1,4]);
+  binOut.balanced();
+  assert.ok(binOut.labels.includes("BINAIRO"));
+  assert.equal(draw(recorder().c,"unknown",["too short"]),null);
+});
+
+test("oracle: extractTextGrid handles 3-row Sokoban episode 1 via records.rows",()=>{
+  const rows = ["########","#.  $@ #","########"];
+  const text = ["SOKOBAN episode 1/7 Loading Dock seed=0",...rows,"Moves 0","Push every crate"].join("\n");
+  const grid = extractTextGrid(text,{rows});
+  assert.ok(grid);
+  assert.equal(grid.startLine,1);
+  assert.equal(grid.endLine,3);
+  assert.equal(grid.rows.length,3);
+  assert.equal(grid.rows[0].length,8);
 });

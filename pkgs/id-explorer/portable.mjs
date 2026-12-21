@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { everyday } from "./src/everyday.mjs";
-import { offlinePlayer } from "./offline-player.mjs";
+import { writeMidway } from "./midway-release.mjs";
 
 if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(process.argv[2])) {
   console.error("usage: node portable.mjs ./starter-stage.<id>/try");
@@ -55,29 +55,47 @@ await writeFile(join(dir,"tables.download"),workshop);
 // Use the staged player and its exact compiled game set. No third-party
 // catalog entries, identity code, live rooms or external URLs travel with it.
 const { midway } = await import("../id/examples/roc-web-wasm/web/midway.mjs");
-const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>midway.has(g.id));
-if (games.length !== midway.size) throw new Error("Incomplete Midway catalog");
+const { plays, seeds } = await import("./legacy-plays.mjs");
+const { routes, replayKeys } = await import("../id/examples/roc-web-wasm/test/playthroughs.mjs");
+const tapes = new Map(routes.map(([id,tape])=>[id,Array.from(tape)]));
+const ids = new Set([...midway.keys(),...Object.keys(plays)]);
+const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>ids.has(g.id));
+if (games.length !== ids.size) throw new Error("Incomplete game catalog");
 const modules = {};
-// Generate the gallery from real starting positions without loading every
-// game into a phone's memory. Use a fixed seed, never a user's saved state.
-const { WebWasmApp } = await import("../id/examples/roc-web-wasm/web/runtime.mjs");
-const openings = {};
+// Capture the same deterministic turns used by the host tests. Bundle the
+// rendered guest views, never a player's saved game or a browser screenshot.
+const { WebWasmApp, parseTickIntervals } = await import("../id/examples/roc-web-wasm/web/runtime.mjs");
+const openings = {}, scenes = {};
 for (const {id} of games) {
   const bytes = await read("player/apps/"+id+"-web.wasm");
   modules[id] = bytes.toString("base64");
-  const guest = await WebWasmApp.instantiate(bytes,0n);
-  openings[id] = id==="loomdeep" ? guest.records() : guest.view();
+  const guest = await WebWasmApp.instantiate(bytes,BigInt(seeds[id] ?? 0));
+  const capture = ()=>id==="loomdeep" ? guest.records() :
+    midway.has(id) ? guest.view() : {view:guest.view(),state:guest.records()};
+  const frames = new Map();
+  function record() {
+    const value=capture();
+    frames.set(JSON.stringify(value),value);
+  }
+  record();
+  let now = 0;
+  for(const cmd of replayKeys(guest,tapes.get(id) ?? plays[id])) {
+    if (cmd==="." && midway.has(id)) {
+      const [interval]=parseTickIntervals(guest.wants());
+      now += interval;
+      guest.sendHostEvent({cap:"time.tick",interval,now});
+    } else if (cmd.startsWith('{"cap":')) guest.sendHostEvent(JSON.parse(cmd));
+    else guest.update(1,cmd);
+    record();
+  }
+  const list=[...frames.values()];
+  console.log("Preview",id,list.length,"distinct positions");
+  if(list.length<2) throw new Error("No visible moves in "+id);
+  const last=list.length-1;
+  // Keep three screens with room between positions, including the opening.
+  scenes[id]=[...new Set([0,Math.ceil(last*.42),Math.ceil(last*.8)])].map(i=>list[i]);
+  openings[id]=list[0];
 }
-await writeFile(join(dir,"player/club/openings.mjs"),"export default "+JSON.stringify(openings)+";\n");
-const arcade = await build({
-  entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
-  write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
-});
-const playerCss = await read("player/player.css","utf8");
-const shell = offlinePlayer(await read("player/index.html","utf8"))
-  .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-    <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
-    ${playerCss}</style></head>`)
-  .replace("</body>",()=>"<script>"+arcade.outputFiles[0].text+"</script></body>");
-if (/\b(?:href|src)="/.test(shell.split("<script>")[0])) throw new Error("External Midway resource");
-await writeFile(join(dir,"midway.download"),shell);
+await writeFile(join(dir,"player/club/openings.mjs"),"export const scenes="+JSON.stringify(scenes)+
+  ";\nexport default Object.fromEntries(Object.entries(scenes).map(([k,v])=>[k,v[0]]));\n");
+await writeMidway(dir,games,modules);

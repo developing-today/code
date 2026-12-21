@@ -41,6 +41,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          set -euo pipefail
           # Printable ASCII excluding space only: an empty-only
           # check counted NBSP/BOM/ZWSP-only or -padded secrets as
           # present, bypassing this clear error and failing
@@ -49,7 +50,21 @@ jobs:
             echo "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required to deploy decision-events." >&2
             exit 1
           fi
-          bunx wrangler deploy --var "VERSION:${GITHUB_SHA}"
+          mapfile -t release_metadata < <(node --input-type=module -e '
+            import { releaseMetadata } from "./scripts/release-metadata.mjs";
+            const metadata = releaseMetadata(process.env.GITHUB_SHA ?? "");
+            process.stdout.write(`${metadata.tag}\n${metadata.message}\n`);
+          ')
+          if [[ ${#release_metadata[@]} -ne 2 ]]; then
+            echo "could not derive decision-events release metadata from GITHUB_SHA" >&2
+            exit 1
+          fi
+          release_tag="${release_metadata[0]}"
+          release_message="${release_metadata[1]}"
+          bunx wrangler deploy \
+            --var "VERSION:${GITHUB_SHA}" \
+            --tag "$release_tag" \
+            --message "$release_message"
       - name: Require the deployed health version to match this commit
         working-directory: pm-stack/decision-events-worker
         run: >-

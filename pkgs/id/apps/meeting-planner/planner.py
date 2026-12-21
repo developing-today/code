@@ -338,6 +338,9 @@ def main():
     action = review.add_mutually_exclusive_group()
     action.add_argument("--issue", action="store_true", help="issue a local ticket from a file")
     action.add_argument("--revoke", action="store_true", help="withdraw an uncommitted ticket")
+    prune = modes.add_parser("prune-expired", help="preview cleanup of expired local handoffs")
+    prune.add_argument("--journal", required=True, help="existing local SQLite journal")
+    prune.add_argument("--apply", action="store_true", help="delete the expired batch instead of previewing")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
     for command in (serve, review, draft):
@@ -353,6 +356,14 @@ def main():
     args = parser.parse_args()
     handlers = LOCAL_DATE_DESTINATIONS[getattr(args, "date_destinations", "local")]
     journal = Handoffs(args.journal) if getattr(args, "journal", None) else None
+    if args.mode == "prune-expired":
+        try:
+            count = journal.prune_expired(apply=args.apply)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.exit(2, f"{error}\n")
+        print(f"Removed expired handoffs: {count}" if args.apply
+              else f"Expired handoffs in next batch: {count}. Nothing removed.")
+        return
     if args.mode == "serve":
         if not 0 <= args.port <= 65535:
             parser.error("port must be 0 through 65535")

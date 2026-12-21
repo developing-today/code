@@ -99,6 +99,9 @@ jobs:
       - name: Run Atlas Notes shelf persistence oracle
         run: python3 pkgs/id/apps/atlas-notes/verify_shelf.py
 
+      - name: Run Atlas Notes Web Annotation adapter oracle
+        run: python3 pkgs/id/apps/atlas-notes/verify_web_annotation.py
+
       - name: Test Meeting Planner calendar and selection contracts
         run: python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v
 
@@ -190,7 +193,7 @@ jobs:
       # test target is compiled as part of the same invocation.
       - name: Run the checked-in session snapshot test natively
         run: >-
-          nix develop ./pkgs/id --command cargo test
+          nix develop ./pkgs/id --command cargo test --locked
           --manifest-path pkgs/id/Cargo.toml --lib
           world_fixture::tests::replay_tests::checked_in_session_snapshot_hashes_are_stable
           -- --exact
@@ -217,7 +220,7 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
       - name: Check id without default/world features
-        run: nix develop ./pkgs/id --command cargo check -p id --manifest-path pkgs/id/Cargo.toml --no-default-features
+        run: nix develop ./pkgs/id --command cargo check --locked -p id --manifest-path pkgs/id/Cargo.toml --no-default-features
 
   # Full tier (Phase 2, #1781): run the complete pkgs/id flake check on
   # schedule and manual dispatch. It includes every check in
@@ -297,6 +300,21 @@ jobs:
             exit 2
           fi
           .github/scripts/check-id-source-snapshot.sh verify "$GITHUB_WORKSPACE" "$RUNNER_TEMP/id-source-manifest.txt" "$src"
+      - name: Verify Cargo workspace manifest before full compilation
+        run: |
+          set -euo pipefail
+          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
+          printf '%s\n' "$cargo_json"
+          printf '%s\n' "$cargo_json" | python3 -c '
+          import json
+          import sys
+
+          expected = {"success": "true"}
+          actual = json.load(sys.stdin)
+          if actual != expected:
+              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
+          '
+
       # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
       # #1372 shape): heartbeat every 5 minutes naming the phase,
       # output tee'd to flake-check.log (uploaded below even when the

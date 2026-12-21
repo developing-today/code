@@ -920,11 +920,55 @@ impl WorldService {
         seed: u64,
         policy: crate::world::InstallPolicy,
     ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy_and_scan(supplied_admin, bundle, seed, policy, None)
+            .await
+    }
+
+    /// Install a verified bundle and persist the locally derived capability
+    /// audit with the same install event. The scan must come from the static
+    /// analyzer run for this bundle; the audit remains evidence, not a grant.
+    ///
+    /// # Errors
+    /// As for [`Self::install_bundle_with_policy`], plus a bundle error when
+    /// the declaration and scan are inconsistent.
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn install_bundle_with_capability_scan(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        used: &id_caps::used_caps::UsedCaps,
+        analyzer: [u8; 32],
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy_and_scan(
+            supplied_admin,
+            bundle,
+            seed,
+            crate::world::InstallPolicy::Pinned,
+            Some((used, analyzer)),
+        )
+        .await
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    async fn install_bundle_with_policy_and_scan(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        policy: crate::world::InstallPolicy,
+        scan: Option<(&id_caps::used_caps::UsedCaps, [u8; 32])>,
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
         use crate::program_bundle::{BundleInstallError, ProgramBundle};
 
         let bundle = ProgramBundle::decode(bundle).map_err(BundleInstallError::Bundle)?;
         let signature = bundle.module_signature();
-        let mut record = bundle.provenance();
+        let mut record = match scan {
+            Some((used, analyzer)) => bundle
+                .provenance_with_capability_scan(used, analyzer)
+                .map_err(BundleInstallError::Bundle)?,
+            None => bundle.provenance(),
+        };
         record.policy = policy;
         let provenance = crate::world::ModuleProvenance::Bundle(record);
         let hash = bundle.manifest().content_hash.clone();

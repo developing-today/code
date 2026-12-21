@@ -19,63 +19,108 @@ function node(tag,cls,text) {
   return el;
 }
 
-// Pixel cross-section of both halls. The lights track depth and the
-// individually colored shuttles are the actual instruction pointers.
-function caverns(state) {
-  const el = node("canvas","ld-cave midway-scene");
-  el.width = 320;
-  el.height = 57;
+// A section through both halls. Seasons light the cavern, completed
+// works raise banners and each shuttle follows its instruction pointer.
+function caverns(state,surface) {
+  const el=node("canvas","ld-cave midway-scene");
+  const density=surface.isConnected?Math.min(3,Math.ceil(Math.max(1,
+    (globalThis.devicePixelRatio||1)*Math.max(1,surface.clientWidth/320)
+  ))):1;
+  el.width=320*density;
+  el.height=57*density;
+  el.dataset.logicalWidth="320";
+  el.dataset.logicalHeight="57";
   el.setAttribute("aria-hidden","true");
-  const ctx = el.getContext("2d");
-  if (!ctx) return el;
-  const rect = (x,y,w,h,color)=>{
-    ctx.fillStyle = color;
+  const ctx=el.getContext("2d");
+  if(!ctx) return el;
+  ctx.setTransform(density,0,0,density,0,0);
+  const rect=(x,y,w,h,c)=>{
+    ctx.fillStyle=c;
     ctx.fillRect(x,y,w,h);
   };
-  const gold = "#ffbe71", mint = "#66f0bd";
-  rect(0,0,320,57,"#101528");
-  for (let x=0;x<320;x+=2) {
-    const ridge = Math.round(19+8*Math.sin(x/24)+4*Math.sin(x/6)+Math.sin(x/2));
-    rect(x,ridge,2,44,"#1c2842");
-    rect(x,0,2,(x*37%11)+2,"#202b46");
-    if (x%10===0) rect(x,5+x*43%33,1,1,"#a0a2ad");
-    rect(x,53-(x*3%5),2,9,"#273454");
+  const gold="#ffbe71",mint="#66f0bd",ivory="#ffe4b0",ink="#101528";
+  const sky=ctx.createLinearGradient(0,0,0,57);
+  sky.addColorStop(0,ink);
+  sky.addColorStop(.5,({Spring:"#325978",Summer:"#6d506e",Autumn:"#994753",Winter:"#506088"})[state.season]||"#385874");
+  sky.addColorStop(1,"#1a1b36");
+  rect(0,0,320,57,sky);
+  for(let x=0;x<320;x+=2) {
+    const ridge=Math.round(27+8*Math.sin(x/24)+4*Math.sin(x/6)+Math.sin(x/2));
+    rect(x,ridge,2,44,"#253454");
+    rect(x,0,2,(x*37%7)+1,"#202b46");
+    if(x%10===0) rect(x,5+x*43%18,1,1,"#b7cdde");
+    rect(x,53-(x*3%5),2,9,"#343755");
   }
-  // The rope bridge and its two chains span the central chasm.
-  for (let x=108;x<=212;x+=2) {
-    const y = Math.round(24+8*Math.sin((x-108)*Math.PI/104));
-    rect(x,y,2,2,"#bc845b");
-    rect(x,y-6,2,1,"#87665c");
-    if (x%8===0) rect(x,y-6,1,7,"#efd2a0");
+  // Waterfalls frame the chasm below the bridge.
+  for(let i=0;i<4;i++) {
+    const x=127+21*i;
+    rect(x,39+i%2*3,5,19,"#214265");
+    rect(x,39+i%2*3,1,19,"#366184");
+    rect(x+1,56,8,1,"#527898");
   }
-  for (const [hall,flip,tone] of [[state.moss,false,mint],[state.iris,true,gold]]) {
-    const block = (x,y,w,h,c)=>rect(flip ? 320-x-w : x,y,w,h,c);
+  const bridge=x=>Math.round(24+8*Math.sin((x-108)*Math.PI/104));
+  for(let x=108;x<=212;x+=2) {
+    const y=bridge(x);
+    rect(x,y,2,3,"#81516a");
+    rect(x,y,2,1,"#efa778");
+    rect(x,y-6,2,1,"#ab7b64");
+    if(x%8===0) rect(x,y-6,1,7,ivory);
+  }
+  for(const [hall,flip,tone] of [[state.moss,false,mint],[state.iris,true,gold]]) {
+    const block=(x,y,w,h,c)=>rect(flip?320-x-w:x,y,w,h,c);
     block(0,24,115,33,"#273454");
     block(0,24,116,2,tone);
-    for (let i=0;i<3;i++) {
-      const x = 43+i*24, y = 13+(i%2)*4;
-      block(x,y,17,11,"#435478");
-      for (let j=0;j<5;j++) block(x+j*2,y-j,17-j*4,2,tone);
-      block(x+6,y+5,5,6,"#101528");
-      block(x+8,y-10,1,7,tone);
-      block(x+9,y-10,6,3,tone);
-    }
-    for (let i=0;i<12;i++) {
-      const x = 9+i%6*17, y = 29+Math.floor(i/6)*13;
-      block(x,y,14,10,"#131a2c");
-      block(x+3,y-2,8,2,"#131a2c");
-      if (i<2+hall.depth) {
-        block(x+2,y+7,10,2,"#4f6680");
-        block(x+6,y,2,4,tone);
-        block(x+5,y+2,4,2,"#fff0be");
+    // Terraced houses, with a pennant per completed project.
+    for(let i=0;i<3;i++) {
+      const x=42+i*24,y=13+(i%2)*3;
+      block(x,y,17,12,flip?"#995768":"#35647c");
+      block(x,y+1,17,2,"#5a4870");
+      for(let j=0;j<5;j++) block(x+j*2-1,y-j,19-j*4,2,tone);
+      block(x+6,y+5,5,6,ink);
+      block(x+8,y+6,1,5,ivory);
+      for(const k of [2,12]) {
+        block(x+k,y+4,3,3,ink);
+        block(x+k+1,y+4,1,2,gold);
+      }
+      if(hall.works>i) {
+        block(x+8,y-10,1,7,ivory);
+        block(x+9,y-10,6,3,tone);
+        block(x+10,y-9,2,1,ink);
       }
     }
-    for (const pc of [hall.a,hall.b,hall.c].slice(0,hall.crew)) {
-      const x = 112+pc*4;
-      const y = Math.round(24+8*Math.sin((x-108)*Math.PI/104));
-      block(x,y-5,4,5,tone);
-      block(x+2,y-4,2,1,"#0d1925");
-      block(x+1,y-7,2,2,"#fff3c2");
+    // Scaffold, fire and timbered mine entrances.
+    block(12,12,2,12,"#986364");
+    block(25,12,2,12,"#986364");
+    block(8,12,23,2,ivory);
+    block(18,14,2,4,ivory);
+    block(16,17,6,5,tone);
+    block(17,17,4,3,ivory);
+    for(let i=0;i<12;i++) {
+      const x=8+i%6*17, y=29+Math.floor(i/6)*13;
+      block(x,y,14,10,"#131a2c");
+      block(x+3,y-2,8,2,"#131a2c");
+      if(i<2+hall.depth) {
+        block(x+1,y-1,12,2,"#bd7962");
+        block(x+2,y+7,10,2,"#4f6680");
+        for(const k of [2,10]) block(x+k,y,1,8,"#77485a");
+        block(x+6,y,2,4,tone);
+        block(x+5,y+2,4,2,"#fff0be");
+        block(x+4,y+6,3,1,"#965b5a");
+      }
+    }
+    block(112,27,3,29,"#47385c");
+    for(let j=0;j<8;j++) block(109,28+j*4,6,1,"#957073");
+    const pcs=[hall.a,hall.b,hall.c].slice(0,hall.crew);
+    for(const [idx,pc] of pcs.entries()) {
+      // Reflect movement when the worker runs on the other half of RAM.
+      const x=flip ? 204-pc*4 : 112+pc*4;
+      const y=bridge(x)-pcs.slice(0,idx).filter(other=>other===pc).length*6;
+      rect(x,y-5,4,5,tone);
+      rect(x+1,y-5,3,2,ink);
+      rect(x+2,y-5,1,1,ivory);
+      rect(x,y-6,4,1,"#fff3c2");
+      rect(x+1,y-7,2,1,tone);
+      rect(x+2,y-1,1,1,ink);
     }
   }
   return el;
@@ -168,7 +213,7 @@ export function drawLoom(surface,state,player,send) {
   const line = node("div","ld-top");
   line.append(node("strong","midway-title",mode+" · "+(duel?"Duel":"Solo")),
     node("span","",season+" Y"+year+" · Day "+day));
-  root.append(line,caverns(state));
+  root.append(line,caverns(state,surface));
   const readout = node("div","ld-stock");
   for (const [hall,name] of [[moss,"Moss"],[iris,"Iris"]]) {
     const box = node("section",hall===moss?"ld-left":"ld-right");

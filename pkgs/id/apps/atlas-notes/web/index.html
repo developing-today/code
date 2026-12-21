@@ -46,6 +46,21 @@
       <p id="identity"></p>
       <p id="provenance"></p>
       <pre id="text"></pre>
+      <section id="meeting" aria-labelledby="meeting-title" hidden>
+        <h3 id="meeting-title">Use a date in Meeting Planner</h3>
+        <form id="date-form" autocomplete="off">
+          <label for="meeting-date">Date from this revision</label>
+          <select id="meeting-date" required></select>
+          <button>Preview date</button>
+        </form>
+        <div id="date-review" hidden>
+          <p id="date-summary" tabindex="-1"></p>
+          <p>Only the selected date goes into a draft. Revoking access cannot recall a downloaded copy.</p>
+          <button type="button" id="save-date">Download date for Meeting Planner</button>
+          <button type="button" id="cancel-date">Cancel date preview</button>
+        </div>
+        <p id="date-status" aria-live="polite"></p>
+      </section>
       <form id="cite">
         <h3>Quote a passage</h3>
         <label>Exact quotation <textarea name="exact" required></textarea></label>
@@ -76,8 +91,8 @@
         <label>Handoff ID from the terminal <input id="handoff" required maxlength="32" autocapitalize="none"></label>
         <button>Review handoff</button>
       </form>
-      <section id="study-review" hidden>
-        <h3>Review before saving</h3>
+      <section id="study-review" aria-labelledby="study-review-title" hidden>
+        <h3 id="study-review-title" tabindex="-1">Review before saving</h3>
         <pre id="review-text"></pre>
         <button type="button" id="confirm-card">Save reference only</button>
         <button type="button" id="cancel-card">Cancel preview</button>

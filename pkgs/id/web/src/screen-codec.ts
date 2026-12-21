@@ -50,6 +50,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Cell shape validation is per decoded cell; avoid allocating key arrays on this hot path. */
+function hasOnlyCellKeys(value: Record<string, unknown>, allowTags: boolean): boolean {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (
+      key !== "symbol" &&
+      key !== "fg" &&
+      key !== "bg" &&
+      key !== "bold" &&
+      key !== "columns" &&
+      key !== "token" &&
+      !(allowTags && key === "tags")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function hasExactlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Object.keys(value);
   return actual.length === keys.length && keys.every((key) => key in value);
@@ -66,11 +85,17 @@ function isUintOrNull(value: unknown, max: number): value is number | null {
 function decodeCell(value: unknown): ScreenPatch["runs"][number]["cells"][number] | null {
   // The Rust encoder omits `token` when it is None
   // (skip_serializing_if), so a cell carries five or six keys.
-  if (!isRecord(value)) return null;
-  const keys = Object.keys(value);
-  const allowed = ["symbol", "fg", "bg", "bold", "columns", "token"];
-  if (!allowed.slice(0, 5).every((key) => key in value)) return null;
-  if (!keys.every((key) => allowed.includes(key))) return null;
+  if (
+    !isRecord(value) ||
+    !("symbol" in value) ||
+    !("fg" in value) ||
+    !("bg" in value) ||
+    !("bold" in value) ||
+    !("columns" in value) ||
+    !hasOnlyCellKeys(value, false)
+  ) {
+    return null;
+  }
   if (typeof value.symbol !== "string") return null;
   if (!isUint(value.fg, 0xff) || !isUint(value.bg, 0xff) || !isUint(value.columns, 0xff)) return null;
   if (typeof value.bold !== "boolean") return null;
@@ -242,12 +267,18 @@ export interface TaggedViewPatchFrame {
 }
 
 function decodeTaggedCell(value: unknown): ScreenPatchV2["runs"][number]["cells"][number] | null {
-  if (!isRecord(value)) return null;
-  const keys = Object.keys(value);
-  const allowed = ["symbol", "fg", "bg", "bold", "columns", "token", "tags"];
-  if (!allowed.slice(0, 5).every((key) => key in value)) return null;
-  if (!("tags" in value)) return null;
-  if (!keys.every((key) => allowed.includes(key))) return null;
+  if (
+    !isRecord(value) ||
+    !("symbol" in value) ||
+    !("fg" in value) ||
+    !("bg" in value) ||
+    !("bold" in value) ||
+    !("columns" in value) ||
+    !("tags" in value) ||
+    !hasOnlyCellKeys(value, true)
+  ) {
+    return null;
+  }
   if (typeof value.symbol !== "string") return null;
   if (!isUint(value.fg, 0xff) || !isUint(value.bg, 0xff) || !isUint(value.columns, 0xff)) return null;
   if (typeof value.bold !== "boolean") return null;

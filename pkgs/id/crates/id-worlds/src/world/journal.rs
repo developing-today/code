@@ -55,6 +55,13 @@ pub enum CoordinatorJournalEntry {
         /// visibility only; ordering comes from journal order).
         requested_at: u64,
     },
+    /// The coordinator serialized the beginning of source export dispatch.
+    /// Once this is journaled, cancellation refuses even before the source
+    /// receipt arrives, closing the in-flight request race.
+    HandoffExportDispatched {
+        /// Handoff ID.
+        handoff_id: String,
+    },
     /// The coordinator verified the source's durable, applied export
     /// receipt for this handoff.
     HandoffExportObserved {
@@ -360,6 +367,28 @@ pub enum JournalEntry {
         participant_id: u64,
         scopes: id_caps::governance::GovernanceScopes,
         delegated_by: Option<u64>,
+    },
+    /// The world adopted a charter (#21495, the design's #6004 checklist):
+    /// the world admin's first charter, or a community amendment that
+    /// passed under the charter then in force. The charter is valid, the
+    /// version is newer than the last adoption's, and it takes effect at
+    /// `effective_at_ms`, replacing every earlier adoption that would only
+    /// take effect at or after it. Requires
+    /// [`JOURNAL_VERSION_CONSTITUTION`].
+    CharterAdopted {
+        /// The adopted charter.
+        charter: id_caps::constitution::Charter,
+        /// The adoption's version: 1 for the first, one more each time.
+        version: u64,
+        /// Unix milliseconds from which the charter is in force.
+        effective_at_ms: u64,
+        /// The signing key that recorded it, as lower-case hex. `None`
+        /// means the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the adoption, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
     },
     /// A builder-scoped participant installed a program. Journal-only: it is
     /// the audit record for the builder authority, written alongside the
@@ -1344,10 +1373,15 @@ pub const JOURNAL_VERSION_GOVERNANCE_GRANTS: u32 = 28;
 /// refuses, so it must refuse the journal at the header check instead.
 pub const JOURNAL_VERSION_ADMISSION_LOCKS: u32 = 29;
 
+/// Version 30 (#21495): the [`JournalEntry::CharterAdopted`] entry. A
+/// version-29 binary that skipped it would run the world under its old
+/// charter, so it must refuse the journal at the header check instead.
+pub const JOURNAL_VERSION_CONSTITUTION: u32 = 30;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_ADMISSION_LOCKS;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CONSTITUTION;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1487,6 +1521,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
         JournalEntry::Expelled { .. } | JournalEntry::Admitted { .. } => JOURNAL_VERSION_MEMBERSHIP,
         JournalEntry::GovernanceGranted { .. } => JOURNAL_VERSION_GOVERNANCE_GRANTS,
+        JournalEntry::CharterAdopted { .. } => JOURNAL_VERSION_CONSTITUTION,
         JournalEntry::LockSet { .. }
         | JournalEntry::LockCleared { .. }
         | JournalEntry::TagAdded { .. }

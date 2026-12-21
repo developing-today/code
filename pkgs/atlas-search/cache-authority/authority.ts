@@ -8,9 +8,7 @@ import { queryKey } from "../worker/src/key";
 import { executeSearch, type SearchEnv, type SearchOutcome } from "../worker/src/search";
 import { CEILING, CONTEXT, isCorpusId, normalizeCorpora } from "../worker/src/space";
 
-export type Caller =
-  | { kind: "gate" }
-  | { kind: "agent"; id: string };
+export type Caller = { kind: "gate" } | { kind: "agent"; id: string };
 
 export interface Scope {
   ceiling: "shareable" | "personal";
@@ -49,20 +47,26 @@ export async function authorizeSearch(authority: Authority, caller: Caller, scop
   const { tenant, registry } = authority;
   if (typeof tenant !== "string" || !/^[0-9a-f]{32}$/.test(tenant)) return null;
   if (caller.kind !== "gate" && caller.kind !== "agent") return null;
-  if (caller.kind === "agent" &&
-      (typeof caller.id !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(caller.id) || caller.id === "__proto__")) {
+  if (
+    caller.kind === "agent" &&
+    (typeof caller.id !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(caller.id) || caller.id === "__proto__")
+  ) {
     return null;
   }
   const { ceiling, corpora } = scope;
   if (ceiling !== "personal" && ceiling !== "shareable") return null;
-  if (corpora !== undefined &&
-      (!Array.isArray(corpora) || !corpora.length || corpora.length > 64 || !corpora.every(isCorpusId))) {
+  if (
+    corpora !== undefined &&
+    (!Array.isArray(corpora) || !corpora.length || corpora.length > 64 || !corpora.every(isCorpusId))
+  ) {
     return null;
   }
   const canonical = corpora === undefined ? undefined : normalizeCorpora(corpora);
   try {
     // Each call starts a fresh primary read, including each MCP batch item.
-    const rows = await registry.withSession("first-primary").prepare(CURRENT)
+    const rows = await registry
+      .withSession("first-primary")
+      .prepare(CURRENT)
       .bind(tenant, caller.kind, caller.kind === "agent" ? caller.id : "", ceiling, JSON.stringify(canonical ?? []))
       .all<{ tenant_id: unknown; policy_epoch: unknown }>();
     if (rows.success !== true || !Array.isArray(rows.results) || rows.results.length !== 1) return null;
@@ -79,13 +83,25 @@ export async function authorizeSearch(authority: Authority, caller: Caller, scop
 export async function gateQueryKey(authority: Authority, query: string, k: number) {
   const auth = await authorizeSearch(authority, { kind: "gate" }, GATE_SCOPE);
   if (!auth) return null;
-  return queryKey({ q: query, k, ceiling: auth.ceiling, context: auth.context,
-    corpora: [], tenant: auth.tenant, policyEpoch: auth.authorizedEpoch });
+  return queryKey({
+    q: query,
+    k,
+    ceiling: auth.ceiling,
+    context: auth.context,
+    corpora: [],
+    tenant: auth.tenant,
+    policyEpoch: auth.authorizedEpoch,
+  });
 }
 
 /** Accept normalized queries and clamped k only, as executeSearch does. */
 export async function authorizedSearch(
-  env: SearchEnv, authority: Authority, caller: Caller, scope: Scope, query: string, k: number,
+  env: SearchEnv,
+  authority: Authority,
+  caller: Caller,
+  scope: Scope,
+  query: string,
+  k: number,
   flags: { noCache?: boolean; realtime?: boolean } = {},
 ): Promise<SearchOutcome> {
   const auth = await authorizeSearch(authority, caller, scope);
@@ -93,6 +109,8 @@ export async function authorizedSearch(
   // The experimental D1 hot tier does not implement the policy lease.
   // Keep this path on boundedQuery even when a hot tier is configured.
   return executeSearch({ QUERY_CACHE: env.QUERY_CACHE, WATERMARK: env.WATERMARK }, query, k, {
-    ...auth, noCache: flags.noCache === true, realtime: flags.realtime === true,
+    ...auth,
+    noCache: flags.noCache === true,
+    realtime: flags.realtime === true,
   });
 }

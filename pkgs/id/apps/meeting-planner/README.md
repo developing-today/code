@@ -60,7 +60,11 @@ python3 planner.py draft --ticket TICKET --journal drafts.db --date-destinations
 
 The first successful save fixes the destination and time zone. The journal reconstructs the initial draft using that preset. Edits in the meeting form apply to event export separately. To withdraw a pending offer, choose **Revoke handoff** in the review or run `python3 planner.py review --ticket TICKET --journal drafts.db --revoke`. Declining or cancelling alone leaves the offer usable until expiry. Revocation cannot undo a save or withdraw a downloaded copy.
 
-Treat ticket links and the journal as private. Anyone with a ticket and access to the running server can view or decide a pending offer. URLs may persist in browser history. The journal is plaintext and expires access when the selection expires, including for saved drafts. It retains expired rows on disk. Export an event before expiry for lasting use. Portable JSON contains only the version, content type, action, date and expiry. A portable copy works independently of the ticket.
+Treat ticket links and the journal as private. Anyone with a ticket and access to the running server can view or decide a pending offer. URLs may persist in browser history. The journal is plaintext and expires access when the selection expires, including for saved drafts. It retains expired rows on disk until you explicitly clean them up. To preview
+the next batch of up to 100 rows, run `python3 planner.py prune-expired --journal drafts.db`.
+Add `--apply` to remove that batch from the existing journal. This does not touch
+source files, downloaded copies or unexpired drafts. It is not secure erasure of
+the SQLite file or its backups. Export an event before expiry for lasting use. Portable JSON contains only the version, content type, action, date and expiry. A portable copy works independently of the ticket.
 
 This app follows ID's unpacked local-service convention. Its browser interface binds to loopback. No private calendar credentials or hosted storage are needed.
 

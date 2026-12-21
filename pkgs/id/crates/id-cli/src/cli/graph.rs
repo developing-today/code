@@ -31,6 +31,13 @@ pub enum GraphCommand {
         /// Descriptor ID.
         id: String,
     },
+    /// Create or recover the stable ID of a named graph node.
+    Node {
+        /// Application namespace, independent of signed name authority.
+        namespace: String,
+        /// Stable name within the namespace.
+        name: String,
+    },
     /// Add local bytes and a file descriptor.
     Add {
         /// Source file.
@@ -100,13 +107,67 @@ pub enum GraphCommand {
         #[arg(allow_negative_numbers = true)]
         value: String,
     },
-    /// Run a bounded MATCH with ID projections.
+    /// Match nodes, links and cycles with filters, projections, ordering and aggregates.
     Match {
         /// Query text.
         pattern: String,
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
+    },
+    /// Find a shortest path. Set both IDs equal to find a non-empty cycle.
+    Path {
+        /// Starting descriptor ID, including a link or property.
+        from: String,
+        /// Destination descriptor ID.
+        to: String,
+        /// Traverse only these relations. Repeat up to sixteen times.
+        #[arg(long = "relation")]
+        relations: Vec<String>,
+        /// Match the same directions as MATCH.
+        #[arg(long,default_value="out",value_parser=["out","in","either","undirected"])]
+        direction: String,
+        /// Upper bound on path length (1..64).
+        #[arg(long, default_value_t = 16)]
+        max_hops: usize,
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
     },
     /// Read a structured JSON graph query from stdin.
-    Query,
+    Query {
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
+    },
+    /// Run a signed query across local and explicitly trusted remote collections.
+    Federate(FederateArgs),
+    /// Serve a bounded number of signed graph queries or act as a forwarding peer.
+    QueryHost(QueryHostArgs),
+    /// Sign a name with this device's Iroh identity, advancing its generation.
+    Bind {
+        /// Exact name or slash-separated path.
+        path: String,
+        /// Existing descriptor ID.
+        target: String,
+        /// Confirm all the local heads to replace (required for conflicts).
+        #[arg(long)]
+        replace: Vec<String>,
+    },
+    /// Resolve an exact name with explicitly ordered owner fallback.
+    Resolve {
+        /// Exact, case-sensitive path.
+        path: String,
+        /// Iroh owner ID. Repeat in fallback order.
+        #[arg(long, required = true)]
+        owner: Vec<String>,
+    },
+    /// List current signed heads in one owner's Willow area.
+    Names(AreaArgs),
+    /// Offer one pinned graph selection to an authenticated Iroh recipient.
+    Offer(OfferArgs),
+    /// Fetch a pinned selection and optionally repair missing content.
+    Fetch(FetchArgs),
     /// Preview an explicit selection, or export its verified pack.
     Share(ShareArgs),
     /// Request missing or damaged content for one reference pack.
@@ -131,12 +192,70 @@ pub enum GraphCommand {
 /// Select only requested IDs and dependencies. No implicit whole-store export.
 #[derive(Args, Debug)]
 pub struct ShareArgs {
+    /// Scope of the transfer.
+    #[command(flatten)]
+    pub selection: Selection,
+    /// Write a new pack instead of printing the preview.
+    #[arg(long)]
+    pub pack: Option<PathBuf>,
+    /// Include source bytes.
+    #[arg(long, requires = "pack")]
+    pub full: bool,
+    /// Satisfy this scoped request, limited to the selected file IDs.
+    #[arg(long, requires_all = ["full", "pack"])]
+    pub requested: Option<PathBuf>,
+}
+
+/// One owner and an optional prefix or exact path.
+#[derive(Args, Debug)]
+pub struct AreaArgs {
+    /// Iroh namespace owner.
+    #[arg(long, required = true)]
+    pub owner: String,
+    /// Exact signed name.
+    #[arg(long, conflicts_with = "prefix")]
+    pub name: Option<String>,
+    /// Component prefix such as apps/public.
+    #[arg(long)]
+    pub prefix: Option<String>,
+    /// Earliest signed Unix second (inclusive).
+    #[arg(long)]
+    pub since: Option<i64>,
+    /// End of signed time range (exclusive).
+    #[arg(long)]
+    pub before: Option<i64>,
+    /// Return a page of 1..1000 paths with bindings and a next cursor.
+    #[arg(long, conflicts_with = "name")]
+    pub limit: Option<usize>,
+    /// Continue strictly after this path from the previous page.
+    #[arg(long, requires = "limit", conflicts_with = "name")]
+    pub after: Option<String>,
+}
+
+/// Scope shared by file packs and peer offers.
+#[derive(Args, Debug)]
+pub struct Selection {
     /// Select one descriptor. Repeat for multiple roots.
-    #[arg(long, required_unless_present = "pattern", conflicts_with = "pattern")]
+    #[arg(long, required_unless_present_any = ["pattern","owner"], conflicts_with_all = ["pattern","owner"])]
     pub root: Vec<String>,
-    /// Select the IDs returned by this MATCH.
+    /// Select bare IDs returned by a link pattern, without property projections.
     #[arg(long = "match")]
     pub pattern: Option<String>,
+    /// Select signed heads from this owner, with --name or --prefix.
+    #[arg(long, conflicts_with = "pattern")]
+    pub owner: Option<String>,
+    /// Select an exact signed name.
+    #[arg(long, requires = "owner", conflicts_with = "prefix")]
+    pub name: Option<String>,
+    /// Select heads under this component prefix.
+    #[arg(long, requires = "owner")]
+    pub prefix: Option<String>,
+    /// Earliest signed Unix second (inclusive).
+    #[arg(long, requires = "owner")]
+    pub since: Option<i64>,
+    /// End of signed time range (exclusive).
+    #[arg(long, requires = "owner")]
+    pub before: Option<i64>,
     /// Include all other descriptors of the same bytes.
     #[arg(long)]
     pub aliases: bool,
@@ -146,16 +265,112 @@ pub struct ShareArgs {
     /// Include assertions with this exact key. Repeatable.
     #[arg(long)]
     pub key: Vec<String>,
-    /// Write a new pack instead of printing the preview.
-    #[arg(long)]
-    pub pack: Option<PathBuf>,
-    /// Include source bytes.
-    #[arg(long, requires = "pack")]
-    pub full: bool,
     /// Stop if the reference inventory changed.
     #[arg(long)]
     pub expect_pin: Option<String>,
-    /// Satisfy this scoped request, limited to the selected file IDs.
-    #[arg(long, requires_all = ["full", "pack"])]
-    pub requested: Option<PathBuf>,
+}
+
+/// Peer transfer parameters.
+#[derive(Args, Debug)]
+pub struct Transfer {
+    /// Permit source bytes in addition to the reference inventory.
+    #[arg(long)]
+    pub content: bool,
+    /// Enable public N0 relay and discovery for remote devices.
+    #[arg(long)]
+    pub relay: bool,
+    /// Time budget for the exchange in seconds.
+    #[arg(long, default_value_t=120, value_parser=clap::value_parser!(u64).range(1..=3600))]
+    pub timeout: u64,
+}
+
+/// Sender policy is local and is never taken from the ticket.
+#[derive(Args, Debug)]
+pub struct OfferArgs {
+    /// Selection to offer.
+    #[command(flatten)]
+    pub selection: Selection,
+    /// Recipient Iroh ID. If combined with --group, require both.
+    #[arg(long, required_unless_present = "group")]
+    pub peer: Option<String>,
+    /// Restrict to a direct reader of this signed p2panda group.
+    #[arg(long, requires = "events")]
+    pub group: Option<String>,
+    /// Existing local signed event store directory for --group.
+    #[arg(long, requires = "group")]
+    pub events: Option<PathBuf>,
+    /// Write a new ticket here before waiting for the recipient.
+    #[arg(long)]
+    pub ticket: PathBuf,
+    /// Connection and content settings.
+    #[command(flatten)]
+    pub transfer: Transfer,
+}
+
+/// Import from a single trusted ticket and sender.
+#[derive(Args, Debug)]
+pub struct FetchArgs {
+    /// Ticket received from the sender.
+    pub ticket: PathBuf,
+    /// Expected Iroh ID of the sender.
+    #[arg(long)]
+    pub from: String,
+    /// Cap requested source bytes (default 64 MiB).
+    #[arg(long, default_value_t = 67108864)]
+    pub max_bytes: u64,
+    /// Connection and content settings.
+    #[command(flatten)]
+    pub transfer: Transfer,
+}
+
+/// Bounded graph search using a local route policy.
+#[derive(Args, Debug)]
+pub struct FederateArgs {
+    /// Trusted local JSON route policy.
+    #[arg(long)]
+    pub policy: PathBuf,
+    /// MATCH expression. Omit to read a structured query on stdin.
+    #[arg(long = "match")]
+    pub pattern: Option<String>,
+    /// Join single-hop fragments by descriptor ID at the requester.
+    #[arg(long, conflicts_with = "replicate")]
+    pub split: bool,
+    /// Receive responses directly from the destination, bypassing relays.
+    #[arg(long)]
+    pub direct: bool,
+    /// Also import the projected rows' dependencies, optionally with source bytes.
+    #[arg(long,value_parser=["refs","content"])]
+    pub replicate: Option<String>,
+    /// Maximum number of selected remote routes.
+    #[arg(long, default_value_t=4, value_parser=clap::value_parser!(u8).range(1..=8))]
+    pub fanout: u8,
+    /// End-to-end network deadline in seconds.
+    #[arg(long, default_value_t=30,value_parser=clap::value_parser!(u64).range(1..=120))]
+    pub timeout: u64,
+    /// Allow N0 public relay and discovery.
+    #[arg(long)]
+    pub relay: bool,
+    /// Show local ranking and eligible fragments without sending the query.
+    #[arg(long)]
+    pub explain: bool,
+}
+
+/// A local graph endpoint with explicit read or forwarding policy.
+#[derive(Args, Debug)]
+pub struct QueryHostArgs {
+    /// Trusted local JSON policy.
+    #[arg(long)]
+    pub policy: PathBuf,
+    /// New file to receive this listener's address ticket.
+    #[arg(long)]
+    pub ticket: PathBuf,
+    /// Maximum incoming connections including refused attempts.
+    #[arg(long, default_value_t=32,value_parser=clap::value_parser!(u64).range(1..=4096))]
+    pub requests: u64,
+    /// Overall host lifetime in seconds.
+    #[arg(long, default_value_t=300,value_parser=clap::value_parser!(u64).range(1..=86400))]
+    pub timeout: u64,
+    /// Allow N0 public relay and discovery.
+    #[arg(long)]
+    pub relay: bool,
 }

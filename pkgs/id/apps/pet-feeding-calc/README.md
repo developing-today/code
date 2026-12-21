@@ -1,0 +1,18 @@
+# Pet Feeding & Dose Calculator
+
+Enter `feed 10 350 2` for a daily food amount: a 10 kg pet on food with 350 kcal per 100 g, fed under a 2%-of-body-weight rule, gets a daily energy allowance of 200 kcal (10 kcal per kg per percent point), which is 200 × 100 / 350 = 57 g of food per day, shown step by step.
+
+Enter `dose 10 5` for a weight-based dose: 10 kg at 5.0 mg per kg is a 50.0 mg total dose. Doses are arithmetic only — the app always shows "confirm any dose with your vet" framing and never recommends a medication or rate. All arithmetic is exact fixed-point integer arithmetic, rounded once at display. Invalid entries leave the previous result intact.
+
+## Hosts and checks
+
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+
+Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

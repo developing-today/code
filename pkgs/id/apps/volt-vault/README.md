@@ -7,3 +7,5 @@ Move with A and D. W jumps one step in your last direction. Steer for three more
 Press V before play for Easy, Normal or Hard. The sentry patrols heights one through four on Easy, one through three on Normal, and one and two on Hard. A ground crossing on Hard requires the pulse.
 
 A cleared tower earns 150, plus 50 if you collected its spark. The final exit awards another 100, ten per life and one per unused turn. A canonical replay stores the starting seed, selected difficulty and at most 100 accepted turns.
+
+Your first move starts the clock. While airborne, you keep moving in the facing direction. On the ground you wait, but the sentry keeps moving. Use Pause to stop the clock or Step to advance a beat. In the terminal, enter `tick` for one idle beat.

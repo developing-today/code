@@ -10,7 +10,7 @@
   <body>
     <header>
       <a class="brand" href="../"><b>ID</b> Explorer</a
-      ><span>Local session</span>
+      ><span>Local collection</span>
     </header>
     <main>
       <div class="intro">
@@ -19,6 +19,14 @@
           <p>Link your files and notes. Choose what travels with them.</p>
         </div>
         <div class="tools">
+          <button
+            type="button"
+            data-activity-open
+            aria-haspopup="dialog"
+            hidden
+          >
+            Activity
+          </button>
           <label class="button"
             >Merge pack<input type="file" id="open" accept=".idpack"
           /></label>
@@ -76,6 +84,22 @@
             ></a>
           </div>
         </div>
+        <form id="public-search-form" class="exchange">
+          <label
+            >Search public graph<input
+              id="public-search-input"
+              type="search"
+              maxlength="128"
+              autocomplete="off"
+              placeholder="Search published notes, packs, and posts…"
+          /></label>
+          <button type="submit">Search public graph</button>
+        </form>
+        <div
+          id="public-search-results"
+          role="region"
+          aria-label="Public graph search results"
+        ></div>
       </details>
       <div class="workspace">
         <section class="library">
@@ -245,5 +269,6 @@
         integrity. Only open packs from people you trust. Reload to start fresh.
       </footer>
     </main>
+    <script type="module" async src="/try/community/activity.mjs"></script>
   </body>
 </html>

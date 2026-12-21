@@ -1,3 +1,5 @@
+import lib.RocCap
+
 # Three towers with distinct spans. Decisions advance time one frame.
 # The sentry occupies column nine and moves vertically through the sky.
 Model : {
@@ -27,7 +29,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| {
+    ms = if m.difficulty == 1 { 600 } else if m.difficulty == 3 { 300 } else { 420 }
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+}
 
 level : Model -> Str
 level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
@@ -36,6 +41,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
+    else if m.turns > 0 and RocCap.is_beat(key) { step(m, if m.frame == 0 { "s" } else if m.left { "a" } else { "d" }) }
     else if key == "v" and m.path == "" {
         { ..m, difficulty: 1 + m.difficulty % 3 }
     }

@@ -307,7 +307,7 @@ async fn main() -> Result<()> {
 
     match cli.command {
         None => run_repl(None).await,
-        Some(Command::Graph(args)) => id::graph::run(*args),
+        Some(Command::Graph(args)) => id::graph::dispatch(*args).await,
         Some(Command::Repl { node }) => run_repl(node).await,
         Some(Command::Serve(args)) => {
             let id::cli::ServeArgs {
@@ -344,6 +344,7 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
@@ -414,6 +415,7 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
@@ -467,6 +469,7 @@ async fn main() -> Result<()> {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -483,6 +486,7 @@ async fn main() -> Result<()> {
                 no_default_topic,
                 no_relay,
                 no_mdns,
+                dht,
                 abuse,
             };
             cmd_peers(node, options).await

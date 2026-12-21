@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encodeSave, decodeSave, maxBytes, stageCopy} from "../player/saves.mjs";
+import {encodeSave, decodeSave, maxBytes, stageCopy, recoverSaved, checkPrevious} from "../player/saves.mjs";
 const meta = {id:"checklist", version:"1.0.0"};
 const sample = JSON.stringify({tasks:[{text:"Call Jo 🐘"}]});
 
@@ -28,4 +28,29 @@ test("an app silently resetting to defaults cannot replace the current session",
   assert.equal(await stageCopy(sample,async()=>fresh),fresh);
   fresh.view = ()=>"";
   await assert.rejects(stageCopy(sample,async()=>fresh),/exact copy/);
+});
+
+test("oracle: stored recovery preserves every UTF-8 byte, including whitespace and incompatible versions",async()=>{
+  const old = await encodeSave({...meta, version:"0.9.9"},sample);
+  for (const text of [old, old + "\n", "🍁 unreadable", " ".repeat(maxBytes), "\uFEFF" + old]) {
+    const file = recoverSaved(meta, text);
+    assert.equal(file.name, "checklist.saved.id-save.json");
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()),Buffer.from(text));
+  }
+  assert.throws(()=>recoverSaved(meta, null),/no saved/);
+  assert.throws(()=>recoverSaved(meta, "\ud800"),/UTF-8/);
+  assert.throws(()=>recoverSaved(meta, "x".repeat(maxBytes+1)),/512/);
+});
+
+test("oracle: replacement requires a fresh exact restore of the previous copy",async()=>{
+  const text = await encodeSave(meta, sample);
+  const guest = async()=>({restore(){}, view:()=>"Tasks", snapshot:()=>sample});
+  const reset = async()=>({restore(){},view:()=>"Tasks",snapshot:()=>"{}"});
+  const denied = /cannot reopen the saved copy/;
+  await checkPrevious(meta, null, reset);
+  await checkPrevious(meta, text, guest);
+  await assert.rejects(checkPrevious(meta, text, reset),denied);
+  await assert.rejects(checkPrevious(meta, text.replace("Jo","Ed"),guest),denied);
+  await assert.rejects(checkPrevious({...meta, version:"2.0.0"}, text, guest),denied);
+  await assert.rejects(checkPrevious({...meta, id:"irc"}, text, guest),denied);
 });

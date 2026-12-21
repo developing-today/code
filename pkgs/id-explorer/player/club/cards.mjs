@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // Card faces, selection and counts come only from the public Roc view.
 // Face-down cards stay face down, including during hotseat handoff.
 const chalk = "#fffae6", gold = "#ffda64", ink = "#192339";
@@ -87,6 +89,8 @@ function cards(line) {
 
 function card(c, item, cx, cy, w, h, back = "#633fa0", angle = 0) {
   const { face = "--", focus, pin } = item || {};
+  figure(c,"card",face,cx,cy,w,h,focus);
+  if (pin) figure(c,"lock",face,cx,cy,w,h);
   c.save();
   c.translate(cx, cy);
   c.rotate(angle);
@@ -175,6 +179,7 @@ function orchard(c, lines) {
   } else card(c, {}, 145, 56, 49, 65);
   card(c, {face:top}, 236, 56, 60, 81);
   for (const [s, x] of [[active,324],[wild,416]]) {
+    figure(c,"suit",s,x,55,48);
     dot(c, x, 57, 28, "#174637");
     dot(c, x, 55, 25, chalk);
     pip(c, s, x, 55, 16);

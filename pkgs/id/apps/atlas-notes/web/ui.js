@@ -110,7 +110,10 @@ revoke.addEventListener("click", async () => {
   status.textContent = "Revoking Reader B access…";
   try {
     const result = await post("revoke", { session });
-    if (result.revoked) clearStudy();
+    if (result.revoked) {
+      clearStudy();
+      clearDate();
+    }
     status.textContent = result.revoked
       ? "Revoked Reader B's " + result.scope + " grant."
       : "Reader B has no active " + result.scope + " grant.";
@@ -138,6 +141,9 @@ function clearQuote() {
 }
 
 function clearOpened() {
+  clearDate();
+  meetingDate.replaceChildren();
+  meeting.hidden = true;
   clearQuote();
   citation.value = "";
   cite.reset();
@@ -189,6 +195,7 @@ async function openHit(token, index) {
     document.querySelector("#provenance").textContent = "Provenance: " + revision.provenance_id;
     document.querySelector("#text").textContent = revision.text;
     selected = { token, index };
+    offerDates(revision.text);
     opened.hidden = false;
     document.querySelector("#opened-title").focus();
     status.textContent = "Revision opened.";
@@ -201,6 +208,70 @@ async function openHit(token, index) {
     query.focus();
   }
 }
+
+const meeting = document.querySelector("#meeting");
+const meetingDate = document.querySelector("#meeting-date");
+const dateReview = document.querySelector("#date-review");
+const dateSummary = document.querySelector("#date-summary");
+const dateStatus = document.querySelector("#date-status");
+let dateRequest;
+let dateID;
+
+function clearDate() {
+  dateRequest?.abort();
+  dateID = undefined;
+  dateReview.hidden = true;
+  dateSummary.textContent = "";
+  dateStatus.textContent = "";
+}
+
+function offerDates(text) {
+  const matches = text.matchAll(/(?:^|[^\p{L}\p{N}_-])(\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}_-])/gu);
+  const dates = new Set();
+  for (const [, value] of matches) {
+    const day = new Date(value + "T00:00:00Z");
+    if (day.getUTCFullYear() > 0 && day.toISOString().startsWith(value)) dates.add(value);
+  }
+  if (!dates.size) return;
+  meetingDate.add(new Option("Choose a date", ""));
+  for (const value of dates) meetingDate.add(new Option(value, value));
+  meeting.hidden = false;
+}
+
+async function dateAction(op) {
+  if (!session || !selected || (op !== "preview" && !dateID)) return;
+  const fields = op === "preview" ? { ...selected, date: meetingDate.value } : { id: dateID };
+  clearDate();
+  dateRequest = new AbortController();
+  const { signal } = dateRequest;
+  try {
+    const data = await post("date", { op, session, ...fields }, signal);
+    if (signal.aborted) return;
+    if (op === "preview") {
+      dateID = data.id;
+      dateSummary.textContent = "Meeting Planner · " + data.date + " · expires " + data.expires_at;
+      dateReview.hidden = false;
+      dateSummary.focus();
+    } else {
+      if (op === "export") saveJSONFile(data, "meeting-date.json");
+      dateStatus.textContent = op === "export"
+        ? "Open meeting-date.json in Meeting Planner before " + data.expires_at + "."
+        : "Date preview cancelled.";
+      meetingDate.focus();
+    }
+  } catch {
+    if (!signal.aborted) dateStatus.textContent = "Date unavailable. Search again and check access or expiry.";
+  }
+}
+
+meetingDate.addEventListener("change", clearDate);
+document.querySelector("#date-form").addEventListener("submit", event => {
+  event.preventDefault();
+  dateAction("preview");
+});
+document.querySelector("#save-date").addEventListener("click", () => dateAction("export"));
+document.querySelector("#cancel-date").addEventListener("click", () => dateAction("cancel"));
+window.addEventListener("pagehide", clearDate);
 
 async function requestQuote(action, data) {
   clearQuote();
@@ -383,8 +454,8 @@ function forgetStudy() {
   handoff.value = "";
 }
 
-function saveStudyFile(deck, name) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(deck)], { type: "application/json" }));
+function saveJSONFile(data, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -416,7 +487,7 @@ async function studyAction(op, fields = {}, download = false) {
           clearStudy();
           studyStatus.textContent = "Preview expired. Start again from the citation.";
         }, data.expires_in * 1000);
-        document.querySelector("#confirm-card").focus();
+        document.querySelector("#study-review-title").focus();
         break;
       }
       case "saved":
@@ -498,13 +569,13 @@ async function studyAction(op, fields = {}, download = false) {
         break;
       default:
         if (op === "progress" && data.v === 1 && Array.isArray(data.reviews)) {
-          saveStudyFile(data, "study-progress.json");
+          saveJSONFile(data, "study-progress.json");
           studyStatus.textContent = "Downloaded private progress. Keep it with your reference deck.";
           return;
         }
         if (data.v !== 2 || !Array.isArray(data.cards)) throw new Error("Invalid deck");
         if (download) {
-          saveStudyFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
+          saveJSONFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
           studyStatus.textContent = op === "copy" ? "Downloaded one plaintext answer." : "Downloaded reference deck.";
           return;
         }

@@ -40,6 +40,28 @@ If every attempted surface rejects dispatch (for example, HTTP 422 “Actions ha
 
 The `--repo` value is the repository to build or test. Fleet chooses the runner repository independently; `fleet queue surfaces` prints the configured placement registry. The runner identity must be able to fetch the target. The public fork pool cannot build private targets.
 
+### Targeted ID smoke checks
+
+For a small ID change, dispatch only the affected surfaces against the pushed ref.
+Save the returned handle and follow it asynchronously before merging:
+
+```sh
+fleet queue dispatch --repo developing-today/code --ref <branch-or-sha> \
+  --command 'nix develop --accept-flake-config ./pkgs/id --command bash .github/scripts/id-smoke-check.sh web reach' \
+  --dispatch --json
+```
+
+The choices are `core` (residency tests), `cli` (app manifest tests),
+`web` (HTML template tests), `render` (portable renderer parser and validation
+integration tests), `netsim` (one exact seeded replay-window test),
+`reach` (ID Rust module coverage), `book`
+(ID documentation checks), and `roster` (app roster checks). They run
+sequentially as selected, with Rust incrementality disabled for this
+short-lived runner. Run `bash .github/scripts/id-smoke-check.sh --print web reach`
+to inspect the exact commands without starting builds. A green smoke run
+only covers the named surfaces; keep the current nightly schedule and
+full verification when a change requires it.
+
 ## Continue a run and reuse its outputs
 
 Wait until the previous run reaches a terminal state, then pass its local handle or portable ID to the next command:

@@ -1,8 +1,21 @@
 import { WebWasmApp } from "../runtime.mjs";
-import { cavern } from "./cavern.mjs";
+import { cavern, portrait, uniforms } from "./cavern.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const slot = "id.loomdeep.lantern.LT1";
+const liverySlot = "id.loomdeep.lantern.livery";
+const companions = [
+  ["flick", "Flick", "Lantern moth", "+2 food when you mine ore"],
+  ["mica", "Mica", "Velvet mole", "+2 ore when you dig down"],
+  ["pip", "Pip", "Fire salamander", "Up to 2 less damage on deep dives"],
+];
+const crafts = [
+  ["garden", "Garden", "food", "+1 food when you farm"],
+  ["forge", "Forge", "ore", "+1 ore when you mine"],
+  ["ward", "Ward", "hp", "+1 health when you repair"],
+];
 const jobs = ["dig", "mine", "farm", "mend", "delve", "build"];
 const names = {
   dig: "Dig down", mine: "Mine ore", farm: "Grow food", mend: "Repair",
@@ -83,25 +96,29 @@ const describe = (f, next) => {
 let module, app, frame, scene, draft, timer, audio;
 let saved = null, saveIssue = "", planning = false, sound = false;
 let queue = [];
+let coat = 0;
 const undo = [];
 function fresh(raw) {
   const ex = new WebAssembly.Instance(module).exports;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   const model = new WebWasmApp(ex, ex.web_init(BigInt(seed)));
   if (raw != null) {
-    if (raw.length > 1024 || !raw.startsWith("LT1|")) throw new Error("Invalid save");
+    if (raw.length > 1024 || !/^LT[12]\|/.test(raw)) throw new Error("Invalid save");
     model.restore(raw);
-    if (model.snapshot() !== raw) throw new Error("Invalid save");
+    // Roc migrates old trails to LT2. Require a byte-for-byte match for
+    // every original field so a malformed input never silently starts over.
+    const canonical = raw.startsWith("LT1|") ? "LT2" + raw.slice(3) + "|0".repeat(7) : raw;
+    if (model.snapshot() !== canonical) throw new Error("Invalid save");
   }
   return model;
 }
 function persist() {
   try {
-    if (localStorage.getItem(slot) !== saved)
+    if (saveStorage().getItem(slot) !== saved)
       saveIssue = "Another tab changed this game. Download this copy before reloading.";
     if (!saveIssue) {
       const raw = app.snapshot();
-      localStorage.setItem(slot, raw);
+      saveStorage().setItem(slot, raw);
       saved = raw;
     }
   } catch { saveIssue = "Browser storage is unavailable. Download a save before leaving."; }
@@ -152,8 +169,8 @@ function needed(f, region) {
 }
 function suggest(f) {
   const tip = recommend(f);
-  if (f.moves[tip[0]].falls === f.falls) return tip;
-  const safe = ["farm", "mend", "dig", "mine"].find(key => f.moves[key]?.falls === f.falls);
+  if (f.moves[tip[0]]?.falls === f.falls) return tip;
+  const safe = ["farm", "mend", "dig", "mine", "build", "delve"].find(key => f.moves[key]?.falls === f.falls);
   return safe ? [safe, "Save the crew", "This job avoids a rescue today. Check the supplies before your next move."] : tip;
 }
 function recommend(f) {
@@ -168,13 +185,25 @@ function recommend(f) {
     return [need, "Build your " + works[f.works].toLowerCase(), "Save 10 food and 10 ore for a permanent village upgrade."];
   }
   if (!f.moves.dig) return ["mine", "Find a fresh seam", "Mine ore to pay for the next floor. A dig costs " + (f.depth < 3 ? 6 : 9) + " ore and a second worker brings some back."];
-  if (f.moves.delve && f.hp >= 12) return ["delve", "Take the shortcut?", "Dive two floors in one day or dig slowly to save health and ore."];
+  if (f.moves.delve && f.hp >= 12) return ["delve", "Take the shortcut?",
+    f.companion === 3 ? "Pip cushions the dive. Go two floors today or dig slowly to save ore." :
+      "Dive two floors in one day or dig slowly to save health and ore."];
   return ["dig", f.goal - f.depth === 1 ? "The gate is close" : "Keep digging",
     f.stage === 1 ? "Dig to floor 3. Each button shows the result after meals and quakes." : regions[f.region][1] + " Try to reach the gate in " + f.par + " days."];
+}
+function blocked(f, key) {
+  return {
+    dig: "Needs " + (f.depth < 3 ? 6 : 9) + " ore",
+    mend: f.hp === 20 ? "Full health" : "Needs 3 ore",
+    delve: f.goal - f.depth < 2 ? "Needs 2 floors" : f.hp <= 3 ? "Repair first" : "Needs 18 ore",
+    build: "Needs 10 food and 10 ore",
+  }[key];
 }
 function options(f) {
   const atGate = f.depth === f.goal;
   const stop = atGate || f.find;
+  const fullPlan = planning && (queue.length === 6 || f.falls > frame.falls);
+  $("#village").hidden = !!stop || fullPlan;
   $("#actions").replaceChildren();
   $("#planner").hidden = !!stop && !planning;
   $("#planner").textContent = planning ? "Cancel plan" : "Plan jobs";
@@ -182,13 +211,14 @@ function options(f) {
   $("#sequence").hidden = !planning;
   $("#auto").disabled = queue.length > 0;
   $("#bounty").hidden = !f.task;
-  $("#bounty").textContent = f.task ? (f.met ? "✓ " : "") + tasks[f.task] + " at the gate · extra medal" : "";
+  $("#bounty").textContent = f.task ? (f.met ? "✓ " : "") + tasks[f.task] + " at the gate · " +
+    (f.stars ? "+2 medals" : "+1 medal") : "";
   $("#undo").disabled = !undo.length || planning;
   if (planning) {
     $("#queue").textContent = queue.map(k => names[k]).join(" → ") || "Tap jobs to preview your plan.";
     $("#run").disabled = !queue.length;
     $("#clear").disabled = !queue.length;
-    if (stop || queue.length === 6 || f.falls > frame.falls) {
+    if (stop || fullPlan) {
       heading("Preview", "Ready to go", stop ? "Your crew will stop here for a decision." :
         f.falls > frame.falls ? "This plan ends in a rescue. Clear the plan to try again." : "All six days are planned.");
       return;
@@ -220,14 +250,8 @@ function options(f) {
       if (key === "build" && (f.works === 3 || f.depth < tiers[f.works])) continue;
       if (key === "delve" && f.depth < 3) continue;
       const next = f.moves[key];
-      const blocked = {
-        dig: "Needs " + (f.depth < 3 ? 6 : 9) + " ore",
-        mend: f.hp === 20 ? "Full health" : "Needs 3 ore",
-        delve: f.goal - f.depth < 2 ? "Needs 2 floors" : f.hp <= 3 ? "Repair first" : "Needs 18 ore",
-        build: "Needs 10 food and 10 ore",
-      };
       const text = key === "build" ? "Build " + works[f.works].toLowerCase() : names[key];
-      const button = job(key, text, symbols[key], next ? describe(f,next) : blocked[key],
+      const button = job(key, text, symbols[key], next ? describe(f,next) : blocked(f,key),
         key === suggested, next?.falls > f.falls);
       button.disabled = !next;
     }
@@ -256,13 +280,23 @@ function draw(action = "", message = "") {
     stock("ore","Ore",f.ore,f.ore < 3), stock("hp","Health",f.hp,f.hp <= 7));
   const warning = f.day % 12 === 11 ? "Quake next turn. " : "";
   $("#status").textContent = warning + (message || (planning ? "Preview only. Nothing changes until you run the plan." :
-    regions[f.region][1] + " · " + fmt(f.medals) + " medals"));
-  $("#cavern").setAttribute("aria-label", regions[f.region][0] + ", floor " + f.depth + ", " + f.crew + " workers");
-  scene.render(f, action);
+    regions[f.region][1] + " · " + fmt(f.wallet) + (f.wallet === 1 ? " medal" : " medals")));
+  const friend = companions[f.companion - 1];
+  $("#cavern").setAttribute("aria-label", regions[f.region][0] + ", floor " + f.depth + ", " + f.crew +
+    " workers" + (friend ? " with " + friend[1] + " the " + friend[2].toLowerCase() : ""));
+  const available = f.moves.beacon || f.moves.garden;
+  const invite = !friend && f.moves.flick;
+  $("#camp").disabled = planning;
+  $("#camp").classList.toggle("ready", !!(available || invite));
+  $("#camp").textContent = invite ? "Camp · Pick a pal" : available ? (f.moves.beacon ? "Camp · Light star" : "Camp · Upgrade") :
+    friend ? "Camp · " + friend[1] : "Camp";
+  scene.render({ ...f, coat }, action);
   options(f);
   // Tools and embedded hosts need the committed position even while
   // the scene and stocks are showing a hypothetical sequence.
   document.body.dataset.stage = frame.stage;
+  document.body.dataset.companion = frame.companion;
+  document.body.dataset.stars = frame.stars;
   document.body.dataset.day = frame.day;
   document.body.dataset.preview = String(planning);
   document.body.dataset.state = "ready";
@@ -296,14 +330,19 @@ function apply(keys) {
   draft = null;
   const found = after.find > 0, gate = after.depth === after.goal;
   const loss = after.falls > before.falls;
-  const reward = key === "take" || after.stage > before.stage || found || gate;
-  const note = loss ? "Rescued! Supplies restored. You kept your floors and finds." :
+  const joined = companions.find(([id]) => id === key);
+  const upgrade = crafts.find(([id]) => id === key);
+  const special = joined ? joined[1] + " joined! " + joined[3] + "." :
+    upgrade ? upgrade[1] + " rank " + after[key] + " · " + upgrade[3] + " per rank." :
+    key === "beacon" ? "Star " + fmt(after.stars) + " lit! " + describe(before,after) : "";
+  const reward = !!special || key === "take" || after.stage > before.stage || found || gate;
+  const note = special || (loss ? "Rescued! Supplies restored. You kept your floors and finds." :
     key === "take" ? events[before.find - 1][0] + " added to your journal." :
     after.stage !== before.stage ? "+" + before.reward + " medals · " + regions[after.region][1] :
     after.works > before.works ? works[after.works - 1] + " built. Its benefit lasts through every cave." :
     key === "share" ? "Supplies received · " + describe(before,after) :
     keys.length > 1 ? keys.length + " jobs complete · " + describe(before,after) :
-    names[key] + " · " + describe(before,after);
+    names[key] + " · " + describe(before,after));
   draw(loss ? "rescue" : reward ? "celebrate" : key, note);
   pop(loss ? "Crew rescued" : found ? "Something glimmers…" : gate ? "Gate reached!" :
     after.works > before.works ? "Village upgraded!" : after.stage > before.stage ? "Cave " + after.stage : "");
@@ -320,8 +359,10 @@ function plan(active) {
 }
 function openBook() {
   const f = frame;
-  $("#summary").replaceChildren(...[fmt(f.stage - 1) + " caves cleared",fmt(f.medals) + " medals",
+  $("#summary").replaceChildren(...[fmt(f.stage - 1) + " caves cleared",fmt(f.medals) + " medals earned",
     fmt(f.streak) + " in a row",fmt(f.best) + " best streak",fmt(f.falls) + " rescues",fmt(f.treasures) + " finds"].map(s=>el("b",s)));
+  if (f.depth >= 36) $("#summary").append(el("b", fmt(f.wallet) + " unspent"),
+    el("b", fmt(f.stars) + (f.stars === 1 ? " star lit" : " stars lit")));
   const sets = Math.min(...f.relics);
   $("#collection").textContent = (15 - needed(f)) + " / 15 discoveries · Set " + (sets + 1);
   $("#sets").textContent = fmt(sets) + (sets === 1 ? " complete set" : " complete sets") +
@@ -337,6 +378,119 @@ function openBook() {
        ["Double winter harvests.", "One extra ore per miner.", "One less damage per quake."][i])));
   $("#book").showModal();
 }
+function previewSite(key) {
+  const f = planning ? draft.records() : frame;
+  const next = f.moves[key];
+  const details = {
+    mine: "The crew brings ore back to the hall. Spend it on digging, repairs or village works.",
+    farm: "Stock the pantry. Each worker eats one food on even days. Missing a meal costs 2 health.",
+    mend: "Spend 3 ore to shore up the hall against quakes. The hall holds up to 20 health.",
+  };
+  $("#siteTitle").textContent = names[key];
+  $("#siteDescription").textContent = details[key];
+  $("#siteForecast").textContent = next ? "Day " + fmt(f.day + 1) + " · " + describe(f,next) : blocked(f,key);
+  const send = $("#sendJob");
+  send.disabled = !next;
+  send.textContent = planning ? "Add to plan" : "Send crew · 1 day";
+  send.onclick = () => {
+    $("#jobPreview").close();
+    choose(key);
+  };
+  $("#jobPreview").showModal();
+}
+for (const site of document.querySelectorAll("[data-site]"))
+  site.onclick = () => previewSite(site.dataset.site);
+
+function sprite(id, color = coat) {
+  const canvas = el("canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  portrait(canvas, id, color);
+  return canvas;
+}
+function orderButton(key, image, name, effect) {
+  const button = el("button");
+  const text = el("span");
+  text.append(el("strong", name), el("span", effect));
+  button.append(image, text);
+  button.dataset.order = key;
+  button.disabled = !frame.moves[key];
+  button.onclick = () => {
+    $("#campPanel").close();
+    apply([key]);
+  };
+  return button;
+}
+function selectCoat(i) {
+  coat = i;
+  let message = uniforms[coat][0] + " · Saved on this device.";
+  try { saveStorage().setItem(liverySlot, String(i)); }
+  catch { message = uniforms[coat][0] + " · Browser storage unavailable. Colors last for this visit."; }
+  $("#coatInfo").textContent = message;
+  for (const button of document.querySelectorAll("[data-coat]"))
+    button.setAttribute("aria-pressed", String(button.dataset.coat === String(coat)));
+  scene.render({ ...frame, coat });
+}
+function showBeacon(f, paused) {
+  $("#beacons").hidden = f.stage < 2;
+  if (f.stage < 2) return;
+  const unlocked = f.depth >= 36;
+  const ranks = f.garden + f.forge + f.ward;
+  $("#beaconTitle").textContent = "Beacon · " + fmt(f.stars) + (f.stars === 1 ? " star" : " stars") +
+    " · " + fmt(f.wallet) + (f.wallet === 1 ? " medal" : " medals") + " to spend";
+  $("#beaconProgress").hidden = !unlocked;
+  $("#beaconProgress").value = ranks;
+  $("#upgrades").replaceChildren();
+  $("#beaconInfo").textContent = !unlocked ? "Reach floor 36 to spend medals on upgrades and light your first star." :
+    "Star " + fmt(f.stars + 1) + " · " + ranks + " / 3 upgrades. " +
+    (paused ? "Finish the cave decision to resume crafting." :
+      ranks === 3 ? "Keep your upgrades or trade all three for a star." :
+      "Each rank costs 4 medals. Mix and match or improve one skill again." +
+      (f.wallet < 4 ? " Earn " + (4 - f.wallet) + " more at the gates." : ""));
+  $("#starInfo").textContent = !unlocked ? "" :
+    (f.stars ? "Gate requests earn 2 medals. " : "Your first star doubles the reward for gate requests. ") +
+    (f.stars < 5 ? "The next star adds one floor to future routes, up to five extra floors." :
+      "Future routes have five extra floors. Light as many stars as you like.");
+  if (!unlocked) return;
+  for (const [key, name, symbol, effect] of crafts) {
+    $("#upgrades").append(orderButton(key, icon(symbol, 30), name + " · Rank " + f[key], effect + " per rank"));
+  }
+  if (ranks === 3) {
+    const next = f.moves.beacon;
+    const light = orderButton("beacon", icon("take", 30), "Light star " + fmt(f.stars + 1),
+      "Reset all ranks" + (next ? " · " + describe(f,next) : ""));
+    light.classList.add("primary");
+    $("#upgrades").append(light);
+  }
+}
+function openCamp() {
+  const f = frame;
+  const paused = f.find || f.depth === f.goal;
+  $("#companionInfo").textContent = f.stage === 1 ? "Reach cave 2 to invite a companion." :
+    f.picked ? "Your companion stays with you. You can switch again in the next cave." :
+    paused ? "Finish the cave decision to choose a companion." :
+    "Invite one for free. They stay until you switch, up to once per cave. No days pass.";
+  $("#companions").replaceChildren();
+  if (f.stage >= 2) {
+    companions.forEach(([key,name,kind,bonus],i) => {
+      const button = orderButton(key, sprite(i+1), name + " · " + kind, bonus);
+      button.setAttribute("aria-pressed", String(f.companion === i+1));
+      $("#companions").append(button);
+    });
+  }
+  showBeacon(f, paused);
+  $("#coatInfo").textContent = "Dress the crew and change the hall flag on this device.";
+  $("#liveries").replaceChildren(...uniforms.map(([name],i) => {
+    const button = el("button");
+    button.dataset.coat = i;
+    button.setAttribute("aria-pressed", String(i === coat));
+    button.append(sprite(0,i), el("strong", name));
+    button.onclick = () => selectCoat(i);
+    return button;
+  }));
+  $("#campPanel").showModal();
+  $("#campPanel").scrollTop = 0;
+}
+$("#camp").onclick = openCamp;
 $("#planner").onclick = () => plan(!planning);
 $("#clear").onclick = () => plan(true);
 $("#auto").onclick = () => {
@@ -364,12 +518,21 @@ $("#help").onclick = () => $("#rules").showModal();
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
 $("#menu").onclick = () => {
   if (!app) return;
-  $("#save-info").textContent = saveIssue || "Saved after every decision on this device. Use a file to continue elsewhere.";
+  $("#save-info").textContent = saveIssue || (globalThis.idSaveStorage
+    ? "Every decision saves locally. Launchpad backs up your trail privately when sync is on."
+    : "Saved after every decision on this device. Use a file to continue elsewhere.");
   $("#file-status").textContent = "";
   $("#settings").showModal();
 };
 $("#sound").onclick = () => {
+  const shared = getSharedAudio();
   sound = !sound;
+  if (sound) {
+    audio = shared.unlock() ?? audio;
+    shared.startMusic("cavern", { stage: 1, intensity: 0.18, force: true });
+  } else {
+    shared.stopMusic();
+  }
   chime(true);
   $("#sound").textContent = sound ? "Sound on" : "Sound off";
   $("#sound").setAttribute("aria-pressed", String(sound));
@@ -408,12 +571,16 @@ try {
   const response = await fetch("./trail.wasm");
   if (!response.ok) throw new Error();
   module = await WebAssembly.compile(await response.arrayBuffer());
-  try { saved = localStorage.getItem(slot); } catch { saveIssue = "Storage unavailable. Use a save file."; }
+  try { saved = saveStorage().getItem(slot); } catch { saveIssue = "Storage unavailable. Use a save file."; }
   try { app = fresh(saved); }
   catch {
     app = fresh();
     saveIssue = "Could not read your old save. It was kept. Download a file to save this game.";
   }
+  try {
+    const selected = Number(saveStorage().getItem(liverySlot));
+    if (Number.isInteger(selected) && uniforms[selected]) coat = selected;
+  } catch { /* Colors still work for this visit. */ }
   scene = cavern($("#cavern"));
   $("main").hidden = false;
   $("#loading").hidden = true;

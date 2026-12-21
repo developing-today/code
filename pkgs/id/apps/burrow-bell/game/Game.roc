@@ -1,3 +1,5 @@
+import lib.RocCap
+
 # The shade can fly through bedrock. Walking into its cell, frozen
 # or moving, is fatal. Chimes extend the player's supply of rings.
 Model : {
@@ -27,7 +29,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| {
+    ms = if m.difficulty == 1 { 780 } else if m.difficulty == 3 { 480 } else { 600 }
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+}
 
 level : Model -> Str
 level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
@@ -36,6 +41,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
+    else if m.turns > 0 and RocCap.is_beat(key) { step(m, ".") }
     else if key == "v" and m.path == "" {
         { ..m, difficulty: 1 + m.difficulty % 3 }
     }
@@ -135,7 +141,7 @@ step : Model, Str -> Model
 step = |m, key| {
     p = destination(m.pos, key)
     ring = key == "x" and m.rings > 0 and m.frozen == 0
-    if stone(p) or (p == m.pos and !ring) {
+    if stone(p) or (p == m.pos and !ring and !(key == "." and m.turns > 0)) {
         m
     } else {
         turns = m.turns + 1

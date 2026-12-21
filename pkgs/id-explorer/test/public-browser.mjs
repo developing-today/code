@@ -31,6 +31,19 @@ async function assets(req) {
     throw error;
   }
 }
+// Keys and credentials exist only in this isolated workerd fixture.
+const googleKeys=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",hash:"SHA-256",
+  modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,["sign","verify"]);
+const jwk={...await crypto.subtle.exportKey("jwk",googleKeys.publicKey),kid:"demo",use:"sig"};
+async function signedCredential(nonce) {
+  const now=Math.floor(Date.now()/1000);
+  const json=data=>Buffer.from(JSON.stringify(data)).toString("base64url");
+  const input=json({alg:"RS256",kid:jwk.kid})+"."+json({iss:"https://accounts.google.com",
+    aud:options.workers[0].bindings.GOOGLE_CLIENT_ID,sub:"fixture-android-user",iat:now-1,exp:now+120,nonce});
+  const sig=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",googleKeys.privateKey,Buffer.from(input));
+  return input+"."+Buffer.from(sig).toString("base64url");
+}
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
@@ -38,8 +51,13 @@ const options = {
     modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
+    bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
+    outboundService(req) {
+      if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
+      return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
+    },
     d1Databases: {GRAPH:"demo-test"},
     r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
   }],
@@ -67,7 +85,7 @@ async function interruptReply(page, panel, phase) {
   }, {phase,message});
   await panel.getByText("Reply publicly").click();
   await panel.getByText(message, {exact:true}).waitFor();
-  assert.equal(await panel.locator("textarea").inputValue(), "See you there");
+  assert.equal(await panel.locator(".public-composer textarea").inputValue(), "See you there");
   return page.evaluate(() => window.interruptedReply);
 }
 
@@ -75,6 +93,82 @@ async function graphPage(mf, params) {
   const response = await mf.dispatchFetch(origin + "/try/graph/api?" + new URLSearchParams(params));
   assert.equal(response.status, 200);
   return response.json();
+}
+
+// Local GIS stand-in. Only tests can invoke the callback. The browser
+// and Worker use local fixtures for the provider script and signing keys.
+const provider = "https://accounts.google.com/gsi/";
+async function fakeGoogle(page) {
+  await page.route(provider+"client", route=>route.fulfill({
+    contentType:"text/javascript",
+    body:`window.google = {accounts:{id:{
+      initialize(options) { window.mockGoogle = options; },
+      renderButton(container) {
+        const frame = document.createElement("iframe");
+        frame.src = "${provider}button";
+        container.append(frame);
+      }
+    }}};`,
+  }));
+  await page.route(provider+"button",route=>route.fulfill({contentType:"text/html",body:"Continue with Google"}));
+}
+
+async function androidBrowser(browser) {
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:360,height:800}});
+  try {
+    const tab = await context.newPage();
+    await tab.clock.install();
+    await fakeGoogle(tab);
+    const ticket = "c".repeat(64);
+    await tab.goto(home+"?android="+ticket);
+    await tab.locator("#google iframe").waitFor();
+    const first = await tab.evaluate(()=>window.mockGoogle.nonce);
+    await tab.clock.fastForward(181000);
+    await tab.locator("#google").getByText(/expired/).waitFor();
+    assert.equal(await tab.locator("#google iframe").count(),0);
+    await tab.getByRole("button",{name:"Retry Google sign-in"}).click();
+    await tab.locator("#google iframe").waitFor();
+    assert.notEqual(await tab.evaluate(()=>window.mockGoogle.nonce),first);
+    assert.equal(new URL(tab.url()).search,"?android="+ticket);
+    assert.ok(await tab.locator("#modal").evaluate(el=>el.scrollWidth <= el.clientWidth));
+    console.log("Verified expired browser challenge is replaced without losing the Android request");
+  } finally { await context.close(); }
+}
+
+async function androidGoogle(browser) {
+  const app=await browser.newPage({ignoreHTTPSErrors:true,userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1"});
+  const tab=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:360,height:760}});
+  try {
+    await fakeGoogle(tab);
+    await app.goto(home+"?account=1&pair=1");
+    const href=await app.getAttribute("#android-open","href");
+    const code=await app.textContent("#android-code");
+    await tab.goto(new URL(href,origin).href);
+    await tab.locator("#google iframe").waitFor();
+    const nonce=await tab.evaluate(()=>window.mockGoogle.nonce);
+    // Even a history rewrite during a successful popup must not lose consent.
+    await tab.evaluate(()=>history.replaceState(null,"","?id=irc"));
+    await tab.evaluate(credential=>{void window.mockGoogle.callback({credential});},await signedCredential(nonce));
+    await tab.locator("#android-pin").waitFor();
+    const profile=page=>page.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id);
+    const id=await profile(tab);
+    assert.match(id,/^u-[a-f0-9]{64}$/);
+    assert.equal(await profile(app),null);
+    await tab.fill("#android-pin",code);
+    await tab.click("#android-approve");
+    await tab.getByText("Android connected").waitFor();
+    await app.click("#android-finish");
+    await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+    assert.equal(await profile(app),id);
+    const session=async page=>(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
+    assert.notEqual((await session(app)).value,(await session(tab)).value);
+    await app.goto(origin+"/try/player/?app=chat");
+    await app.locator("[data-public-room] .public-composer textarea:enabled").waitFor();
+    console.log("Verified signed Google fixture through approval, independent app cookie and writable Chat");
+  } finally {
+    await app.close();
+    await tab.close();
+  }
 }
 
 async function exercise(page, mf) {
@@ -117,30 +211,86 @@ async function exercise(page, mf) {
     assert.ok([401,403].includes(denied.status), "Guest publication must be refused");
     await denied.text();
 
+    await fakeGoogle(page);
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     // The local table tool has no public composer or injected room client.
     const workshop = await mf.dispatchFetch(origin+"/try/tables/");
     assert.equal(workshop.status,200);
     const html = await workshop.text();
     assert.match(html,/Table Workshop/);
-    assert.doesNotMatch(html,/community\/panel|data-graph-room/);
-    assert.match(html,/connect-src 'none'/);
+    assert.doesNotMatch(html,/community\/(?:panel|dock)|data-graph-room|data-public-activity/);
+    assert.match(html,/data-discuss-app[^>]+target=id%3Aapp%2Ftables/);
+    assert.match(html,/connect-src 'self'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
     assert.deepEqual((await catalog()).library,[]);
     // The room's link must expose sign-in choices without an extra hunt
     // through the catalog. No sign-in starts before a user chooses a method.
-    await page.goto(origin+"/try/player/?app=irc");
+    const playerResponse = await page.goto(origin+"/try/player/?app=irc");
+    assert.equal(await playerResponse.headerValue("referrer-policy"), "no-referrer");
+    assert.doesNotMatch(await playerResponse.headerValue("content-security-policy"), /accounts[.]google[.]com/);
     const loginLink = page.getByText("Sign in at Launchpad to post");
     await loginLink.waitFor();
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
-    await page.goto(signIn.href);
+    // A requested sign-in dialog shows the provider's real button directly.
+    // Its iframe receives only the authorized origin, never a Launchpad path.
+    const buttonLoad = page.waitForResponse(provider+"button");
+    const signInResponse = await page.goto(signIn.href);
+    assert.match(await signInResponse.headerValue("content-security-policy"), /img-src [^;]*data:/);
+    const buttonRequest = (await buttonLoad).request();
+    assert.equal(await buttonRequest.headerValue("referer"),origin+"/");
+    await page.locator("#google iframe").waitFor();
+    assert.equal(await page.locator("#google > button").count(),0);
+    const nonce = await page.evaluate(()=>window.mockGoogle.nonce);
+    assert.match(nonce,/^[0-9a-f]{64}$/);
+    // The real Worker rejects the malformed credential. A retry must get a
+    // new nonce. A passkey must still work in the same dialog.
+    await page.evaluate(()=>window.mockGoogle.callback({credential:"not-a-token"}));
+    const retry = page.getByRole("button",{name:"Retry Google sign-in"});
+    await retry.waitFor();
+    assert.deepEqual(errors.splice(0),["/try/store/auth 401"]);
+    assert.equal((await catalog()).actor.guest,true);
+    await retry.click();
+    await page.locator("#google iframe").waitFor();
+    assert.notEqual(await page.evaluate(()=>window.mockGoogle.nonce),nonce);
+    console.log("Verified on-demand Google button, origin and fresh retry after failure");
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
+    // Separate browser stores. The app can redeem only the code approved
+    // in the existing, authenticated browser and receives its own cookie.
+    const androidContext=await page.context().browser().newContext({
+      ignoreHTTPSErrors:true, userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",
+    });
+    try {
+      const app=await androidContext.newPage();
+      await app.goto(home+"?account=1");
+      await app.click("#android-begin");
+      const code=await app.textContent("#android-code");
+      const href=await app.getAttribute("#android-open","href");
+      assert.match(href,/^\/try\/store\/\?android=[0-9a-f]{64}$/);
+      assert.equal(await app.locator("#google").count(),0);
+      const tab=await page.context().newPage();
+      await tab.goto(new URL(href,origin).href);
+      await tab.fill("#android-pin",code);
+      await tab.click("#android-approve");
+      await tab.getByText("Android connected").waitFor();
+      await tab.close();
+      await app.click("#android-finish");
+      // The cookie is set before the app confirms the profile and navigates.
+      // Closing Chromium's context mid-navigation can hang its shutdown.
+      await app.locator("#notice").filter({hasText:"Signed in to this app"}).waitFor();
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/store/api")).json()).actor.id),actor.id);
+      const appCookie=(await androidContext.cookies(origin)).find(c=>c.name==="__Host-launchpad");
+      const browserCookie=(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
+      assert.ok(appCookie.httpOnly && appCookie.secure && appCookie.value!==browserCookie.value);
+      console.log("Verified Android sign-in with browser approval and independent app session");
+    } finally { await androidContext.close(); }
+
     assert.match(actor.id, /^u-[a-f0-9]{64}$/);
     assert.equal(actor.admin, false);
     assert.deepEqual(namespaces, [actor.id]);
@@ -152,6 +302,100 @@ async function exercise(page, mf) {
     await page.reload();
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
+
+    // The same signed-in browser automatically backs up a local edit. Observe the
+    // actual Worker responses so IndexedDB alone cannot satisfy this test.
+    await page.goto(origin+"/try/player/?app=sheets");
+    await page.waitForSelector('body[data-state="ready"]');
+    const autosave = page.locator("#autosave");
+    if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
+    await page.waitForSelector("#auto-cloud:enabled");
+    assert.equal(await page.isChecked("#auto-cloud"),true);
+    const sheet = async ()=>JSON.parse(await page.textContent("#records")).values.A2;
+    const editSheet = async value=>{
+      await page.fill("#command","set A2 "+value);
+      await page.press("#command","Enter");
+      assert.equal(await sheet(),value);
+    };
+    const progress = async (op,action)=>{
+      const [res] = await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+"/try/player/progress" && r.request().postDataJSON().op===op),
+        action(),
+      ]);
+      const cmd = res.request().postDataJSON();
+      assert.equal(cmd.owner,actor.id);
+      assert.equal(cmd.app,"sheets");
+      assert.equal(res.status(),200,op);
+      assert.match(await res.headerValue("cache-control"),/no-store/);
+      return res.json();
+    };
+    const first = await progress("write",()=>editSheet(86));
+    await page.waitForSelector("#auto-resume:enabled");
+    assert.deepEqual(first.history.map(item=>item.id),[first.head]);
+    await page.waitForSelector("#auto-history button:enabled");
+    // The second automatic write may wait for the ten-second upload window.
+    const secondBackup = await progress("write",()=>editSheet(137));
+    assert.notEqual(secondBackup.head,first.head);
+    assert.deepEqual(secondBackup.history.map(item=>item.id),[secondBackup.head,first.head]);
+
+    page.once("dialog",dialog=>dialog.accept());
+    const older = await progress("read",()=>page.locator("#auto-history button").nth(1).click());
+    assert.equal(older.id,first.head);
+    await page.waitForFunction(()=>JSON.parse(document.getElementById("records").textContent).values.A2===86);
+    // Inspecting an older version must leave the newest remote copy intact.
+    const freshList = ()=>progress("list",()=>page.click("#auto-refresh"));
+    assert.deepEqual(await freshList(),secondBackup);
+    page.once("dialog",dialog=>dialog.accept());
+    await progress("clear",()=>page.click("#auto-clear"));
+    await page.waitForSelector("#auto-clear",{state:"hidden"});
+    assert.deepEqual(await freshList(),{head:null,history:[]});
+    assert.equal(await page.isChecked("#auto-cloud"),false);
+    assert.equal(await page.locator("#auto-history button").count(),0);
+    assert.equal(await sheet(),86);
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
+    await page.waitForSelector("#auto-cloud:enabled");
+    assert.equal(await page.isChecked("#auto-cloud"),false,"Deleting backups opts out across reloads");
+    assert.equal(await sheet(),86);
+    console.log("Verified automatic private Sheets backups, version recovery, opt-out and cloud deletion without losing local work");
+
+    // Oracle: the account used for publication follows the player across
+    // game types. Switching games must preserve a confirmed public profile.
+    for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
+      await page.goto(origin+"/try/player/?app="+game);
+      const card=page.locator(".player-card");
+      await card.locator("summary").waitFor();
+      await page.waitForSelector('.player-card[data-account="launchpad"]');
+      await card.locator("summary").click();
+      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      if(game==="chess"){
+        await card.locator("input").fill("Otter 32");
+        const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
+          r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});
+        await card.locator("button").click();
+        const saved=await receipt.catch(async error=>{
+          console.error("Player save status",await card.innerText());
+          throw error;
+        });
+        assert.equal(saved.status(),200);
+        const record=await saved.json();
+        assert.equal(record.viewer,actor.id);
+        assert.equal(record.people[0].alias,"Otter 32");
+        await card.getByText("Public profile saved.",{exact:true}).waitFor();
+      } else {
+        assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+        const saved=await page.evaluate(async id=>{
+          const res=await fetch("/try/community/profiles",{method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({op:"lookup",ids:[id]})});
+          return (await res.json()).people[0].alias;
+        },actor.id);
+        assert.equal(saved,"Otter 32",game+" server-confirmed alias");
+      }
+    }
+    await page.goto(home);
+    await signedIn(true);
+    console.log("Verified Launchpad account and player name across chess, dice, arcade, garden and gallery");
 
     // Oracle: the release is larger than the inline limit, is stored
     // once in R2, and round-trips byte-for-byte under the current ID.
@@ -235,24 +479,73 @@ async function exercise(page, mf) {
     // A local form must never write to the public room.
     const social = origin+"/try/player/?app=";
     const panel = page.locator("[data-public-room][data-primary]");
-    const publicPosts = [];
+    const publicPosts = [], publicViewers = [];
     page.on("request", req => {
-      if (req.url().startsWith(origin+"/try/graph/api") && req.method()==="POST") publicPosts.push(req.postDataJSON());
+      if (req.url().startsWith(origin+"/try/graph/api") && req.method()==="POST") {
+        publicPosts.push(req.postDataJSON());
+        publicViewers.push(req.headers()["x-id-viewer"]);
+      }
     });
     await page.setViewportSize({width:360,height:800});
     for (const [id,room] of [["irc","chat"],["phpbb","forum"]]) {
       await page.goto(social+id);
-      await panel.locator("textarea").waitFor();
-      const local = page.locator("#surface form");
+      await panel.locator(".public-composer textarea").waitFor();
+      const workspace = page.locator("details#local-workspace");
+      assert.equal(await workspace.evaluate(node=>node.open),false);
+      assert.equal(await workspace.locator("#status, #surface, #controls").count(),3);
+      await workspace.getByText("On this device",{exact:true}).click();
+      const local = workspace.locator("#surface form");
       if (room==="forum") await local.locator("[name=title]").fill("Local heading");
       await local.locator(room==="forum" ? "[name=body]" : "[name=text]").fill("Local only");
       await page.locator(".sem-doc-actions button").first().click();
       assert.match(await page.textContent("#records"),/Local only/);
       assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
-      if (room==="forum") await panel.locator("input").fill("Weekend project");
-      await panel.locator("textarea").fill(body);
-      await panel.locator("button[type=submit]").click();
+      if (room==="forum") await panel.locator('input[aria-label="Topic title"]').fill("Weekend project");
+      await panel.locator(".public-composer textarea").fill(body);
+      // Restoring text is local, including title and long messages. Changing
+      // the public destination cannot carry a draft to the wrong room.
+      const initialCount = publicPosts.length;
+      await panel.getByText("Draft saved on this device",{exact:true}).waitFor();
+      await page.reload();
+      await panel.locator(".public-composer textarea:enabled").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),body);
+      if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"Weekend project");
+      if (room==="forum") {
+        const compose = panel.locator(".public-composer");
+        await compose.getByText("Add category or image").click();
+        await compose.getByLabel("Post category").fill("weekend");
+        await compose.locator("[type=file]").setInputFiles({
+          name:"private.png",mimeType:"image/png",buffer:Buffer.from("private bytes"),
+        });
+        await page.reload();
+        await compose.getByText(/Image missing/).waitFor();
+        assert.equal(await compose.getByLabel("Post category").inputValue(),"weekend");
+        assert.equal(await compose.locator("[type=file]").inputValue(),"");
+        await compose.locator("button[type=submit]").click();
+        await panel.getByText("Reattach the missing image or choose Remove image.",{exact:true}).waitFor();
+        assert.equal(publicPosts.length,initialCount);
+        await compose.getByText("Remove image",{exact:true}).click();
+        await compose.getByLabel("Post category").fill("");
+      }
+      await panel.getByRole("button",{name:"Change room"}).click();
+      const dialog = panel.getByRole("dialog");
+      await dialog.getByLabel("Room name").fill("other-room");
+      await Promise.all([
+        page.waitForURL(url=>url.searchParams.get("room")==="other-room"),
+        dialog.getByRole("button",{name:"Open room"}).click(),
+      ]);
+      await panel.getByLabel("Message to everyone in #other-room").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
+      if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"");
+      const alias = room==="forum" ? "forums" : "chat";
+      await page.goto(social+alias);
+      await panel.locator(".public-composer textarea:enabled").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),body);
+      if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"Weekend project");
+      assert.equal(publicPosts.length,initialCount);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await panel.locator(".public-composer button[type=submit]").click();
       await panel.getByText("Posted publicly.").waitFor();
       if (room==="forum") {
         await panel.getByText("Read full message").click();
@@ -262,16 +555,20 @@ async function exercise(page, mf) {
       const parentId = await panel.locator("li").getAttribute("id");
       const permalink = await panel.getByText("Post link").getAttribute("href");
       assert.equal(new URL(permalink,origin).searchParams.get("thread"),parentId);
-      await panel.locator("textarea").fill("Unfinished room draft");
+      await panel.locator(".public-composer textarea").fill("Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
-      assert.equal(await panel.locator("textarea").inputValue(),"");
-      await panel.locator("textarea").fill("Unfinished reply");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
+      await panel.locator(".public-composer textarea").fill("Unfinished reply");
+      await page.reload();
+      await panel.getByText("Reply publicly",{exact:true}).waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished reply");
+      assert.equal(publicPosts.length,initialCount+1);
       await panel.getByText("Cancel reply").click();
-      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
-      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
-      assert.equal(await panel.locator("input").isVisible(),false);
-      await panel.locator("textarea").fill("See you there");
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished reply");
+      assert.equal(await panel.locator('input[aria-label="Topic title"]').isVisible(),false);
+      await panel.locator(".public-composer textarea").fill("See you there");
       // Oracle: the same draft must keep one delivery identity through
       // both kinds of interruption. Refresh must never submit the draft.
       const count = publicPosts.length;
@@ -283,9 +580,13 @@ async function exercise(page, mf) {
       const replies = () => graphPage(mf, {room, thread:parentId});
       assert.deepEqual((await replies()).items, []);
       await panel.getByText("Refresh",{exact:true}).click();
-      await panel.locator("textarea:enabled").waitFor();
-      assert.equal(await panel.locator("textarea").inputValue(), before.text);
+      await panel.locator(".public-composer textarea:enabled").waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(), before.text);
       assert.equal(publicPosts.length, count);
+      await page.reload();
+      await panel.getByText("Delivery unconfirmed. Send again to retry.",{exact:true}).waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),before.text);
+      assert.equal(publicPosts.length,count);
       const after = await interruptReply(page, panel, "after commit");
       assert.deepEqual(after, before);
       const committed = await replies();
@@ -293,6 +594,10 @@ async function exercise(page, mf) {
       assert.equal(committed.items[0].replyTo, parentId);
       assert.equal(committed.items[0].text, before.text);
       assert.equal(publicPosts.length, count + 1);
+      await page.reload();
+      await panel.getByText("Delivery unconfirmed. Send again to retry.",{exact:true}).waitFor();
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),before.text);
+      assert.equal(publicPosts.length,count+1);
       await panel.getByText("Reply publicly").click();
       await panel.getByText("Posted publicly.", {exact:true}).waitFor();
       assert.deepEqual(publicPosts.slice(count), [before,before]);
@@ -310,7 +615,7 @@ async function exercise(page, mf) {
         await panel.getByRole("button",{name:"Topics",exact:true}).click();
         await panel.getByText("View replies").waitFor();
         assert.equal(await panel.locator("li").count(),1);
-        assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+        assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished room draft");
         await panel.getByText("All posts").click();
         await panel.getByText("See you there").waitFor();
         assert.equal(await panel.locator("li").count(),2);
@@ -319,16 +624,54 @@ async function exercise(page, mf) {
       await page.goto(origin+permalink);
       await panel.getByText("See you there").waitFor();
       assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
       assert.equal(await panel.locator("li").count(),2);
-      await panel.getByTitle("Go to original message").click();
+      const loadedParent = panel.getByRole("button",{name:/^Go to original message by you/});
+      await loadedParent.waitFor();
+      if (room==="chat") assert.match(await loadedParent.textContent(),/Public hello/);
+      await loadedParent.click();
       assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+
+      // Simulate a page where the parent is not loaded. Do not change the
+      // fixture store or the thread request the fallback button will make.
+      const graphRoute = origin+"/try/graph/api**";
+      const omitParent = async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method()!=="GET" || url.searchParams.get("room")!==room ||
+            url.searchParams.has("thread") || url.searchParams.get("details")!=="1")
+          return route.continue();
+        const response = await mf.dispatchFetch(request.url(),{headers:await request.allHeaders()});
+        if (!response.ok) return route.continue();
+        const data = await response.json();
+        assert.ok(Array.isArray(data.items));
+        await route.fulfill({json:{...data,items:data.items.filter(item=>item.id!==parentId)}});
+      };
+      await page.route(graphRoute,omitParent);
+      try {
+        await page.goto(social+id);
+        if (room==="forum") await panel.getByRole("button",{name:"All posts",exact:true}).click();
+        await panel.getByText("See you there").waitFor();
+        assert.equal(await panel.locator("li").count(),1);
+        await panel.getByRole("button",{name:"Go to original message",exact:true}).click();
+        await loadedParent.waitFor();
+        assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      } finally {
+        await page.unroute(graphRoute,omitParent);
+      }
       await page.goto(social+id+"&dns=target.example");
       await page.locator("body[data-state=ready]").waitFor();
       assert.equal(await panel.count(),0);
       console.log("Verified public and local",room);
     }
     assert.equal(publicPosts.length, 6);
+    assert.deepEqual(publicViewers,Array(6).fill(actor.id));
+    for (const app of ["vault","obsidian"]) {
+      await page.goto(social+app+"&room=weekly");
+      await page.locator("body[data-state=ready]").waitFor();
+      assert.equal(await page.locator("[data-public-room] .public-composer textarea").count(),0);
+    }
 
     // Oracle: inserting an opening deal never publishes the game, moves or
     // room settings. Both social surfaces replay the same first roll.
@@ -337,15 +680,15 @@ async function exercise(page, mf) {
     await page.click('#keys [data-key="x"]');
     const roll = await page.textContent("#records");
     const discussion = page.locator("[data-public-room]");
-    await discussion.locator("summary").click();
-    await discussion.locator("textarea").fill("Try this roll");
+    await discussion.locator("summary").first().click();
+    await discussion.locator(".public-composer textarea").fill("Try this roll");
     const insert = discussion.getByRole("button",{name:"Insert starting deal"});
     await insert.click();
     const text = "Try this roll\n"+deal;
     await page.waitForFunction(expected =>
-      document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
+      document.querySelector("[data-public-room]").shadowRoot.querySelector(".public-composer textarea").value===expected,text);
     assert.equal(publicPosts.length,6);
-    await discussion.locator("button[type=submit]").click();
+    await discussion.locator(".public-composer button[type=submit]").click();
     await discussion.getByText("Posted publicly.").waitFor();
     assert.equal(publicPosts.at(-1).room,"weekly");
     assert.equal(publicPosts.at(-1).text,text);
@@ -368,10 +711,10 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
-      await room.locator("input").fill("Private draft title");
-      await room.locator("textarea").fill("Unfinished topic");
+      await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
+      await room.locator(".public-composer textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();
-      await room.locator("textarea").fill("Unfinished reply");
+      await room.locator(".public-composer textarea").fill("Unfinished reply");
       await page.goto(home);
       await page.bringToFront();
       await signedIn(true);
@@ -380,18 +723,22 @@ async function exercise(page, mf) {
       await room.getByText("Refresh", {exact:true}).click();
       await room.getByText("Sign in at Launchpad to post").waitFor();
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
-      assert.equal(await room.locator("textarea").inputValue(), "");
-      assert.equal(await room.locator("input").inputValue(), "");
+      assert.equal(await room.locator(".public-composer textarea").isVisible(),false);
+      assert.equal(await room.getByRole("button",{name:"Reply",exact:true}).count(),0);
+      await room.getByText("Read full message").click();
+      await room.getByText("Weekend project").waitFor();
+      assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
+      assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
       await signedIn(true);
       await room.getByText("Refresh", {exact:true}).click();
-      await room.locator("input:visible").waitFor();
-      assert.equal(await room.locator("textarea").inputValue(), "");
-      assert.equal(await room.locator("input").inputValue(), "");
+      await room.locator('input[aria-label="Topic title"]:visible').waitFor();
+      assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
+      assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
       await room.getByText("Reply", {exact:true}).click();
-      assert.equal(await room.locator("textarea").inputValue(), "");
+      assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
       const records = await graphPage(mf, {room:"forum"});
       assert.equal(records.items.length, 2);
       console.log("Verified interrupted replies, exact paging and draft reset on account change");
@@ -412,7 +759,7 @@ async function exercise(page, mf) {
       const original = await author.elementHandle();
       assert.equal(await author.textContent(),"You");
       await reply.click();
-      await room.locator("textarea").fill("Parked reply");
+      await room.locator(".public-composer textarea").fill("Parked reply");
       await room.getByText("Cancel reply").click();
       const poll = async () => {
         await chatTab.bringToFront();
@@ -447,12 +794,46 @@ async function exercise(page, mf) {
       await reply.click();
       assert.ok(await original.evaluate(node => node.isConnected));
       assert.equal(await author.textContent(),"You");
-      assert.equal(await room.locator("textarea").inputValue(),"");
+      assert.equal(await room.locator(".public-composer textarea").inputValue(),"");
       assert.equal((await graphPage(mf,{room:"weekly"})).items.length,1);
       console.log("Verified empty chat polls refresh authors, reply controls and parked drafts");
     } finally {
       await chatTab.close();
     }
+    // Create a second resident credential last. Chromium's virtual
+    // authenticator automatically picks a credential, while the earlier
+    // chat checks need the original author on every returning sign-in.
+    // Oracle: two verified passkeys keep separate libraries and can be
+    // switched only after an explicit linking confirmation.
+    await page.goto(home+"?account=1");
+    await page.click("#link-id");
+    await page.click("#login");
+    await page.getByText("2 · Prove your other ID").waitFor();
+    await page.locator("#google > button").waitFor(); // Do not consume the linking approval.
+    await page.click("#register");
+    await page.locator("#confirm-link").waitFor();
+    assert.equal((await catalog()).actor.id,actor.id);
+    await page.click("#confirm-link");
+    await page.locator("#switch-1").waitFor();
+    assert.ok(await page.locator("#modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await Promise.all([page.waitForEvent("load"),page.click("#switch-1")]);
+    await signedIn(true);
+    const second=await catalog();
+    assert.notEqual(second.actor.id,actor.id);
+    assert.deepEqual(second.library,[]);
+    await page.click("#manage-ids");
+    await Promise.all([page.waitForEvent("load"),page.click("#switch-0")]);
+    await signedIn(true);
+    assert.deepEqual((await catalog()).library,restored.library);
+    await page.click("#manage-ids");
+    page.once("dialog",d=>d.accept());
+    await page.click("#unlink-1");
+    await page.locator("#unlink-1").waitFor({state:"detached"});
+    await page.locator("#link-id").waitFor();
+    assert.equal(await page.locator("#switch-1").count(),0);
+    await page.click("#close");
+    console.log("Verified passkey linking, separate libraries, switching and disconnect");
+
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {
@@ -473,6 +854,8 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await androidBrowser(browser);
+  await androidGoogle(browser);
   await exercise(await context.newPage(), mf);
 } finally {
   await browser?.close();

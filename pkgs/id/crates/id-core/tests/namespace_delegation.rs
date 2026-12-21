@@ -240,6 +240,8 @@ fn delegation_open_rejects_wrong_graph_and_unknown_payload_fields() {
 
     let payload = b"not an id.ns.delegation record".to_vec();
     let mut wrong_profile_body = opened.envelope().body.clone();
+    // Match the replacement bytes so open() can check the signed profile.
+    wrong_profile_body.payload_length = u64::try_from(payload.len()).unwrap();
     wrong_profile_body.payload_id =
         PayloadId::of(HashProfile::AtlasChunkSha256Utf8, &payload).unwrap();
     let wrong_profile = Envelope::sign(wrong_profile_body, payload, &authority).unwrap();

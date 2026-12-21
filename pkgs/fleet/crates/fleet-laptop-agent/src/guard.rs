@@ -1,6 +1,7 @@
-//! Primary-checkout guards (code#10095). A primary checkout is a
-//! directory whose `.git` is a directory; a linked worktree's `.git` is
-//! a file. Two refusals, both overridable with `LAPTOP_AGENT_PRIMARY_OK=1`:
+//! Primary-checkout guards (code#10095). A primary checkout has a
+//! `.git` directory at its repository root; a linked worktree's `.git` is
+//! a file. Paths inside a primary checkout resolve to that root. Two refusals,
+//! both overridable with `LAPTOP_AGENT_PRIMARY_OK=1`:
 //!
 //! * a job whose working directory is a primary checkout;
 //! * a git mutation (commit, push, reset, ...) whose target is one.
@@ -41,7 +42,22 @@ const MUTATING: &[&str] = &[
 ];
 
 pub fn is_primary_checkout(dir: &Path) -> bool {
-    dir.join(".git").is_dir()
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+
+    for ancestor in dir.ancestors() {
+        let git_marker = ancestor.join(".git");
+        if git_marker.is_dir() {
+            return true;
+        }
+        // Stop at the nearest repository marker. A linked worktree's `.git`
+        // file means its subdirectories must remain eligible.
+        if std::fs::symlink_metadata(&git_marker).is_ok() {
+            return false;
+        }
+    }
+    false
 }
 
 /// Refuse a job that would run inside a primary checkout, or a git
@@ -116,16 +132,91 @@ mod tests {
         assert_eq!(git_mutation(&words("ls -la")), None);
     }
 
+    fn temp_tree(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("la-guard-{name}-{}", std::process::id()))
+    }
+
     #[test]
-    fn a_worktree_is_not_a_primary_checkout() {
-        let dir = std::env::temp_dir().join(format!("la-guard-{}", std::process::id()));
+    fn primary_checkout_root_and_subdirectory_jobs_are_refused() {
+        let dir = temp_tree("primary-subdirectory");
         let primary = dir.join("primary");
-        let worktree = dir.join("worktree");
+        let subdirectory = primary.join("pkgs/fleet");
         std::fs::create_dir_all(primary.join(".git")).unwrap();
-        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&subdirectory).unwrap();
+
+        assert!(
+            is_primary_checkout(&primary),
+            "oracle: primary root is refused"
+        );
+        assert!(
+            is_primary_checkout(&subdirectory),
+            "oracle: a path below the primary root resolves to that primary checkout"
+        );
+        assert!(
+            check_job(Some(primary.to_str().unwrap()), &[]).is_err(),
+            "oracle: cwd at the primary root is rejected"
+        );
+        assert!(
+            check_job(Some(subdirectory.to_str().unwrap()), &[]).is_err(),
+            "oracle: cwd in a primary subdirectory is rejected"
+        );
+        assert!(
+            check_job(
+                None,
+                &[
+                    "git".into(),
+                    "-C".into(),
+                    subdirectory.to_string_lossy().into_owned(),
+                    "commit".into(),
+                ],
+            )
+            .is_err(),
+            "oracle: git -C mutation targeting a primary subdirectory is rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linked_worktree_root_and_subdirectories_remain_allowed() {
+        let dir = temp_tree("linked-worktree-subdirectory");
+        let primary = dir.join("primary");
+        let worktree = primary.join("worktree");
+        let subdirectory = worktree.join("pkgs/fleet");
+        std::fs::create_dir_all(primary.join(".git")).unwrap();
+        std::fs::create_dir_all(&subdirectory).unwrap();
         std::fs::write(worktree.join(".git"), "gitdir: /elsewhere").unwrap();
-        assert!(is_primary_checkout(&primary));
-        assert!(!is_primary_checkout(&worktree));
+
+        assert!(
+            is_primary_checkout(&primary),
+            "oracle: enclosing primary checkout is detected"
+        );
+        assert!(
+            !is_primary_checkout(&worktree),
+            "oracle: linked worktree is allowed"
+        );
+        assert!(
+            !is_primary_checkout(&subdirectory),
+            "oracle: linked-worktree subdirectory remains allowed"
+        );
+        assert!(
+            check_job(Some(subdirectory.to_str().unwrap()), &[]).is_ok(),
+            "oracle: cwd in linked-worktree subdirectory is allowed"
+        );
+        assert!(
+            check_job(
+                None,
+                &[
+                    "git".into(),
+                    "-C".into(),
+                    subdirectory.to_string_lossy().into_owned(),
+                    "commit".into(),
+                ],
+            )
+            .is_ok(),
+            "oracle: git -C mutation targeting a linked-worktree subdirectory is allowed"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

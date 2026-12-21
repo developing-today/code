@@ -51,17 +51,11 @@ _INNER_LINE = (
     " VALUES('table','t','t',0,'CREATE VIRTUAL TABLE t"
     " USING fts5(x, content='chunks')');"
 )
-_OUTER_TEXT = (
-    "before\n"
-    + _INNER_LINE
-    + "\nCREATE TABLE sample (x INTEGER);\nafter"
-)
+_OUTER_TEXT = "before\n" + _INNER_LINE + "\nCREATE TABLE sample (x INTEGER);\nafter"
 SINGLE_QUOTED_DUMP = (
     "BEGIN TRANSACTION;\n"
     "CREATE TABLE notes (id INTEGER, text TEXT);\n"
-    "INSERT INTO notes VALUES(1, '"
-    + _OUTER_TEXT.replace("'", "''")
-    + "');\n"
+    "INSERT INTO notes VALUES(1, '" + _OUTER_TEXT.replace("'", "''") + "');\n"
     "COMMIT;\n"
 ).encode()
 
@@ -118,7 +112,9 @@ class TestRepairDumpBoundary(unittest.TestCase):
         mod = load_module()
         for dump in (ISSUE_DUMP, SINGLE_QUOTED_DUMP):
             with self.subTest(dump=dump[:40]):
-                self.assertEqual(rebuild_rows(run_filter(mod, dump)), rebuild_rows(dump))
+                self.assertEqual(
+                    rebuild_rows(run_filter(mod, dump)), rebuild_rows(dump)
+                )
 
     def test_genuine_schema_repair_still_repaired_after_literal(self):
         mod = load_module()
