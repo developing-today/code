@@ -157,3 +157,35 @@ expect match FrameDelta.compose([0, 1], [], [], 1) {
     Err(FrameDelta.Failure.OverBudget) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    measurement_old = List.repeat(0.U8, 12)
+    measurement_next = List.append(List.take_first(measurement_old, 11), 1)
+    match (
+        FrameDelta.measure_between(measurement_old, measurement_next, 12),
+        FrameDelta.encode_between(measurement_old, measurement_next, 12),
+    ) {
+        (Ok(measured), Ok(wire)) => match measured.smaller {
+            FrameDelta.Storage.Sparse => measured.raw_bytes == 12 and measured.sparse_bytes == 8
+                and measured.changed == 1 and measured.sparse_bytes == List.len(wire)
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match (
+    FrameDelta.measure_between([0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 1], 8),
+    FrameDelta.measure_between([], [], 0),
+    FrameDelta.measure_between([0, 0], [1, 1], 1),
+    FrameDelta.measure_between([0], [0, 1], 2),
+) {
+    (Ok(equal_size), Ok(empty_size), Err(FrameDelta.Failure.OverBudget), Err(FrameDelta.Failure.LengthMismatch)) =>
+        match (equal_size.smaller, empty_size.smaller) {
+            (FrameDelta.Storage.Raw, FrameDelta.Storage.Raw) =>
+                equal_size.raw_bytes == equal_size.sparse_bytes and empty_size.raw_bytes == 0
+                and empty_size.sparse_bytes == 5 and empty_size.changed == 0
+            _ => Bool.False
+        }
+    _ => Bool.False
+}

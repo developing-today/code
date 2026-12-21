@@ -65,3 +65,9 @@ half-open decoded byte window without expanding the surrounding bytes.
 The complete stream must still be valid and fit the expanded-byte
 budget; corruption after the requested window is not ignored. Empty
 windows at the end are allowed. An out-of-bounds window is not clipped.
+
+`FrameDelta.measure_between(old, next, max_bytes)` reports raw bytes,
+the exact v1 sparse envelope size, and changed-byte count without
+allocating a delta. Its recommendation prefers raw on ties; raw
+does not require a base. The sizes exclude any additional framing,
+and do not create or change a wire format.
