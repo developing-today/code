@@ -36,6 +36,7 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
+use id_core::id_shape::ContentId;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::waiting::{AuthorKey, WaitingLimits};
@@ -476,25 +477,50 @@ impl LocalEvents {
     }
 
     fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+        self.admit_local_event_with_talk_body_material(event, body, None)
+    }
+
+    fn admit_local_event_with_talk_body_material(
+        &self,
+        event: &Event,
+        body: Option<&[u8]>,
+        talk_material: Option<(&ContentId, &[u8])>,
+    ) -> Result<Hash> {
+        if body.is_none() && talk_material.is_some() {
+            bail!("talk body material requires an event body");
+        }
         let envelope = self.envelope_for(event)?;
         let operation_id = OperationId::new(format!("local-event-{}", event.id.to_hex()))?;
 
         let mut rejection = None;
         let outcome = match self.store.write(|store| {
-            self.admission
-                .events
-                .admit_with_body(
+            let outcome = match (body, talk_material) {
+                (Some(body), Some((commitment, material))) => {
+                    self.admission.events.admit_with_talk_body_material(
+                        store,
+                        operation_id,
+                        &envelope,
+                        body,
+                        commitment,
+                        material,
+                        &self.admission.context,
+                        now_ms(),
+                    )
+                }
+                (None, Some(_)) => unreachable!("validated before entering the store"),
+                (body, None) => self.admission.events.admit_with_body(
                     store,
                     operation_id,
                     &envelope,
                     body,
                     &self.admission.context,
                     now_ms(),
-                )
-                .map_err(|error| {
-                    rejection = Some(error.to_string());
-                    TraitStoreError::Unsupported("local producer admission refused")
-                })
+                ),
+            };
+            outcome.map_err(|error| {
+                rejection = Some(error.to_string());
+                TraitStoreError::Unsupported("local producer admission refused")
+            })
         }) {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -1850,6 +1876,57 @@ mod tests {
             events.set_tag(published.id, "topic", Some("mine")).unwrap();
             let (cleared, _) = events.clear_tag(published.id, "topic").unwrap();
             assert_eq!(cleared, 1);
+        }
+    }
+
+    #[test]
+    fn test_reopened_writer_preserves_backlink_at_the_after_boundary() {
+        // The v1 after cap trims dependency names, not stored author heads.
+        // The writer's own latest event must survive separately as its backlink.
+        for foreign in [32u8, 33] {
+            let dir = tempfile::TempDir::new().unwrap();
+            for byte in 1..=foreign {
+                foreign_claim(dir.path(), byte, id(200), "topic");
+            }
+            let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
+            let first = writer.create_note("text/plain", b"first").unwrap();
+            let author = writer.author();
+            let before: Vec<_> = writer
+                .frontier()
+                .unwrap()
+                .into_iter()
+                .filter(|head| head.author != author)
+                .collect();
+            assert_eq!(before.len(), usize::from(foreign));
+            let expected: Vec<_> = before
+                .iter()
+                .take(MAX_AFTER)
+                .map(|head| head.event)
+                .collect();
+            drop(writer);
+
+            let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
+            let second = writer.create_note("text/plain", b"second").unwrap();
+            let applied = writer
+                .read_store(|store| store.applied_events(&author, None, None, usize::MAX))
+                .unwrap();
+            let event = applied.iter().find(|event| event.id == second).unwrap();
+            assert_eq!(event.header.backlink, Some(first));
+            assert_eq!(event.header.extensions.after, expected);
+            assert!(!event.header.extensions.after.contains(&first));
+            let frontier = writer.frontier().unwrap();
+            assert!(
+                frontier
+                    .iter()
+                    .any(|head| head.author == author && head.event == second)
+            );
+            assert_eq!(
+                frontier
+                    .into_iter()
+                    .filter(|head| head.author != author)
+                    .collect::<Vec<_>>(),
+                before
+            );
         }
     }
 

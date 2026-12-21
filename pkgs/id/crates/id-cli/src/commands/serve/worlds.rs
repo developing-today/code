@@ -971,6 +971,11 @@ pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) ->
     let Ok(dir) = serving_world_dir(root, name, partition) else {
         return false;
     };
+    // The sidecar is terminal lifecycle state. Malformed tombstones fail
+    // closed too: discovery cannot make a deleted or ambiguous world visible.
+    if !matches!(id_worlds::world_store::read_world_tombstone(&dir), Ok(None)) {
+        return false;
+    }
     match partition {
         None => dir.join("journal.jsonl").is_file(),
         Some(partition) => id_worlds::world_store::world_bound_to_partition(&dir, name, partition),

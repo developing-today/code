@@ -42,7 +42,7 @@ const policy=["default-src 'none'","script-src 'sha256-"+hash+"' 'wasm-unsafe-ev
 const css=await read("reach/reach.css");
 const notices=await read("player/club/iroh-notices.txt");
 const html=(await read("reach/index.html"))
-  .replace('<link rel="stylesheet" href="./reach.css">',()=>
+  .replace(/<link rel="stylesheet" href="\.\/reach\.css"\s*\/?>/,()=>
     '<meta http-equiv="Content-Security-Policy" content="'+policy+'"><style>'+css+'</style>')
   .replace('<script type="module" src="./app.mjs"></script>',()=>'<script type="module">'+app+'</script>')
   .replace("Share invitations only", "Cloudflare opens the hosted game. Share invitations only")

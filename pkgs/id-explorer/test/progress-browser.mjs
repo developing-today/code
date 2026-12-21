@@ -63,7 +63,7 @@ async function exercise(browser, server, mf) {
         export function backupsEnabled() { return !localStorage.getItem("pause-test"); }
       `);
     }
-    assert.ok(path.startsWith(player) || path === "/try/community/target.mjs", path);
+    assert.ok(path.startsWith(player) || ["/try/community/target.mjs","/try/community/portraits.mjs"].includes(path), path);
     const file = root + (path === player ? path + "index.html" : path);
     const body = await readFile(file);
     res.writeHead(200, {"content-type":mime[file.split(".").pop()]});

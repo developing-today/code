@@ -241,21 +241,22 @@ export function targetInfo(target,forum) {
   return box;
 }
 
-export function preview(source,conversationURL,contentURL) {
+export function preview(source,conversationURL,contentURL,byline) {
   const block = el("blockquote",null,{class:"source"});
   const pack = source.room === "connections";
   const href = pack ? contentURL({id:source.id,object:{kind:"pack"}}) : conversationURL(source.room,source.id,undefined,source.target);
-  block.append(link("From #"+source.room+" · "+source.actor.slice(-10)+" ↗",href));
+  block.append(link("From #"+source.room+" ↗",href),
+    byline?.(source.actor) ?? el("bdi",source.actor.slice(-10),{title:source.actor}));
   if (source.text) block.append(el("div",Array.from(source.text).slice(0,360).join(""),{dir:"auto"}));
   else block.append(el("div",source.object?.label || "Open original for full content"));
   if (source.target) block.append(targetLink(source.target,"On "+source.target));
   return block;
 }
 
-export function enrich(row,item,conversationURL,contentURL,viewerOptions) {
+export function enrich(row,item,conversationURL,contentURL,viewerOptions,byline) {
   if (item.category) row.append(el("span","#"+item.category,{class:"tag"}));
   if (item.target) row.append(targetLink(item.target,"On "+item.target));
-  if (item.quoted) row.append(preview(item.quoted,conversationURL,contentURL));
+  if (item.quoted) row.append(preview(item.quoted,conversationURL,contentURL,byline));
   if (typeof item.image === "string" && graphId.test(item.image) && connected()) {
     const figure = el("figure");
     const href = "/try/graph/api?image="+encodeURIComponent(item.image);

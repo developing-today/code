@@ -77,7 +77,7 @@
 // checkout this script runs from; a deployed copy sets it explicitly).
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, open, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
@@ -633,6 +633,11 @@ function aaRawFromRows(rows: unknown): AaRawPayload | null {
   return rows[0].aa as AaRawPayload;
 }
 
+export function aaLastGoodFallback(lastGood: AaSection | null, reason: string, generatedAt: string): AaFeedSection {
+  const safeReason = sanitizeCollectionError(reason);
+  return lastGood ? { ...lastGood, stale: true, staleReason: safeReason } : aaAbsent(safeReason, generatedAt);
+}
+
 /** Fetch one explicitly selected batch payload from the existing Turso store. */
 async function fetchAaPayload(
   batch: string,
@@ -670,8 +675,7 @@ async function fetchAaPayload(
 async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
   const lastGood = await readAaLastGood();
   const fingerprint = await opencodeConfigFingerprint();
-  const degrade = (reason: string): AaFeedSection =>
-    lastGood ? { ...lastGood.section, stale: true, staleReason: reason } : aaAbsent(reason, generatedAt);
+  const degrade = (reason: string): AaFeedSection => aaLastGoodFallback(lastGood?.section ?? null, reason, generatedAt);
   // Batch-independent config reads, done once for every assembly.
   let configText: string | null = null;
   try {
@@ -892,6 +896,19 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     section: withIndex,
   });
   return withIndex;
+}
+
+/** Describe the collection attempt independently of whether a useful
+ *  last-good payload is still available to serve. */
+export function aaCollectionOutcome(section: AaFeedSection): { status: "ok" | "error"; error?: string } {
+  if (section.status === "absent") return { status: "error", error: section.reason };
+  if (section.stale) {
+    return {
+      status: "error",
+      error: section.staleReason ?? "AA refresh failed; serving the last good payload",
+    };
+  }
+  return { status: "ok" };
 }
 
 export async function main(): Promise<void> {
@@ -1387,9 +1404,12 @@ export async function main(): Promise<void> {
     collectedAa.status === "absent"
       ? { ...collectedAa, reason: sanitizeCollectionError(collectedAa.reason) }
       : collectedAa;
-  if (aa.status === "absent") {
-    console.error(`collector: AA section absent (${sanitizeCollectionError(aa.reason)})`);
-    markSection("aa", "error", aa.reason);
+  const aaOutcome = aaCollectionOutcome(aa);
+  if (aaOutcome.status === "error") {
+    console.error(
+      `collector: AA ${aa.status === "absent" ? "section absent" : "refresh failed; serving last good payload"} (${sanitizeCollectionError(aaOutcome.error)})`,
+    );
+    markSection("aa", "error", aaOutcome.error);
   } else {
     markSection("aa", "ok");
   }
