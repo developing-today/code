@@ -632,6 +632,40 @@ mod tests {
         );
     }
 
+    fn assert_dictionary_free_zlib_wrapper(payload: &[u8], adler: u32) {
+        // RFC 1950 §2.2: the two-byte header and the big-endian checksum
+        // are checkable without relying on the compressor's own decoder.
+        assert!(payload.len() >= 6);
+        let [cmf, flg] = [payload[0], payload[1]];
+        assert_eq!(cmf & 0x0f, 8, "compression method must be DEFLATE");
+        assert!(cmf >> 4 <= 7, "window exceeds the RFC 1950 limit");
+        assert_eq!(u16::from_be_bytes([cmf, flg]) % 31, 0, "invalid FCHECK");
+        assert_eq!(
+            flg & 0x20,
+            0,
+            "Kitty RGBA does not send a preset dictionary"
+        );
+        assert_eq!(
+            &payload[payload.len() - 4..],
+            adler.to_be_bytes().as_slice()
+        );
+    }
+
+    #[test]
+    fn test_kitty_zlib_encoder_framing_and_adler32_vectors() {
+        // With an all-zero input s1 remains 1; s2 is the byte count mod
+        // 65521. The all-255 vector wraps both sums and distinguishes byte order.
+        for (input, checksum) in [
+            (vec![], 0x0000_0001),
+            (vec![0; 4], 0x0004_0001),
+            (vec![0; 65_521], 0x0000_0001),
+            (vec![255; 1024], 0x79a6_fc2e),
+        ] {
+            assert_dictionary_free_zlib_wrapper(&zlib(&input).unwrap(), checksum);
+        }
+        assert_dictionary_free_zlib_wrapper(&unb64(RGBA_ZLIB_QUERY_PAYLOAD), 0x0004_0001);
+    }
+
     #[test]
     fn compressed_rgba_inflates_back_to_the_pixels() {
         let pixels: Vec<u8> = (0..64 * 64 * 4_u32)

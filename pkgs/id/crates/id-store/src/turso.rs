@@ -186,6 +186,10 @@ pub const STORE_TABLES: &[StoreTable] = &[
         name: "first_receipts",
         kind: TableKind::Single,
     },
+    StoreTable {
+        name: "talk_body_material",
+        kind: TableKind::Single,
+    },
 ];
 
 /// The kind of the named store table.

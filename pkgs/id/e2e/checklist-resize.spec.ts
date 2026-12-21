@@ -43,25 +43,33 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (server?.listening) {
     server.closeAllConnections?.();
-    await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+    await new Promise<void>((resolveClose, reject) =>
+      server.close((error) => (error ? reject(error) : resolveClose())),
+    );
   }
 });
 
 async function records(page: import("@playwright/test").Page, sessionId: string) {
   return page.evaluate((id) => {
-    const result = (window as Window & {
-      checklistRecords: (sessionId: string) => { ops: number; items: number; last_msg: string };
-    }).checklistRecords(id);
+    const result = (
+      window as Window & {
+        checklistRecords: (sessionId: string) => { ops: number; items: number; last_msg: string };
+      }
+    ).checklistRecords(id);
     return { ops: result.ops, items: result.items, last_msg: result.last_msg };
   }, sessionId);
 }
 
 async function expectWasmReady(page: import("@playwright/test").Page) {
   const host = page.locator("roc-wasm-app");
-  await expect.poll(() => host.evaluate((element: HTMLElement & { sessionState: string }) => ({
-    state: element.sessionState,
-    shadowText: element.shadowRoot?.textContent?.trim() ?? "",
-  }))).toMatchObject({ state: "ready" });
+  await expect
+    .poll(() =>
+      host.evaluate((element: HTMLElement & { sessionState: string }) => ({
+        state: element.sessionState,
+        shadowText: element.shadowRoot?.textContent?.trim() ?? "",
+      })),
+    )
+    .toMatchObject({ state: "ready" });
 }
 
 async function expectChecklistReady(page: import("@playwright/test").Page) {
@@ -117,11 +125,13 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await edit.pressSequentially(" weekly plan");
   await expect(edit).toHaveValue("Reconcile the weekly plan");
   await first.getByRole("button", { name: "Save edit" }).click();
-  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({
-    ops: 3,
-    items: 2,
-    last_msg: "EDITED task-1 superseded=1",
-  });
+  await expect
+    .poll(async () => records(first, "checklist-primary"))
+    .toMatchObject({
+      ops: 3,
+      items: 2,
+      last_msg: "EDITED task-1 superseded=1",
+    });
   await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect(first.getByRole("table")).toContainText("Reconcile the weekly plan");
 
@@ -137,7 +147,9 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2 });
 });
 
-test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-equivalent 200% and RTL", async ({ page }) => {
+test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-equivalent 200% and RTL", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 1600 });
   await page.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
   await expectWasmReady(page);
@@ -153,9 +165,18 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
     element.focus();
     element.setSelectionRange(11, 11);
   });
-  const checkpoint = await page.evaluate(() => (window as Window & {
-    checklistCheckpoint: (sessionId: string) => { snapshot: string; draft: string; focus: string; selectionStart: number };
-  }).checklistCheckpoint("checklist-primary"));
+  const checkpoint = await page.evaluate(() =>
+    (
+      window as Window & {
+        checklistCheckpoint: (sessionId: string) => {
+          snapshot: string;
+          draft: string;
+          focus: string;
+          selectionStart: number;
+        };
+      }
+    ).checklistCheckpoint("checklist-primary"),
+  );
   expect(checkpoint.draft).toBe("Finish the report tomorrow");
   expect(checkpoint.focus).toBe("Edit task");
 
@@ -166,7 +187,10 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
     await expectWasmReady(restartedPage);
     await restartedPage.evaluate((saved) => {
       const win = window as Window & {
-        checklistRestore: (sessionId: string, checkpoint: { snapshot: string; draft: string; focus: string; selectionStart: number }) => void;
+        checklistRestore: (
+          sessionId: string,
+          checkpoint: { snapshot: string; draft: string; focus: string; selectionStart: number },
+        ) => void;
       };
       win.checklistRestore("checklist-restarted", saved);
       document.documentElement.dir = "rtl";
@@ -193,11 +217,13 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
 
     await restoredEdit.pressSequentially("!");
     await restartedPage.getByRole("button", { name: "Save edit" }).click();
-    await expect.poll(async () => records(restartedPage, "checklist-restarted")).toMatchObject({
-      ops: 2,
-      items: 1,
-      last_msg: "EDITED resume-1 superseded=1",
-    });
+    await expect
+      .poll(async () => records(restartedPage, "checklist-restarted"))
+      .toMatchObject({
+        ops: 2,
+        items: 1,
+        last_msg: "EDITED resume-1 superseded=1",
+      });
     await expect(restartedPage.getByRole("button", { name: "Edit selected task" })).toBeVisible();
     await expect(restartedPage.getByRole("table")).toContainText("Finish the !report tomorrow");
     await expect.poll(async () => records(restartedPage, "checklist-restarted")).toMatchObject({ ops: 2, items: 1 });

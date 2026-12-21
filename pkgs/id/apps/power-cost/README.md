@@ -5,3 +5,5 @@
 Enter average watts while running (0.1–99999.9), decimal hours per day (0–24, up to two decimal places), whole days (1–366) and cents per kWh (0–999.999). Enter 1.5 hours for 90 minutes. The app rounds displayed energy to thousandths of a kWh and costs to cents after multiplying the full unrounded energy by a flat rate. Fixed charges and taxes are separate.
 
 Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
+
+Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.

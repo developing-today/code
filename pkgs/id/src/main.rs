@@ -469,6 +469,7 @@ async fn main() -> Result<()> {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -485,6 +486,7 @@ async fn main() -> Result<()> {
                 no_default_topic,
                 no_relay,
                 no_mdns,
+                dht,
                 abuse,
             };
             cmd_peers(node, options).await
