@@ -321,6 +321,39 @@
               "namepath": "id::root::lockfiles",
               "shebang": false
             },
+            "mac-switch": {
+              "attributes": [{ "group": "darwin" }, "positional-arguments"],
+              "body": [
+                ["#!/usr/bin/env bash"],
+                ["set -euo pipefail"],
+                ["exec python3 -I scripts/mac-switch.py \"$@\""]
+              ],
+              "dependencies": [],
+              "doc": "Reuse the local darwin-nix Python controller, without a circular flake input",
+              "name": "mac-switch",
+              "parameters": [
+                {
+                  "default": null,
+                  "export": false,
+                  "flag": false,
+                  "help": null,
+                  "kind": "star",
+                  "long": null,
+                  "max": null,
+                  "min": null,
+                  "multiple": false,
+                  "name": "args",
+                  "pattern": null,
+                  "short": null,
+                  "value": null
+                }
+              ],
+              "priors": 0,
+              "private": false,
+              "quiet": false,
+              "namepath": "id::root::mac-switch",
+              "shebang": true
+            },
             "mcpx-daemon": {
               "attributes": [{ "group": "util" }],
               "body": [["mcpx daemon run"]],
@@ -3362,11 +3395,7 @@
           "group": "id"
         }
       ],
-      "body": [
-        [
-          "just --justfile pkgs/id/justfile crash-gate"
-        ]
-      ],
+      "body": [["just --justfile pkgs/id/justfile crash-gate"]],
       "dependencies": [],
       "doc": "Run the identity module crash-safety gate through its module justfile.",
       "name": "crash-gate",
@@ -3626,6 +3655,35 @@
       "namepath": "lockfiles",
       "shebang": false
     },
+    "mac-switch": {
+      "attributes": [{ "group": "darwin" }, "positional-arguments"],
+      "body": [["#!/usr/bin/env bash"], ["set -euo pipefail"], ["exec python3 -I scripts/mac-switch.py \"$@\""]],
+      "dependencies": [],
+      "doc": "Reuse the local darwin-nix Python controller, without a circular flake input",
+      "name": "mac-switch",
+      "parameters": [
+        {
+          "default": null,
+          "export": false,
+          "flag": false,
+          "help": null,
+          "kind": "star",
+          "long": null,
+          "max": null,
+          "min": null,
+          "multiple": false,
+          "name": "args",
+          "pattern": null,
+          "short": null,
+          "value": null
+        }
+      ],
+      "priors": 0,
+      "private": false,
+      "quiet": false,
+      "namepath": "mac-switch",
+      "shebang": true
+    },
     "mcpx-daemon": {
       "attributes": [{ "group": "util" }],
       "body": [["mcpx daemon run"]],
@@ -3872,22 +3930,7 @@
         }
       ],
       "body": [
-        [
-          "just --justfile pkgs/id/justfile test-shard-sandbox ",
-          [
-            [
-              "variable",
-              "SHARD"
-            ]
-          ],
-          " ",
-          [
-            [
-              "variable",
-              "COUNT"
-            ]
-          ]
-        ]
+        ["just --justfile pkgs/id/justfile test-shard-sandbox ", [["variable", "SHARD"]], " ", [["variable", "COUNT"]]]
       ],
       "dependencies": [],
       "doc": "Run one identity test shard through its module justfile.",

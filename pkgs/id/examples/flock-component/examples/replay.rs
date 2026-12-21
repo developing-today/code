@@ -53,14 +53,17 @@ fn main() -> wasmtime::Result<()> {
         start.elapsed()
     );
     let inputs: Vec<_> = (1..=1024).map(observation).collect();
-    for width in [1usize, 64, 256] {
+    for width in [1usize, 7, 64, 255, 256] {
         let init = Instant::now();
         let (mut store, flight) = session(&engine, &component)?;
         let ready = init.elapsed();
         let mut calls = 0;
         let mut total = std::time::Duration::ZERO;
         let mut cold = None;
-        for batch in inputs.chunks_exact(width) {
+        let mut count = 0;
+        let mut last_batch = 0;
+        for batch in inputs.chunks(width) {
+            last_batch = batch.len();
             store.set_fuel(1_000_000_000)?;
             let now = Instant::now();
             let reply = run_checked(batch[0].tick, batch, |first, records| {
@@ -73,7 +76,10 @@ fn main() -> wasmtime::Result<()> {
                 total += dt;
             }
             let rows = reply.map_err(|e| wasmtime::Error::msg(format!("replay failed: {e:?}")))?;
+            assert_eq!(rows.len(), batch.len());
             for row in rows {
+                assert_eq!(row.tick as usize, count + 1);
+                count += 1;
                 let text = format!(
                     "FLOCK1 {} {} {} {} {} {}",
                     row.tick, row.cohesion, row.alignment, row.separation, row.wind_x, row.wind_y
@@ -82,8 +88,11 @@ fn main() -> wasmtime::Result<()> {
             }
             calls += 1;
         }
+        assert_eq!(count, expected.len(), "every oracle row must be exercised");
+        assert_eq!(calls as usize, inputs.len().div_ceil(width));
+        assert_eq!(last_batch, (inputs.len() - 1) % width + 1);
         println!(
-            "PASS width={width} calls={calls} init={ready:?} first={cold:?} warm_mean={:?} input_bytes={} output_bytes={}",
+            "PASS width={width} calls={calls} rows={count} last_batch={last_batch} init={ready:?} first={cold:?} warm_mean={:?} max_input_bytes={} max_output_bytes={}",
             total / (calls - 1),
             width * 32,
             width * 24
@@ -108,7 +117,25 @@ fn main() -> wasmtime::Result<()> {
         flight.call_run(&mut store, first, records)
     });
     assert!(matches!(trapped, Err(FlightCallError::Backend(_))));
-    // Never reuse a store after a trap. Observe the fresh session at tick 0.
+    // Rebuild only from the caller's accepted prefix. The trapped store is
+    // never used again; compare the rebuilt prefix and new rows independently.
+    drop(store);
+    let (mut rebuilt, flight) = session(&engine, &component)?;
+    for batch in [&inputs[..2], &inputs[2..5]] {
+        let rows = run_checked(batch[0].tick, batch, |first, records| {
+            flight.call_run(&mut rebuilt, first, records)
+        })
+        .map_err(|err| wasmtime::Error::msg(format!("recovery replay failed: {err:?}")))?;
+        for (row, input) in rows.iter().zip(batch) {
+            let text = format!(
+                "FLOCK1 {} {} {} {} {} {}",
+                row.tick, row.cohesion, row.alignment, row.separation, row.wind_x, row.wind_y
+            );
+            assert_eq!(text, expected[input.tick as usize - 1]);
+        }
+    }
+    println!("PASS fresh-store replay after fuel trap: 2 accepted rows, 3 continued rows");
+    // Observe a separately initialized fresh session at tick 0.
     let (mut fresh, start) = session(&engine, &component)?;
     let mut zero = observation(1);
     zero.tick = 0;
@@ -138,7 +165,14 @@ fn main() -> wasmtime::Result<()> {
     assert_eq!(rows.len(), 1);
     let r = &rows[0];
     assert_eq!(
-        (r.tick, r.cohesion, r.alignment, r.separation, r.wind_x, r.wind_y),
+        (
+            r.tick,
+            r.cohesion,
+            r.alignment,
+            r.separation,
+            r.wind_x,
+            r.wind_y
+        ),
         (32, 8, 16, 10, -5, 5)
     );
     println!("PASS atomic refusal, replayed tick, fuel trap, initial and resumed rows");

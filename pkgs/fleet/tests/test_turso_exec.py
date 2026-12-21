@@ -26,7 +26,9 @@ class TursoExecD1RouteTest(unittest.TestCase):
         path.write_text("SELECT 1\n", encoding="utf-8")
         settings = Path(directory) / ".config" / "turso" / "settings.json"
         settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({"token": "platform-token-for-test"}), encoding="utf-8")
+        settings.write_text(
+            json.dumps({"token": "platform-token-for-test"}), encoding="utf-8"
+        )
         return path
 
     @staticmethod
@@ -66,7 +68,9 @@ class TursoExecD1RouteTest(unittest.TestCase):
             }
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
+                patch.object(
+                    sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]
+                ),
                 patch.object(TURSO_EXEC, "req", side_effect=fake_req),
                 patch("subprocess.run") as subprocess_run,
                 contextlib.redirect_stdout(io.StringIO()),
@@ -89,7 +93,9 @@ class TursoExecD1RouteTest(unittest.TestCase):
             }
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
+                patch.object(
+                    sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]
+                ),
                 patch.object(
                     TURSO_EXEC,
                     "req",
@@ -129,7 +135,10 @@ class TursoExecD1RouteTest(unittest.TestCase):
             ):
                 TURSO_EXEC.main()
 
-            self.assertIn("https://api.turso.tech/v1/organizations/dezren39/databases/other-db/auth/tokens", calls[0][1])
+            self.assertIn(
+                "https://api.turso.tech/v1/organizations/dezren39/databases/other-db/auth/tokens",
+                calls[0][1],
+            )
             self.assertEqual(
                 calls[1][1],
                 "https://other-db-dezren39.aws-us-east-1.turso.io/v2/pipeline",
@@ -143,10 +152,19 @@ class TursoExecD1RouteTest(unittest.TestCase):
                 patch.object(
                     sys,
                     "argv",
-                    ["turso-exec.py", "fleet-queue", "/missing/query.sql", "--unexpected"],
+                    [
+                        "turso-exec.py",
+                        "fleet-queue",
+                        "/missing/query.sql",
+                        "--unexpected",
+                    ],
                 ),
-                patch("builtins.open", side_effect=AssertionError("opened before parse")),
-                patch.object(Path, "read_text", side_effect=AssertionError("read before parse")),
+                patch(
+                    "builtins.open", side_effect=AssertionError("opened before parse")
+                ),
+                patch.object(
+                    Path, "read_text", side_effect=AssertionError("read before parse")
+                ),
                 patch.object(TURSO_EXEC, "req") as request,
                 patch("subprocess.run") as subprocess_run,
                 contextlib.redirect_stderr(io.StringIO()),
@@ -157,6 +175,85 @@ class TursoExecD1RouteTest(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             request.assert_not_called()
             subprocess_run.assert_not_called()
+
+
+class TursoExecValidationTest(unittest.TestCase):
+    def make_sql_file(self, directory):
+        path = Path(directory) / "query.sql"
+        path.write_text("SELECT 1\n", encoding="utf-8")
+        settings = Path(directory) / ".config" / "turso" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(
+            json.dumps({"token": "platform-token-for-test"}), encoding="utf-8"
+        )
+        return path
+
+    @staticmethod
+    def pipeline_reply():
+        return json.dumps({"results": []})
+
+    def test_missing_extra_and_malformed_arguments_fail_before_io(self):
+        invalid = [
+            [],
+            ["other-db"],
+            ["other-db", "query.sql", "extra"],
+            ["--unknown", "other-db", "query.sql"],
+            ["other-db", "--unknown"],
+        ]
+        for argv in invalid:
+            with (
+                self.subTest(argv=argv),
+                patch.object(TURSO_EXEC, "read_statements") as read_sql,
+                patch.object(TURSO_EXEC, "legacy_turso_query") as turso_query,
+                patch.object(TURSO_EXEC, "fleet_queue_query") as queue_query,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as raised:
+                    TURSO_EXEC.main(argv)
+                self.assertEqual(raised.exception.code, 2)
+                read_sql.assert_not_called()
+                turso_query.assert_not_called()
+                queue_query.assert_not_called()
+
+    def test_unreadable_sql_fails_before_credentials_or_network(self):
+        with (
+            patch.object(Path, "read_text", side_effect=OSError("query unavailable")),
+            patch.object(TURSO_EXEC, "req") as request,
+            patch("subprocess.run") as subprocess_run,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(TURSO_EXEC.main(["other-db", "missing.sql"]), 1)
+            request.assert_not_called()
+            subprocess_run.assert_not_called()
+
+    def test_valid_sql_is_read_before_credentials_and_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sql_file = self.make_sql_file(directory)
+            events = []
+            original_read_text = Path.read_text
+
+            def recording_read_text(path, *args, **kwargs):
+                if str(path) == str(sql_file):
+                    events.append("sql")
+                elif str(path).endswith(".config/turso/settings.json"):
+                    events.append("credentials")
+                return original_read_text(path, *args, **kwargs)
+
+            def fake_req(method, url, token, body=None, **kwargs):
+                events.append("network")
+                if "/auth/tokens" in url:
+                    return 200, json.dumps({"jwt": "legacy-database-token"})
+                return 200, self.pipeline_reply()
+
+            with (
+                patch.dict(os.environ, {"HOME": directory}, clear=True),
+                patch.object(Path, "read_text", recording_read_text),
+                patch.object(TURSO_EXEC, "req", side_effect=fake_req),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(TURSO_EXEC.main(["other-db", str(sql_file)]), 0)
+
+            self.assertEqual(events, ["sql", "credentials", "network", "network"])
 
 
 if __name__ == "__main__":

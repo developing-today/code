@@ -11,22 +11,24 @@ export const bundled = [
     // Reach uses the same pure WASM guest in its own sailing client.
     // All sectors belong to one ocean, with no launch-time shard choice.
     const reach = x.id === "aurora-reach";
+    const studio = x.id === "sprite-studio";
     const notebook = x.id === "notebook";
     return {
       ...x, namespace:"id", name:x.id, kind:"app", featured:false,
       description:notebook ? "Mix notes and calculations. Edit cells, run them in order or by dependency, and save a Jupyter notebook file." :
         game?.description ?? x.description,
       asset, filename:asset?.split("/").pop() ?? null,
-      launch:reach ? "/try/reach/" : x.id==="sky-courier" ? "/try/haven/" : x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
+      launch:studio ? "/try/sprites/" : reach ? "/try/reach/" : x.id==="sky-courier" ? "/try/haven/" : x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
       topology:reach ? "global" : "local", shards:1, capacity:null, audience:reach ? "Solo sailors and shared crews" : "", image:"", video:"",
-      required:reach ? ["WebAssembly","Canvas"] : x.service ? [] : ["WebAssembly"],
+      required:studio ? ["Canvas"] : reach ? ["WebAssembly","Canvas"] : x.service ? [] : ["WebAssembly"],
       optional:notebook ? ["Local storage"] :
-        reach || x.id==="sky-courier" ? ["Network","Local storage"] : x.permissions, pages:[],
-      degraded:notebook ? "The browser runs Roclet expressions locally. Python kernels and rich outputs are unavailable." :
+        studio || reach || x.id==="sky-courier" ? ["Network","Local storage"] : x.permissions, pages:[],
+      degraded:studio ? "Draw and save on this device. Sign in to publish a shareable sprite." :
+        notebook ? "The browser runs Roclet expressions locally. Python kernels and rich outputs are unavailable." :
         reach ? "Sail solo without a connection after loading. Cloudflare and Iroh voyages require a network." :
         x.id==="sky-courier" ? "Fly solo without signing in. Visit Drift Haven on Launchpad to trade with neighbors." : x.service ? "Local browser edition. No private service connection." :
-        ["phpbb","irc"].includes(x.id) ? "The public room and local demo have separate forms. Local changes stay on this device unless you share a save." :
-        x.permissions.length ? "Local session. Network, execution and private workspace capabilities are unavailable." : "",
+        ["phpbb","irc"].includes(x.id) ? "Connect to the public room to read and send posts. Offline changes stay separate from the room." :
+        x.permissions.length ? "Runs on this device without access to network services, code execution or private workspaces." : "",
     };
   }),
   // This world lives on the public service. No WASM download, local
@@ -38,6 +40,24 @@ export const bundled = [
     required:["Canvas","Network"], optional:[], pages:[], image:"", video:"",
     topology:"global", shards:1, capacity:null, audience:"One shared garden",
     degraded:"Connect to the public garden to plant flowers and see other players’ changes.",
+    asset:null, filename:null,
+  },
+  {
+    id:"driftline", namespace:"id", name:"driftline", title:"Driftline",
+    description:"Skim a moonlit river in real time. Chase gold, dodge rocks and dash through three currents solo or with a friend.",
+    launch:"/try/live/", kind:"app", platforms:["Web"], version:"1", featured:false,
+    required:["WebAssembly","Canvas"], optional:["Network","Local storage"], pages:[], image:"", video:"",
+    topology:"local", shards:1, capacity:2, audience:"One or two pilots",
+    degraded:"Solo runs offline. Choose a Cloudflare room on Launchpad, a browser Iroh invite or a second tab for co-op.",
+    asset:"/try/driftline.download", filename:"ID-Driftline.html",
+  },
+  {
+    id:"super", namespace:"id", name:"super", title:"Super",
+    description:"Meet up at the hotel, catch a match on the pitch or take a turn at the arcade.",
+    launch:"/try/super/", kind:"app", platforms:["Web"], version:"1", featured:true,
+    required:["Canvas"], optional:["Network","Local storage"], pages:[], image:"", video:"",
+    topology:"global", shards:1, capacity:96, audience:"Shared hotel",
+    degraded:"Offline play is local. Reconnect to chat and share the room.",
     asset:null, filename:null,
   },
   ...platforms,

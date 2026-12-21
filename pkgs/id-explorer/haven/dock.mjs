@@ -1,3 +1,4 @@
+import { readJson, retryAfter, watchReads } from "../community/refresh.mjs";
 import { dockNumber, lastDock } from "./address.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { drawScene } from "./scene.mjs";
@@ -43,7 +44,7 @@ export function setupDock(pets,goods) {
   const params=new URLSearchParams(location.search);
   const online=document.body.hasAttribute("data-haven-online");
   let dock=dockNumber(params.get("dock")) || 1;
-  let tag=null;
+  let tag=null, view=null;
   let frame=null, visiting, busy=false, seq=0, lastUse=Date.now(), refreshAt=0;
   const harbor=$("community");
   const url=()=>"/try/haven/?dock="+dock;
@@ -59,9 +60,11 @@ export function setupDock(pets,goods) {
   for(let n=1;n<=lastDock;n++) $("number").add(new Option("Dock "+n,n));
   $("number").onchange=()=>{
     dock=choice("number");
-    history.replaceState(null,"",url()+"#dock");
+    // A change of dock stays at this cabinet. Copied public invitations stay ordinary links.
+    history.replaceState(null,"",url()+(params.get("cabinet")==="1"?"&cabinet=1":"")+"#dock");
     links();
     tag=null;
+    view=null;
     frame=null;
     visiting=null;
     harbor.replaceChildren();
@@ -97,9 +100,15 @@ export function setupDock(pets,goods) {
     }
     if (social) open();
   }
-  let fetching=false;
-  async function request(action,passive=false) {
+  let fetching=false, updates, readError;
+  function recovered() {
+    if (readError && $("status").textContent===readError) message("");
+    readError=undefined;
+  }
+  async function request(action,readSignal) {
+    const passive = !!readSignal;
     if (busy || (passive && fetching)) return;
+    if (!passive) updates?.defer();
     const ticket=++seq;
     fetching=true;
     if (!passive) lastUse=Date.now();
@@ -110,21 +119,24 @@ export function setupDock(pets,goods) {
       message("Updating the dock…");
     } else if (!passive) message("Checking the dock…");
     try {
+      const hints=view && frame ? {"X-Haven-View":view} : {};
       const res=await fetch("./api?dock="+dock,action?{
-        method:"POST",headers:{"content-type":"application/json"},
+        method:"POST",headers:{...hints,"content-type":"application/json"},
         body:JSON.stringify({...action,version:frame.version,
           ...(action.op==="gather" && frame.me?.seatRevision ? {seatRevision:frame.me.seatRevision} : {}),
         }),
-      }:tag && frame ? {headers:{"If-None-Match":tag}} : {});
-      if (ticket!==seq) return;
+      }:{signal:readSignal,headers:tag && frame ? {...hints,"If-None-Match":tag} : hints});
+      if (ticket!==seq || readSignal?.aborted) return;
       if (!action && res.status===304 && tag && frame) {
         refreshAt=Date.now();
+        recovered();
         if (!passive) message("");
         return;
       }
-      const data=await res.json();
-      if (ticket!==seq) return;
+      let data=await readJson(res);
+      if (ticket!==seq || readSignal?.aborted) return;
       if (!res.ok) {
+        if (passive) throw Object.assign(new Error(data.error || "The dock is unavailable."),{retryAfterMs:retryAfter(res)});
         if (action && (res.status===409 || res.status===401 || res.status===403)) {
           busy=false;
           await request();
@@ -132,15 +144,32 @@ export function setupDock(pets,goods) {
         message(data.error || "Try again.");
         return;
       }
+      const nextView=res.headers.get("X-Haven-View");
+      const reused=Object.hasOwn(data,"reuse");
+      if (reused) {
+        if (!frame || !view || data.reuse!==view || nextView!==view ||
+            data.signedIn!==frame.signedIn || data.me?.id!==frame.me?.id ||
+            !Number.isSafeInteger(data.version) || data.version<frame.version) {
+          // Force a complete GET on refresh. Never replay a mutation.
+          tag=view=null;
+          message("The dock changed. Refresh to load the complete view.");
+          return;
+        }
+        data={...frame,version:data.version,signedIn:data.signedIn,me:data.me};
+      }
+      view=nextView;
       tag=res.headers.get("ETag");
       refreshAt=Date.now();
-      const changed=!frame || frame.version!==data.version || frame.me?.id!==data.me?.id ||
+      const changed=!frame || (!reused && frame.version!==data.version) || frame.me?.id!==data.me?.id ||
+        frame.me?.seatRevision!==data.me?.seatRevision ||
         frame.signedIn!==data.signedIn || frame.me?.energy!==data.me?.energy ||
         frame.members.some((p,i)=>p.recent!==data.members[i]?.recent);
       frame=data;
+      recovered();
       if (changed || !passive) render();
       if (!passive) message(action ? "Dock updated." : "");
-    } catch {
+    } catch (error) {
+      if (passive) throw error;
       if (ticket===seq) message("Can’t reach the dock. Refresh to check the latest changes.");
     } finally {
       if (action) { busy=false; harbor.inert=false; $("number").disabled=false; }
@@ -317,8 +346,11 @@ export function setupDock(pets,goods) {
   showTab();
   window.addEventListener("hashchange",showTab);
   $("dock").addEventListener("pointerdown",()=>{lastUse=Date.now();});
-  setInterval(()=>{
-    if (online && !$("dock").hidden && !document.hidden && Date.now()-lastUse<300000 && Date.now()-refreshAt>14000 && !$("modal").open)
-      request(null,true);
-  },15000);
+  if (online) updates = watchReads({
+    interval:15000,
+    enabled:()=>!busy && !fetching && !$("dock").hidden && Date.now()-lastUse<300000 &&
+      Date.now()-refreshAt>14000 && !$("modal").open,
+    read:signal=>request(null,signal),
+    onError:()=>message(readError="Can’t reach the dock. Reconnecting…"),
+  });
 }

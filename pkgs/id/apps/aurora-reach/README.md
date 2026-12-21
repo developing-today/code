@@ -1,8 +1,23 @@
 # Aurora Reach
 
+## Wake Rush
+
+Launch [the live game](https://id-launchpad.developing-today.workers.dev/try/reach/). Hold the stick left toward Pip. You can also drag over the sea, use WASD or the arrow keys, or steer with a standard gamepad. Time starts on the first steering input or when you press Start. Use Space or the dash button to burst through an incoming charge. Steer back into the lighthouse ring to bank the tow.
+
+- Calm gives you 48 seconds and five hearts. Arcade gives 35 and three. Storm gives 25 and two.
+- Bring home one, two or three passengers in one trip for 100, 300 or 600 points. Each pearl adds 80 points, two seconds and a fresh dash. The first three stuns per bay earn 40 each. Earn ten per whole second left plus 150 for a crossing without damage.
+- Bank all three to advance. Pick an upgrade, then clear the next bay. After three bays, bank your score or start a faster lap. Points carry over, but upgrades reset. The next-bay forecast shows the hunters, reefs, warning time, and hunter speed.
+- The real-time mode runs in a browser. The host resolves steering and contacts at a fixed 60 Hz. Roc updates the rescue counters and cooldowns on contacts and a 10 Hz clock. Each save combines a bounded WR1 rules checkpoint with at most 3,240 steering samples since the last bay launch. On reload, the game replays those samples before displaying a pause screen.
+
+### Retry, inspect the finish, and share scores
+
+- Choose **Retry this bay · Practice** from Pause or the results. It restores the bay’s starting score, clock, and upgrades without erasing earlier results. The rest of that run is practice and won’t count toward competitive boards.
+- On the results screen, choose **View bay** to see the frozen finish without the overlay, then **Show results** to bring it back.
+- Open **Scores & times** to see local history. Recent includes practice and unfinished runs. If the public League is available, signed-in players can explicitly choose to publish a finished standard score. Published results are public and marked self-reported.
+
 ## Last Rescue
 
-Launch [the rescue campaign](https://id-launchpad.developing-today.workers.dev/try/reach/) or enter `rescue 0` in the terminal. Charts 0 through 5 rotate the three passengers and mirror the coastline. Get two to the lighthouse in each of three bays. Save all nine for a perfect rescue.
+Launch [the rescue campaign](https://id-launchpad.developing-today.workers.dev/try/reach/#rescue) or enter `rescue 0` in the terminal. Charts 0 through 5 rotate the three passengers and mirror the coastline. Get two to the lighthouse in each of three bays. Save all nine for a perfect rescue.
 
 - Move with `w`, `a`, `s`, `d` or wait with `.`. Every legal move spends one unit of fuel. Krakens aim at your current square. Watch the forecast. Swapping places with one costs a heart too.
 - Capital letters jump two tiles. Skip a reef or sail through a strike unhurt. Only the landing tile counts. Try `a` then `A` on the first chart to rescue Pip. The jump costs one charge and he returns two.

@@ -40,7 +40,7 @@ function layer(ctx) {
   return canvas.getContext("2d");
 }
 
-function seaFloor(c,p) {
+function seaFloor(c,p,grid) {
   const water=c.createLinearGradient(0,0,48,height);
   p.sky.forEach((col,i)=>water.addColorStop(i/2,col));
   c.fillStyle=water;
@@ -75,6 +75,7 @@ function seaFloor(c,p) {
     c.fillRect(x,y,w,1);
     if(i%5===0) c.fillRect(x+w-1,y-1,3,1);
   }
+  if(!grid) return;
   c.fillStyle="#c6faf929";
   for(let x=cell;x<width;x+=cell) c.fillRect(x,0,1,height);
   for(let y=cell;y<height;y+=cell) c.fillRect(0,y,width,1);
@@ -226,11 +227,87 @@ function grove(c,index,stage,p) {
   else tuft(5,5);
 }
 
-function makeChart(ctx,rocks,stage,key) {
-  const seabed=layer(ctx), islands=layer(ctx), p=colors[stage-1];
-  seaFloor(seabed,p);
+// Wake Rush has three recognizable coastlines. Keep the tactical game's
+// grid, palette and silhouettes intact. Terrain goes in the chart cache.
+const waters=[
+  ["#16acb8","#087f99","#064b76"],
+  ["#cc7264","#713961","#301f57"],
+  ["#213f87","#11315b","#06132e"],
+];
+function coast(stage,lap) {
+  const p=colors[stage-1];
+  const tide=lap%3;
+  const sky=tide===0?waters[stage-1]:tide===1?
+    [["#5eabc9","#2d8180","#165351"],["#b94d37","#74264d","#37172e"],["#335ba8","#304587","#160d32"]][stage-1]:
+    [["#46b4aa","#0b716e","#06354d"],["#ac546d","#5c3068","#2a2051"],["#106883","#163968","#0e1c37"]][stage-1];
+  const common={...p,sky,sun:(p.sun+83*tide)%width};
+  if(stage===2)return {...common,leaf:["#2e193f","#622440","#9a3643","#e3624e","#ffb86c"],
+    rock:["#211331","#42203b","#702843","#a74842"],sand:["#974139","#f68c53","#ffcb74"]};
+  if(stage===3)return {...common,leaf:["#103864","#277ea3","#65bcda","#93e6f3","#edffff"],
+    sand:["#5eabcc","#bfeafb","#edffff"],rock:["#152753","#204a75","#3684ad","#99dcf1"]};
+  return common;
+}
+function landmark(c,index,stage,p) {
+  if(stage===1) {grove(c,index,stage,p);return;}
+  const x=index%11*cell+16,y=Math.floor(index/11)*cell+16;
+  const box=(u,v,w,h,color)=>{c.fillStyle=color;c.fillRect(x+u,y+v,w,h);};
+  const flip=index%2?-1:1;
+  box(-10,3,21,4,"#0718316b");
+  if(stage===2) {
+    // Split basalt stacks with a sunset rim and a glowing caldera.
+    for(const [dx,size] of [[-6,6],[6,5],[0,11+index%5]]) {
+      for(let h=0;h<size;h++) {
+        const r=Math.ceil((size-h)*.38)+2, offset=dx+Math.floor(h*.17)*flip;
+        box(offset-r-1,5-h,2*r+2,1,"#25142c");
+        box(offset-r,5-h,2*r,1,"#56213d");
+        box(offset-r,5-h,r-1,1,"#a13b44");
+        box(offset-r,5-h,1,1,"#ff9557");
+        if(!dx && h>size*.28)box(offset+Math.floor(Math.sin(h*.5)*1.5),5-h,2,1,"#ff6031");
+        if(h===size-1)box(offset-r,5-h,2*r,1,"#ffd579");
+      }
+    }
+  } else {
+    // Broken ice needles with opposing lit facets.
+    for(const [dx,h,w] of [[6,10,4],[-7,12,4],[0,15+index%6,6]]) {
+      for(let i=0;i<h;i++) {
+        const r=i<h*.3?w:Math.ceil(w*(h-i)/(.7*h)), offset=dx+Math.floor(i*.14)*flip;
+        box(offset-r-1,5-i,2*r+2,1,p.leaf[0]);
+        box(offset-r,5-i,r,1,p.leaf[4]);
+        box(offset,5-i,r,1,i<h*.45?p.leaf[1]:p.leaf[2]);
+        box(offset-1,5-i,1,1,p.leaf[3]);
+      }
+    }
+  }
+}
+function oceanLight(c,t,stage) {
+  if(stage===1)return;
+  c.save();
+  if(stage===2) {
+    // Amber embers drift across the purple strait.
+    for(let i=0;i<34;i++) {
+      const x=Math.floor(width*grain(4,i)+Math.sin(t+i)*4);
+      const y=Math.floor(height-(height*grain(i,67)+t*(3+i%5))%height);
+      c.fillStyle=i%3?"#ffbf6366":"#ffe6a655";
+      c.fillRect(x,y,2,2);c.fillRect(x+1,y+2,1,2);
+    }
+  } else {
+    // Soft aurora reflections stay beneath the route markers.
+    for(let i=0;i<width;i+=3) {
+      const a=32+Math.sin(i*.034+t*.21)*13+Math.sin(i*.07)*7;
+      c.fillStyle=i%4?"#38ffc023":"#7afff047";
+      c.fillRect(i,Math.floor(a),3,Math.floor(12+10*Math.sin(i*.05+t*.23)));
+      c.fillStyle="#8be7ff29";
+      c.fillRect(i,Math.floor(191+a),3,3);
+    }
+  }
+  c.restore();
+}
+
+function makeChart(ctx,rocks,stage,key,grid,lap) {
+  const seabed=layer(ctx), islands=layer(ctx), p=grid?colors[stage-1]:coast(stage,lap);
+  seaFloor(seabed,p,grid);
   const spray=shore(islands,rocks,p);
-  for(const index of rocks) grove(islands,index,stage,p);
+  for(const index of rocks) (grid?grove:landmark)(islands,index,stage,p);
   return {key,p,seabed:seabed.canvas,islands:islands.canvas,spray};
 }
 
@@ -256,11 +333,11 @@ function wildlife(c,t) {
   }
 }
 
-export function drawWaters(ctx,rocks,stage,unit,t) {
-  const key=stage+":"+rocks.join(",");
+export function drawWaters(ctx,rocks,stage,unit,t,grid=true,lap=0) {
+  const key=stage+":"+grid+":"+lap+":"+rocks.join(",");
   let map=charts.get(ctx.canvas);
   if(map?.key!==key) {
-    map=makeChart(ctx,rocks,stage,key);
+    map=makeChart(ctx,rocks,stage,key,grid,lap);
     charts.set(ctx.canvas,map);
   }
   const {p,seabed,islands,spray}=map;
@@ -274,6 +351,7 @@ export function drawWaters(ctx,rocks,stage,unit,t) {
     ctx.clip();
     ctx.drawImage(seabed,0,0);
     wildlife(ctx,time);
+    if(!grid)oceanLight(ctx,time,stage);
     ctx.fillStyle=p.gleam+"68";
     for(let i=0;i<40;i++) {
       const phase=time*1.6+i*5.7;

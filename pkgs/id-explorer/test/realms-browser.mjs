@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { playHollow } from "./hollow-play.mjs";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test/realms-browser.mjs");
 const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -343,6 +344,19 @@ async function exercise(page, mf) {
     await page.locator("#orders").waitFor();
     await fits();
     await page.locator("#mission").waitFor();
+    await page.click("#enterVale");
+    await page.locator('#valeGame[data-rev="0"]').waitFor();
+    await fits();
+    await page.locator('#valeGoal [data-visit="mira"]').click();
+    await page.locator('#valeObject [data-cmd="talk mira"]').click();
+    await page.locator('#valeGame[data-rev="1"]').waitFor();
+    await page.click("#vExit");
+    await page.click("#enterVale");
+    await page.locator('#valeGame[data-rev="1"]').waitFor();
+    await page.locator('#valeGoal [data-visit="wood1"]').waitFor();
+    await page.click("#vExit");
+    await page.locator("#mission").waitFor();
+    console.log("VALE PUBLIC verified signed hall, movement, quest and server reload");
     // The connected account stays on its public map while previewing.
     assert.equal(await page.locator("#world option").count(), 64);
     assert.ok(!await page.isVisible("#partyPanel"));
@@ -517,6 +531,7 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await playHollow(browser,context,origin);
   await lantern(await context.newPage());
   await exercise(await context.newPage(), mf);
   console.log(JSON.stringify({

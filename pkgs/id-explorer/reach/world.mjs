@@ -1,4 +1,4 @@
-import {cell, delta, maskOf, neighborhood, sector, validFrame, validMask, validPose} from "./protocol.mjs";
+import {expandVista,cell, delta, maskOf, neighborhood, sector, validMask, validPose} from "./protocol.mjs";
 import {mesh} from "./mesh.mjs";
 
 const key = () => [...crypto.getRandomValues(new Uint8Array(8))]
@@ -97,6 +97,7 @@ export class Water {
     const lost=code=>{
       conn.ws=null;
       conn.frames=null;
+      conn.base=null;
       conn.view=null;
       conn.pending=null;
       conn.retry=Date.now()+conn.delay+Math.random()*500;
@@ -122,10 +123,13 @@ export class Water {
       try { f=JSON.parse(ev.data); } catch { ws.close(); return; }
       conn.last=Date.now();
       if(f?.t==="pong") return;
-      const frames=f?.t==="vista" ? f.frames : [f];
-      if(!Array.isArray(frames) || !frames.length || frames.length>4 ||
-        !validFrame(frames[0],z) || !frames.every(row=>cell(row?.z) && validFrame(row,row.z)) ||
-        new Set(frames.map(row=>row.z)).size!==frames.length) return ws.close();
+      let view;
+      try {
+        view=expandVista(f?.t==="vista" || f?.t==="patch" ? f : {t:"vista",frames:[f]},conn.base);
+      } catch { return ws.close(); }
+      const frames=view.frames;
+      if(frames[0].z!==z) return ws.close();
+      conn.base=view;
       f=frames[0];
       if(conn.view && f.seq<conn.view.seq) return;
       const want=neighborhood(this.me.x,this.me.y);
@@ -156,6 +160,7 @@ export class Water {
       // Entering a beacon always gets priority over ordinary sailing.
       if(!force && conn.pending && now-conn.pending<1100) return;
       msg.watch=true;
+      msg.patch=true;
       conn.pending=now;
       conn.x=x;
       conn.y=y;

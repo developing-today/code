@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Read-only digest check of explicitly mapped staged release artifacts.
 
-Usage: verify-release-artifacts.py MANIFEST PROFILE ARTIFACT=PATH [...]
+Usage: verify-release-artifacts.py [--receipt] MANIFEST PROFILE ARTIFACT=PATH [...]
 This checks the declared bytes, not signatures, dependency discovery, runtime
 compatibility or whether a release should be promoted. No manifest field is
-used as a filesystem path.
+used as a filesystem path. The optional receipt binds the exact manifest bytes;
+it does not authorize promotion, activation, or independent trust decisions.
 """
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -29,13 +31,22 @@ def unique_fields(pairs):
 
 
 def open_regular(path):
-    path = Path(path)
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise ValueError("inputs must be explicitly mapped regular local files")
-    return path.open("rb")
+    # Open without following symlinks, then validate the regular-file type
+    # on the opened descriptor itself: the object checked is the object
+    # read, so a path swapped for a symlink after any name-based check
+    # cannot redirect the read (code#24697).
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("inputs must be explicitly mapped regular local files")
+    except BaseException:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, "rb")
 
 
-def verify(manifest_path, profile, mappings):
+def readback(manifest_path, profile, mappings):
     with open_regular(manifest_path) as stream:
         raw = stream.read(MAX_MANIFEST + 1)
     if len(raw) > MAX_MANIFEST:
@@ -81,21 +92,30 @@ def verify(manifest_path, profile, mappings):
                 digest.update(block)
         if digest.hexdigest() != expected:
             raise ValueError(f"artifact digest mismatch: {name}")
-    return len(declared)
+    return len(declared), sha256(raw).hexdigest(), MAX_BYTES - remaining
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def verify(manifest_path, profile, mappings):
+    return readback(manifest_path, profile, mappings)[0]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--receipt", action="store_true", help="include the exact manifest digest and checked byte count")
     parser.add_argument("manifest")
     parser.add_argument("profile")
     parser.add_argument("mapping", nargs="+")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        count = verify(args.manifest, args.profile, args.mapping)
+        count, manifest_digest, checked_bytes = readback(args.manifest, args.profile, args.mapping)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
-    print(json.dumps({"artifact_count": count, "profile": args.profile,
-                      "scope": "declared_digest_readback_only", "promoted": False}))
+    result = {"artifact_count": count, "profile": args.profile,
+              "scope": "declared_digest_readback_only", "promoted": False}
+    if args.receipt:
+        result.update(receipt_format="id.release-artifact-readback.v1",
+                      manifest_sha256=manifest_digest, checked_bytes=checked_bytes)
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

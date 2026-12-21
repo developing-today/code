@@ -110,12 +110,15 @@ export function gossip(deliver) {
     },
     receive(link,batch,now=Date.now()) {
       if (!neighbors.has(link) || !Array.isArray(batch) || !batch.length || batch.length>maxBatch) return false;
+      const ready=[];
       for (const item of batch) {
         if (!Array.isArray(item) || item.length !== 2 || !uint(item[0],2)) return false;
         const data = clean(item[1]);
         if (!data) return false;
-        route(link,data,item[0],now);
+        ready.push([data,item[0]]);
       }
+      // No partial light changes, deliveries or forwards on a bad tail.
+      for (const [data,hops] of ready) route(link,data,hops,now);
       return true;
     },
   };

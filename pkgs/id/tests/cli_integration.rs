@@ -40,6 +40,9 @@ fn get_binary_path() -> PathBuf {
     if let Ok(path) = std::env::var("ID_BINARY") {
         return PathBuf::from(path);
     }
+    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_id") {
+        return PathBuf::from(path);
+    }
     // CARGO_BIN_EXE_id is set by cargo for integration tests and always
     // points to the correct binary path regardless of target triple or
     // build profile (works in both local dev and Nix sandbox builds).
@@ -599,6 +602,32 @@ mod cli_tests {
         assert!(output.status.success());
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("id"));
+    }
+
+    /// Oracle: an out-of-policy tick interval is a usage error. The real
+    /// binary rejects it before opening any world data or module.
+    #[test]
+    fn test_serve_world_min_tick_ms_rejected_before_startup() {
+        let tmp = TempDir::new().unwrap();
+        let output = run_cmd(
+            &[
+                "--data-dir",
+                "node",
+                "serve",
+                "--world",
+                "--world-admin-token",
+                "fixture",
+                "--world-module",
+                "absent.wasm",
+                "--world-min-tick-ms",
+                "39",
+            ],
+            tmp.path(),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("--world-min-tick-ms"), "{stderr}");
+        assert!(!tmp.path().join("node").exists());
     }
 
     /// Item 9-7 of the #796 verification-debt inventory: `--world-source-only`
@@ -4900,6 +4929,32 @@ mod serve_tests {
         let mut server = ServerHandle::spawn(tmp.path());
         server.wait_ready();
         assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "0\n");
+        // The running collection is independent of disk. Exercise two
+        // query groups, overlapping results and global limits over QUIC.
+        for name in ["rank-fixture-a", "rank-fixture-b", "rank-fixture-c"] {
+            let path = tmp.path().join(name);
+            fs::write(&path, name).unwrap();
+            run_cmd_success(&["put", path.to_str().unwrap()], tmp.path());
+        }
+        let search = |args: &[&str]| run_cmd_success_stdout(args, tmp.path());
+        let rows = search(&["search", "--last", "2", "rank-fixture", "rank-fixture-a"]);
+        assert!(rows.contains("rank-fixture-c") && rows.contains("rank-fixture-a"));
+        assert!(!rows.contains("rank-fixture-b"));
+        assert_eq!(
+            search(&[
+                "search",
+                "--first",
+                "2",
+                "--count",
+                "rank-fixture",
+                "rank-fixture-a"
+            ]),
+            "2\n"
+        );
+        assert_eq!(
+            search(&["search", "--count", "rank-fixture", "rank-fixture-a"]),
+            "4\n"
+        );
         server.stop();
         assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
     }

@@ -84,6 +84,13 @@ def verify(binary, root):
     query("alice", "bind", "apps2/private", other)
     names = query("alice", "names", "--owner", alice, "--prefix", "apps")
     check({b["id"] for b in names} == {chat["id"], alt["id"]}, "wrong area selection")
+    area = ("names", "--owner", alice, "--prefix", "apps")
+    page = query("alice", *area, "--limit", "1")
+    check(page == {"bindings": [chat], "next": "apps/chat"}, "wrong starting path")
+    check(query("alice", *area, "--limit", "1", "--after", page["next"]) ==
+          {"bindings": [alt], "next": None}, "wrong continuation path")
+    run(cmd("alice", *area, "--after", "apps/chat"), fail=True)
+    run(cmd("alice", *area, "--limit", "1", "--after", "apps2/private"), fail=True)
 
     # Oracle: a valid ticket alone cannot authorize a different authenticated peer.
     before = query("eve", "snapshot")

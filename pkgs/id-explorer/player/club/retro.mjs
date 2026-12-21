@@ -256,25 +256,91 @@ function geode(c,x,y,r) {
   }
   c.restore();
 }
-function field(c,lines,s) {
-  stars(c);
-  ring(c,370,125,75,"#64569d44",2);
-  disk(c,370,125,64,"#56467c36");
-  disk(c,380,122,60,"#1a1c493b");
+function field(c,s) {
+  // Render directly in the Roc arena. In particular, shots never "snap"
+  // onto a nearby geode on the more coarsely quantized text screen.
+  const time=s.ticks, angle=s.angle*tau/16;
+  gradient(c,"#071729","#21183a");
+  const nebula=c.createRadialGradient(355,92,12,355,92,192);
+  nebula.addColorStop(0,"#577cc039");
+  nebula.addColorStop(1,"#49296500");
+  box(c,0,0,480,288,nebula);
+  for (let i=0;i<137;i++) {
+    const x=10+i*83%458, y=36+i*i*19%235;
+    if (i%19===0) glint(c,x,y,"#586994");
+    else box(c,x,y,1+i%2,1+i%2,i%5===0?"#798bb1":"#47517d");
+  }
+  c.save();
+  c.translate(362,112);
+  c.rotate(-.4);
+  c.scale(1,.28);
+  ring(c,0,0,84,"#6ba6d02e",8);
+  ring(c,0,0,92,"#a0c7ee38",1);
+  c.restore();
+  const world=c.createRadialGradient(339,80,1,361,112,56);
+  world.addColorStop(0,"#344970");
+  world.addColorStop(.9,"#191c3f");
+  world.addColorStop(1,"#213356");
+  disk(c,362,112,55,world);
   boundary(c);
   meter(c,"PTS "+s.score,"LIVES "+s.lives,"WAVE "+s.wave);
-  for (let j=0;j<20;j++) for (let i=0;i<40;i++) {
-    const symbol=lines[j+1][i];
-    if (symbol==="O" || symbol==="o" || symbol===".") {
-      geode(c,col(i),row(j),symbol==="O"?16:symbol==="o"?10:5);
-    }
-  }
-  const x=X+s.ship_x*W/s.arena_w,y=Y+s.ship_y*H/s.arena_h;
-  figure(c,"actor","scout",x,y,25);
-  scout(c,x,y,12,s.angle*tau/16);
-  if (s.phase==="lost") result(c,"OUT OF LIVES");
-}
 
+  // Draw a body on both edges as it crosses the seam, including corners.
+  c.save();
+  c.beginPath();
+  c.rect(X,Y,W,H);
+  c.clip();
+  const unit=W/s.arena_w;
+  function wrap(px,py,r,draw) {
+    const x=px*unit,y=py*H/s.arena_h;
+    const dx=x<r?W:x>W-r?-W:0,dy=y<r?H:y>H-r?-H:0;
+    draw(X+x,Y+y);
+    if (dx) draw(X+x+dx,Y+y);
+    if (dy) draw(X+x,Y+y+dy);
+    if (dx && dy) draw(X+x+dx,Y+y+dy);
+  }
+  for (const [x,y,vx,vy,size] of s.asteroids) {
+    const radius=45*size*unit;
+    wrap(x,y,radius+1,(u,v)=>{
+      c.save();
+      c.translate(u,v);
+      c.rotate((vx+vy)+(vx<0?-1:1)*time*.04/size);
+      geode(c,0,0,radius);
+      c.restore();
+    });
+  }
+  for (const [x,y,vx,vy] of s.shots) {
+    wrap(x,y,17,(u,v)=>{
+      c.save();
+      c.translate(u,v);
+      c.rotate(Math.atan2(vy,vx));
+      poly(c,"#fa814a66",-16,0,-1,-3,2,0,-1,3);
+      poly(c,gold,-11,0,0,-1.6,2,0,0,1.6);
+      disk(c,0,0,1.7,white);
+      c.restore();
+    });
+  }
+  if (s.phase==="lost") result(c,"OUT OF LIVES  ·  RESTART");
+  else wrap(s.ship_x,s.ship_y,34,(x,y)=>{
+    c.save();
+    c.translate(x,y);
+    c.rotate(angle);
+    if (s.invuln>0) {
+      ring(c,0,0,14,Math.floor(time/5)%2 ? "#67d8fcbb":"#67d8fc77",1.5);
+    }
+    // Always visible heading marks, even at a standstill.
+    for (let i=0;i<3;i++) disk(c,17+i*7,0,1.4-i*.25,"#8bffdc");
+    const speed=Math.hypot(s.ship_vx,s.ship_vy);
+    if (speed>0) {
+      const length=12+Math.min(speed/6,13)+time%4;
+      poly(c,"#11bdf790",-6,-3,-length,0,-6,3);
+      poly(c,mint,-6,-2,-length*.7,0,-6,2);
+    }
+    scout(c,0,0,10,0);
+    c.restore();
+  });
+  c.restore();
+}
 // Four original floating garden sprites, one for each two-character token.
 const blooms=[
   ["...i...i...","..ipiyipi..",".ipppwpppi.","ipgiipiigpi",".ipppppppi.","..iypppyi..","....igi...."],
@@ -325,37 +391,132 @@ function formation(c,lines,s) {
   if (s.phase==="lost") result(c,"GAME OVER    ENTER TO RETRY");
 }
 
-function gate(c,lines,s) {
-  gradient(c,"#122b46","#221e42");
+// The guest already chose the frame, skin and palette. Its Screen/1 half
+// blocks preserve both pixels per cell. Read just the flight crew window so
+// the illustrated game and thumbnails show the same skin as the text host.
+// ID Sprites uses the stable 216-colour cube and 24 greys, never ANSI 0–15.
+const pilotInks=Array.from({length:256},(_,n)=>{
+  if (n<16) return null;
+  const level=i=>i===0 ? 0 : 55+40*i, v=n-16;
+  const rgb=n>=232 ? Array(3).fill(8+(n-232)*10)
+    : [level(Math.floor(v/36)),level(Math.floor(v/6)%6),level(v%6)];
+  return "#"+rgb.map(x=>x.toString(16).padStart(2,"0")).join("");
+});
+function pilotFrame(screen) {
+  if (!Array.isArray(screen?.styles)) return null;
+  const wide=screen.width>=68;
+  if (!wide && screen.height<40) return null;
+  const x=wide ? 42 : 8, y=wide ? 3 : 23;
+  const pixels=new Uint8Array(24*24);
+  for (let j=0;j<12;j++) {
+    const line=screen.rows[y+j], styles=screen.styles[y+j];
+    if (!line || !Array.isArray(styles)) return null;
+    for (const {x:start,length,fg,bg} of styles) {
+      const end=Math.min(x+24,start+length);
+      for (let i=Math.max(x,start);i<end;i++) {
+        const ch=line[i], k=48*j+i-x;
+        if (ch==="▀" || ch==="█") pixels[k]=fg;
+        if (ch==="▄" || ch==="█") pixels[k+24]=fg;
+        else if (ch==="▀") pixels[k+24]=bg;
+      }
+    }
+  }
+  return pixels.some(value=>value>=16) ? pixels : null;
+}
+function drawPilot(c,frame,x,y,size) {
+  // Nearest-neighbour reduction keeps the pilot within its movement ring.
+  const left=Math.round(x-size/2), top=Math.round(y-size/2);
+  const sample=i=>Math.floor((i+0.5)*24/size);
+  for (let j=0;j<size;j++) {
+    const row=sample(j)*24;
+    for (let i=0;i<size;) {
+      const color=frame[row+sample(i)];
+      let end=i+1;
+      while (end<size && frame[row+sample(end)]===color) end++;
+      if (pilotInks[color]) box(c,left+i,top+j,end-i,1,pilotInks[color]);
+      i=end;
+    }
+  }
+}
+
+function gate(c,lines,s,screen) {
+  const safe=s.initial?.walls==="safe", contrast=s.backdrop==="contrast";
+  if (contrast) box(c,0,0,480,288,"#010309");
+  else gradient(c,"#122b46","#221e42");
   boundary(c,50);
   meter(c,"PTS "+s.score,"× "+s.multiplier,"CLEARED "+s.kills);
-  for (let i=1;i<30;i++) box(c,60+12*i,36,1,H,"#94ffe717");
-  for (let i=1;i<20;i++) box(c,60,36+12*i,360,1,"#94ffe717");
-  for (let i=0;i<12;i++) for (const x of [20,442]) {
-    poly(c,"#526885",x,47+19*i,x+9,38+19*i,x+18,47+19*i,x+9,44+19*i);
+  if (!contrast && s.backdrop!=="plain") {
+    for (let i=1;i<30;i++) box(c,60+12*i,36,1,H,"#94ffe717");
+    for (let i=1;i<20;i++) box(c,60,36+12*i,360,1,"#94ffe717");
+    for (let i=0;i<12;i++) for (const x of [20,442]) {
+      poly(c,"#526885",x,47+19*i,x+9,38+19*i,x+18,47+19*i,x+9,44+19*i);
+    }
   }
-  for (let j=0;j<20;j++) for (let i=0;i<30;i++) {
-    const ch=lines[j+1][i],x=66+i*12,y=row(j);
-    if (ch==="|") {
-      box(c,x-2,y-17,4,35,gold);
-      for (const dy of [-10,0,10]) {
-        box(c,x-6,y+dy,12,2,"#fff9d5");
-        box(c,x+4,y+dy-2,2,6,"#fff9d5");
-      }
-    } else if (ch==="o") {
-      disk(c,x,y,7,"#fa69885e");
-      disk(c,x,y,5,coral);
-      box(c,x-3,y-1,6,2,ink);
-    } else if (ch==="*") {
-      poly(c,"#e695ff",x-6,y,x,y-6,x+6,y,x,y+6);
-      disk(c,x,y,3,"#632680");
-      disk(c,x,y,1,white);
+  if (safe) {
+    panel(c,5,131,48,34,ink);
+    label(c,"SAFE",29,141,12,mint,42);
+    label(c,"WALLS",29,155,12,mint,42);
+  }
+  function post(x,y) {
+    if (safe) {
+      ring(c,x,y,5,mint,2);
+      return;
+    }
+    if (contrast) ring(c,x,y,7,white,1.5);
+    disk(c,x,y,7,"#fa69885e");
+    disk(c,x,y,5,coral);
+    box(c,x-3,y-1,6,2,ink);
+  }
+  function chaser(x,y) {
+    if (contrast) poly(c,white,x-8,y,x,y-8,x+8,y,x,y+8);
+    poly(c,"#e695ff",x-6,y,x,y-6,x+6,y,x,y+6);
+    disk(c,x,y,3,"#632680");
+    disk(c,x,y,1,white);
+  }
+  function beam(x,y,horizontal=false) {
+    if (horizontal) box(c,x-17,y-2,35,4,gold);
+    else box(c,x-2,y-17,4,35,gold);
+    for (const d of [-10,0,10]) {
+      if (horizontal) box(c,x+d,y-6,2,12,"#fff9d5");
+      else box(c,x-6,y+d,12,2,"#fff9d5");
+    }
+  }
+  if (Array.isArray(s.gates) && Array.isArray(s.chasers)) {
+    // World geometry shares the pilot's origin. A chaser or beam never
+    // disappears when the text renderer draws another actor in its cell.
+    const X=u=>60+360*u/s.arena_w, Y=v=>36+240*v/s.arena_h;
+    for (const [a,b,d,e] of s.gates) {
+      beam(X((a+d)/2),Y((b+e)/2),b===e);
+      post(X(a),Y(b));
+      post(X(d),Y(e));
+    }
+    for (const [u,v] of s.chasers) chaser(X(u),Y(v));
+  } else {
+    // Existing offline snapshots of the catalog still use text boards.
+    for (let j=0;j<20;j++) for (let i=0;i<30;i++) {
+      const ch=lines[j+1][i],x=66+i*12,y=row(j);
+      if (ch==="|") beam(x,y);
+      else if (ch==="o") post(x,y);
+      else if (ch==="*") chaser(x,y);
     }
   }
   const x=60+360*s.px/s.arena_w,y=36+240*s.py/s.arena_h;
-  figure(c,"actor","pilot",x,y,15);
-  ring(c,x,y,7,mint,2);
-  poly(c,white,x-4,y,x,y-5,x+4,y,x,y+5);
+  const frame=pilotFrame(screen);
+  if (frame) {
+    panel(c,425,106,54,101,ink);
+    label(c,"PILOT",452,118,10,mint,46);
+    drawPilot(c,frame,452,151,48);
+    label(c,"C Skin",452,184,10,white,46);
+    label(c,"V Tint",452,197,10,white,46);
+    figure(c,"actor","pilot",x,y,20);
+    ring(c,x,y,9,mint,1.5);
+    drawPilot(c,frame,x,y,16);
+  } else {
+    // Old guests, compact screens and fully transparent skins stay playable.
+    figure(c,"actor","pilot",x,y,15);
+    ring(c,x,y,7,mint,2);
+    poly(c,white,x-4,y,x,y-5,x+4,y,x,y+5);
+  }
   if (s.phase==="lost") result(c,"GAME OVER");
 }
 
@@ -498,7 +659,6 @@ function terminal(c,lines,s) {
 }
 
 const drawers={
-  "asteroids":(c,lines,s)=>field(c,lines,s),
   "bricks":(c,lines,s)=>court(c,"bricks",lines,s),
   "paddle-ball":(c,lines,s)=>court(c,"paddle-ball",lines,s),
   "light-trails":trails,
@@ -511,6 +671,10 @@ const drawers={
 };
 
 export function drawRetro(ctx,id,view,state) {
+  if (id==="asteroids" && Array.isArray(state?.asteroids) && Array.isArray(state.shots)) {
+    field(ctx,state);
+    return true;
+  }
   if (!Object.hasOwn(drawers,id) || !state) return false;
   const screen=typeof view==="string" && view.startsWith("{") ? JSON.parse(view) : view;
   const lines=typeof screen==="string" ? screen.split("\n") : screen?.rows;
@@ -519,7 +683,7 @@ export function drawRetro(ctx,id,view,state) {
   if (lines.length<minimum || lines.some(line=>typeof line!=="string")) return false;
   ctx.save();
   try {
-    drawers[id](ctx,lines,state);
+    drawers[id](ctx,lines,state,screen);
     return true;
   } finally {
     ctx.restore();

@@ -437,6 +437,29 @@ mod tests {
         .await
         .expect("accepting peer did not receive the signed quote");
         assert_eq!(b.lock().await.discussions(group).unwrap(), expected);
+        // Oracle: two Iroh replicas independently derive the same portable
+        // topic and pack. Filtering never pulls in the quoted source's text.
+        let area = crate::local_events::DiscussionPost::graph_area(
+            group,
+            Some("id:app/forum"),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut packs = Vec::new();
+        for peer in [&a, &b] {
+            let (objects, before) = peer
+                .lock()
+                .await
+                .discussion_graph(group, &area, None, 20, true)
+                .unwrap();
+            assert_eq!(before, None);
+            let json = serde_json::to_string(&objects).unwrap();
+            assert!(json.contains(&expected[1].draft.text));
+            assert!(!json.contains(&expected[0].draft.text));
+            packs.push(id_core::portable_graph::reference_pack(&objects).unwrap());
+        }
+        assert_eq!(packs[0], packs[1]);
         router.shutdown().await.unwrap();
         client.close().await;
         server.close().await;

@@ -8,30 +8,30 @@
 
 The rules links include controls and example playthroughs. The table games adapt familiar mechanics to short rounds. Casino chips have no cash value. There are no deposits, purchases or external services.
 
-| Play | Rules | Players |
-| --- | --- | --- |
-| [Morris Mill](https://id-launchpad.developing-today.workers.dev/try/player/?app=morris-mill) | [Three men's morris](../../pkgs/id/apps/morris-mill/README.md) | Hotseat |
-| [Pebble Sow](https://id-launchpad.developing-today.workers.dev/try/player/?app=pebble-sow) | [Sowing & capture](../../pkgs/id/apps/pebble-sow/README.md) | Hotseat |
-| [Lantern Boxes](https://id-launchpad.developing-today.workers.dev/try/player/?app=lantern-boxes) | [Dots and boxes](../../pkgs/id/apps/lantern-boxes/README.md) | Hotseat |
-| [Crown Crossing](https://id-launchpad.developing-today.workers.dev/try/player/?app=crown-crossing) | [Pawn race](../../pkgs/id/apps/crown-crossing/README.md) | Hotseat |
-| [Orchard Eights](https://id-launchpad.developing-today.workers.dev/try/player/?app=orchard-eights) | [Crazy eights](../../pkgs/id/apps/orchard-eights/README.md) | Solo |
-| [Pyramid Sun](https://id-launchpad.developing-today.workers.dev/try/player/?app=pyramid-sun) | [Pyramid solitaire](../../pkgs/id/apps/pyramid-sun/README.md) | Solo |
-| [Pairs Parlor](https://id-launchpad.developing-today.workers.dev/try/player/?app=pairs-parlor) | [Memory pairs](../../pkgs/id/apps/pairs-parlor/README.md) | Hotseat |
-| [Crest Tricks](https://id-launchpad.developing-today.workers.dev/try/player/?app=crest-tricks) | [Trick-taking](../../pkgs/id/apps/crest-tricks/README.md) | Solo |
-| [Shutter Nine](https://id-launchpad.developing-today.workers.dev/try/player/?app=shutter-nine) | [Shut the box](../../pkgs/id/apps/shutter-nine/README.md) | Solo |
-| [Pig Picnic](https://id-launchpad.developing-today.workers.dev/try/player/?app=pig-picnic) | [Pig](../../pkgs/id/apps/pig-picnic/README.md) | Hotseat |
-| [Summit Dice](https://id-launchpad.developing-today.workers.dev/try/player/?app=summit-dice) | [Route climbing](../../pkgs/id/apps/summit-dice/README.md) | Solo |
-| [Fleet Five](https://id-launchpad.developing-today.workers.dev/try/player/?app=fleet-five) | [Ship, captain & crew](../../pkgs/id/apps/fleet-five/README.md) | Solo |
-| [Velvet Twenty-One](https://id-launchpad.developing-today.workers.dev/try/player/?app=velvet-twenty-one) | [Blackjack](../../pkgs/id/apps/velvet-twenty-one/README.md) | Solo |
-| [Moon Wheel](https://id-launchpad.developing-today.workers.dev/try/player/?app=moon-wheel) | [Roulette](../../pkgs/id/apps/moon-wheel/README.md) | Solo |
-| [Twin Banco](https://id-launchpad.developing-today.workers.dev/try/player/?app=twin-banco) | [Baccarat](../../pkgs/id/apps/twin-banco/README.md) | Solo |
-| [Gilded Draw](https://id-launchpad.developing-today.workers.dev/try/player/?app=gilded-draw) | [Draw poker](../../pkgs/id/apps/gilded-draw/README.md) | Solo |
-| [Honey Run](https://id-launchpad.developing-today.workers.dev/try/player/?app=honey-run) | [Pollen chase](../../pkgs/id/apps/honey-run/README.md) | Solo |
-| [Pinwheel Pier](https://id-launchpad.developing-today.workers.dev/try/player/?app=pinwheel-pier) | [Twin-ball pinball](../../pkgs/id/apps/pinwheel-pier/README.md) | Solo |
-| [Rain Diver](https://id-launchpad.developing-today.workers.dev/try/player/?app=rain-diver) | [Vertical dive](../../pkgs/id/apps/rain-diver/README.md) | Solo |
-| [Paper Comet](https://id-launchpad.developing-today.workers.dev/try/player/?app=paper-comet) | [Thermal gliding](../../pkgs/id/apps/paper-comet/README.md) | Solo |
-| [Crank Castle](https://id-launchpad.developing-today.workers.dev/try/player/?app=crank-castle) | [Co-op platformer](../../pkgs/id/apps/crank-castle/README.md) | Simultaneous |
-| [Glimmer Otter](https://id-launchpad.developing-today.workers.dev/try/player/?app=glimmer-otter) | [River exploration](../../pkgs/id/apps/glimmer-otter/README.md) | Solo |
+| Play                                                                                                     | Rules                                                           | Players      |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------ |
+| [Morris Mill](https://id-launchpad.developing-today.workers.dev/try/player/?app=morris-mill)             | [Three men's morris](../../pkgs/id/apps/morris-mill/README.md)  | Hotseat      |
+| [Pebble Sow](https://id-launchpad.developing-today.workers.dev/try/player/?app=pebble-sow)               | [Sowing & capture](../../pkgs/id/apps/pebble-sow/README.md)     | Hotseat      |
+| [Lantern Boxes](https://id-launchpad.developing-today.workers.dev/try/player/?app=lantern-boxes)         | [Dots and boxes](../../pkgs/id/apps/lantern-boxes/README.md)    | Hotseat      |
+| [Crown Crossing](https://id-launchpad.developing-today.workers.dev/try/player/?app=crown-crossing)       | [Pawn race](../../pkgs/id/apps/crown-crossing/README.md)        | Hotseat      |
+| [Orchard Eights](https://id-launchpad.developing-today.workers.dev/try/player/?app=orchard-eights)       | [Crazy eights](../../pkgs/id/apps/orchard-eights/README.md)     | Solo         |
+| [Pyramid Sun](https://id-launchpad.developing-today.workers.dev/try/player/?app=pyramid-sun)             | [Pyramid solitaire](../../pkgs/id/apps/pyramid-sun/README.md)   | Solo         |
+| [Pairs Parlor](https://id-launchpad.developing-today.workers.dev/try/player/?app=pairs-parlor)           | [Memory pairs](../../pkgs/id/apps/pairs-parlor/README.md)       | Hotseat      |
+| [Crest Tricks](https://id-launchpad.developing-today.workers.dev/try/player/?app=crest-tricks)           | [Trick-taking](../../pkgs/id/apps/crest-tricks/README.md)       | Solo         |
+| [Shutter Nine](https://id-launchpad.developing-today.workers.dev/try/player/?app=shutter-nine)           | [Shut the box](../../pkgs/id/apps/shutter-nine/README.md)       | Solo         |
+| [Pig Picnic](https://id-launchpad.developing-today.workers.dev/try/player/?app=pig-picnic)               | [Pig](../../pkgs/id/apps/pig-picnic/README.md)                  | Hotseat      |
+| [Summit Dice](https://id-launchpad.developing-today.workers.dev/try/player/?app=summit-dice)             | [Route climbing](../../pkgs/id/apps/summit-dice/README.md)      | Solo         |
+| [Fleet Five](https://id-launchpad.developing-today.workers.dev/try/player/?app=fleet-five)               | [Ship, captain & crew](../../pkgs/id/apps/fleet-five/README.md) | Solo         |
+| [Velvet Twenty-One](https://id-launchpad.developing-today.workers.dev/try/player/?app=velvet-twenty-one) | [Blackjack](../../pkgs/id/apps/velvet-twenty-one/README.md)     | Solo         |
+| [Moon Wheel](https://id-launchpad.developing-today.workers.dev/try/player/?app=moon-wheel)               | [Roulette](../../pkgs/id/apps/moon-wheel/README.md)             | Solo         |
+| [Twin Banco](https://id-launchpad.developing-today.workers.dev/try/player/?app=twin-banco)               | [Baccarat](../../pkgs/id/apps/twin-banco/README.md)             | Solo         |
+| [Gilded Draw](https://id-launchpad.developing-today.workers.dev/try/player/?app=gilded-draw)             | [Draw poker](../../pkgs/id/apps/gilded-draw/README.md)          | Solo         |
+| [Honey Run](https://id-launchpad.developing-today.workers.dev/try/player/?app=honey-run)                 | [Pollen chase](../../pkgs/id/apps/honey-run/README.md)          | Solo         |
+| [Pinwheel Pier](https://id-launchpad.developing-today.workers.dev/try/player/?app=pinwheel-pier)         | [Twin-ball pinball](../../pkgs/id/apps/pinwheel-pier/README.md) | Solo         |
+| [Rain Diver](https://id-launchpad.developing-today.workers.dev/try/player/?app=rain-diver)               | [Vertical dive](../../pkgs/id/apps/rain-diver/README.md)        | Solo         |
+| [Paper Comet](https://id-launchpad.developing-today.workers.dev/try/player/?app=paper-comet)             | [Thermal gliding](../../pkgs/id/apps/paper-comet/README.md)     | Solo         |
+| [Crank Castle](https://id-launchpad.developing-today.workers.dev/try/player/?app=crank-castle)           | [Co-op platformer](../../pkgs/id/apps/crank-castle/README.md)   | Simultaneous |
+| [Glimmer Otter](https://id-launchpad.developing-today.workers.dev/try/player/?app=glimmer-otter)         | [River exploration](../../pkgs/id/apps/glimmer-otter/README.md) | Solo         |
 
 ## Replaying a deal
 

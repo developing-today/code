@@ -10,7 +10,7 @@ if (process.argv.length !== 2) throw new Error("usage: node test/checkpoint-brow
 const base = "https://id.test/try/player/";
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
+    assert.ok(req.url.startsWith(base) || ["target","portraits"].some(name=>req.url===new URL("../community/"+name+".mjs",base).href),req.url);
     const path = new URL(req.url).pathname;
     const file = "built"+(path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
@@ -59,6 +59,9 @@ try {
   await open("connect-four");
   assert.ok(await page.locator("#load-local").isDisabled());
   await open("tic-tac-toe");
+  assert.equal(await records(),first);
+  await page.waitForSelector("#activity[data-recovered]");
+  await play(3);
   assert.notEqual(await records(),first);
   await page.tap("#load-local");
   await message("Progress restored");
@@ -85,6 +88,20 @@ try {
   assert.ok(await page.locator("#progress").isHidden());
   await open("timers");
   assert.ok(await page.locator("#progress").isHidden());
+  await page.fill("#command","start tea 2s");
+  await page.press("#command","Enter");
+  await open("timers");
+  await page.waitForSelector("#activity[data-recovered]");
+  await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).rang===1);
+  await open("timers");
+  assert.equal(JSON.parse(await records()).rang,1);
+  await open("bill-split");
+  await page.fill("#command","split 10 2 18");
+  await page.press("#command","Enter");
+  const split=await records();
+  await open("bill-split");
+  await page.waitForSelector("#activity[data-recovered]");
+  assert.equal(await records(),split);
   await open("faultline");
   assert.ok(await page.locator("#progress").isHidden());
   assert.ok(await page.locator("#save").isVisible());

@@ -1,3 +1,6 @@
+import "./surf-records.mjs";
+import {sprint,hz,sprintTarget,ghost,countLights,nextGate,steerTo} from "./sprint.mjs";
+import {mountSurf} from "./surf.mjs";
 import {mountRescue} from "./rescue.mjs";
 import {WebWasmApp} from "../runtime.mjs";
 import {Water,meeting} from "./world.mjs";
@@ -11,6 +14,7 @@ const sea=$("sea"), chart=$("chart"), ctx=chart.getContext("2d");
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 // Populated only when packaging a local HTML file.
 const guest=import.meta.reachGuest;
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const saveKey="id.reach.v1";
 let game,r,water,color=0,camera,destination,held,again,courseAt=0,ticket="",visited=false;
 let ledgers=new Map(),others=[],lastChart=-1000,lastFrame=-1000;
@@ -19,14 +23,129 @@ const tell=message=>text("message",message);
 const pos=p=>p.x+", "+p.y;
 const travel=({x,y})=>"sail "+x+" "+y;
 
+// A sprint temporarily borrows the renderer and transport. It cannot
+// mutate the Roc voyage or claim another player's input history.
+let race, lastRun, rival, rivalPose, aim;
+const raceKey="id.reach.sprint.v1";
+const directionCode={w:1,d:2,s:3,a:4};
+const racePosition=p=>({x:p.x0+p.u/256,y:p.y0+p.v/256,h:p.h});
+function describeRun(file) {
+  const verified=sprint.verify(file);
+  const outcome=verified.finished()?"finish":"partial run";
+  const p=verified.state;
+  return label(file.seed)+" · "+countLights(p.mask)+"/16 · "+(file.tick/hz).toFixed(2)+" s · "+outcome;
+}
+function showRun(file) {
+  const brief=describeRun(file);
+  rival=file;
+  text("raceCheck","Replay matched · "+brief+". Race this ghost in "+label(file.seed)+".");
+}
+function replayControls() {
+  try {
+    const saved=saveStorage().getItem(raceKey);
+    if(saved && saved.length<=180000) {
+      const file=JSON.parse(saved);
+      showRun(file);
+      lastRun=file;
+    }
+  } catch { text("raceCheck","Saved run unavailable. Start a new sprint."); }
+  $("saveRace").disabled=!lastRun;
+  $("sprint").onclick=()=>race?finishSprint():startSprint();
+  $("saveRace").onclick=()=>{
+    if(!lastRun) return;
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(lastRun)],{type:"application/json"}));
+    a.download="beacon-sprint.json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  };
+  $("loadRace").onchange=async event=>{
+    const [file]=event.target.files;
+    event.target.value="";
+    if(!file) return;
+    try {
+      if(file.size>180000) throw Error();
+      showRun(JSON.parse(await file.text()));
+    } catch { rival=null; text("raceCheck","Invalid replay. The next sprint will have no ghost."); }
+  };
+}
+function startSprint() {
+  halt();
+  const now=performance.now();
+  race=sprint.start(r.z,now);
+  if(rival) race.ghost=ghost(rival,r.z);
+  text("sprint","Finish");
+  $("heat").hidden=false;
+  $("courseCard").hidden=true;
+  $("sprintCard").hidden=false;
+  $("crew").open=false;
+  lastChart=-1000;
+  aim=null;
+  sailSprint(now);
+  tell("Tag all 16 lights in 60 simulation seconds. Tap the chart or hold a direction. "+
+    (race.ghost?"Your ghost has a white ring. ":"")+"The gold marker favors unlit crew beacons.");
+}
+function finishSprint() {
+  if(!race) return;
+  halt();
+  const {lane,clock}=race;
+  race=null;
+  aim=rivalPose=null;
+  $("heat").hidden=true;
+  $("sprintCard").hidden=true;
+  $("courseCard").hidden=false;
+  text("sprint","Beacon Sprint");
+  camera=null;
+  read();
+  if(!lane.tick) return;
+  lastRun=lane.receipt();
+  showRun(lastRun);
+  $("saveRace").disabled=false;
+  let saved=true;
+  try { saveStorage().setItem(raceKey,JSON.stringify(lastRun));persist(); }
+  catch { saved=false; }
+  tell((lane.state.mask===65535?"All 16 lights! ":"Sprint complete. ")+describeRun(lastRun)+
+    (clock.dropped?" · "+clock.dropped+" delayed ticks skipped.":"")+
+    (saved?" Race your ghost next time.":" Replay available until you leave.")+" Download it in Crew & ship.");
+}
+function sailSprint(time) {
+  const p=race.lane.state, before=p.mask;
+  const cmd=held?directionCode[held]:destination?steerTo(destination.x,destination.y):0;
+  race.advance(time,cmd);
+  camera=racePosition(p);
+  if(destination && p.u===(destination.x&63)*256 && p.v===(destination.y&63)*256) destination=null;
+  if(race.ghost) rivalPose=race.ghost(race.lane.tick);
+  // Emit a crossed beacon even if this frame advanced beyond its center.
+  // No per-tick socket traffic. Water coalesces ordinary movement.
+  const gained=p.mask&~before;
+  if(gained) {
+    const i=31-Math.clz32(gained);
+    water.move({x:p.x0+8+(i%4)*16,y:p.y0+8+(i>>2)*16,h:p.h,c:color});
+    lastChart=-1000;
+  }
+  if(water.me?.x!==p.x || water.me?.y!==p.y || water.me.h!==p.h || water.me.c!==color) {
+    water.move({x:p.x,y:p.y,h:p.h,c:color});
+  }
+  if(race.lane.finished()) { finishSprint();return; }
+  const crew=water.lights.get(r.z)??0;
+  if(!aim || gained || race.crew!==crew) {
+    aim=nextGate(p,crew);
+    race.crew=crew;
+    text("sprintTarget",pos(aim));
+  }
+  text("position",pos(p));
+  text("personal",countLights(p.mask));
+  text("remaining",Math.ceil((sprint.duration-race.lane.tick)/hz));
+  text("sprintClock","240 Hz · "+race.lane.tick+" ticks"+(race.clock.dropped?" · "+race.clock.dropped+" skipped":""));
+}
+
 function persist() {
   try {
-    localStorage.setItem(saveKey,JSON.stringify({save:game.snapshot(),color,visited,lights:[...localLights]}));
+    saveStorage().setItem(saveKey,JSON.stringify({save:game.snapshot(),color,visited,lights:[...localLights]}));
   } catch { tell("Storage unavailable. This voyage is only in this tab."); }
 }
 function restore() {
   try {
-    const raw=localStorage.getItem(saveKey);
+    const raw=saveStorage().getItem(saveKey);
     if(!raw || raw.length>76000) return;
     const data=JSON.parse(raw);
     if(typeof data.save!=="string" || data.save.length>128) return;
@@ -75,13 +194,14 @@ function hold(key) {
   halt();
   held=key;
   document.querySelector('[data-key="'+key+'"]').classList.add("active");
+  if(race) return;
   order(key);
   again=setInterval(()=>order(key),110);
 }
 function steer(p) {
   if(!p) return;
   halt();
-  destination=p;
+  destination=race ? sprintTarget(race.lane.state,p.x,p.y) : p;
   courseAt=0;
 }
 function adjustCourse(time) {
@@ -116,21 +236,27 @@ function map(boats) {
     const x=8+16*(i%4),y=8+16*(i>>2);
     dot(x,y,8,mask&(1<<i)?"#ffbc5c55":"#001c36");
     dot(x,y,4,mask&(1<<i)?"#ffdb83":"#6688a4");
+    if(race?.lane.state.mask&(1<<i)) dot(x,y,5,"#78ffe3");
   }
   for(const p of boats) if(sector(p.x,p.y)===r.z) dot(p.x,p.y,4,hulls[p.c]);
-  if(sector(r.tx,r.ty)===r.z) {
+  const {x:tx,y:ty}=aim??{x:r.tx,y:r.ty};
+  if(sector(tx,ty)===r.z) {
     ctx.strokeStyle="#ffd878";ctx.lineWidth=3;
-    ctx.strokeRect(px(r.tx)-11,px(r.ty)-11,22,22);
+    ctx.strokeRect(px(tx)-11,px(ty)-11,22,22);
   }
-  dot(r.x,r.y,9,"#15162c");dot(r.x,r.y,6,"#78ffe3");
+  if(rivalPose) {dot(rivalPose.x,rivalPose.y,11,"#fff");dot(rivalPose.x,rivalPose.y,8,"#152948");}
+  const me=race?.lane.state??r;
+  dot(me.x,me.y,9,"#15162c");dot(me.x,me.y,6,"#78ffe3");
   if(destination && sector(destination.x,destination.y)===r.z) dot(destination.x,destination.y,3,"#ffffff");
 }
 function render(time) {
   requestAnimationFrame(render);
-  if(document.hidden || time-lastFrame<1000/(reduced.matches?20:48)) return;
+  if(document.hidden) return;
+  if(race) sailSprint(time);
+  if(time-lastFrame<1000/(reduced.matches?20:race?120:48)) return;
   const ease=reduced.matches ? 1 : 1-Math.exp(-(time-lastFrame)/46);
   lastFrame=time;
-  adjustCourse(time);
+  if(!race) adjustCourse(time);
   if(time-lastChart>135) {
     lastChart=time;
     const seen=water.nearby();
@@ -142,10 +268,10 @@ function render(time) {
   function slide(now,next,k) {
     for(const axis of ["x","y"]) now[axis]=wrap(now[axis]+delta(next[axis],now[axis])*k);
   }
-  slide(camera,r,ease);
+  if(!race) slide(camera,r,ease);
   for(const boat of others) slide(boat,boat.to,reduced.matches?1:1-Math.pow(1-ease,.3));
-  paint(sea,{me:{...camera,c:color,h:r.h},others,lights:water.lights,time:reduced.matches?0:time,
-    target:{x:r.tx,y:r.ty}});
+  paint(sea,{me:{...camera,c:color,h:race?.lane.state.h??r.h},others,lights:water.lights,time:reduced.matches?0:time,
+    target:aim??{x:r.tx,y:r.ty}});
 }
 function link(privateCode) {
   const url=new URL("./",guest ? "https://id-launchpad.developing-today.workers.dev/try/reach/" : location.href);
@@ -155,6 +281,7 @@ function link(privateCode) {
   return url.href;
 }
 function switchMode(mode,invite,at) {
+  finishSprint();
   halt();
   water?.close();
   water=null;
@@ -164,6 +291,11 @@ function switchMode(mode,invite,at) {
   $("share").hidden=mode!=="cloud";
   const name={offline:"Offline",cloud:"Cloudflare",host:"Iroh"}[mode];
   text("mode",name);
+  text("oceanTrust",{
+    offline:"Local play. This browser keeps your chart. No crew messages leave it.",
+    cloud:"Centralized. Cloudflare owns the shared chart and decides which boats are visible. It accepts reported positions and cannot verify routes.",
+    host:"Decentralized. Iroh peers merge beacon sightings without a referee. Trust your crew to report positions honestly. Relays carry the traffic."
+  }[mode]);
   text("status",mode==="offline"?"Sailing solo.":"Connecting…");
   for(const id of ["offline","cloud","host"]) $(id).setAttribute("aria-pressed",String(mode===id));
   if(at) order(travel(at));
@@ -212,11 +344,15 @@ function controls() {
   });
   addEventListener("keyup",e=>{ if(held && direction(e)===held) halt(); });
   for(const button of document.querySelectorAll("[data-key]")) {
+    button.oncontextmenu=e=>e.preventDefault();
     button.onpointerdown=e=>{
       if(!e.isPrimary || e.button!==0) return;
       button.setPointerCapture(e.pointerId);hold(button.dataset.key);
     };
-    button.onclick=e=>{ if(!e.detail) { halt(); order(button.dataset.key); } };
+    button.onclick=e=>{ if(!e.detail) { halt(); if(race) {
+      const p=race.lane.state, key=button.dataset.key;
+      steer({x:p.x+(key==="d")-(key==="a"),y:p.y+(key==="s")-(key==="w")});
+    } else order(button.dataset.key); } };
     button.onpointerup=button.onpointercancel=button.onlostpointercapture=()=>{ if(held===button.dataset.key) halt(); };
   }
   sea.onclick=e=>steer(worldAt(sea,camera,e.clientX,e.clientY));
@@ -247,7 +383,7 @@ function controls() {
     e.preventDefault();
     const x=$("x").valueAsNumber,y=$("y").valueAsNumber;
     if(!cell(x) || !cell(y)) return;
-    halt();order(travel({x,y}));$("crew").open=false;
+    finishSprint();halt();order(travel({x,y}));$("crew").open=false;
   };
   $("crew").querySelector("summary").onclick=()=>{
     if(!$("crew").open) {
@@ -259,7 +395,7 @@ function controls() {
   function tint() {
     for(const el of document.querySelectorAll("[data-hull]")) {
       el.setAttribute("aria-pressed",String(Number(el.dataset.hull)===color));
-      el.onclick=()=>{color=Number(el.dataset.hull);tint();read();persist();};
+      el.onclick=()=>{color=Number(el.dataset.hull);tint();if(!race) read();persist();};
     }
   }
   tint();
@@ -270,28 +406,50 @@ function controls() {
     text("status","Invitation ready. Choose Join to connect through Iroh.");
   } else if(meeting(here())) tell("Meeting link ready. Choose Cloudflare in Crew & ship to sail there.");
   addEventListener("blur",halt);
-  document.addEventListener("visibilitychange",()=>{ if(document.hidden) halt(); });
-  addEventListener("pagehide",()=>{ halt();persist();water.close(); });
+  document.addEventListener("visibilitychange",()=>{ if(document.hidden) halt(); else race?.clock.reset(performance.now()); });
+  addEventListener("pagehide",()=>{ finishSprint();halt();persist();water.close(); });
   addEventListener("pageshow",e=>{ if(e.persisted) switchMode("offline"); });
 }
 const deepLink = new URLSearchParams(location.hash.slice(1));
 const ocean = location.hash==="#free" || meeting(location.hash) || validTicket(deepLink.get("invite"));
-$("rescue").hidden=!!ocean;
+const tactical=location.hash==="#rescue";
+const live=!tactical&&!ocean;
+if (new URLSearchParams(location.search).get("cabinet")==="1") {
+  document.body.dataset.cabinet="1";
+  const saves=$("id-save-status");
+  if (live && saves) $("surf").append(saves);
+}
+$("surf").hidden=!live;
+$("rescue").hidden=!tactical;
 $("sailing").hidden=!ocean;
-document.body.classList.toggle("campaign",!ocean);
+document.body.classList.toggle("campaign",tactical);
+document.body.classList.toggle("surfing",live);
 addEventListener("hashchange",()=>location.reload());
 try {
-  game=guest ? await WebWasmApp.instantiate(Uint8Array.from(atob(guest),c=>c.charCodeAt(0))) :
-    await WebWasmApp.load("../player/apps/aurora-reach-web.wasm");
+  // Retain the installed bytes for isolated Wake Rush playback. Replays
+  // cannot provide a URL or cause a second network request.
+  let bytes=guest ? Uint8Array.from(atob(guest),c=>c.charCodeAt(0)) : null;
+  const url="../player/apps/aurora-reach-web.wasm";
+  if(live && !bytes) {
+    const response=await fetch(url);
+    if(!response.ok)throw Error("Unable to load Wake Rush.");
+    bytes=await response.arrayBuffer();
+  }
+  game=bytes ? await WebWasmApp.instantiate(bytes) : await WebWasmApp.load(url);
   if(ocean) {
     document.title="Free sail · Aurora Reach";
     restore();
     read();
     switchMode("offline");
     controls();
+    replayControls();
     requestAnimationFrame(render);
-  } else mountRescue(game);
+  } else if(tactical) {
+    document.title="Last Rescue · Aurora Reach";
+    mountRescue(game);
+  } else mountSurf(game,()=>WebWasmApp.instantiate(bytes));
 } catch (error) {
+  text("surfMessage","Couldn’t load Wake Rush. Reload the game to try again.");
   text("dispatch","Unable to load the rescue boat. Reload to try again.");
   tell("Unable to load the voyage. Reload Aurora Reach to try again.");
   console.error(error);

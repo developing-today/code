@@ -1,6 +1,7 @@
 //! Cross-collection graph queries on origin-pinned Iroh routes.
 //! The host serves exactly one local authorization scope. No network reply
 //! can add another trusted identity or alter the caller's routing policy.
+mod admission;
 mod compile;
 mod evidence;
 mod network;
@@ -14,7 +15,7 @@ use id_cli::cli::graph::{FederateArgs, QueryHostArgs};
 use id_core::portable_graph::canonical;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -270,34 +271,27 @@ pub async fn host(store: &GraphStore, opts: &QueryHostArgs) -> Result<Value> {
         "host identity changed"
     );
     network::publish(&endpoint, &opts.ticket, opts.relay)?;
-    let mut server = network::Host {
+    let server = network::Host {
         endpoint: &endpoint,
         signer: &key,
         policy: &policy,
         store,
-        seen: BTreeSet::new(),
+        seen: admission::Reservations::default(),
         relay: opts.relay,
     };
-    let mut attempted = 0;
-    let mut served = 0;
-    let lifetime = async {
-        while attempted < opts.requests {
-            let Some(incoming) = endpoint.accept().await else {
-                break;
-            };
-            attempted += 1;
-            let task = async {
-                let conn = timeout(Duration::from_secs(5), async { incoming.await }).await??;
-                server.handle(conn).await
-            };
-            match timeout(Duration::from_secs(125), task).await {
-                Ok(Ok(())) => served += 1,
-                Ok(Err(e)) => tracing::debug!(error=%e,"refused graph request"),
-                Err(_) => tracing::debug!("graph request timed out"),
-            }
-        }
-    };
-    let _ = timeout(Duration::from_secs(opts.timeout), lifetime).await;
+    let incoming = stream::unfold((), |()| async {
+        endpoint.accept().await.map(|conn| (conn, ()))
+    });
+    let (attempted, served) = admission::serve(
+        incoming,
+        usize::try_from(opts.requests)?,
+        Duration::from_secs(opts.timeout),
+        |incoming| async {
+            let conn = timeout(Duration::from_secs(5), async { incoming.await }).await??;
+            server.handle(conn).await
+        },
+    )
+    .await;
     endpoint.close().await;
     Ok(json!({"host":endpoint.id().to_string(),"attempted":attempted,"served":served}))
 }

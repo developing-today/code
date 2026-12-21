@@ -8,7 +8,7 @@ import { chromium } from "playwright-core";
 
 if(process.argv.length!==2) throw new Error("Unexpected argument");
 const output=resolve("../../fleet-output");
-const file=pathToFileURL(resolve(output,"ID-Last-Rescue.html")).href;
+const file=pathToFileURL(resolve(output,"ID-Wake-Rush.html")).href;
 const routes=(await readFile(resolve(output,"routes.txt"),"utf8")).split(/\r?\n/)
   .filter(line=>line.startsWith("Rescue route "))
   .map(line=>JSON.parse(line.slice("Rescue route ".length)));
@@ -51,7 +51,7 @@ async function launch(name,width,height) {
   page.setDefaultTimeout(7500);
   page.on("pageerror",e=>errors.push(name+" "+e.message));
   page.on("websocket",()=>errors.push(name+" opened a socket in solo play"));
-  await page.goto(file);
+  await page.goto(file+"#rescue");
   await state(initial);
   await page.locator("#rescueBoard").waitFor();
   await page.waitForFunction(()=>{

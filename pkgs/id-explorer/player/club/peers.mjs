@@ -13,6 +13,7 @@ export function peerMode(code) {
   const [prefix, game, nonce, id, relay] = parts;
   if (!gameId.test(game) || !hex.test(nonce)) return null;
   if (prefix === "l1" && parts.length === 3) return "local";
+  if (prefix === "c1" && parts.length === 3) return "relay";
   if (prefix === "i1" && parts.length === 5 && /^[a-f0-9]{64}$/.test(id) && /^[0-3]$/.test(relay)) return "iroh";
   return null;
 }
@@ -134,14 +135,58 @@ export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh
     };
   }
 
+  function relay() {
+    if (typeof WebSocket !== "function" || !/^https?:$/.test(globalThis.location?.protocol || "")) {
+      return close("Cloudflare relay requires an online Launchpad session.");
+    }
+    const code = invite || "c1."+game+"."+randomId();
+    const room = code.split(".")[2];
+    const wsUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/try/pair/ws?room=" + room;
+    let ws, pulse;
+    const stopSocket = () => {
+      clearInterval(pulse);
+      pulse = undefined;
+      try { ws?.close(1000); } catch { /* already closed */ }
+    };
+    stop = stopSocket;
+    deadline(invite ? 15000 : 45000, invite ? "Could not join that relay table. Ask for a fresh invite." : "Relay unavailable. Try again.");
+    try { ws = new WebSocket(wsUrl); } catch { return close("Could not connect to Launchpad relay."); }
+    ws.onmessage = ({data}) => {
+      if (ended || typeof data !== "string" || data.length > 24_576) return;
+      let msg;
+      try { msg = JSON.parse(data); } catch { return; }
+      if (msg?.type === "seat") {
+        if (!invite && msg.seat === 1) offer(code);
+        else if (!invite) close("Relay room busy. Try again.");
+        else if (msg.seat === 1) deadline(15000, "No host found for that relay invite. Create a new one.");
+      } else if (msg?.type === "open") {
+        connected();
+        pulse = setInterval(() => {
+          if (!ended && ready && ws.readyState === 1) {
+            try { ws.send('{"type":"ping"}'); } catch { /* close handles failure */ }
+          }
+        }, 8000);
+      } else if (msg?.type === "data") receive(msg.line);
+      else if (msg?.type === "peer_left") close("The other player left.");
+    };
+    ws.onerror = () => close("Launchpad relay connection failed.");
+    ws.onclose = () => close("The relay connection ended.");
+    transmit = line => {
+      if (!ws || ws.readyState !== 1) return false;
+      try { ws.send(JSON.stringify({type:"data",line})); return true; }
+      catch { return false; }
+    };
+  }
+
   queueMicrotask(() => {
     if (ended) return;
-    if (typeof game !== "string" || !gameId.test(game) || !["local","iroh"].includes(mode) ||
+    if (typeof game !== "string" || !gameId.test(game) || !["local","iroh","relay"].includes(mode) ||
         (invite && (peerMode(invite) !== mode || invite.split(".")[1] !== game))) {
       return close("Invalid invite or wrong game.");
     }
     try {
       if (mode === "local") local();
+      else if (mode === "relay") relay();
       else internet();
     } catch {
       close("This browser could not start multiplayer.");

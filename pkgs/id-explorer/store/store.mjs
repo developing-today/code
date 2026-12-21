@@ -1,3 +1,7 @@
+import { installIDLinks } from "../community/id-open.mjs";
+import { inspectPerson, personBadge } from "../community/people.mjs";
+import { presenceClient } from "../community/presence.mjs";
+import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { midway } from "../player/midway.mjs";
 import { portable } from "../player/saves.mjs";
@@ -5,9 +9,10 @@ import { commandPad } from "../player/commands.mjs";
 import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
-import { accountDialog, manageIDs, signOut } from "./account.mjs";
+import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
+import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -39,14 +44,18 @@ function report(error) {
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
-async function api(command) {
+async function api(command, signal) {
   const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave",
-  } : {cache:"no-store"});
-  if (!command) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
-  if (!command) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
-  if (!res.ok) throw new Error((await res.json()).error || "Store unavailable");
+  } : {cache:"no-store",signal});
+  signal?.throwIfAborted();
+  if (!command && !signal) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
+  if (!command && !signal) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
+  if (!res.ok) {
+    const detail = await res.json().catch(()=>null);
+    throw Object.assign(new Error(detail?.error || "Store unavailable"),{retryAfterMs:retryAfter(res)});
+  }
   return command?.op === "download" ? res.blob() : res.json();
 }
 let app, data, visible, tab = "all", session;
@@ -69,6 +78,7 @@ function updated(x) {
   return pin && (pin.version !== x.version || pin.digest !== x.sha256);
 }
 function onShelf(x) {
+  if (shelf === "device") return !x.hidden && hasCopy(x);
   if (shelf === "following") return !x.hidden && data.following.includes(x.namespace);
   if (shelf === "published") return data.namespaces.includes(x.namespace);
   return shelf === "updates" ? updated(x) : saved.has(x.id);
@@ -83,12 +93,15 @@ async function bookmark(x, keep) {
     else pins.delete(x.id);
     data.library = [...pins.values()].sort((a,b)=>a.id<b.id?-1:1);
   }
-  // Never upload old browser-only saves or a guest's choices implicitly.
+  // A guest uses their private device backup. Signed-in bookmarks follow their active account.
   if (data.actor.guest && keep) localSaves.add(x.id);
   else localSaves.delete(x.id);
   generation++;
   saved = new Set([...pins.keys(),...localSaves]);
-  try { localStorage.setItem(key(),JSON.stringify([...localSaves])); }
+  try {
+    localStorage.setItem(key(),JSON.stringify([...localSaves]));
+    if (data.actor.guest) globalThis.idSaveChanged?.("app",key());
+  }
   catch {
     memoryOnly = true;
     if (data.actor.guest || localOnly) report(new Error("Device storage unavailable. This change lasts for this tab."));
@@ -128,6 +141,7 @@ const send = command => app.update(1,command);
 const symbols = {
   irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
   phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
+  obsidian:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
   chess:"M12 39h25l-2-5H14z M17 30l8-10-9 4-5-5 10-9V6l7 3q9 4 6 21 M21 15h1",
   graph:"M9 21a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M26 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M29 34a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M17 19l9-5m5 2 2 14m-4 2-13-9",
   timers:"M11 26a13 13 0 1 0 26 0a13 13 0 1 0-26 0 M20 7h8m-4 0v6m0 6v7l5 3m4-13 4-4",
@@ -137,6 +151,7 @@ const symbols = {
   "tic-tac-toe":"M19 9v30m10-30v30M9 19h30M9 29h30 M11 11l5 5m-5 0 5-5 M31 34a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
   "calc-graph":"M9 24h30M24 9v30 M9 35q4 0 9-14t12 5 10-14",
   "file-explorer":"M8 13h12l4 5h16v18H8zM9 23h30",
+  "sprite-studio":"M8 8h32v32H8z M16 8v32M24 8v32M32 8v32M8 16h32M8 24h32M8 32h32",
   sketch:"M11 37l2-8 19-19 6 6-19 19z M28 14l6 6M24 37h14",
 };
 
@@ -159,6 +174,19 @@ function artwork(item, small = false) {
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
+    if (item.cabinetIcon && !item.hidden) {
+      const icon = el("img",null,"cabinet-icon");
+      icon.alt = "";
+      icon.referrerPolicy = "no-referrer";
+      icon.loading = "lazy";
+      icon.src = item.cabinetIcon;
+      icon.onerror = () => {
+        icon.remove();
+        art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
+      };
+      art.append(icon);
+      return art;
+    }
     art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
     return art;
   }
@@ -208,17 +236,23 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
-  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
-  ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
+  ["Games", "abyss-ledger ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino core-arena crank-castle craps crest-tricks cribbage crown-crossing cube-drills deck-delver delta-works dockyard-dash domino-docks domino-topple drift-salvage driftline echo-spire eight-queens elevator-dispatch emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom guildhall-frontier hanabi harbor-auction hearts holdem honey-run horde-vanguard ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush river-crossing rummy-500 rune-caverns sand-factory set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire street-brawler summit-bluff summit-dice switchback tents-and-trees territory tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
+  ["Examples & Fixtures", "burrow colony cells orbit"],
+  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
+  ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
 function category(x) {
   if (x.namespace !== "id") return "Community";
   if (x.kind === "platform") return "Platforms";
-  return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
+  const mapped = sections.get(x.id);
+  if (mapped) return mapped;
+  if (x.category === "game" || x.category === "simulation") return "Games";
+  if (x.category === "social") return "Social";
+  return x.id.endsWith("-viewer") ? "Viewers" : "Tools";
 }
 const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
+  ["sprite-studio","pixel sprites palette animation kenney paint frame editor skins tiles"],
   ["sale-price","discount tax checkout savings price shopping"],
   ["trip-cost","drive road trip travel car gas gasoline miles fuel cost petrol mileage"],
   ["shift-hours","time clock work shifts night overtime timesheet break"],
@@ -229,6 +263,7 @@ const keywords = new Map([
   ["reading-pace","book plan library reading days pages finish"],
   ["print-fit","photo image print crop pixels fit dpi paper size"],
   ["paint-plan","home project gallons room walls paint area cans coats coverage"],
+  ["driftline","live realtime real-time cooperative racing slalom boat touch gamepad iroh peers p2p cloudflare multiplayer offline"],
   ["sky-courier","drift haven trading ships companions pet barter market visit rooms lighthouse beacon cargo dock"],
   ["signal-loom","rotate grid tiles light constellation star puzzle daily challenges game night"],
   ["crew-calls","group availability calendar scheduling friends RSVP poll gaming time zones meeting game night"],
@@ -236,8 +271,9 @@ const keywords = new Map([
   ["unit-price","shopping store groceries bargain compare packs price per ounce"],
   ["savings-goal","budget money expenses savings planner"],
   ["peers","compare merge backups differences p2panda willow signed transfer"],
-  ["irc","chat messaging messages channels rooms instant messenger"],
-  ["phpbb","forum forums discussions bulletin board threads topics"],
+  ["irc","irc chat relay messaging messages channels rooms instant messenger"],
+  ["obsidian","obsidian vault zk notes markdown backlinks linked notes"],
+  ["phpbb","phpbb bb forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],
   ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
   ["instagram","photos pictures"], ["twitter","microblog feed"],
@@ -250,7 +286,7 @@ const keywords = new Map([
   ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
   ["compass-flip","disc capture"], ["citadel-race","pawn race"],
   ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
-  ["aurora-reach","animal rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
+  ["aurora-reach","wake rush live arcade rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
   ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
@@ -264,15 +300,72 @@ const keywords = new Map([
 function offlineFile(x) {
   if (x.namespace !== "id") return "";
   if (midway.has(x.id) || classics.has(x.id)) return "ID-Midway.html";
-  return ["ID-Everyday.html","ID-Tables.html"].includes(x.filename) ? x.filename : "";
+  return ["ID-Everyday.html","ID-Tables.html","ID-Driftline.html"].includes(x.filename) ? x.filename : "";
 }
+
+// Reviewed browser routes only. A capability belongs to a particular mode,
+// never to a transport, a publisher's prose or an entire mixed-mode app.
+const modeNames = new Map([
+  ["pure","Pure rules"], ["replay","Replay checked"], ["local","Local play or work"],
+  ["host","Host ordered"], ["p2p","Peer to peer"], ["central","Centralized"],
+  ["mesh","Decentralized mesh"], ["hybrid","Hybrid"], ["effects","Impure · external effects"],
+]);
+const sessions = new Map();
+function review(id, version, launch, rows) {
+  sessions.set(id,{version,launch,rows:rows.map(([title,modes,scope])=>({title,tags:modes.split(" "),scope}))});
+}
+review("driftline","1","/try/live/",[
+  ["Solo","local pure replay","Your browser runs the rules. The replay file checks the exact result from the applied controls."],
+  ["Paired tabs or Iroh","host p2p pure replay hybrid","The inviting browser orders inputs and can check its recording. Guests see snapshots and trust the host’s clock, input choices and connection events."],
+  ["Cloudflare room","central effects","The server chooses the timing and inputs. Both pilots receive snapshots. Neither can independently check the complete run from those frames."],
+]);
+review("aurora-reach","0.3.0","/try/reach/",[
+  ["Last Rescue","local pure replay","The logbook runs a completed voyage’s commands again to recover its score."],
+  ["Wake Rush","local","Your browser runs the arcade game. A checkpoint lets you resume. It supplies no proof of the moves."],
+  ["Free sail · Beacon Sprint","local pure replay hybrid","Replay checks your own 240 Hz run. It covers neither other boats nor the shared lamps. The simulation rate says nothing about network frequency."],
+  ["Free sail · Cloudflare","central effects","Cloudflare stores shared lights and distributes nearby positions. Sailors can jump to a location. Trust the service and participants for public progress."],
+  ["Free sail · Iroh","p2p mesh effects","Crew members spread lights between neighbors without a single referee. Crews can split and lose in-memory progress. A peer’s report cannot prove a route."],
+]);
+review("garden","1","/try/player/?app=garden",[
+  ["Shared plots","central effects","Cloudflare decides harvest order, the daily reset and which edits persist. You see confirmed plots without the full sequence of players’ actions."],
+]);
+review("signal-loom","Bundled","/try/signal/",[
+  ["Puzzle","local pure","A board number reproduces the puzzle. A challenge link contains no solution or score."],
+  ["Drift Haven relay","central replay hybrid effects","Only when you post, the server replays up to 150 turns. Players rely on it for the board, ranking and awards."],
+]);
+for (const id of ["connect-four","tic-tac-toe","mancala","go","reversi","farkle","backgammon","light-trails","paddle-ball"]) {
+  review(id,"0.1.0","/try/player/?app="+id,[
+    ["Pair tabs or Iroh","host p2p pure replay hybrid","The host picks the seed and orders commands. Both browsers apply them and compare checksums. Resume checks a bounded round. A match cannot prove a fair seed or that the host accepted every input."],
+  ]);
+}
+for (const id of ["checklist","obsidian","notebook"]) {
+  review(id,"0.1.0","/try/player/?app="+id,[
+    ["Device copy","local","Launchpad keeps a local copy while you work. A checkpoint captures the current state without a complete edit log."],
+    ["Private backup","central hybrid effects","Launchpad saves locally and backs up to Cloudflare by default. Private graph links and hashes check the saved bytes. Restoring a revision cannot establish authorship."],
+  ]);
+}
+for (const id of ["phpbb","irc"]) {
+  review(id,"0.1.0","/try/player/?app="+id,[
+    ["Public room","central effects","Posting writes to a shared service. You rely on the server for ordering, moderation and access to history. Local drafts stay separate."],
+  ]);
+}
+review("sprite-studio","0.1.0","/try/sprites/",[
+  ["Drawing and publishing","local hybrid effects","Draw on this device. Cloudflare keeps private backups by default. Publishing separately creates a shared object."],
+]);
+function sessionRows(x) {
+  const known = sessions.get(x.id);
+  return known && x.namespace==="id" && x.name===x.id && x.kind==="app" && !x.hidden &&
+    x.version===known.version && x.launch===known.launch && x.sha256===null ? known.rows : [];
+}
+const modeFilters = [...modeNames].map(([key,label])=>
+  [label,"@"+key,x=>sessionRows(x).some(row=>row.tags.includes(key))]);
 
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
 const availability = [
   ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && x.kind!=="platform"],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
-  ["Examples","@example",x=>x.namespace==="id" && x.kind==="platform"],
+  ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
   ["Publisher sites","@site",x=>x.namespace!=="id" && x.launch],
   ["Download only","@download",x=>!x.launch],
 ];
@@ -286,7 +379,11 @@ function platformOptions() {
   }
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort())
     platforms.append(new Option(host,"host:"+host));
-  menu.replaceChildren(new Option("All platforms",""),modes,platforms);
+  const reviews = el("optgroup");
+  reviews.label = "Session and trust";
+  for (const [label,value,test] of modeFilters)
+    if (data.listings.some(test)) reviews.append(new Option(label,value));
+  menu.replaceChildren(new Option("All platforms",""),modes,reviews,platforms);
   if ([...menu.options].some(option=>option.value===before)) menu.value = before;
 }
 
@@ -296,8 +393,14 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    x.category,x.playStyle,x.era,x.qualityTier,
+    ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
+    x.hasReplayOverlay ? "replay overlay ghost" : "",
+    x.graphIntegrated ? "id graph" : "",
+    x.hasProgression ? "progression roguelike" : "",
     offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
-    ...x.required,...x.optional,...x.platforms,...aliases(x)].join(" ").toLowerCase();
+    ...x.required,...x.optional,...x.platforms,...aliases(x),
+    ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
   return query.split(/\s+/).every(word=>index.includes(word));
 }
 const directory = $("#directory");
@@ -308,23 +411,50 @@ const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 let addressTimer;
 function directoryAddress() {
   const url = new URL(location.href);
-  for (const key of ["apps","category","q"]) url.searchParams.delete(key);
+  for (const key of ["apps","category","q","mode"]) url.searchParams.delete(key);
   if (directory.open) {
     const group = $("#directory-category").value;
     const query = $("#directory-search").value.trim();
     url.searchParams.set("apps","1");
     if (group && group !== "copies") url.searchParams.set("category",categorySlug(group));
     if (query) url.searchParams.set("q",query);
+    const mode = $("#directory-mode").value;
+    if (mode) url.searchParams.set("mode",mode.slice(1));
   }
   if (url.href !== location.href) history.replaceState(null,"",url);
 }
 // Directory discovery looks at key names only. A copy stays in the
 // current browser profile even when the visitor signs out of Launchpad.
-function localCopies() {
-  const copies = new Set();
+const copies = new Set(), activity = new Set();
+const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
+const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
+const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : isGame(x) ? "Play" : "Open";
+function scanCopies() {
+  copies.clear();
+  activity.clear();
   indexCatalog();
   try {
-    for (const key of Object.keys(localStorage)) {
+    // Activity and draft keys carry their own scope. Manual save keys
+    // use the same prefix as the active private file cache.
+    const scoped=globalThis.idSaveSuffix;
+    const scope = scoped===undefined ? (data.actor.guest ? "local" : data.actor.id) : scoped.slice(1)||"local";
+    const prefix=scoped ? "id-owner/v1"+scoped+"/" : "";
+    for (const raw of Object.keys(localStorage)) {
+      const activityKey = /^(?:id-activity|id[.]vault-draft|id[.]task-draft)\/v1\//.test(raw);
+      if (!activityKey && !raw.startsWith(prefix)) continue;
+      const key=activityKey ? raw : raw.slice(prefix.length);
+      const workspace = key==="id.tables.workspace.v1" ? "table-workshop" :
+        key.startsWith("id.vault-draft/v1/"+scope+"/") ? "obsidian" :
+        key.startsWith("id.task-draft/v1/"+scope+"/") ? "checklist" : null;
+      if (workspace) {
+        activity.add(workspace);
+        copies.add(workspace);
+      }
+      const current = /^(?:id-activity\/v1\/|id\.everyday\.workspace\.v1\.)([a-z0-9-]+)(?:\/(u-[a-f0-9]{64}))?$/.exec(key);
+      if (current && (!key.startsWith("id-activity/") || (current[2] || "local")===scope)) {
+        activity.add(current[1]);
+        copies.add(current[1]);
+      }
       const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
       if (match) copies.add(match[1]);
       const legacy = /^id-midway\/v1\/([a-z0-9-]+)$/.exec(key);
@@ -336,18 +466,43 @@ function localCopies() {
       }
     }
   } catch { /* Storage is optional. */ }
-  return copies;
+}
+function pickRandomApp(list, currentId = "") {
+  if (!list.length) return null;
+  if (list.length === 1) return list[0];
+  const pool = currentId ? list.filter(item => item.id !== currentId) : list;
+  const src = pool.length ? pool : list;
+  return src[Math.floor(Math.random() * src.length)];
+}
+function directoryTagList(x) {
+  const out = new Set([...(x.genres ?? []), ...(x.tags ?? [])]);
+  if (x.hasReplayOverlay) out.add("replay-overlay");
+  if (x.graphIntegrated) out.add("id-graph");
+  if (x.hasProgression) out.add("progression");
+  return out;
+}
+function filteredDirectoryRows() {
+  const query = $("#directory-search").value.trim().toLowerCase();
+  const group = $("#directory-category").value;
+  const genre = $("#directory-genre")?.value || "";
+  const mode = $("#directory-mode").value;
+  const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
+  return entries().filter(x=>(!accepts || accepts(x)) &&
+    (group === "copies" ? hasCopy(x) : !group || category(x) === group) &&
+    (!genre || directoryTagList(x).has(genre)) &&
+    matches(x,query))
+    .sort((a,b)=>a.title.localeCompare(b.title));
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
+  const genre = $("#directory-genre")?.value || "";
   $("#game-gallery").hidden=group!=="Games";
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
-  $("#directory-reset").disabled = !group && !query;
-  const copies = localCopies();
-  const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
-  const rows = entries().filter(x=>(group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
-    .sort((a,b)=>a.title.localeCompare(b.title));
+  const mode = $("#directory-mode").value;
+  $("#directory-reset").disabled = !group && !genre && !query && !mode;
+  const rows = filteredDirectoryRows();
+  if ($("#directory-random")) $("#directory-random").disabled = rows.length === 0;
   const list = $("#directory-list");
   $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
   list.replaceChildren(...rows.map(x=>{
@@ -370,10 +525,11 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
-    row.append(artwork(x,true),label,el("span",direct ? (x.kind==="platform" ? "Example" : isGame(x) ? "Play" : "Open") : "Details","directory-action"));
+    const genreHint = x.genres?.length ? " · "+x.genres.slice(0,2).join(", ") : "";
+    label.append(el("strong",x.title),el("small",category(x)+genreHint+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
+    row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
-    if (isGame(x) && direct && group === "Games") {
+    if (direct && ((isGame(x) && group === "Games") || mode)) {
       const info = el("a","Preview","directory-preview");
       info.setAttribute("aria-label","Preview "+x.title);
       info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
@@ -382,7 +538,8 @@ function renderDirectory() {
         event.preventDefault();
         directory.close();
         tab = "all";
-        $("#search").value = $("#platform").value = "";
+        $("#search").value = "";
+        $("#platform").value = mode;
         browse(x.id);
         $("#title").tabIndex = -1;
         $("#title").focus({preventScroll:true});
@@ -399,17 +556,33 @@ function renderDirectory() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
-function openDirectory(slug = "", query = "", state) {
+function openDirectory(slug = "", query = "", state, mode = "") {
   if (state) slug = categorySlug($("#directory-category").value);
   const search = $("#directory-search");
   if (!state) search.value = query.slice(0,search.maxLength);
+  const select = $("#directory-mode");
+  const before = state ? select.value : mode;
+  select.replaceChildren(new Option("All modes",""),...modeFilters
+    .filter(([, ,test])=>data.listings.some(test)).map(([label,value])=>new Option(label,value)));
+  if ([...select.options].some(option=>option.value===before)) select.value = before;
   const options = [...new Set(entries().map(category))].sort();
-  const copies = localCopies();
-  const count = entries().filter(x=>x.namespace === "id" && copies.has(x.id)).length;
+  scanCopies();
+  const count = entries().filter(hasCopy).length;
   $("#directory-category").replaceChildren(new Option("All categories",""),
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
   $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
+  const genreSelect = $("#directory-genre");
+  if (genreSelect) {
+    const prevGenre = state ? genreSelect.value : "";
+    const tagSet = new Set();
+    for (const entry of entries()) {
+      for (const tag of directoryTagList(entry)) tagSet.add(tag);
+    }
+    const sortedTags = [...tagSet].sort();
+    genreSelect.replaceChildren(new Option("All genres & tags",""),...sortedTags.map(t=>new Option(t,t)));
+    if (sortedTags.includes(prevGenre)) genreSelect.value = prevGenre;
+  }
   renderDirectory();
   directory.showModal();
   if (state) {
@@ -421,9 +594,31 @@ function openDirectory(slug = "", query = "", state) {
 }
 $("#all-apps").onclick = ()=>openDirectory();
 $("#games").onclick = ()=>openDirectory("games");
+if ($("#random-app")) {
+  $("#random-app").onclick = () => {
+    const pick = pickRandomApp(visible.length ? visible : entries(), selected()?.id || "");
+    if (!pick) return;
+    choose("select\t"+pick.id);
+    const current = $("#cards").querySelector("[aria-current=true]");
+    current?.scrollIntoView({block:"nearest", inline:"nearest"});
+  };
+}
+if ($("#directory-random")) {
+  $("#directory-random").onclick = () => {
+    const pick = pickRandomApp(filteredDirectoryRows(), selected()?.id || "");
+    if (!pick) return;
+    directory.close();
+    publisher = "";
+    tab = "all";
+    $("#search").value = $("#platform").value = "";
+    browse(pick.id);
+    $("#detail").scrollIntoView({block:"start"});
+  };
+}
 $("#directory-reset").onclick = ()=>{
   $("#directory-search").value = "";
-  $("#directory-category").value = "";
+  $("#directory-category").value = $("#directory-mode").value = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
   renderDirectory();
   $("#directory-search").focus();
 };
@@ -431,7 +626,8 @@ directory.onclose = ()=>{
   clearTimeout(addressTimer);
   directoryAddress();
 };
-$("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
+$("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+if ($("#directory-genre")) $("#directory-genre").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
@@ -502,40 +698,43 @@ function discussion(room) {
         const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
-        row.append(post,el("small",short(item.actor)));
+        row.append(post,document.body.hasAttribute("data-people") ? personBadge(item.actor,data.actor.guest?null:data.actor.id) : el("small",short(item.actor)));
         list.append(row);
       }
-      if (!items.length) list.textContent = "No topics yet. Open Forum to start one.";
+      if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
     } catch {
-      list.textContent = "Topics unavailable. Open Forum or try again later.";
+      list.textContent = "Topics unavailable. Open Forums or try again later.";
     }
   },"recent-topics");
   preview.setAttribute("aria-controls","topics");
   preview.setAttribute("aria-expanded","false");
   bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
-    link("Forum ↗",player("phpbb")),preview);
+    link("Forums ↗",player("phpbb")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
   box.append(bar,list);
   return box;
 }
 
+const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
+  scanCopies();
   const scope = $("#platform").value;
-  const available = availability.find(([,value])=>value===scope)?.[2] ??
+  const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
     (x=>!scope || x.platforms.includes(scope.slice(5)));
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
   const signedIn = !data.actor.guest;
   for (const b of library.querySelectorAll("button")) {
-    b.hidden = !signedIn && b.dataset.shelf !== "saved";
+    b.hidden = !signedIn && !["saved","device"].includes(b.dataset.shelf);
     b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
-  $("#sync-label").textContent = !signedIn ? "Guest saves stay on this device." :
+  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
+    !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
-    "New saves sync to this ID. App data stays on this device.";
+    "Bookmarks sync to this ID. Switch IDs to see another library.";
   const banner = $("#publisher");
   banner.hidden = !publisher;
   banner.replaceChildren();
@@ -544,27 +743,33 @@ function browse(prefer = app.snapshot()) {
       button("All publishers",()=>filterPublisher(""),"clear-publisher"));
     if (canShare()) banner.append(shareTools({publisher},"Publisher · "+short(publisher),"publisher"));
   }
+  // Only built-in apps get priority. Explicit links still choose the requested listing.
+  const priority = x=>{
+    const index = tab === "all" && !publisher && !x.hidden && x.namespace === "id" ? starters.indexOf(x.id) : -1;
+    return index < 0 ? Number(!!x.featured) : starters.length + 1 - index;
+  };
   visible = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
     available(x) &&
     matches(x,query)
-  ).sort((a,b)=>Number(b.featured)-Number(a.featured));
+  ).sort((a,b)=>priority(b)-priority(a));
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
   $("#all-apps").textContent = "All apps · "+entries().length;
   $("#all-apps").disabled = $("#games").disabled = false;
+  if ($("#random-app")) $("#random-app").disabled = entries().length === 0;
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
     const label = el("span");
-    const source = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
-      x.kind === "platform" ? "Browser example" : "";
-    label.append(el("strong",x.title),el("small",source ? source+" · "+short(x.namespace) : short(x.namespace)+" / "+x.name));
+    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only")+" · "+short(x.namespace) :
+      x.kind === "platform" ? "Browser platform" : category(x);
+    label.append(el("strong",x.title),el("small",resumable(x) ? "Resume · "+caption : caption));
     b.append(artwork(x,true), label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
@@ -621,6 +826,23 @@ const otherHosts = {
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
 };
 
+function modeGuide(x) {
+  const rows = sessionRows(x);
+  if (!rows.length) return;
+  const panel = el("details",null,"session-modes");
+  const filter = $("#platform").value;
+  panel.open = modeFilters.some(([,value,test])=>filter===value && test(x));
+  panel.append(el("summary","Who runs it and what can I check?"));
+  for (const {title,tags,scope} of rows) {
+    const row = el("section");
+    if (tags.some(tag=>"@"+tag===filter)) row.className = "matched-mode";
+    row.append(el("strong",title),el("small",tags.map(tag=>modeNames.get(tag)).join(" · ")),el("p",scope));
+    panel.append(row);
+  }
+  panel.append(el("p","Pure rules give the same result for the same starting state and inputs on the same build. A replay checks those recorded inputs. It cannot prove who played or whether any inputs were withheld. Impure steps read or change outside state.","mode-key"));
+  return panel;
+}
+
 function launchGuide(x) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
@@ -631,7 +853,7 @@ function launchGuide(x) {
   const offline = offlineFile(x);
   const presenter = builtIn && x.kind==="platform";
   const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
-    presenter ? "Browser example" : "Runs in this browser";
+    presenter ? "Browser platform" : "Runs in this browser";
   panel.append(el("strong",edition,"edition"));
   if (!builtIn) {
     panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
@@ -640,10 +862,15 @@ function launchGuide(x) {
   }
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
+  if (x.id==="driftline") rows.push(
+    ["Play","75 seconds, five hearts. Reach 2,600 points and survive all three currents."],
+    ["Controls","Drag to steer or hold arrows, WASD or a gamepad stick. Tap Dash or press Space to dodge."],
+    ["Co-op","Invite a second pilot by Iroh or use a Cloudflare room on Launchpad. The offline file is solo."],
+  );
   if (x.id==="aurora-reach") rows.push(
-    ["Play","Rescue castaways solo or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
-    ["Controls","Tap an animal to steer. Jump over danger. Use WASD or the arrow keys."],
-    ["First voyage","Pick up two animals and return to the lighthouse. Each animal gives you a different perk."],
+    ["Play","Play Wake Rush in real time, try turn-based Last Rescue, or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
+    ["Controls","Drag the stick or hold a point on the sea. Use WASD or the arrows and Space to dash."],
+    ["First voyage","Tow the castaways home before time runs out. Dash through krakens, grab pearls and pick upgrades."],
   );
   if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
@@ -654,16 +881,12 @@ function launchGuide(x) {
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
   if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);
-  if (game) rows.push(["Progress","Three local save slots · A, B and C"]);
-  else if (portable.has(x.id)) rows.push(["Progress","Save & move · this browser or a file"]);
-  else if (offline==="ID-Everyday.html") rows.push(["Progress","This browser or a JSON file"]);
+  if (game) rows.push(["Progress","Automatic recovery and three local save slots · A, B and C"]);
+  else if (portable.has(x.id)) rows.push(["Progress","Automatic recovery · checkpoints, files and private account backups"]);
+  else if (offline==="ID-Everyday.html") rows.push(["Progress","Autosaved inputs and comparisons · JSON backup"]);
   else if (offline==="ID-Tables.html") rows.push(["Export","CSV or JSON file"]);
-  else if (x.id!=="garden" && x.launch?.startsWith("/try/player/") && !x.optional.includes("schedule.at") &&
-           !["launchpad","lending"].includes(x.id)) {
-    rows.push(["Progress","Save here checks whether this session can be restored."]);
-  }
+  else if (resumable(x)) rows.push(["Progress","Resume your work in this browser."]);
   if (offline) rows.push(["Offline","Open "+offline+" in a browser after downloading."]);
-  else if (x.filename?.endsWith(".wasm")) rows.push(["Download","A module for a compatible host. Use Launch to run it here."]);
   if (rows.length) panel.append(facts(rows,"run-options"));
   if (pad) {
     const how = el("details");
@@ -694,7 +917,8 @@ function show() {
   if (!x) {
     let message = "No releases match these filters.";
     if (tab === "saved" && !data.listings.some(onShelf)) {
-      message = shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
+      message = shelf === "device" ? "Apps and games with local saves will appear here." :
+        shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
         shelf === "published" ? "Choose Publish to share your first release." :
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
@@ -712,15 +936,45 @@ function show() {
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
   if (community) url.searchParams.set("community","1");
-  if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
+  if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
+  const builtIn = x.namespace === "id";
+  const compact = builtIn && !isGame(x) && !x.image && x.id !== "flight";
+  const named = builtIn && (x.id === "irc" || x.id === "phpbb");
+  const roomPicker = named && !x.hidden && x.launch && canShare();
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
-  for (const tag of [x.namespace === "id" ? category(x) : x.kind,x.version]) meta.append(el("span",tag));
-  body.append(meta,title,el("small",x.namespace+" / "+x.name,"path"),el("p",x.description,"desc"));
+  meta.append(el("span",builtIn ? category(x) : x.kind));
+  if (compact) {
+    const heading = el("div",null,"app-heading");
+    heading.append(artwork(x,true),meta,title);
+    body.append(heading);
+  } else body.append(meta,title);
+  if (!builtIn) {
+    meta.append(el("span",x.version));
+    body.append(el("small",x.namespace+" / "+x.name,"path"));
+  }
+  body.append(el("p",x.description,"desc"));
+  if (x.genres?.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
+    const chips = el("div",null,"meta-chips");
+    if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
+    if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
+    if (x.graphIntegrated) chips.append(el("span","ID Graph","meta-chip accent"));
+    if (x.hasProgression) chips.append(el("span","Progression","meta-chip"));
+    if (x.playStyle && x.playStyle !== "tool") chips.append(el("span",x.playStyle,"meta-chip"));
+    if (x.players && x.players !== "1") chips.append(el("span",x.players+"p","meta-chip"));
+    for (const g of (x.genres ?? []).slice(0,4)) chips.append(el("span",g,"meta-chip"));
+    for (const m of (x.mechanics ?? []).slice(0,3)) chips.append(el("span",m,"meta-chip"));
+    body.append(chips);
+  }
+  const specs = el("details",null,"specs");
+  const info = el("div",null,"spec-grid");
+  const tools = el("div",null,"actions");
+  specs.append(el("summary","Package & compatibility"),info);
+  if (builtIn) info.append(el("strong","Version "+x.version),tools);
   const actions = el("div",null,"actions");
   const shard = el("input");
   shard.type = "number"; shard.min = shard.value = "1"; shard.max = String(x.shards);
@@ -729,7 +983,8 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch && !x.hidden) actions.append(button(isGame(x) ? "▶ Play" : x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
+  if (x.launch && !x.hidden && !roomPicker) actions.append(button(
+    builtIn ? openLabel(x)+" "+x.title : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
   if (!x.hidden && offlineFile(x)==="ID-Midway.html") {
     const collection = el("a","↓ Offline collection","game-download offline-file");
     collection.href = "/try/midway.download";
@@ -738,14 +993,16 @@ function show() {
   }
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
-  if (x.filename && !x.hidden) actions.append(button(fileLabel,
-    ()=>download(x),"download",x.launch ? "" : "primary"));
+  if (x.filename && !x.hidden) {
+    const downloads = builtIn && x.launch && x.filename.endsWith(".wasm") ? tools : actions;
+    downloads.append(button(fileLabel,()=>download(x),"download",x.launch ? "" : "primary"));
+  }
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
     const keep = !saved.has(x.id);
     const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
     save.setAttribute("aria-pressed",String(!keep));
-    save.title = keep ? (data.actor.guest ? "Save on this device" : "Save to your ID") : "Remove from your library";
+    save.title = keep ? (data.actor.guest ? "Save to your device library" : "Save to your ID") : "Remove from your library";
     actions.append(save);
     if (!data.actor.guest && !keep && !pins.has(x.id))
       actions.append(button("Sync this save",()=>bookmark(x,true),"sync-save"));
@@ -755,6 +1012,8 @@ function show() {
     }
   }
   body.append(actions);
+  const review = modeGuide(x);
+  if (review) body.append(review);
   const guide = el("details",null,"game-guide");
   if (isGame(x)) {
     guide.hidden = true;
@@ -767,11 +1026,14 @@ function show() {
   if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
-  for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
+  for (const name of aliases(x)) {
+    if (builtIn && starters.includes(x.id) && name === x.id && name !== x.title.toLowerCase()) continue;
+    names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
+  }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
   if (!x.hidden && !publisher) {
     const count = entries().filter(row=>row.namespace === x.namespace).length;
-    actions.append(button("View publisher · "+count,()=>filterPublisher(x.namespace),"view-publisher"));
+    (builtIn ? tools : actions).append(button("View publisher · "+count,()=>filterPublisher(x.namespace),"view-publisher"));
   }
   if (!x.hidden && !data.actor.guest) {
     const following = data.following.includes(x.namespace);
@@ -779,9 +1041,8 @@ function show() {
       op:"follow",owner:data.actor.id,id:x.id,namespace:x.namespace,following:!following,
     }),"follow");
     follow.setAttribute("aria-pressed",String(following));
-    actions.append(follow);
+    (builtIn ? tools : actions).append(follow);
   }
-  const named = x.id === "irc" || x.id === "phpbb";
   const room = rooms.get(x.id);
   const social = el("div",null,"social");
   if (!x.hidden && canShare() && (room == null || validRoom.test(room))) {
@@ -793,7 +1054,7 @@ function show() {
       if (validRoom.test(channel)) social.append(discussion(channel));
     }
   }
-  if (canShare() && named) {
+  if (roomPicker) {
     const fallback = x.id === "irc" ? "chat" : "forum";
     const form = el("form",null,"room");
     const input = el("input");
@@ -806,23 +1067,42 @@ function show() {
     input.title = "Use 1–48 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.";
     const label = el("label","Public room");
     label.htmlFor = input.id;
-    const join = el("button","Join room");
-    form.append(label,input,join);
+    let edited = false;
+    const join = button("Open "+x.title,async ()=>{
+      // A malformed incoming link must reach the player's safe fallback
+      // unchanged. Validate an edited room before changing the destination.
+      if (edited) {
+        if (!form.reportValidity()) return;
+        rooms.set(x.id,input.value);
+        show();
+      }
+      await launch(x,1);
+    },"launch","primary");
+    join.type = "button";
+    const recent = link("Room activity ↗","#");
+    const updateRecent = ()=>{
+      recent.hidden = !validRoom.test(input.value);
+      if (recent.hidden) recent.removeAttribute("href");
+      else recent.href = "/try/store/#activity/room/"+input.value;
+    };
+    updateRecent();
+    form.append(label,input,join,recent);
+    if (data.actor.guest) form.append(el("small","Anyone can read public rooms. Sign in to post."));
     form.onsubmit = e=>{
       e.preventDefault();
-      rooms.set(x.id,input.value);
-      show();
-      launch(x,1).catch(report);
+      join.click();
     };
     input.oninput = ()=>{
-      $("#launch").disabled = true;
+      edited = true;
+      updateRecent();
       names.hidden = social.hidden = true;
     };
-    body.append(form);
+    body.insertBefore(form,actions);
   }
-  if (!x.hidden) body.append(launchGuide(x));
-  body.append(social,names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
-  body.append(el("h2","Compatibility"));
+  if (!x.hidden && !named) body.append(launchGuide(x));
+  body.append(social);
+  info.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  info.append(el("h2","Compatibility"));
   const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
   if (declared.length) {
     const list = el("div",null,"tags runtimes");
@@ -831,10 +1111,10 @@ function show() {
       list.append(el("span",label));
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
-      x.kind==="platform" ? "Target of this browser example" : "Additional targets listed by the app. The web edition opens here.";
-    body.append(el("p",caption),list);
+      x.kind==="platform" ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
+    info.append(el("p",caption),list);
   }
-  body.append(facts([
+  info.append(facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ]));
@@ -849,23 +1129,32 @@ function show() {
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
   if (x.degraded && !(x.namespace==="id" && x.kind==="platform")) body.append(el("p",x.degraded));
-  body.append(el("h2","Session profile"),facts([
-    ["Intended for",x.audience],["Target users",x.capacity],["Mode",x.topology],["Shards",x.shards],
+  info.append(el("h2","Session profile"),facts([
+    ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
-  if (x.shards > 1) body.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
-  if (x.sha256) body.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
+  if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
+  if (x.sha256) info.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
+  body.append(specs);
   for (const page of x.pages) body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
-  if (data.actor.admin) body.append(curation(x));
-  const poster = artwork(x);
-  root.append(poster,body);
-  if (isGame(x)) showScreens(x,poster,meta,guide);
+  if (data.actor.admin) (builtIn ? info : body).append(curation(x));
+  if (compact) root.append(body);
+  else {
+    const poster = artwork(x);
+    root.append(poster,body);
+    if (isGame(x)) showScreens(x,poster,meta,guide);
+  }
 }
 
+let updates, refreshing = 0;
 async function refresh(id = app.snapshot()) {
+  updates?.defer();
   const request = ++generation;
-  const latest = await api();
+  refreshing++;
+  let latest;
+  try { latest = await api(); }
+  finally { refreshing--; }
   if (generation !== request) return;
   if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
     location.reload();
@@ -880,11 +1169,15 @@ async function curate(command) {
   await api(command);
   await refresh();
 }
+// A feature change or catalog refresh may redraw this listing while
+// the administrator is typing. Keep only the alias for this release.
+let aliasDraft;
 function curation(x) {
   const section = el("section",null,"curation");
   const input = el("input");
   input.id = "alias";
-  input.value = x.name;
+  input.value = aliasDraft?.id===x.id ? aliasDraft.value : x.name;
+  input.oninput = ()=>{ aliasDraft = {id:x.id,value:input.value}; };
   input.maxLength = 256;
   input.setAttribute("aria-label","Default alias");
   const assign = button("Set default",()=>curate({op:"alias",alias:input.value,id:x.id}),"assign");
@@ -926,7 +1219,11 @@ function publish(existing) {
     await refresh(id);
     $("#modal").close();
     $("#title")?.scrollIntoView({block:"center"});
-  },existing);
+  },existing,async (command)=>{
+    const result = await api(command);
+    if (command?.op === "rollback") await refresh(command.id);
+    return result;
+  });
   $("#modal").showModal();
 }
 
@@ -944,12 +1241,15 @@ async function download(x) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   await refresh();
 }
+const beginVisit = presenceClient(api);
+let playerActive = false;
 async function launch(x,shard) {
   if (!Number.isSafeInteger(shard) || shard < 1 || shard > x.shards) throw new Error("Choose a valid shard.");
   send("launch");
   if (app.records()?.launch !== x.id) throw new Error("Select a release first.");
   const local = x.namespace === "id";
   const external = $("#external"), frame = $("#session");
+  $("#stop").textContent = local ? "Close" : "End session";
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
@@ -962,11 +1262,14 @@ async function launch(x,shard) {
       external.append(el("br"),destination);
     }
   }
-  session = data.actor.guest ? null : {id:x.id,shard,owner:data.actor.id};
+  session = data.actor.guest ? null : beginVisit({id:x.id,shard,owner:data.actor.id});
+  playerActive = true;
   $("#player").showModal();
-  if (session) await api({op:"ping",...session});
+  if (session) await ping(session);
 }
-function leave() {
+function leave(hidden = false) {
+  if (!playerActive) return;
+  playerActive = false;
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
   const previous = directoryState;
@@ -981,10 +1284,12 @@ function leave() {
   }
   const s = session;
   session = null;
-  const done = s ? api({op:"leave",...s}) : Promise.resolve();
-  done.catch(report).then(()=>refresh()).catch(report);
+  const done = s?.leave() ?? Promise.resolve();
+  done.then(()=>{
+    if (!hidden && !document.hidden && !playerActive) return refresh();
+  }).catch(error=>{ if (!hidden && !playerActive) report(error); });
 }
-$("#player").onclose = leave;
+$("#player").onclose = ()=>{ if (!$("#player").open) leave(); };
 function canEndSession() {
   return !$("#session").contentDocument?.querySelector("#surface[data-unsaved]") ||
     confirm("End this session and discard unsaved edits?");
@@ -992,15 +1297,30 @@ function canEndSession() {
 $("#player").oncancel = event=>{ if (!canEndSession()) event.preventDefault(); };
 $("#stop").onclick = ()=>{ if (canEndSession()) $("#player").close(); };
 $("#close").onclick = ()=>$("#modal").close();
-window.addEventListener("pagehide",()=>{ if (session) { $("#player").close(); leave(); } });
-setInterval(()=>{
-  if (session) api({op:"ping",...session}).catch(e=>{ session = null; report(e); });
-},30000);
+window.addEventListener("pagehide",()=>{
+  if (session) { $("#player").close(); leave(true); }
+});
+// Lease renewals are explicit commands, independent of read scheduling.
+async function ping(target) {
+  try { await target.ping(); }
+  catch (error) {
+    if (target === session) report(error);
+  }
+}
+setInterval(()=>{ if (session) ping(session); },30000);
 
 async function start() {
+  // Keep the transport fragment before browse() selects a catalog listing.
+  const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
+  window.addEventListener("id-saves-restored",({detail})=>{
+    if (detail?.kind!=="app") return;
+    const bookmarks=data.actor.guest && detail.names?.includes(key());
+    if (bookmarks) libraryState();
+    if (bookmarks || shelf==="device") browse();
+  });
   for (const button of $("#shelf").querySelectorAll("button")) {
     button.onclick = ()=>{
       shelf = button.dataset.shelf;
@@ -1028,13 +1348,36 @@ async function start() {
     try { await navigator.clipboard.writeText(data.actor.id); $("#copy").textContent = "Copied"; }
     catch { $("#identity").textContent = data.actor.id; }
   };
-  $("#engine").textContent = "Roc · WebAssembly";
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
+  const sharedAudio = getSharedAudio();
+  const audioButton = $("#audio-prefs");
+  if (audioButton) {
+    const syncAudioLabel = prefs => {
+      const anyOn = prefs.sfx || prefs.music;
+      audioButton.textContent = anyOn ? "Audio" : "Muted";
+      audioButton.setAttribute("aria-pressed", String(anyOn));
+    };
+    syncAudioLabel(sharedAudio.getPrefs());
+    sharedAudio.onPrefs(syncAudioLabel);
+    audioButton.onclick = () => {
+      sharedAudio.unlock();
+      sharedAudio.openSettings(audioButton);
+    };
+  }
   $("#publish").disabled = false;
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    if (document.body.hasAttribute("data-people") && !hasOverride(params)) {
+      const owner=data.actor.guest ? null : data.actor.id;
+      const strip=el("div",null,"id-account-strip");
+      strip.id="active-profile";
+      if (owner) strip.append(el("small","Signed in"),personBadge(owner,owner));
+      else strip.append(el("small","Signed out · device saves stay separate"));
+      strip.append(button(owner?"Edit profile":"Names & colors",()=>inspectPerson(owner,owner),"profile-settings"));
+      $("main").prepend(strip);
+    }
     $("#manage-ids").hidden = !!data.actor.guest;
     $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
@@ -1042,7 +1385,17 @@ async function start() {
     $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
     if (data.actor.guest) {
       $("#copy").hidden = true;
-      $("#identity").textContent = "Guest · Sign in to publish";
+      $("#identity").textContent = "Guest · Sign in to post or publish";
+      if (!hasOverride(params)) {
+        import("./device-id.mjs").then(provider=>provider.ensureDeviceID()).then(id=>{
+          $("#identity").textContent = "Device ID · "+id.slice(-8);
+          $("#copy").hidden = false;
+          $("#copy").onclick = async ()=>{
+            try { await navigator.clipboard.writeText("u-"+id); $("#copy").textContent = "Copied"; }
+            catch { $("#identity").textContent = "u-"+id; }
+          };
+        }).catch(()=>{ $("#identity").textContent = "Device ID unavailable · Sign in for your account"; });
+      }
     }
   }
   if (data.actor.admin && hasCommunity) {
@@ -1052,8 +1405,30 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
-  $("#search").oninput = $("#platform").onchange = ()=>browse();
+  const showID = installIDLinks({
+    listings:entries, actor:()=>data.actor,
+    people:document.body.hasAttribute("data-people") && !hasOverride(params),
+    chooseListing(item) {
+      if (!entries().includes(item)) return;
+      tab = "all";
+      publisher = "";
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
+        launch(item,1).catch(report);
+      else $("#detail").scrollIntoView({block:"start"});
+    },
+  });
+  $("#platform").onchange = ()=>browse();
+  $("#search").oninput = event=>{
+    if (!/^id:/i.test(event.target.value.trim())) browse();
+  };
   $("#search").onkeydown = event=>{
+    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
+      event.preventDefault();
+      showID.open(event.target.value.trim());
+      return;
+    }
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
     if (event.key === "ArrowDown" || event.key === "Enter") {
       event.preventDefault();
@@ -1075,7 +1450,19 @@ async function start() {
   };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+  const browseFilters = [...document.querySelectorAll(".tools nav button[data-tab]")];
+  for (const [index, button] of browseFilters.entries()) {
+    button.addEventListener("keydown", event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const rtl = getComputedStyle(button).direction === "rtl";
+      const step = (event.key === "ArrowRight" ? 1 : -1) * (rtl ? -1 : 1);
+      const next = (index + step + browseFilters.length) % browseFilters.length;
+      browseFilters[next].focus();
+    });
+  }
+  for (const b of browseFilters) b.onclick = ()=>{
     publisher = "";
     tab = b.dataset.tab;
     if (tab === "saved") {
@@ -1093,33 +1480,58 @@ async function start() {
     if (e.key === "Enter") $("#launch")?.click();
   });
   platformOptions();
-  browse(id);
-  if (accounts && params.get("account")==="1") {
-    if (data.actor.guest) accountDialog();
-    else manageIDs(data.actor.id);
+  browse(id ?? (publisher ? undefined : "irc"));
+  if (accounts && /^[a-f0-9]{64}$/.test(params.get("android") || "")) {
+    if (data.actor.guest) {
+      // browse() canonicalizes the URL to a listing. Preserve only this
+      // public request ID across the reload following a fresh sign-in.
+      history.replaceState(null,"",location.pathname+"?android="+params.get("android"));
+      accountDialog({androidApproval:params.get("android")});
+    }
+    else approveAndroid(params.get("android"),data.actor.id);
+  } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
+    const owner=data.actor.guest ? null : data.actor.id;
+    inspectPerson(owner,owner);
+  } else if (accounts && params.get("account")==="1") {
+    const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
+    if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
+    else if (data.actor.guest) {
+      accountDialog();
+      if (app && params.get("connected")==="1")
+        $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
+    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
+  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
+    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
-    openDirectory(params.get("category") || "",params.get("q") || "");
+    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
-  // Refresh the counters in place, preserving the current form or selection.
-  setInterval(async ()=>{
-    if (document.hidden || $("dialog[open]")) return;
-    const x = selected();
-    try {
-      const request = generation;
-      const snapshot = await api();
-      if (request !== generation || $("dialog[open]")) return;
+  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
+  // Refresh counters in place. Discard reads overtaken by a user action.
+  let resume = false, readError;
+  document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
+  updates = watchReads({
+    interval:60000,
+    enabled:()=>!refreshing && !$("dialog[open]"),
+    read:async signal=>({generation,x:selected(),snapshot:await api(undefined,signal)}),
+    apply({generation:request,x,snapshot}) {
+      if (request !== generation) return;
+      if (readError && $("#notice").textContent === readError) $("#notice").textContent = "";
+      readError = undefined;
       if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
         .map(item=>[item.id,item.version,item.sha256,item.hidden]);
-      if (JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+      if (resume || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
           JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
+        const id = app.snapshot();
         data = snapshot;
         libraryState();
-        browse();
+        if (resume) platformOptions();
+        resume = false;
+        browse(id);
         return;
       }
       if (!x) return;
@@ -1128,10 +1540,17 @@ async function start() {
         for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
       }
-    } catch(e) { report(e); }
-  },60000);
-  document.addEventListener("visibilitychange",()=>{
-    if (document.visibilityState === "visible" && !$("dialog[open]")) refresh().catch(report);
+    },
+    onError(error) {
+      if (!$("dialog[open]")) { readError = error.message; report(error); }
+    },
   });
+  if (
+    "serviceWorker" in navigator &&
+    /^https?:$/.test(location.protocol) &&
+    !hasOverride(new URLSearchParams(location.search))
+  ) {
+    navigator.serviceWorker.register("/try/store/sw.js", { scope: "/try/" }).catch(() => {});
+  }
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

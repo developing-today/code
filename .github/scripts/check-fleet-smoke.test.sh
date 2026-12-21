@@ -244,6 +244,30 @@ expect_usage_error "extra argument" "$GOOD" extra
 expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like ROOT" --root
 
+# A newline-bearing path must not forge a GitHub workflow-command line.
+forge_root="$TMP/does-not-exist"$'\n::error::FORGED-smoke'
+forge_out="$(bash "$CHECK" "$forge_root" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-smoke'; then
+  note_fail "newline-bearing ROOT must not forge a workflow error"
+else
+  echo "ok: newline ROOT diagnostic is escaped"
+fi
+
+# Unresolvable newline-bearing BASH_SOURCE must not forge a workflow command.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/fakebin/readlink"
+chmod +x "$TMP/fakebin/readlink"
+forge_script="$TMP/"$'check\n::error::FORGED-smoke-script.sh'
+cp "$CHECK" "$forge_script"
+forge_out="$(PATH="$TMP/fakebin:/usr/bin:/bin" "$BASH" "$forge_script" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-smoke-script.sh'; then
+  note_fail "newline BASH_SOURCE must not forge a workflow error"
+else
+  echo "ok: newline BASH_SOURCE diagnostic is escaped"
+fi
+
 # Symlink anchor (#24080): invoking a symlinked copy with no ROOT
 # must check the script's own tree, not the decoy tree beside the
 # symlink (which has none of the contract files).

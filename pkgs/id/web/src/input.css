@@ -633,8 +633,18 @@ div:has(> #display-name-input) {
     min-height: 44px;
   }
 
-  #main :is(#main-header, #editor-header, #file-filter, #bulk-action-bar, #editor-tag-panel, #download-menu,
-      #new-file-form, #file-list-content) :is(button, .btn, input:not([type="checkbox"]), select),
+  #main
+    :is(
+      #main-header,
+      #editor-header,
+      #file-filter,
+      #bulk-action-bar,
+      #editor-tag-panel,
+      #download-menu,
+      #new-file-form,
+      #file-list-content
+    )
+    :is(button, .btn, input:not([type="checkbox"]), select),
   #display-name-input,
   #display-name-save {
     min-height: 44px;
@@ -702,5 +712,75 @@ div:has(> #display-name-input) {
 
   #main :is(.inline-header, .editor-inline-header, .inline-footer, .editor-inline-footer, .theme-btn) {
     transition: none;
+  }
+}
+
+/* Batch controls persist while the server replaces file rows. */
+#bulk-action-bar:not([hidden]) {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-block-end: 1px solid var(--color-base-300);
+  background: var(--color-base-100);
+}
+
+#bulk-action-bar .bulk-heading,
+#bulk-action-bar .bulk-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#bulk-action-bar input {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+#bulk-action-bar #bulk-send-dest {
+  flex-basis: 24rem;
+}
+
+#bulk-action-bar button {
+  color: var(--color-primary);
+}
+
+#bulk-action-bar button:hover {
+  color: var(--color-base-content);
+  background: var(--color-base-300);
+}
+
+#bulk-feedback {
+  overflow-wrap: anywhere;
+}
+
+#bulk-status:not(:empty),
+#bulk-receipts:not([hidden]) {
+  padding: 0.75rem 1rem;
+}
+
+#bulk-receipts summary {
+  cursor: pointer;
+  color: var(--color-primary);
+}
+
+#bulk-receipts li {
+  padding-block: 0.5rem;
+  border-block-end: 1px solid var(--color-base-300);
+}
+
+#bulk-feedback [data-outcome="unconfirmed"] {
+  color: var(--color-warning);
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  #main #bulk-action-bar input[type="text"] {
+    font-size: 16px;
+  }
+
+  #bulk-feedback :is(button, summary) {
+    min-height: 44px;
+    line-height: 44px;
   }
 }

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {chromium,firefox,webkit} from "playwright-core";
+import {checkFiles} from "./notebook-files-browser.mjs";
 import {starterResponse} from "../src/starter.ts";
 if (process.argv.length !== 2) throw Error("usage: node test/notebook-browser.mjs");
 const selected = JSON.parse(await readFile("src/packaged.json")).filter(row=>row.id==="notebook");
@@ -11,12 +12,12 @@ const base = "https://id.test/try/player/";
 const web = "../id/examples/roc-web-wasm/web/";
 const assets = {
   async fetch(req) {
-    if(req.url===new URL("../community/target.mjs",base).href) {
-      return new Response(await readFile("community/target.mjs"),{headers:{"Content-Type":"text/javascript"}});
+    for(const asset of ["community/target.mjs","community/portraits.mjs"]) if(req.url===new URL("../"+asset,base).href) {
+      return new Response(await readFile(asset),{headers:{"Content-Type":"text/javascript"}});
     }
     assert.ok(req.url.startsWith(base),req.url);
     const path = req.url.slice(base.length) || "index.html";
-    const shared = ["runtime.mjs","midway.mjs","renderer.mjs","styles.css"];
+    const shared = ["runtime.mjs","live-session.mjs","midway.mjs","renderer.mjs","styles.css"];
     const root = shared.includes(path) || path.startsWith("apps/") ? web : "player/";
     const type = path.endsWith(".css") ? "text/css" : path.endsWith(".html") ? "text/html" : "application/json";
     const body = path==="catalog.json" ? JSON.stringify(selected) : await readFile(root+path);
@@ -28,13 +29,14 @@ const engine = new Map([["chromium",chromium],["firefox",firefox],["webkit",webk
 if (!engine) throw Error("ID_TEST_BROWSER must be chromium, firefox or webkit");
 const browser = await engine.launch(engine === chromium ? {executablePath:process.env.CHROME_BIN} : {});
 const records = async page=>JSON.parse(await page.textContent("#records"));
-async function open(context,id,errors) {
+async function open(context,id,errors,native=false) {
+  const origin=native ? "https://appassets.androidplatform.net" : "https://id.test";
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const modules = [];
   page.on("pageerror",err=>errors.push(err.message));
   await page.route("**/*",async route=>{
-    const url = route.request().url();
+    const url = route.request().url().replace(origin+"/","https://id.test/");
     try {
       if (url.endsWith(".wasm")) modules.push(url);
       const res = await starterResponse(new Request(url),assets);
@@ -44,7 +46,7 @@ async function open(context,id,errors) {
       await route.abort();
     }
   });
-  await page.goto(base+"?app="+id);
+  await page.goto(base.replace("https://id.test",origin)+"?app="+id+(native ? "&offline=1" : ""));
   await page.waitForSelector("body[data-state]");
   assert.equal(await page.getAttribute("body","data-state"),"ready",
     id+" · "+await page.textContent("#status")+" · "+errors.join(", "));
@@ -66,6 +68,11 @@ try {
   await click("+ Text");
   const notes = "Trip budget\n東京 · <button> Test";
   await a.locator(".nb-cell textarea").last().fill(notes);
+  const unfinished = await open(context,"notebook",errors);
+  assert.equal(await unfinished.locator(".nb-cell textarea").last().inputValue(),notes);
+  await unfinished.getByText(/Recovered draft/).waitFor();
+  assert.equal(await unfinished.locator(".nb-cell output").count(),0);
+  await unfinished.close();
   await click("Save here");
   await message(a,"Progress saved");
   const saved = await records(a);
@@ -98,7 +105,8 @@ try {
   await a.setViewportSize({width:1240,height:850});
   await click("Move c_base up");
   await click("Run all");
-  await a.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).cells[1].id==="c_base");
+  // Draft mode clears prior records until the replacement guest finishes.
+  await a.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).cells?.[1]?.id==="c_base");
   await click("+ Code");
   await a.locator(".nb-cell textarea").last().fill("1 / 0");
   await click("Run all");
@@ -112,6 +120,8 @@ try {
   await c.tap("#load-local");
   await message(c,"Progress restored");
   assert.deepEqual(await records(c),saved);
+  await context.close();
+  await checkFiles(browser,open,errors);
   assert.deepEqual(errors,[]);
-  console.log(engine.name(),"Verified responsive editing, dependency results, file exchange, two tabs and cold restore.");
+  console.log(engine.name(),"Verified responsive editing, dependency results, file exchange, two tabs, cold restore, named versions and picker exchange.");
 } finally { await browser.close(); }

@@ -46,9 +46,8 @@ async function signIn(mf) {
   return { actor: "u-" + id, cookie: session.headers.get("set-cookie").split(";")[0] };
 }
 
-test("Circles authorizes membership at each operation and keeps history outside the public graph", async t => {
-  const mf = await worker(t);
-  async function call(account, data = "", status = 200, extra = {}) {
+function client(mf) {
+  return async function call(account, data = "", status = 200, extra = {}) {
     const headers = { cookie: account?.cookie ?? "", ...extra };
     const result = typeof data === "string"
       ? await mf.dispatchFetch(api + data, { headers })
@@ -60,7 +59,11 @@ test("Circles authorizes membership at each operation and keeps history outside 
     assert.equal(result.status, status, JSON.stringify(body));
     if (status >= 400) assert.deepEqual(Object.keys(body), ["error"]);
     return body;
-  }
+  };
+}
+
+test("Circles authorizes membership at each operation and keeps history outside the public graph", async t => {
+  const mf = await worker(t), call = client(mf);
 
   // Oracle: only the active session at the right origin can act as a viewer.
   const owner = await signIn(mf), friend = await signIn(mf), stranger = await signIn(mf);
@@ -142,6 +145,121 @@ test("Circles authorizes membership at each operation and keeps history outside 
   const graph = await mf.dispatchFetch(origin + "/try/graph/api?room=chat");
   assert.equal(graph.status, 200);
   assert.deepEqual((await graph.json()).items, []);
+  const db = await mf.getD1Database("GRAPH");
+  for (const table of ["objects", "blobs", "events"]) {
+    assert.equal((await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n, 0);
+  }
+});
+
+test("Circle graph edges, media, and quotes stay scoped to current membership", async t => {
+  const mf = await worker(t), call = client(mf);
+  const owner = await signIn(mf), friend = await signIn(mf), outsider = await signIn(mf);
+  const { id: circle } = await call(owner, { op: "create", name: "Studio" });
+  const { id: other } = await call(owner, { op: "create", name: "Lab" });
+  await call(friend);
+  await call(owner, { op: "add", circle, member: friend.actor });
+  const post = (text, extra) => ({ op: "post", circle, nonce: crypto.randomUUID(), text, ...extra });
+  const object = (id, extra) => ({ op: "object", circle, id, ...extra });
+  const image = {
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    alt: "A single pixel",
+  };
+  const { id: first } = await call(owner, post("Original", { target: "id:app/irc", category: "design" }));
+  const draft = post("One pixel", { image, quote: first, replyTo: first });
+  const { id: second } = await call(friend, draft);
+  assert.deepEqual(await call(friend, draft), { id: second });
+  await call(friend, { ...draft, image: { ...image, alt: "different" } }, 409);
+  await call(friend, { ...draft, quote: null }, 409);
+
+  // Oracle: edges and metadata omit bytes until a member explicitly pulls
+  // that one file. The same-circle object ID survives replay and reuse.
+  const feed = await call(owner, { op: "read", circle });
+  assert.deepEqual(feed.items.map(m => m.id), [second, first]);
+  const picture = feed.items[0].image, id = picture.id;
+  assert.deepEqual(picture, { id, mime: "image/png", width: 1, height: 1,
+    size: Buffer.from(image.data, "base64").length, alt: image.alt });
+  assert.equal(feed.items[0].quote, first);
+  assert.equal(feed.items[0].category, "design");
+  assert.equal(feed.items[1].image, null);
+  assert.equal(feed.items[1].quote, null);
+  const pull = { op: "media", circle, id };
+  const media = await call(owner, pull);
+  assert.equal(media.data, image.data);
+  assert.equal(media.actor, friend.actor);
+  assert.equal(media.viewer, owner.actor);
+  const { id: third } = await call(owner, post("Reusing it", { image: id, quote: second }));
+  const info = await call(friend, object(id));
+  assert.deepEqual(info.object, { kind: "image", ...picture, actor: friend.actor, created: media.created });
+  assert.deepEqual(info.edges, [
+    { from: third, to: id, relation: "image" }, { from: second, to: id, relation: "image" },
+  ]);
+  assert.equal(info.next, null);
+  assert.deepEqual((await call(friend, object(first))).edges, [
+    { from: second, to: first, relation: "quote" }, { from: second, to: first, relation: "reply" },
+  ]);
+
+  // Oracle: filter a hand-authored incident edge list and compare every
+  // direction, relation and one-edge page, including edges sharing a post.
+  const expected = [
+    { from: third, to: second, relation: "quote" },
+    { from: second, to: id, relation: "image" },
+    { from: second, to: first, relation: "quote" },
+    { from: second, to: first, relation: "reply" },
+  ];
+  for (const direction of ["in", "out", "both"]) {
+    for (const relation of [undefined, "quote", "reply", "image"]) {
+      const edges = [];
+      let before;
+      do {
+        const page = await call(owner, object(second, { direction, relation, limit: 1, before }));
+        assert.deepEqual(page.object, { kind: "post", ...feed.items[0] });
+        assert.ok(page.edges.length <= 1 && (!page.next || page.next < (before ?? Infinity)));
+        edges.push(...page.edges);
+        before = page.next;
+      } while (before);
+      assert.deepEqual(edges, expected.filter(e =>
+        (!relation || e.relation === relation) && (direction === "both" ||
+          (direction === "in" ? e.to === second : e.from === second))));
+    }
+  }
+
+  // Oracle: invalid encodings, animation, unexpected fields, excessive
+  // dimensions and large payloads leave no extra posts or private objects.
+  const changed = edit => {
+    const data = Buffer.from(image.data, "base64");
+    edit(data);
+    return { data: data.toString("base64") };
+  };
+  for (const [invalid, status] of [
+    [{ data: "<svg/>" }, 415], [{ data: image.data + " " }, 415],
+    [changed(bytes => bytes.write("acTL", 37)), 415],
+    [changed(bytes => bytes.writeUInt32BE(1281, 16)), 413],
+    [{ data: "A".repeat(262148) }, 413], [{ ...image, alt: "x".repeat(161) }, 400],
+    [{ ...image, url: "https://elsewhere.test/" }, 400],
+  ]) await call(friend, post("Rejected", { image: invalid }), status);
+  assert.equal((await call(owner, { op: "read", circle })).items.length, 3);
+
+  // Oracle: UUIDs are not capabilities, even when one viewer belongs to
+  // both circles. Revocation takes effect on every object and media read.
+  for (const req of [pull, object(id), object(second)]) {
+    await call(owner, { ...req, circle: other }, 404);
+    await call(outsider, req, 404);
+    await call(null, req, 401);
+    await call(friend, { ...req, viewer: owner.actor }, 409);
+    await call(owner, req, 403, { origin: "https://elsewhere.test" });
+  }
+  await call(owner, { ...pull, id: second }, 404);
+  await call(owner, object(id, { relation: "bad" }), 400);
+  await call(owner, post("No forwarding", { circle: other, image: id }), 404);
+  await call(owner, post("No forwarding", { circle: other, quote: second }), 404);
+  await call(owner, post("Wrong type", { image: first }), 404);
+  await call(owner, post("Wrong type", { quote: id }), 404);
+  await call(owner, { op: "remove", circle, member: friend.actor });
+  for (const req of [pull, object(id), object(second), draft]) await call(friend, req, 404);
+  assert.equal((await call(owner, pull)).data, image.data);
+  const publicGraph = await mf.dispatchFetch(origin + "/try/graph/api?room=chat");
+  assert.equal(publicGraph.status, 200);
+  assert.deepEqual((await publicGraph.json()).items, []);
   const db = await mf.getD1Database("GRAPH");
   for (const table of ["objects", "blobs", "events"]) {
     assert.equal((await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).n, 0);

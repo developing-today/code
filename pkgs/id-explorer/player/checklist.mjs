@@ -1,6 +1,87 @@
-// The Roc guest owns order, edits, conflict resolution and every saved task.
-// Transient search and unsubmitted text stay with this instance of the app.
+// Roc owns task state and merges. Only unfinished forms stay in the browser.
+import {browserDrafts} from "./vault.mjs";
+import { encodeSave, SaveError, stageCopy } from "./saves.mjs";
+
 const sessions = new WeakMap();
+const prefix = scope=>"id.task-draft/v1/"+encodeURIComponent(scope)+"/";
+export function forgetTaskDrafts(scope="local") {
+  return browserDrafts(prefix(scope)).clear();
+}
+
+// A successful guest command alone doesn't mean the new list was persisted.
+export function confirmTaskSave(app) {
+  const pending = sessions.get(app)?.waiting;
+  if (!pending) return;
+  for (const [draft,shelf] of pending) {
+    if (shelf.remove(draft)) pending.delete(draft);
+  }
+}
+
+function workspace(app,r,scope) {
+  let session = sessions.get(app);
+  if (session?.scope!==scope) {
+    session = {scope,lists:new Map(),waiting:new Map()};
+    sessions.set(app,session);
+  }
+  const key = encodeURIComponent(r.replica)+"/"+encodeURIComponent(r.list)+"/";
+  if (!session.lists.has(key)) {
+    const shelf = browserDrafts(prefix(scope)+key);
+    const batchShelf = browserDrafts(prefix(scope)+"~paste/"+key);
+    const batches = batchShelf.load();
+    const forms = shelf.load();
+    session.lists.set(key,{key,shelf,drafts:forms.drafts,warning:forms.warning || batches.warning,
+      batchShelf,batches:batches.drafts,transfer:!!batches.drafts.length,query:"",doneOnly:false});
+  }
+  const s = session.lists.get(key);
+  if (s.pending) {
+    const {draft,verb,id,text} = s.pending;
+    if (r.last_msg.startsWith(verb+" "+id+" ") && r.tasks.some(t=>t.id===id && t.text===text)) {
+      if (draft.id) session.waiting.set(draft,s.shelf);
+      s.drafts = s.drafts.filter(d=>d!==draft);
+      if (verb==="ADDED") {
+        s.query = "";
+        s.doneOnly = false;
+      }
+    }
+    s.pending = null;
+  }
+  return s;
+}
+
+// A move or a checkbox toggle doesn't invalidate an edit. A changed text,
+// creator or conflict state does. Never attach two edits to the same row.
+const version = t=>JSON.stringify([t.author,t.text,t.conflicts.includes("text")]);
+function matchDrafts(drafts,tasks) {
+  const byId = new Map(tasks.map(t=>[t.id,t]));
+  const edits = new Map(), others = [];
+  let addition;
+  for (const d of drafts) {
+    const task = byId.get(d.name);
+    if (d.base===null && !addition) addition = d;
+    else if (task && d.base?.name===task.id && d.base.content===version(task) && !edits.has(task.id)) {
+      edits.set(task.id,d);
+    } else others.push(d);
+  }
+  return {addition,edits,others};
+}
+
+function describeDraft(s,draft,label) {
+  const active = s.drafts.includes(draft);
+  label.classList.toggle("task-warning",active && !draft.kept);
+  const message = !active ? "" : !draft.kept ? "Draft only in this tab. Copy it before closing."
+    : draft.recovered ? "Recovered draft from this browser." : "Draft saved in this browser.";
+  if (label.textContent!==message) label.textContent = message;
+  label.hidden = !active;
+}
+function changeDraft(s,draft,label,unchanged) {
+  if (unchanged && s.shelf.remove(draft)) {
+    s.drafts = s.drafts.filter(d=>d!==draft);
+  } else {
+    if (!s.drafts.includes(draft)) s.drafts.unshift(draft);
+    s.shelf.write(draft);
+  }
+  describeDraft(s,draft,label);
+}
 
 export function taskMatches(task,filter,query) {
   if (filter === "done" && !task.done || filter === "open" && task.done) return false;
@@ -19,6 +100,68 @@ export function moveTask(tasks,index,by) {
 
 export function taskForm(form,values) {
   return JSON.stringify({form_id:form,action_id:form==="edit_task"?"save_edit":"add_task",values});
+}
+
+// Flat text interchange, separate from a full backup with writer history.
+// Escape inline Markdown (including raw HTML) before sharing task titles.
+export function taskMarkdown(tasks) {
+  return tasks.map(({text,done})=>"- ["+(done?"x":" ")+"] "+
+    text.replace(/[\r\n]+/g," ").replace(/[\\`*_~<>!&|()\[\]]/g,"\\$&")+"\n").join("");
+}
+
+const titleKey = text=>text.trim().normalize("NFC").toLowerCase().replace(/\s+/g," ");
+
+export function taskPlan(source,tasks) {
+  if (source.length > 65536 || new TextEncoder().encode(source).length > 65536)
+    throw new SaveError("Paste a smaller batch, up to 64 KB.");
+  const seen = new Set(tasks.map(t=>titleKey(t.text)));
+  const additions = [];
+  let duplicates = 0;
+  for (const [index,raw] of source.split(/\r\n?|\n/).entries()) {
+    const line = raw.trim();
+    if (!line || /^#{1,6}(?:\s|$)/.test(line)) continue;
+    const item = line.replace(/^(?:[-+*•]|\d+[.)])(?:\s+|$)/,"");
+    const box = item.match(/^\[([ xX])\](?:\s+|$)/);
+    const text = box ? item.slice(box[0].length).replace(/\\([\\`*_~<>!&|()\[\]])/g,"$1") : item;
+    if (!text || text.length>1024 || /[\x00-\x1f\x7f]/.test(text))
+      throw new SaveError("Check line "+(index+1)+". Use 1–1,024 characters without tabs or control characters.");
+    const key = titleKey(text);
+    if (seen.has(key)) { duplicates++; continue; }
+    seen.add(key);
+    additions.push({text,done:!!box && box[1]!==" "});
+    if (tasks.length+additions.length>500)
+      throw new SaveError("This list has room for "+(500-tasks.length)+" more tasks. Split the list before adding.");
+  }
+  return {additions,duplicates};
+}
+
+// Use the same form and checkbox operations as a single edit. Work on an
+// isolated guest, yielding on long lists. Never commit a partial import.
+export async function stageTasks(original,additions,{instantiate,player,meta},progress) {
+  const next = await stageCopy(original,instantiate);
+  const before = next.records();
+  const added = [];
+  for (const {text,done} of additions) {
+    const id = "t-"+crypto.randomUUID();
+    next.update(player,taskForm("add_task",{id,text}));
+    if (done) next.update(player,"check "+id);
+    added.push({id,text,done});
+    if (added.length%8===0) {
+      await new Promise(resolve=>setTimeout(resolve,0));
+      progress?.(added.length);
+    }
+  }
+  next.update(player,"filter all");
+  const after = next.records();
+  const expected = before.tasks.concat(added);
+  if (after.list!==before.list || after.replica!==before.replica ||
+      expected.length!==after.tasks.length || expected.some(({id,text,done},i)=>{
+        const task=after.tasks[i];
+        return task.id!==id || task.text!==text || task.done!==done;
+      })) throw new SaveError("Some tasks could not be added exactly. Check the list and try again.");
+  const snapshot = next.snapshot();
+  await encodeSave(meta,snapshot);
+  return stageCopy(snapshot,instantiate);
 }
 
 function node(tag,cls,text) {
@@ -105,41 +248,153 @@ function chooser(op,heading,current,names,input) {
   return form;
 }
 
+function downloadText(text,filename,type) {
+  const a = node("a");
+  a.href = URL.createObjectURL(new Blob([text],{type:type+";charset=utf-8"}));
+  a.download = filename;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+
 function calendar(text,list,input) {
   const out = node("div","task-shell");
   out.append(node("h2","",list+" · Calendar tasks"),node("p","","Includes completed tasks. Keep this file private."));
-  const download = button("download","Download .ics",()=>{
-    const a = node("a");
-    a.href = URL.createObjectURL(new Blob([text],{type:"text/calendar;charset=utf-8"}));
-    a.download = list+".ics";
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-  });
+  const download = button("download","Download .ics",()=>downloadText(text,list+".ics","text/calendar"));
   out.append(download,button("back","Back to tasks",()=>input("filter all")),node("pre","",text));
   return out;
 }
 
-export function renderChecklist(surface,app,input,preserve=false) {
-  if (preserve && surface.querySelector(".task-shell")) return true;
+function transferPanel(app,r,s,host) {
+  const panel=node("details","task-options");
+  panel.id="task-transfer";
+  panel.open=!!s.transfer;
+  panel.ontoggle=()=>{ if (panel.isConnected) s.transfer=panel.open; };
+  const content=node("div","task-transfer-body");
+  const paste=node("textarea");
+  paste.id="task-paste";
+  const batch=s.batches[0] ?? {name:"paste",content:"",base:null};
+  paste.value=batch.content;
+  const saved=node("small","task-reminder");
+  saved.setAttribute("role","status");
+  const drafts={shelf:s.batchShelf,drafts:s.batches};
+  describeDraft(drafts,batch,saved);
+  paste.rows=4;
+  paste.placeholder="- [ ] Pick up groceries\n- [x] Return books";
+  const label=node("label","","Paste one task per line into "+r.list);
+  label.htmlFor=paste.id;
+  const note=node("p","",s.result);
+  note.id="task-transfer-note";
+  note.setAttribute("role","status");
+  const preview=node("ul","task-preview");
+  preview.setAttribute("aria-label","New tasks");
+  const add=button("import-tasks","Add to list",async()=>{
+    add.disabled=paste.disabled=true;
+    try {
+      const original=app.snapshot();
+      const {additions}=taskPlan(paste.value,r.tasks);
+      const report=n=>{
+        if (!panel.isConnected || (n===additions.length && app.snapshot()!==original))
+          throw new SaveError("The list changed. Review the preview and try again.");
+        note.textContent="Checking "+n+" of "+additions.length+"…";
+      };
+      report(0);
+      const candidate=await stageTasks(original,additions,host,report);
+      report(additions.length);
+      // Transfer all lists and unfinished forms to the staged guest. Keep
+      // the previous session intact if committing the new guest fails.
+      const previous=sessions.get(app);
+      const lists=new Map(previous.lists), waiting=new Map(previous.waiting);
+      if (batch.id) waiting.set(batch,s.batchShelf);
+      lists.set(s.key,{...s,batches:s.batches.filter(d=>d!==batch),transfer:true,query:"",doneOnly:false,
+        result:"Added "+additions.length+" to "+r.list+"."});
+      sessions.set(candidate,{...previous,lists,waiting});
+      host.commit(candidate);
+      document.querySelector("#task-transfer-note")?.focus({preventScroll:true});
+    } catch (error) {
+      paste.disabled=add.disabled=false;
+      note.classList.add("task-warning");
+      note.textContent=(error instanceof SaveError ? error.message : "Unable to add this batch.")+
+        " Your tasks are unchanged.";
+    }
+  });
+  note.tabIndex=-1;
+  add.className="primary";
+  function previewPaste() {
+    preview.replaceChildren();
+    note.classList.remove("task-warning");
+    add.disabled=true;
+    if (r.editing) {
+      note.textContent="Finish editing the current task before adding a list.";
+      return;
+    }
+    if (!paste.value.trim()) { note.textContent=s.result || ""; return; }
+    try {
+      const {additions,duplicates}=taskPlan(paste.value,r.tasks);
+      const done=additions.filter(t=>t.done).length;
+      note.textContent=(additions.length-done)+" open · "+done+" done · "+duplicates+" duplicates skipped";
+      for (const task of additions) {
+        const item=node("li");
+        item.append(node("span","",task.done?"✓":"○"),node("span","",task.text));
+        preview.append(item);
+      }
+      add.disabled=!additions.length;
+    } catch (error) {
+      note.classList.add("task-warning");
+      note.textContent=error.message;
+    }
+  }
+  paste.oninput=()=>{
+    s.result="";
+    batch.content=paste.value;
+    changeDraft(drafts,batch,saved,!batch.content);
+    s.batches=drafts.drafts;
+    previewPaste();
+  };
+  previewPaste();
+  s.result="";
+
+  let visible=[];
+  const count=node("small");
+  const download=button("download-tasks","Download .md",()=>
+    downloadText(taskMarkdown(visible),r.list+".md","text/markdown"));
+  const copied=node("p");
+  copied.setAttribute("role","status");
+  const copy=button("copy-tasks","Copy Markdown",async()=>{
+    try {
+      await navigator.clipboard.writeText(taskMarkdown(visible));
+      copied.textContent="Copied the visible tasks.";
+    } catch { copied.textContent="Clipboard unavailable. Download the Markdown file instead."; }
+  });
+  const actions=node("div","task-transfer-actions");
+  actions.append(copy,download);
+  content.append(label,paste,saved,node("small","","Use bullets or checkboxes. Headings and duplicate titles are skipped, including matches in hidden tasks."),
+    note,preview,add,count,actions,copied);
+  panel.append(node("summary","","Paste a list or export Markdown"),content);
+  return {panel,show(tasks) {
+    visible=tasks;
+    count.textContent="Export "+tasks.length+" of "+r.tasks.length+" tasks with checkmarks. Filters and search apply.";
+    copied.textContent="";
+    copy.disabled=download.disabled=!tasks.length;
+  }};
+}
+
+export function renderChecklist(surface,app,input,preserve=false,scope="local",host) {
+  if (preserve && sessions.get(app)?.scope===scope && surface.querySelector(".task-shell")) return true;
   const r = app.records();
   if (!Array.isArray(r?.tasks)) return false;
   if (r.last_msg.startsWith("BEGIN:VCALENDAR")) {
     surface.replaceChildren(calendar(r.last_msg,r.list,input));
     return true;
   }
-  let s = sessions.get(app);
-  const key = r.replica+"/"+r.list;
-  if (!s || s.key!==key) {
-    s = {key,query:"",draft:"",id:"",doneOnly:false};
-    sessions.set(app,s);
+  const s = workspace(app,r,scope);
+  const {addition,edits,others} = matchDrafts(s.drafts,r.tasks);
+  function redraw() { renderChecklist(surface,app,input,false,scope,host); }
+  function discard(draft) {
+    if (!confirm("Discard this draft? Saved tasks will stay intact.")) return;
+    if (s.shelf.remove(draft)) s.drafts = s.drafts.filter(d=>d!==draft);
+    else s.warning = "Could not remove this draft from the browser.";
+    redraw();
   }
-  if (r.last_msg.startsWith("ADDED ") && s.adding) {
-    s.draft = s.id = s.query = "";
-    s.doneOnly = false;
-  }
-  s.adding = false;
-  if (!r.editing || s.editing!==r.selected_uid) s.edit = undefined;
-  s.editing = r.editing ? r.selected_uid : "";
   if (!r.show_done) s.doneOnly = false;
   const root = node("div","task-shell");
   const status = node("p","task-feedback");
@@ -152,10 +407,20 @@ export function renderChecklist(surface,app,input,preserve=false) {
   } else if (/^(COMMANDS|CONFLICTS|LISTS|SYNCED|BYE)/.test(note)) status.textContent = note;
   const add = node("form","task-add");
   add.dataset.formId = "add_task";
-  const entry = textField("New task",s.draft,value=>s.draft=value);
-  const id = field("id","ID (optional)",s.id);
+  const draft = addition ?? {name:"",content:"",base:null};
+  const saved = node("small","task-reminder");
+  saved.setAttribute("role","status");
+  const drop = button("discard-add","Discard draft",()=>discard(draft));
+  function change() {
+    changeDraft(s,draft,saved,!draft.content && !draft.name);
+    drop.hidden = saved.hidden;
+  }
+  describeDraft(s,draft,saved);
+  drop.hidden = saved.hidden;
+  const entry = textField("New task",draft.content,value=>{draft.content=value;change();});
+  const id = field("id","ID (optional)",draft.name);
   id.maxLength = 64;
-  id.oninput = ()=>{s.id=id.value;id.setCustomValidity("");};
+  id.oninput = ()=>{draft.name=id.value;id.setCustomValidity("");change();};
   add.onsubmit = event=>{
     event.preventDefault();
     const uid = id.value.trim() || "t-"+crypto.randomUUID();
@@ -164,8 +429,9 @@ export function renderChecklist(surface,app,input,preserve=false) {
       id.reportValidity();
       return;
     }
-    s.adding = true;
-    input(taskForm("add_task",{id:uid,text:entry.value.trim()}));
+    const text = entry.value.trim();
+    s.pending = {draft,verb:"ADDED",id:uid,text};
+    input(taskForm("add_task",{id:uid,text}));
   };
   const submit = button("add","Add task");
   submit.className = "primary";
@@ -205,7 +471,8 @@ export function renderChecklist(surface,app,input,preserve=false) {
     title.append(node("span","",t.text));
     if (t.conflicts.length) title.append(node("small","task-warning","Conflict · "+t.conflicts.join(", ")));
     const active = r.editing && t.id===r.selected_uid;
-    const edit = button("edit",active?"Cancel":"Edit",()=>{
+    const revision = edits.get(t.id);
+    const edit = button("edit",active?"Close":revision?"Resume edit":"Edit",()=>{
       if (active) return input("cancel_edit");
       input("select "+t.id);
       input("begin_edit");
@@ -215,10 +482,23 @@ export function renderChecklist(surface,app,input,preserve=false) {
     if (active) {
       const form = node("form","task-edit");
       form.dataset.formId = "edit_task";
-      const text = textField("Edit task",s.edit ?? t.text,value=>s.edit=value);
+      const editDraft = revision ?? {name:t.id,content:t.text,base:{name:t.id,content:version(t)}};
+      const label = node("small","task-source");
+      label.setAttribute("role","status");
+      const dropEdit = button("discard-edit","Discard",()=>discard(editDraft));
+      describeDraft(s,editDraft,label);
+      dropEdit.hidden = label.hidden;
+      const text = textField("Edit task",editDraft.content,value=>{
+        editDraft.content = value;
+        changeDraft(s,editDraft,label,value===t.text);
+        dropEdit.hidden = label.hidden;
+      });
       form.onsubmit = event=>{
         event.preventDefault();
-        input(taskForm("edit_task",{text:text.value.trim()}));
+        if (t.conflicts.includes("text") && !confirm("Replace all conflicting versions with this text?")) return;
+        const value = text.value.trim();
+        s.pending = {draft:editDraft,verb:"EDITED",id:t.id,text:value};
+        input(taskForm("edit_task",{text:value}));
       };
       form.append(text,button("save","Save edit"));
       const tools = node("div","task-tools");
@@ -228,21 +508,23 @@ export function renderChecklist(surface,app,input,preserve=false) {
         b.disabled = !cmd;
         tools.append(b);
       }
-      tools.append(button("delete","Delete",()=>{
+      tools.append(dropEdit,button("delete","Delete",()=>{
         if (confirm("Delete “"+t.text+"” from "+r.list+"?")) input("delete "+t.id);
       }));
-      row.append(form,tools,node("small","task-source","Added by "+t.author+" · "+t.id));
+      row.append(form,label,tools,node("small","task-source","Added by "+t.author+" · "+t.id));
     }
     tasks.append(row);
     return row;
   });
+  const transfer=host && transferPanel(app,r,s,host);
   function filterRows() {
-    let shown=0;
+    const visible=[];
     rows.forEach((row,i)=>{
       row.hidden = !taskMatches(r.tasks[i],filter,s.query);
-      if (!row.hidden) shown++;
+      if (!row.hidden) visible.push(r.tasks[i]);
     });
-    empty.hidden = shown!==0;
+    transfer?.show(visible);
+    empty.hidden = visible.length!==0;
     empty.textContent = r.items===0 ? "Add a task to get started." : s.query ? "No matching tasks." :
       filter==="open" ? "No open tasks left." : "No completed tasks yet.";
   }
@@ -252,8 +534,27 @@ export function renderChecklist(surface,app,input,preserve=false) {
     if (confirm("Delete all "+r.done+" completed tasks in "+r.list+", including hidden matches?")) input("clear");
   });
   clear.disabled = !r.done;
-  root.append(progress(r),chooserPanel,add,status,nav,search,tasks,empty,clear,
-    node("p","task-reminder","Use Save & move below before closing this tab."));
+  root.append(progress(r),chooserPanel,add,status,saved,drop);
+  if (s.warning) root.append(node("p","task-warning",s.warning));
+  for (const other of others) {
+    const card = node("div","task-recovery");
+    card.append(node("small","task-warning",other.base ?
+      "Separate edit · "+other.name+" changed, was removed or has another draft." : "Another new task draft"),
+      node("p","",other.content || other.name),
+      button("recover","Use as new task",()=>{
+        // Preserve the current input as a separate draft when switching.
+        if (other.base) other.name = "";
+        other.base = null;
+        s.drafts = [other,...s.drafts.filter(d=>d!==other)];
+        s.shelf.write(other);
+        redraw();
+        surface.querySelector(".task-add [name=text]")?.focus();
+      }),
+      button("discard","Discard",()=>discard(other)));
+    root.append(card);
+  }
+  if (transfer) root.append(transfer.panel);
+  root.append(nav,search,tasks,empty,clear);
   surface.replaceChildren(root);
   return true;
 }

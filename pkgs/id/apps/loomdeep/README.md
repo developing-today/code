@@ -2,7 +2,48 @@
 
 Two halls share an underground machine. Feed your workers, excavate new floors, and change the instructions under a rival's feet.
 
-## Start with Lantern Trail
+## Bell Hollow · mining adventure and town building
+
+[Play Bell Hollow](https://id-launchpad.developing-today.workers.dev/try/realms/hollow.html) or [download the offline edition](https://id-launchpad.developing-today.workers.dev/try/hollow.download). One town can explore all three modes. This is a solo game with its own local saves. No programming or account required.
+
+### Your first two trips
+
+1. Start with **Expedition**. Hold **↓ Dig** to gather two stone and one copper. Tap **Return** to bring them home.
+2. Spend them on a **Storehouse** for six more spaces in your pack, or speak with Nella and Bram for your first quest rewards. The two choices use the same materials.
+3. Pick a resident and ask about their job. **Track this request** points you toward the next missing material while you mine. Return with the supplies, speak to the resident again and choose **Make delivery**. A new request follows each delivery.
+4. Use **Cozy** to explore without a clock or damage. Dig down the center to find the first heart. Each heart opens a fresh layer. Save a crystal and two copper to build your bell tower.
+5. Try **Rush** for double mine coins. Make it back in 90 seconds. A rescue in Rush or Expedition keeps half of each stack, rounded up. Nothing in your town is at risk.
+
+### Moving through the caves
+
+| Control | Action |
+| --- | --- |
+| Left or right, A or D | Run, or drill through a wall in your path |
+| Up or W | Jump, then hold to use the jet boots |
+| Down or S | Mine underfoot |
+| Space or Drill | Mine ahead without walking |
+| Tap or drag | Dig a specific nearby block |
+| 1 or Pulse | Clear a pocket of rock, including nearby hot vents |
+| 2 or Flare | Illuminate the cavern and stun creatures for eight seconds |
+| 3 or Tonic | Restore two health and 35 lamp energy |
+| Escape or P | Pause |
+| R or Return | Bank your haul and leave the mine |
+
+Bedrock cannot be mined. Look left or right for gaps in a shelf. Bounce on a creature to earn coins. Glowcaps restore lamp energy. Packed too much stone? Open **Pack** to turn a spare into coins. Excess ore is sold automatically. Inventory in town pays more for rarities. Hearts and coins don’t take up pack space.
+
+### Building a settlement
+
+Choose any lot. Tap a finished building to upgrade it, move it, or swap with another lot. Buildings keep their ranks. The storehouse expands your pack, the clinic increases health and the garden improves lamp capacity. On each return with three materials or a heart, the smithy produces pulses and the inn and bell tower pay extra coins. Most buildings and equipment have three ranks. Keep upgrading the bell tower with the hearts you bring back. The income bonus stops increasing at rank five.
+
+**Workshop** upgrades the drill and jet boots and lets you make supplies. The six plots, stock, gear and resident relationships are shared across modes within one town. **Saves** switches between three towns or downloads a backup. Export on one device and load the file on another. Save files include the current mine. The browser and downloaded versions can have separate storage.
+
+### Implementation and verification
+
+The [Roc town](hollow/main.roc) quotes prices and handles progression, requests, purchases, placement and returning cargo. The [mine](../../../id-explorer/realms/mine-engine.mjs) uses seeded levels, fixed simulation steps and terrain collision. The renderer never advances the simulation. Each save joins the canonical town checkpoint to one active mine, or to the town view between trips. Saves are for personal play and grant no credit in shared realms.
+
+In the Fleet starter shell, use `roc test ../id/apps/loomdeep/hollow/main.roc` and `bash ../id/apps/loomdeep/hollow/build.sh` from `pkgs/id-explorer`. Run `node test/hollow-town.mjs` and `node test/hollow-mine.mjs`. After staging with `build-starter.sh`, run `node test/hollow-saves.mjs` and `node test/realms-browser.mjs` in the Fleet browser shell. The browser checks include the downloaded single-file game with the network disabled.
+
+## Lantern Trail · turn-based expeditions
 
 [Play Lantern Trail](https://id-launchpad.developing-today.workers.dev/try/realms/expedition.html) in a browser. No sign-in or programming knowledge is needed. Every job is a single day, and time only moves when you choose.
 
@@ -38,6 +79,22 @@ At three ranks, you can light a beacon. This turns the ranks into a permanent st
 The [Roc program](trail/main.roc) assigns a short instruction sequence to each job. The same Loomdeep workers, stock, projects and seasons run the shift. The game computes each button's forecast by applying the actual order to an immutable model. The route seed, resources, progression and collection are saved in a compact LT2 checkpoint. The game accepts earlier LT1 saves from the browser and files. The browser handles presentation, optional sound, planning, local saves and file transfer.
 
 With the starter toolchain on Fleet, run `roc test apps/loomdeep/trail/main.roc` and `bash apps/loomdeep/trail/build.sh` in `pkgs/id`. In `pkgs/id-explorer`, run `node test/trail.mjs` for playthrough and reload checks. After the starter build, the browser checks in `test/realms-browser.mjs` cover the solo adventure, classic board and shared world.
+
+## Lantern Vale
+
+Open Realms and choose **Play solo** for a device save. **Enter shared town** uses the signed-in hall you’ve claimed in that realm. For a private town, choose **Play with friends**, start or resume a map, invite friends to halls 2–4 and choose **Enter party town**. The host saves the whole party. Only give a seat to someone you trust with that character. Starting a replacement expedition replaces its town too.
+
+Drag on the map to steer and pull farther to run. Walk with WASD, arrow keys or the direction pad. Hold Shift or switch on Sprint for speed. Use Outfit to preview and wear a new look. For a timed challenge, pick a course and choose Firefly run. The clock starts on your first step after reaching camp. Follow the gold rings and beat your personal best on this device. The river course opens with the bridge.
+
+Mira, Pip and Orin have personal stories alongside their village jobs. Choose a question, gather at two clues in order and come back to choose how the story ends. The choice affects your gifts at dawn. A favorite gift once per day and a finished village job help build five hearts of trust. Open Quests for clues.
+
+The Town guide shows six building sites. Choose a sawmill, tea house, mint grove or slate yard. A founder starts the frame with one timber. Other players can help complete and upgrade it. The founder chooses the pennant, and every resident gets a daily shift. In Players you can ask for supplies or fulfill a neighbor’s request.
+
+Tap a landmark to walk there or use the Atlas. Press E beside a character to talk. Mira needs timber and mint. Feed the remaining mint to Bramble, then collect timber and slate to build the first bridge. The fire restores energy and refreshes the day’s gathering spots and Pip’s orders for your character. The workshop unlocks equipment, the bazaar holds items for trade, and Players lets you send a gift. Read the waystones and keep their signs in order to open the sanctuary seal.
+
+All three modes use the same rules and keep separate progress. Movement is computed on the device. Other players see your last interaction site, level, outfit and open request. Each explorer receives their own bag and friendship details. In a private town, players also share live positions and messages through the host. Private chat history clears on leaving the town. Position updates coalesce within a 125 ms window and idle markers expire after eight seconds without a refresh. The server or private host checks commands, prerequisites, district gates and inventory, with no per-step distance or speed enforcement. In public play the client refreshes a visible town every six seconds. Conflicting orders require a new choice. In private play the expedition’s local or Iroh connection carries town updates. An invite grants control of that seat, including previously saved gifts.
+
+On Fleet, run `node --test test/vale-*.test.mjs` in `pkgs/id-explorer`. After staging the starter, use `node test/vale-cloud.mjs`, `node test/realms-browser.mjs`, and `node --experimental-transform-types test/vale-browser.mjs` both with and without `--iroh`. Set `VALE_DEEP=1 VALE_STORY=1` for avatar and steering checks, story persistence, cooperative plots, solo combat and market coverage, presence and two-way chat. The Cloudflare storage test uses an isolated database. The Internet test uses actual relays and two browser contexts.
 
 ## Realms
 

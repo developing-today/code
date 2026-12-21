@@ -128,12 +128,70 @@ async function snapshot(page,name) {
   await page.screenshot({path:output+"/reach-"+name+".png",fullPage:true});
 }
 
+// The sector already has its first light. A fresh pilot still needs to
+// collect it. Sharing a replay with a second profile never moves that boat.
+async function beaconSprint(phone,desktop) {
+  const score = await phone.locator("#score").textContent();
+  await phone.tap("#sprint");
+  await read(phone,"personal",0);
+  await fits(phone);
+  const chart=phone.locator("#chart"), box=await chart.boundingBox();
+  await chart.tap({position:{x:box.width*24.5/64,y:box.height*8.5/64}});
+  await read(phone,"personal",2);
+  await read(desktop,"lit",2);
+  await read(phone,"lit",2);
+  await phone.tap("#sprint");
+  await at(phone,8,8);
+  assert.equal(await phone.locator("#score").textContent(),score);
+
+  await crew(phone,true);
+  const [download]=await Promise.all([phone.waitForEvent("download"),phone.tap("#saveRace")]);
+  const buffer=await readFile(await download.path());
+  const race=JSON.parse(buffer.toString());
+  assert.deepEqual(Object.keys(race).sort(),["id","result","runs","seed","tick"]);
+  assert.equal(race.id,"reach.sprint.1");
+  assert.equal(race.seed,0);
+  assert.ok(race.tick>=312 && race.tick<=14400);
+  assert.equal(race.result[5],3,"only the two lamps on the first row");
+  assert.equal(race.result[6],race.tick);
+  await crew(phone,false);
+
+  await crew(desktop,true);
+  const load=async (buffer,expected)=>{
+    await desktop.setInputFiles("#loadRace",{name:"sprint.json",mimeType:"application/json",buffer});
+    await desktop.waitForFunction(text=>document.querySelector("#raceCheck").textContent.includes(text),expected);
+  };
+  await load(buffer,"Replay matched");
+  await crew(desktop,false);
+  await desktop.tap("#sprint");
+  await desktop.waitForFunction(()=>{
+    const seconds=Number.parseFloat(document.querySelector("#remaining").textContent);
+    return seconds>0 && seconds<=57;
+  });
+  await read(desktop,"personal",0);
+  await desktop.tap("#sprint");
+  await at(desktop,4,8);
+  await read(desktop,"score",0);
+  await read(desktop,"lit",2);
+  await crew(desktop,true);
+  await load(Buffer.from(JSON.stringify({...race,result:[]})),"Invalid");
+  await crew(desktop,false);
+  console.log("Beacon Sprint passed with two profiles, shared lights, isolated ghost, replay download and tamper rejection");
+}
+
 async function exercise() {
   const probe=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:390,height:790},hasTouch:true});
   let sockets=0;
   probe.on("websocket",()=>sockets++);
   probe.on("pageerror",e=>errors.push(e.message));
   await probe.goto(home.split("#")[0]);
+  await probe.waitForSelector("#surf[data-mode=ready]");
+  await probe.tap("#surfStart");
+  await probe.waitForFunction(()=>Number(document.querySelector("#surf").dataset.frame)>25);
+  await probe.tap("#surfPause");
+  assert.ok(await probe.locator("#surfDialog").isVisible());
+  await probe.keyboard.press("Escape");
+  await probe.tap('a[href="#rescue"]');
   await probe.waitForSelector("#rescue[data-status=playing]");
   await probe.tap('[data-find="fox"]');
   await read(probe,"rScore",150);
@@ -190,6 +248,7 @@ async function exercise() {
   await read(desktop,"visits",0);
   await snapshot(phone,"mobile");
   await snapshot(desktop,"desktop");
+  await beaconSprint(phone,desktop);
   // Remove the first player from the old sector before trying a seam. Two
   // neighbors one cell apart must see each other across x=4095 / x=0.
   await travel(phone,4095,72);

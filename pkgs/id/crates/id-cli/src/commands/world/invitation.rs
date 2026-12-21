@@ -16,7 +16,61 @@ use serde::{Deserialize, Serialize};
 
 const PREFIX: &str = "id://ticket/";
 const LEGACY_PREFIX: &str = "idworld:invite:v1:";
-const MAX_TEXT_BYTES: usize = 16 * 1024;
+/// Release expectations carried by a ticket. These must still be
+/// checked against the signed release on the connected stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketRelease {
+    /// Program content hash.
+    pub module_hash: String,
+    /// Signed manifest identity.
+    pub release_identity: String,
+    /// Publisher public key.
+    pub publisher: String,
+}
+
+/// Validated connection data, shared by the command-line and full-screen
+/// clients. Deliberately omit Debug because the capability grants access.
+#[allow(missing_debug_implementations)]
+pub struct TicketTarget {
+    /// Authenticated Iroh endpoint to dial.
+    pub node: String,
+    /// Exact named world to route each frame to.
+    pub world: String,
+    /// Bearer secret for this participant.
+    pub capability: String,
+    /// Direct connection hints, after applying explicit overrides.
+    pub addrs: Vec<SocketAddr>,
+    /// Untrusted release expectations to compare with the verified proof.
+    pub release: TicketRelease,
+}
+
+impl TicketTarget {
+    /// Maximum byte length of the canonical or legacy ticket text.
+    pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+
+    /// Decode the same ticket the line-oriented client accepts.
+    ///
+    /// # Errors
+    ///
+    /// Returns a fixed message when a field or the encoding is invalid.
+    pub fn decode(text: &str, addrs: &[SocketAddr]) -> Result<Self, &'static str> {
+        let invite = WorldInvitation::decode(text)?;
+        let addrs = invite.connection_hints(addrs).to_vec();
+        Ok(Self {
+            node: invite.node,
+            world: invite.world,
+            capability: invite.capability,
+            addrs,
+            release: TicketRelease {
+                module_hash: invite.module_hash,
+                release_identity: invite.release_identity,
+                publisher: invite.publisher,
+            },
+        })
+    }
+}
+
+const MAX_TEXT_BYTES: usize = TicketTarget::MAX_TEXT_BYTES;
 const MAX_CAPABILITY_BYTES: usize = 8 * 1024;
 const MAX_ENDPOINT_HINTS: usize = 16;
 
@@ -169,6 +223,26 @@ mod tests {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
     use super::WorldInvitation;
+
+    /// Oracle: the actual share codec supplies all terminal fields, and
+    /// an explicit target address replaces the ticket's transport hints.
+    #[test]
+    fn ticket_target_uses_the_share_codec_and_cli_address_precedence() {
+        let direct = SocketAddr::from((Ipv4Addr::LOCALHOST, 4242));
+        let explicit = SocketAddr::from((Ipv4Addr::LOCALHOST, 5151));
+        let invite = invitation().with_endpoint_hints(vec![direct]);
+        let uri = invite.encode().unwrap();
+        let target = super::TicketTarget::decode(&uri, &[]).unwrap();
+        assert_eq!(target.node, invite.node);
+        assert_eq!(target.world, invite.world);
+        assert_eq!(target.capability, invite.capability);
+        assert_eq!(target.addrs, [direct]);
+        assert_eq!(target.release.publisher, invite.publisher);
+        assert_eq!(target.release.module_hash, invite.module_hash);
+        assert_eq!(target.release.release_identity, invite.release_identity);
+        let other = super::TicketTarget::decode(&uri, &[explicit]).unwrap();
+        assert_eq!(other.addrs, [explicit]);
+    }
 
     fn invitation() -> WorldInvitation {
         WorldInvitation::new(

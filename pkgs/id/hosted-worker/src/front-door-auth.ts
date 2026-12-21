@@ -60,29 +60,41 @@ export interface FrontDoorCallerDirectory {
   resolve(token: string): FrontDoorCaller | undefined;
 }
 
-/** Byte-wise comparison that does not short-circuit on a mismatch. */
-function tokenEquals(a: string, b: string): boolean {
-  const ab = new TextEncoder().encode(a);
-  const bb = new TextEncoder().encode(b);
-  let diff = ab.length ^ bb.length;
-  for (let i = 0; i < Math.max(ab.length, bb.length); i++) {
-    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+const TEXT_ENCODER = new TextEncoder();
+
+/** Byte-wise comparison over pre-encoded UTF-8 bytes without short-circuiting on mismatch. */
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   }
   return diff === 0;
 }
 
-/** A caller directory over a fixed record set. */
+/** A caller directory over a fixed record set.
+ * Tokens are UTF-8 encoded once at construction time so each `resolve()`
+ * encodes the presented token once instead of allocating two encoders per entry. */
 export class StaticFrontDoorCallerDirectory implements FrontDoorCallerDirectory {
-  readonly #callers: ReadonlyArray<{ token: string; caller: FrontDoorCaller }>;
+  readonly #callers: ReadonlyArray<{ tokenBytes: Uint8Array; caller: FrontDoorCaller }>;
 
   constructor(callers: ReadonlyArray<{ token: string; caller: FrontDoorCaller }>) {
-    this.#callers = callers;
+    this.#callers = callers.map(({ token, caller }) => ({
+      tokenBytes: TEXT_ENCODER.encode(token),
+      caller,
+    }));
+  }
+
+  /** Number of configured caller entries in this directory. */
+  get size(): number {
+    return this.#callers.length;
   }
 
   resolve(token: string): FrontDoorCaller | undefined {
+    const presented = TEXT_ENCODER.encode(token);
     let found: FrontDoorCaller | undefined;
     for (const entry of this.#callers) {
-      if (tokenEquals(entry.token, token)) found = entry.caller;
+      if (bytesEqual(entry.tokenBytes, presented)) found = entry.caller;
     }
     return found;
   }

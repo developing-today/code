@@ -7,3 +7,22 @@ A and D change lanes and advance two rows. W advances two without steering. S br
 Press V before the first move for Easy, Normal or Hard. On Easy the rivals sometimes brake. On Normal they boost on alternating sectors. On Hard they boost through five of the six sectors. Start on either of two mirrored tracks depending on the seed.
 
 Earn five points per row and 50 per gate. A win adds 100 plus one point per unused turn out of 48 and 20 per remaining hull segment. Saves contain only a seed, difficulty and up to 48 accepted turns.
+
+Your first move starts the race. The pilots keep moving and your craft cruises straight between inputs. Use Pause to stop the clock or Step to advance a beat. In the terminal, enter `tick` for one idle beat.
+
+## Replay overlay and ID-graph export
+
+`app.toml` declares `["time.tick", "graph", "graph.read"]`.
+
+| Command | Action |
+| --- | --- |
+| `retry` | Archive the current driver attempt into the overlay timeline and restart the same seed and difficulty |
+| `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
+| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan` |
+
+`reset` continues to perform a full clean reset to `init(seed)`.
+`records` preserves all existing fields (including `app_result`) and adds:
+
+- `replay_trace`: `id.replay-overlay/v1` multi-attempt timeline containing prior driver attempts plus current `p1`, `amber`, and `blue` racer trajectories with `(tick=turn, x=lane, y=row, state)` frames and failure markers (`cause: "hull_cracked" | "outpaced" | "in_progress"`).
+- `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
+

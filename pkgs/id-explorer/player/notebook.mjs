@@ -1,5 +1,47 @@
-// NB1 is the Roc guest's own restore format. Drafts live only in this editor.
+// NB1 is the Roc guest's own restore format. Keep unrun source separate from guest output.
 // Never execute imported outputs or feed file contents into the command line.
+import {mountLibrary} from "./notebook-library.mjs";
+
+// Only the bundled Android page can receive this narrow, per-page file port.
+// No URL or file path is sent across it. The system picker owns the destination.
+const androidPage="https://appassets.androidplatform.net/try/player/?app=notebook&offline=1";
+let port, requestId=0, pendingFile;
+if (typeof window!=="undefined" && window.top===window && location.href===androidPage) {
+  window.addEventListener("message",event=>{
+    if (port || event.data!=="id.notebook.files/v1" || event.ports?.length!==1 ||
+        (event.source!==null && event.source!==window) ||
+        (event.origin && event.origin!=="null" && event.origin!==location.origin)) return;
+    port=event.ports[0];
+    port.onmessage=({data})=>{
+      let value;
+      try { value=JSON.parse(data); } catch { return; }
+      if (!pendingFile || value?.id!==pendingFile.id) return;
+      const {resolve,reject,timer}=pendingFile;
+      clearTimeout(timer);
+      pendingFile=null;
+      if (value.status==="ok" || value.status==="cancelled") resolve(value);
+      else reject(Error(typeof value.error==="string" && value.error || "The device could not complete this file operation."));
+    };
+    document.body.dataset.notebookFiles="ready";
+  });
+}
+function pick(options) {
+  return new Promise((resolve,reject)=>{
+    if (!port || pendingFile) return reject(Error("The file picker is unavailable."));
+    const id=++requestId;
+    const timer=setTimeout(()=>{
+      pendingFile=null;
+      reject(Error("The file picker timed out. Try again."));
+    },180000);
+    pendingFile={id,resolve,reject,timer};
+    try { port.postMessage(JSON.stringify({id,...options})); }
+    catch(error) { clearTimeout(timer); pendingFile=null; reject(error); }
+  });
+}
+export function filename(title) {
+  return title.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,"-")
+    .replace(/^\.+|[. ]+$/g,"").trim() || "Notebook";
+}
 const limit = 256 * 1024;
 const bytes = text => new TextEncoder().encode(text).length;
 const validId = id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id);
@@ -10,8 +52,8 @@ function nextId(cells) {
   return "cell_" + n;
 }
 
-export function readNotebook(text) {
-  if (bytes(text) > limit) throw Error("Choose a file up to 256 KB.");
+export function readNotebook(text, max=limit) {
+  if (bytes(text) > max) throw Error("Choose a file up to 256 KB.");
   let data;
   try { data = JSON.parse(text); } catch {}
   if (data?.nbformat !== 4 || !Array.isArray(data.cells) || data.cells.length > 128)
@@ -36,12 +78,20 @@ export function readNotebook(text) {
   return {mode:data.metadata?.mode === "roclet" ? "roclet" : "ipynb", cells};
 }
 
-export function writeNotebook(records) {
+// Compact source never carries output. Check the size after normalization too,
+// before accepting an import that could not be saved or exported again.
+export function sourceNotebook(draft) {
+  const text=writeNotebook(draft,true);
+  if (bytes(text)>limit) throw Error("The source with cell IDs and metadata exceeds 256 KB.");
+  return text;
+}
+
+export function writeNotebook(records, sourceOnly=false) {
   const cells = records.cells.map(({id,cell_type,source,deps,execution_count,outputs}) => ({
     id, cell_type, source, metadata:{id_roclet:{deps}},
-    ...(cell_type === "code" ? {execution_count, outputs} : {}),
+    ...(cell_type === "code" ? {execution_count:sourceOnly ? null : execution_count ?? null, outputs:sourceOnly ? [] : outputs ?? []} : {}),
   }));
-  return JSON.stringify({nbformat:4, nbformat_minor:5, metadata:{mode:records.mode}, cells}, null, 2);
+  return JSON.stringify({nbformat:4, nbformat_minor:5, metadata:{mode:records.mode}, cells}, null, sourceOnly ? 0 : 2);
 }
 
 // Only commit an exact restore. The guest can return its sample on invalid input.
@@ -72,14 +122,14 @@ function button(label, click, name) {
   return el;
 }
 
-export function notebookEditor(surface, {current, instantiate, replace}) {
+export function notebookEditor(surface, {current, instantiate, replace, showDraft, changed, onOpen, scope}) {
   let draft, result, pending = false, busy = false, revision = 0;
   const root = node("fieldset", undefined, "nb-editor");
   const tools = node("div", undefined, "row nb-tools");
   const mode = node("select");
   mode.setAttribute("aria-label","Run order");
-  mode.add(new Option("Dependency order","roclet"));
-  mode.add(new Option("Document order","ipynb"));
+  mode.add(new Option("Dependencies","roclet"));
+  mode.add(new Option("Cell order","ipynb"));
   const notice = node("p");
   notice.setAttribute("role","status");
   const list = node("div");
@@ -89,13 +139,37 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
   file.type = "file";
   file.accept = ".ipynb,application/json";
   file.hidden = true;
+  // Android checks the same flag before navigating. In a regular browser
+  // request a leave warning only while an edit still needs saving.
+  function warnBeforeClose(event) {
+    if (!surface.dataset.unsaved) return;
+    event.preventDefault();
+    event.returnValue=true;
+  }
+  function markUnsaved() {
+    revision++;
+    surface.dataset.unsaved="true";
+    if (location.href!==androidPage) window.addEventListener("beforeunload",warnBeforeClose);
+  }
+  function markSaved() {
+    delete surface.dataset.unsaved;
+    window.removeEventListener("beforeunload",warnBeforeClose);
+  }
+  const library=mountLibrary({
+    scope,
+    capture:()=>sourceNotebook(draft), read:readNotebook, open:editDocument,
+    canReplace:()=>canReplace(),busy:()=>busy,
+    unsaved:markUnsaved, saved:markSaved,
+  });
 
   function dirty() {
-    revision++;
-    surface.dataset.unsaved = "true";
+    markUnsaved();
+    if (!pending) showDraft?.();
     pending = true;
+    library.dirty();
     root.classList.add("nb-pending");
     notice.textContent = "Draft · Run all to update results.";
+    changed?.();
   }
   function draw(focus) {
     mode.value = draft.mode;
@@ -142,7 +216,8 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
       if (focus === id) edit.focus();
     }
   }
-  function refresh() {
+  function refresh(keepFile=false) {
+    if (!keepFile) { library.reset(); markSaved(); }
     const saved = JSON.parse(current().snapshot());
     draft = {mode:saved.mode,cells:saved.cells};
     result = current().records();
@@ -159,7 +234,8 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
       const candidate = await evaluateDraft(draft,result.steps,instantiate);
       replace(candidate);
       revision++;
-      refresh();
+      refresh(true);
+      changed?.();
       return true;
     } catch (error) {
       notice.textContent = "Unable to run. " + error.message;
@@ -184,63 +260,116 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
     }
   };
   const canReplace = () => !surface.dataset.unsaved || confirm("Replace the open notebook and lose its unsaved edits?");
-  file.onchange = async () => {
-    const selected = file.files[0];
-    file.value = "";
-    if (!selected || busy) return;
+  async function importFile(selected) {
+    if ((!selected && !port) || busy) return;
     root.disabled = busy = true;
     try {
-      if (selected.size > limit) throw Error("Choose a file up to 256 KB.");
-      const imported = readNotebook(new TextDecoder("utf-8",{fatal:true}).decode(await selected.arrayBuffer()));
+      let text, name="";
+      if (port) {
+        const chosen=await pick({action:"open"});
+        if (chosen.status==="cancelled") { notice.textContent="Open cancelled."; return; }
+        text=chosen.text;
+      } else {
+        if (selected.size > limit) throw Error("Choose a file up to 256 KB.");
+        text=new TextDecoder("utf-8",{fatal:true}).decode(await selected.arrayBuffer());
+        name=selected.name.replace(/\.ipynb$/i,"").slice(0,80);
+      }
+      if (typeof text!=="string") throw Error("The selected file could not be read.");
+      const imported=readNotebook(text);
+      sourceNotebook(imported);
       if (!canReplace()) return;
-      draft = imported;
-      result = {steps:result.steps,cells:[]};
-      dirty();
-      draw();
-      notice.textContent = "Source only · Review these cells before running. File outputs and attachments were ignored.";
+      library.reset(name);
+      editDocument(imported);
     } catch (err) { notice.textContent = "Could not open. " + err.message; }
     finally { root.disabled = busy = false; }
+  }
+  function editDocument(source) {
+    onOpen?.();
+    draft=source;
+    result={steps:result.steps,cells:[]};
+    dirty();
+    draw();
+    notice.textContent="Source only · Review these cells before running. File outputs and attachments were ignored.";
+  }
+  file.onchange=()=>{
+    const selected=file.files[0];
+    file.value="";
+    importFile(selected);
   };
-  async function download(format) {
-    if (pending && !await apply()) return;
+  async function download(format,sourceOnly=false) {
+    if (busy || (!sourceOnly && pending && !await apply())) return;
     root.disabled = busy = true;
     try {
       let text;
-      if (format === "ipynb") text = writeNotebook(result);
-      else {
+      if (format==="ipynb") {
+        text=sourceOnly ? sourceNotebook(draft) : writeNotebook(result);
+        if (bytes(text)>limit) throw Error("This file exceeds 256 KB. Export source or shorten the notebook.");
+      } else {
         const copy = await instantiate();
-        copy.restore(current().snapshot());
+        const snapshot=current().snapshot();
+        copy.restore(snapshot);
+        if (copy.snapshot()!==snapshot) throw Error("Could not verify the current notebook.");
         copy.update(1,"export " + format);
         text = copy.records().last_reply;
         if (!text || text.startsWith("ERR")) throw Error("Export failed.");
       }
+      const name=filename(library.name());
+      if (port) {
+        const stem=name.replace(/[^\p{L}\p{N} _-]/gu,"-").replace(/^[ _-]+/u,"").trim() || "Notebook";
+        const reply=await pick({action:"save",format,text,name:stem});
+        notice.textContent=reply.status==="ok" ? "File saved on this device." : "Save cancelled.";
+        return;
+      }
       const link = node("a");
       link.href = URL.createObjectURL(new Blob([text],{type:"application/octet-stream"}));
-      link.download = "Notebook." + format;
+      link.download = name+"." + format;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href),30000);
       notice.textContent = "Download requested. Keep a browser save for later edits.";
-    } catch { notice.textContent = "Could not export. The open notebook is unchanged."; }
+    } catch (err) { notice.textContent = "Could not export. "+err.message; }
     finally { root.disabled = busy = false; }
   }
   tools.append(run,mode,button("+ Code",()=>add("code")),button("+ Text",()=>add("markdown")));
   const files = node("div",undefined,"row nb-files");
-  files.append(button("New notebook",()=>{
+  const start = node("div",undefined,"row nb-files nb-start");
+  start.append(button("New notebook",()=>{
     if (!canReplace()) return;
+    library.reset();
     draft = {mode:"roclet",cells:[]};
     dirty();
     draw();
-  }),button("Open .ipynb",()=>file.click()),file,button("Download .ipynb",()=>download("ipynb")),
-    button("HTML",()=>download("html")),button("Roc",()=>download("roc")));
-  root.append(tools,notice,list,files);
+  }),button("Open .ipynb",()=>port ? importFile() : file.click()));
+  files.append(file,button("Download .ipynb",()=>download("ipynb")),
+    button("Export source",()=>download("ipynb",true)),button("HTML",()=>download("html")),button("Roc",()=>download("roc")));
+  root.append(start,tools,notice,list,files);
+  surface.addEventListener("keydown",event=>{
+    if (event.key?.toLowerCase()==="s" && (event.ctrlKey || event.metaKey) &&
+        !event.altKey && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!busy && !event.repeat) library.save();
+    }
+  });
   surface.classList.add("nb-surface");
-  surface.replaceChildren(root);
+  surface.replaceChildren(library.root,root);
   refresh();
   return {
     refresh, canReplace,
+    source:()=>pending ? writeNotebook(draft,true) : undefined,
+    reopen(source) {
+      draft=source;
+      result={steps:result.steps,cells:[]};
+      markUnsaved();
+      showDraft?.();
+      pending=true;
+      root.classList.add("nb-pending");
+      notice.textContent="Recovered draft · Review cells before running.";
+      draw();
+    },
+    pending:()=>pending,
+    discard() { library.reset(); markSaved(); },
     revision:()=>revision,
     busy:()=>busy,
     prepare:async()=>!busy && (!pending || await apply()),
-    saved:()=>{ if (!pending) delete surface.dataset.unsaved; },
+    saved:()=>{ if (!pending && (!library.name() || !library.editing())) markSaved(); },
   };
 }

@@ -59,12 +59,12 @@ const base = "https://id.test/try/player/";
 const web = "../id/examples/roc-web-wasm/web/";
 const assets = {
   async fetch(req) {
-    if(req.url===new URL("../community/target.mjs",base).href) {
-      return new Response(await readFile("community/target.mjs"),{headers:{"Content-Type":"text/javascript"}});
+    for(const asset of ["community/target.mjs","community/portraits.mjs"]) if(req.url===new URL("../"+asset,base).href) {
+      return new Response(await readFile(asset),{headers:{"Content-Type":"text/javascript"}});
     }
     assert.ok(req.url.startsWith(base),req.url);
     const path = req.url.slice(base.length) || "index.html";
-    const shared = ["runtime.mjs","midway.mjs","renderer.mjs","styles.css"];
+    const shared = ["runtime.mjs","live-session.mjs","midway.mjs","renderer.mjs","styles.css"];
     const root = shared.includes(path) || path.startsWith("apps/") ? web : "player/";
     const type = path.endsWith(".css") ? "text/css" : path.endsWith(".html") ? "text/html" : "application/json";
     const body = path==="catalog.json" ? JSON.stringify(selected) : await readFile(root+path);
@@ -172,13 +172,14 @@ async function exercise([id,first,firstOK,next,nextOK]) {
     await status(target,"Opened in this tab");
     assert.deepEqual(await records(target),before);
 
-    // Restart reloads the shell from the isolated fixture. It must not
-    // silently install the imported file as the next default session.
+    // A cold launch reopens the last import without any manual checkpoint.
+    // An explicit confirmed reset alone returns to the original state.
     target.off("request",rejectNetwork);
     await b.setOffline(false);
-    if (id==="basalt-borough" || id==="cloud-cobbler") {
-      target.once("dialog",dialog=>dialog.accept());
-    }
+    await target.reload();
+    await target.waitForSelector('body[data-state="ready"] #activity[data-recovered]');
+    assert.deepEqual(await records(target),before,id+" automatic recovery");
+    target.once("dialog",dialog=>dialog.accept());
     await Promise.all([target.waitForEvent("load"),target.tap("#restart")]);
     await target.waitForSelector('body[data-state="ready"]');
     assert.deepEqual(await records(target),fresh);

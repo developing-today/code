@@ -110,7 +110,7 @@ The original ID-returning form remains available with all four directions. A bar
 }
 ```
 
-Use `bind` to map variables to known IDs. The native store can use primary-key and endpoint indexes to restrict a bound query to a connected neighborhood. Unbound exact relations use the SQLite relation index and load only candidate links, dependencies and relevant assertions. A single unfiltered exact hop can stop at its limit in ID order. Wildcard queries still load a validated snapshot. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
+Use `bind` to map variables to known IDs. The native store traverses a single frontier across authorized local collections. With a bound ID and all relation names specified, it seeks the ID and each (endpoint, relation) pair, including links whose endpoints are other links. A wildcard broadens this neighborhood to all incident relations. Assertions can live in a third collection. Unbound exact relations use the SQLite relation index and load only candidate links, dependencies and relevant assertions. A single unfiltered exact hop can stop at its limit in ID order. Unbound wildcard queries still load a validated snapshot. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
 
 | Caller | Entry point |
 | --- | --- |
@@ -301,7 +301,18 @@ id_collection resolve apps/chat --owner "$sender"
 id_collection bind apps/chat "$chosen_target" --replace "$first_head" --replace "$second_head"
 ```
 
-With repeated `--owner`, only a missing path advances to the next owner. A conflict or an unavailable payload never selects a fallback. The resolver trusts only specified owners. It has no way to detect a withheld newer generation. Signed times filter current heads after resolution and never break ties. Exact names use a SQLite property-key index. Area listing checks up to 16,384 candidate records for one owner prefix and fails if the limit is exceeded.
+With repeated `--owner`, only a missing path advances to the next owner. A conflict or an unavailable payload never selects a fallback. The resolver trusts only specified owners. It has no way to detect a withheld newer generation. Signed times filter current heads after resolution and never break ties. Exact names use a SQLite property-key index. Area listing uses an owner/path index. The first writable open creates it for existing collections. Budget time and disk for that build. Unpaged reads stop with an error above 16,384 candidates.
+
+### Page a large signed namespace
+
+```sh
+id_collection names --owner "$sender" --prefix apps --limit 32
+id_collection names --owner "$sender" --prefix apps --limit 32 --after apps/chat
+```
+
+With `--limit` the response is `{"bindings":[...],"next":"apps/chat"}`. Set `--after` to the exact non-null `next` path and keep the owner, prefix and time window fixed. Omit `--prefix` for the entire owner. Paths use binary order. A page can contain 1–1,000 distinct verified paths before time filtering. Concurrent winning claims stay together. Continue until `next` is null even when a filtered page is empty. Each page reads the current store, so a concurrent insertion before the cursor needs a fresh listing. A single path with too many revisions still hits the candidate limit. The index narrows the search and every accepted claim still requires descriptor and signature verification.
+
+To reproduce the key lookup measurement on a remote runner, run `python3 scripts/graph/measure_namespace.py --keys 100000000` from `pkgs/id`. This checks real descriptor query plans on 1,004 rows, then populates one compact 100-million-key SQLite directory across 100 owners. On [the reference run](https://github.com/dezren39/fleet/actions/runs/49050319415) medians were 9.59 µs for an exact key, 16.37 µs for 32 resumed keys, and 230.05 µs for a 1,000-key prefix. Those are warm SQL timings with short synthetic keys. Signature checks, CLI startup, full graphs and transport costs are excluded.
 
 Pure Rust callers can use `id_core::portable_graph::names::{issue, verify, heads}`. Native hosts have `GraphStore::{bind_name, names, resolve}`. The [signed policy](#publish-signed-answers) format below remains a separate option for pinned, expiring policies with handlers. Neither format changes device routing automatically.
 
@@ -363,6 +374,9 @@ Use a separate private bucket or access-controlled prefix per sharing scope. Rea
 From this directory, a stdio, SSH or other host can request one JSON page when the user opens a public room. Use `chat` for IRC, `forum` for phpBB and `connections` for shared collections. Pass the page's non-null `next` value as `--before` for older results. The endpoint sees each query. This reader never publishes, imports automatically or resolves source hints.
 
 ```sh
+python3 public_graph.py feed recent --limit 20
+python3 public_graph.py feed room --room maps --before 400
+python3 public_graph.py feed forum --after 300
 python3 public_graph.py room chat
 python3 public_graph.py room forum --before 100
 python3 public_graph.py room forum --topics
@@ -375,6 +389,8 @@ python3 public_graph.py pack "$pin" refs.idpack
 python3 public_graph.py pack "$pin" full.idpack --full
 python3 graph.py --store public-copy --inline 0 unpack full.idpack
 ```
+
+A `feed` page returns public previews for `recent`, `chat`, `forum`, `links`, `connections` or `room --room NAME`. A preview is a server claim. Verify content via the descriptor or a trusted pack pin. Continue with the returned cursor, including on empty pages spanning sparse archives. The terminal client never sends Launchpad account cookies.
 
 For a discussion, take a top-level post's `id` as `topic_id`. The thread page contains the original message in `parent` and direct replies in `items`. Follow a reply's own ID to see the next level. Use `--after` with the largest `seq` already received for the same view to read newer posts in ascending order. Use the same filters and the page's non-null `next` as `--after` to continue forward. A cursor excludes the item it names.
 

@@ -6,7 +6,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 
-import { descriptor, digest, pack } from "../graph/pack.mjs";
+import { actionsFor, publishAction, pullBytes, pullObject, referencePack } from "../community/objects.mjs";
+import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
+import { adjacencyQuery, feedQuery, readFeed } from "../src/graph.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -87,7 +89,14 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
     assert.match(tag,/target="_blank"/);
     assert.match(tag,/rel="noopener noreferrer"/);
   }
+  const discovery=JSON.parse(await page("/.well-known/id-graph"));
+  assert.ok(discovery.feeds.includes("recent"));
+  assert.deepEqual(discovery.feedPage,{max:50,cursors:["before","after"],signedIn:["mine"]});
   assert.match(await page("/try/store/"), /graph-links/);
+  assert.match(await page("/try/store/"), /data-public-activity/);
+  assert.match(await page("/try/player/?app=irc"), /community\/visit\.mjs/);
+  assert.doesNotMatch(await page("/try/player/?app=irc&iroh_id="), /data-public-activity|community\/visit\.mjs/);
+  assert.doesNotMatch(await page("/try/player/?app=unknown-private-token"), /community\/visit\.mjs/);
   // Oracle: a dedicated layout links only its stable public app identity.
   // Even if the original page carries an invitation, it cannot propagate.
   for (const app of ["reach","crew","signal","haven","realms","tables"]) {
@@ -116,11 +125,16 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   const message = { room: "chat", text: "Hello 🌿", nonce: crypto.randomUUID() };
 
   // Oracle: only the signed-in account at the correct origin can publish.
-  const guest = await post(message, { cookie: "", "x-explorer-curator": actor });
+  const guest = await post(message, { cookie: "", "x-explorer-curator": actor, "x-id-viewer": actor });
   assert.ok([401, 403].includes(guest.status));
   assert.equal((await post(message, { origin: "https://other.test" })).status, 403);
+  // A stale composer cannot publish using a different tab's new account.
+  const stale = await post(message, { "x-id-viewer": actor+"-previous" });
+  assert.equal(stale.status,409);
+  assert.match((await stale.json()).error,/Account changed/);
   assert.deepEqual((await get({ room: "chat" })).items, []);
-  const parent = await publish(message);
+  const parent = await (await ok(post(message, { "x-id-viewer": actor }))).json();
+  // Clients without the extra precondition retain their existing contract.
   assert.equal((await publish(message)).id, parent.id);
   const text = "long reply 🌿 ".repeat(400);
   const reply = await publish({ room: "chat", text, replyTo: parent.id, nonce: crypto.randomUUID() });
@@ -216,6 +230,9 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   assert.equal((await download(1)).ok, false);
   assert.equal((await (await ok(upload(full))).json()).id, packId);
   assert.deepEqual(await read(1), full);
+  const packs=await get({feed:"connections"});
+  assert.deepEqual(packs.items.map(x=>[x.id,x.label,x.text]),[[packId,"1 object",undefined]]);
+  assert.equal(packs.next,null);
   // Oracle: v2 symmetric adjacency and properties are discoverable even
   // through a second collection sharing an already published blob.
   const alias={...file,label:"alternate"};
@@ -232,6 +249,61 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   const upgraded=await ok(mf.dispatchFetch(api+"?pack="+encodeURIComponent(more.id)+"&full=1"));
   assert.deepEqual(new Uint8Array(await upgraded.arrayBuffer()),pack(state,true));
   assert.deepEqual(await read(0), refs);
+
+  // A loop is visible in both directions but only once in the merged
+  // page. A cursor may cross a run of directed edges pointing the other way.
+  const loop={kind:"link",from,to:from,relation:"cycle",note:""};
+  const cycleEdges=[loop,{...loop,to},{...loop,from:to},...Array.from({length:6},(_,i)=>({...loop,to,note:String(i)}))];
+  for (const obj of cycleEdges) state.objects.set(descriptor(obj),obj);
+  await ok(upload(pack(state)));
+  const merged=(await get({node:from})).items;
+  assert.equal(merged.length,cycleEdges.length+1);
+  assert.equal(new Set(merged.map(x=>x.id)).size,merged.length);
+  for (const direction of ["in","out","both"]) {
+    const collected=[];
+    let before;
+    do {
+      const page=await get({node:from,direction,limit:2,...(before?{before}:{})});
+      collected.push(...page.items);
+      assert.ok(collected.length<=merged.length);
+      before=page.next;
+    } while (before);
+    const expected=merged.filter(({object:o})=>direction==="both" || o.undirected ||
+      (direction==="in"?o.to===from:o.from===from));
+    assert.deepEqual(collected,expected);
+    assert.ok(collected.every((x,i)=>!i || collected[i-1].seq>x.seq));
+  }
+});
+
+test("D1 seeks feed cursors and both halves of adjacency in ordered indexes",async t=>{
+  const mf=await worker(t);
+  await ok(mf.dispatchFetch(api+"?feed=recent"));
+  const db=await mf.getD1Database("GRAPH");
+  const explain=async (sql,args)=>{
+    const {results}=await db.prepare("EXPLAIN QUERY PLAN "+sql).bind(...args).all();
+    const plan=results.map(r=>r.detail).join("\n");
+    // The bounded page itself may be scanned or sorted.
+    assert.doesNotMatch(plan,/SCAN (events|post_context|objects|blobs|e|o|c|b)\b/);
+    return plan;
+  };
+  for (const [query,index] of [
+    ["feed=recent",/SEARCH events USING INTEGER PRIMARY KEY/],
+    ["feed=chat",/INDEX timeline /],
+    ["feed=mine",/INDEX event_actor /],
+    ["feed=target&target=id:app%2Fmaps",/INDEX by_target /],
+  ]) for (const cursor of ["&after=5000","&before=5000"]) {
+    const {sql,args}=feedQuery(new URLSearchParams(query+cursor),"u-alice");
+    const plan=await explain(sql,args);
+    assert.match(plan,index);
+    assert.match(plan,/SEARCH e USING INTEGER PRIMARY KEY/);
+  }
+  for (const [direction,src,dst] of [
+    ["both","outgoing","incoming"],["in","symmetric_outgoing","incoming"],["out","outgoing","symmetric_incoming"],
+  ]) {
+    const plan=await explain(adjacencyQuery(direction),["hub",5000,11]);
+    assert.ok(plan.includes("INDEX "+src+" ") && plan.includes("INDEX "+dst+" "),plan);
+    assert.match(plan,/SEARCH o USING INTEGER PRIMARY KEY/);
+  }
 });
 
 // One real cookie per publisher. Never promote a pack's asserted source,
@@ -258,8 +330,13 @@ test("public comments, quotes and pictures preserve source and object across app
   const packId=(await upload.json()).id;
   const forum={room:"forum",text:"Linked from the forum",quote:target};
   assert.equal((await post(bob,forum)).status,404);
+  assert.deepEqual((await get({feed:"chat"})).items,[]);
   assert.equal(await publish(alice,chat),target);
   assert.equal((await get({id:target,details:1})).actor,alice.actor);
+  const [firstPost]=(await get({feed:"chat"})).items;
+  assert.equal(firstPost.actor,alice.actor);
+  assert.equal(firstPost.id,target);
+  assert.equal(firstPost.text,chat.text);
   const repost=await publish(bob,forum);
   assert.deepEqual((await get({id:repost,details:1})).quoted,
     {actor:alice.actor,id:target,room:"chat",text:chat.text});
@@ -338,6 +415,102 @@ test("public comments, quotes and pictures preserve source and object across app
   assert.equal(photos.parent.id,target);
   assert.deepEqual(photos.items.map(i=>i.id),[photoReply]);
 
+  // Feed identity follows the event even when a descriptor was first
+  // imported by someone else. No expansion of raw objects, quotes or blobs.
+  const mine=async account=>{
+    const response=await ok(mf.dispatchFetch(api+"?feed=mine",{headers:{cookie:account.cookie}}));
+    assert.equal(response.headers.has("access-control-allow-origin"),false);
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    const page=await response.json();
+    assert.ok(page.items.every(i=>i.actor===account.actor));
+    return page.items.map(i=>i.id);
+  };
+  assert.deepEqual(await mine(alice),[photoReply,linkPost,other,id,packPost,target]);
+  assert.deepEqual(await mine(bob),[quote,replyId,quotedId,repost,packId]);
+  // The verified cookie selects the publisher. Neither an exported
+  // descriptor's first uploader nor an extra header changes that scope.
+  const own=async(account,key,page={})=>{
+    const query=new URLSearchParams({feed:"mine",target:key,...page});
+    const response=await ok(mf.dispatchFetch(api+"?"+query,{headers:{
+      cookie:account.cookie,"x-id-viewer":bob.actor,"x-explorer-curator":bob.actor,
+    }}));
+    assert.equal(response.headers.has("access-control-allow-origin"),false);
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    const result=await response.json();
+    assert.ok(result.items.every(item=>item.actor===account.actor));
+    return result;
+  };
+  const scoped=await own(alice,target,{limit:1});
+  assert.deepEqual(scoped.items.map(item=>item.id),[other]);
+  assert.equal(scoped.next,scoped.items[0].seq);
+  const older=await own(alice,target,{before:scoped.next});
+  assert.deepEqual(older.items.map(item=>item.id),[id]);
+  assert.equal(older.next,null);
+  assert.deepEqual((await own(alice,target,{after:older.items[0].seq})).items,scoped.items);
+  assert.deepEqual((await own(bob,target)).items.map(item=>item.id),[replyId]);
+  assert.deepEqual((await own(alice,"https://EXAMPLE.invalid:443/article?x=1#part")).items.map(i=>i.id),[linkPost]);
+  assert.deepEqual(await own(bob,url),{items:[],next:null});
+  const recent=await get({feed:"recent",limit:2});
+  assert.deepEqual(recent.items.map(i=>i.id),[photoReply,quote]);
+  assert.equal(recent.next,recent.items[1].seq);
+  assert.equal(recent.items[0].replyTo,target);
+  assert.equal(recent.items[0].image,card.image);
+  assert.equal(recent.items[1].quote,linkPost);
+  assert.deepEqual(Object.keys(recent.items[1]).sort(),["actor","created","id","quote","room","seq","text"]);
+  assert.deepEqual((await get({feed:"recent",before:recent.next,limit:2})).items.map(i=>i.id),[linkPost,replyId]);
+  const forward=await get({feed:"recent",after:firstPost.seq,limit:2});
+  assert.deepEqual(forward.items.map(i=>i.id),[repost,packPost]);
+  assert.equal(forward.next,forward.items[1].seq);
+  assert.deepEqual((await get({feed:"recent",after:forward.next,limit:2})).items.map(i=>i.id),[id,other]);
+  // A read-only archive may overlap other shards physically. Seek only
+  // the configured interval, joining that interval with the user's cursor.
+  const db=await mf.getD1Database("GRAPH");
+  const range={first:forward.items[0].seq,last:forward.next};
+  const mirror={prepare:sql=>db.prepare(sql)};
+  const archive=options=>readFeed(mirror,new URLSearchParams({feed:"recent",...options}),null,range);
+  assert.deepEqual((await archive({})).items.map(i=>i.id),[packPost,repost]);
+  assert.deepEqual((await archive({after:range.first})).items.map(i=>i.id),[packPost]);
+  assert.deepEqual((await archive({before:range.last})).items.map(i=>i.id),[repost]);
+  assert.deepEqual(await archive({before:range.first}),{items:[],next:null});
+  assert.deepEqual(await archive({after:range.last}),{items:[],next:null});
+  assert.deepEqual(await archive({after:Number.MAX_SAFE_INTEGER}),{items:[],next:null});
+  assert.deepEqual((await get({feed:"forum"})).items.map(i=>i.id),[quote,quotedId,packPost,repost]);
+  assert.deepEqual((await get({feed:"links"})).items.map(i=>i.id),[linkPost,replyId,other,id]);
+  assert.deepEqual(await get({feed:"room",room:"links"}),await get({feed:"links"}));
+  const byId=await get({feed:"target",target,limit:2});
+  assert.deepEqual(byId.items.map(i=>[i.id,i.target,i.category]),[[replyId,target,"maps"],[other,target,"tips"]]);
+  assert.deepEqual((await get({feed:"target",target,before:byId.next})).items.map(i=>i.id),[id]);
+  const byUrl=await get({feed:"target",target:"https://EXAMPLE.invalid:443/article?x=1#part"});
+  assert.deepEqual(byUrl.items.map(i=>[i.id,i.text,i.target]),[[linkPost,"🌍".repeat(320)+"…",url]]);
+  assert.equal(byUrl.next,null);
+  const custom=await publish(bob,{room:"maps",target,text:"🐝".repeat(321)});
+  const customFeed=await get({feed:"room",room:"maps"});
+  assert.deepEqual(customFeed.items.map(i=>[i.id,i.text]),[[custom,"🐝".repeat(320)+"…"]]);
+  assert.deepEqual((await get({feed:"target",target})).items.map(i=>i.id),[custom,replyId,other,id]);
+
+  for (const headers of [{},{"x-explorer-curator":alice.actor},{cookie:alice.cookie.split("=")[0]+"="+alice.actor}]) {
+    const scopedDenied=await mf.dispatchFetch(api+"?feed=mine&target=id:weekly",{headers});
+    assert.equal(scopedDenied.status,401);
+    assert.equal(scopedDenied.headers.has("access-control-allow-origin"),false);
+    const response=await mf.dispatchFetch(api+"?feed=mine",{headers});
+    assert.equal(response.status,401);
+    assert.equal(response.headers.has("access-control-allow-origin"),false);
+  }
+  for (const params of [
+    "feed=chat&feed=forum","feed=recent&limit=1&limit=2","feed=recent&after=1&before=3",
+    "feed=recent&limit=51","feed=recent&after=0","feed=recent&before=9007199254740992",
+    "feed=mine&target=id:weekly&actor="+bob.actor,"feed=mine&target=id:weekly&viewer="+bob.actor,
+    "feed=mine&target=id:weekly&tenant=x","feed=mine&target=id:weekly&target=id:weekly",
+    "feed=mine&target=","feed=mine&target=javascript:alert(1)","feed=mine&target=id:weekly&room=links",
+    "feed=mine&actor="+bob.actor,"feed=mine&viewer="+bob.actor,"feed=recent&actor="+alice.actor,
+    "feed=room","feed=room&room=bad!","feed=room&room=chat&room=chat","feed=chat&room=forum",
+    "feed=target","feed=target&target=javascript:alert(1)","feed=links&target=id:app/maps",
+    "feed=recent&blob="+target,"feed=connections&full=1","feed=recent&details=1","feed=maps",
+    "feed=recent&first=2&last=7",
+  ]) assert.equal((await mf.dispatchFetch(api+"?"+params,{headers:{cookie:alice.cookie}})).status,400,params);
+  assert.equal((await mf.dispatchFetch(api+"?feed=recent",{method:"POST",body:JSON.stringify(chat),
+    headers:{origin,cookie:alice.cookie,"content-type":"application/json"}})).status,405);
+
   // Oracle: invalid content and ambiguous routes cannot write a post.
   assert.equal((await query({image:target})).status,415);
   const huge=Buffer.from(png,"base64");
@@ -354,4 +527,67 @@ test("public comments, quotes and pictures preserve source and object across app
   assert.equal((await query({id,images:1})).status,400);
   assert.equal((await query({room:"chat",images:0})).status,400);
   assert.equal((await mf.dispatchFetch(api+"?category=maps&category=tips")).status,400);
+});
+
+test("oracle: authenticated action → typed references → content, no unverified claims",async t=>{
+  const mf=await worker(t);
+  const {actor,cookie}=await signIn(mf);
+  const send=(path,options={})=>mf.dispatchFetch(new URL(path,origin).href,{
+    method:options.method,body:options.body,headers:{
+      ...options.headers,...(options.method==="POST"?{origin,cookie}:{}),
+    },
+  });
+  const opts={send};
+  const get=async params=>(await ok(send("/try/graph/api?"+new URLSearchParams(params)))).json();
+  const base={viewer:actor,room:"links",target:"id:app/orchard",category:"fruit",
+    nonce:crypto.randomUUID(),text:"Picked a pear",verb:"app.orchard.harvest"};
+  const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const upload=await publishAction({...base,imageData:"data:image/png;base64,"+png},opts);
+  assert.equal((await publishAction({...base,image:upload.image},opts)).action,upload.action);
+  assert.equal((await get({id:upload.id,details:1})).action,upload.action);
+  const record=await pullObject(upload.action,opts);
+  assert.equal(record.text,base.text);
+  assert.equal(record.action.value.actor,actor);
+  assert.equal(record.action.value.verb,base.verb);
+  assert.equal(record.image.id,upload.image);
+  assert.equal(record.image.bytes,undefined);
+  const offline=unpack(referencePack(record));
+  assert.equal(offline.blobs.size,0);
+  for (const ref of [record,record.action,...record.refs,...record.edges])
+    assert.deepEqual(offline.objects.get(ref.id),ref.object);
+  assert.deepEqual((await get({node:upload.action})).items.map(x=>x.object.relation),["publishes"]);
+  assert.deepEqual((await get({node:upload.id,direction:"in",activity:1})).items.map(x=>x.object.from),[upload.action]);
+  for(const edge of record.edges) assert.deepEqual((await get({id:edge.id})).object,edge.object);
+  const withPixels=await pullObject(upload.id,{send,images:true});
+  assert.equal(Buffer.from(withPixels.image.bytes).toString("base64"),png);
+  assert.deepEqual(await pullBytes(upload.image,opts),withPixels.image.bytes);
+  const body=JSON.parse(new TextDecoder().decode(await pullBytes(upload.action,opts)));
+  assert.deepEqual(body,record.action.value);
+  const again=await publishAction({...base,refs:[upload.image],replyTo:upload.id},opts);
+  assert.notEqual(again.action,upload.action);
+  const page=await actionsFor(upload.image,{send,limit:1});
+  assert.equal(page.items[0].id,again.action);
+  assert.equal((await actionsFor(upload.image,{send,before:page.next})).items[0].id,upload.action);
+  const previous=(await actionsFor(upload.image,{send,before:page.next})).items[0].seq;
+  assert.deepEqual((await actionsFor(upload.image,{send,after:previous,verb:base.verb})).items.map(x=>x.id),[again.action]);
+  assert.deepEqual((await actionsFor(upload.image,{send,verb:"comment"})).items,[]);
+  assert.ok((await pullObject(again.id,opts)).edges.some(e=>e.object.relation==="reference"));
+  assert.equal((await get({room:"links",target:base.target,details:"1"})).items.length,2);
+  await assert.rejects(publishAction({...base,refs:[digest(new Uint8Array([9]))]},opts));
+  await assert.rejects(publishAction({...base,viewer:"wrong"},opts));
+  await assert.rejects(publishAction({...base,refs:[upload.id,upload.id]},opts));
+  await assert.rejects(publishAction({...base,verb:"reply"},opts));
+  await assert.rejects(pullObject(again.id,{send,guard:()=>false}),/disconnected/);
+  const wire=await get({pull:upload.id});
+  for (const corrupt of [p=>p.text+="!",p=>p.action.value.actor="anyone",
+      p=>p.edges.pop(),p=>p.refs[0].object.label="wrong",p=>p.image.id=upload.action]) {
+    const tampered=structuredClone(wire);
+    corrupt(tampered);
+    await assert.rejects(pullObject(upload.id,{send:()=>Response.json(tampered)}));
+  }
+  // An ordinary post also has an action, with no extra input from the app.
+  const simple=await ok(send("/try/graph/api",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({room:"chat",text:"Hello",nonce:crypto.randomUUID()})}));
+  const {id}=await simple.json();
+  assert.equal((await pullObject(id,opts)).action.value.verb,"post");
 });

@@ -229,6 +229,13 @@ async function together(a,b,reader) {
   assert.equal(lit.members[0].turns,null);
   assert.deepEqual(lit.progress,[0,0,0]);
   assert.equal(lit.members[0].decor,1);
+  // The signed-in route must preserve the validator. An unchanged refresh
+  // must leave focus and all current controls intact.
+  const [idle]=await Promise.all([
+    b.waitForResponse(r=>r.url().includes("/try/haven/api")),b.click("#refresh"),
+  ]);
+  assert.equal(idle.status(),304);
+  await b.waitForFunction(()=>!document.querySelector("#status").textContent);
   // Both residents can gather from old dock frames after unrelated actions.
   // Neither POST may be replayed and the second still uses its original view.
   const gathered=await change(a,"gather0");
@@ -237,19 +244,20 @@ async function together(a,b,reader) {
   const second=await change(b,"gather2");
   assert.equal(second.me.energy,5);
   assert.equal(second.version,gathered.version+1);
+  assert.ok(second.reuse && !second.members && !second.events);
+  assert.equal(await b.locator("#visit1").count(),1);
+  assert.match(await b.innerText("#community"),/Energy 5\/6/);
+  const refreshed=await refresh(a);
+  assert.ok(refreshed.reuse && !refreshed.members);
+  assert.equal(refreshed.version,second.version);
+  assert.deepEqual(refreshed.me.stock,gathered.me.stock);
+  assert.equal(await a.locator("#visit2").count(),1);
   await picture(b,"dock-desktop");
   await a.reload();
   await a.locator("#community h2").filter({hasText:"Beacon 2"}).waitFor();
   await picture(a,"dock-phone");
   assert.match(await a.getAttribute("#chat","href"),/room=haven-7/);
   assert.match(await a.getAttribute("#planner","href"),/dock=7/);
-  // The signed-in route must preserve the validator. An unchanged refresh
-  // must leave focus and all current controls intact.
-  const [idle]=await Promise.all([
-    a.waitForResponse(r=>r.url().includes("/try/haven/api")),a.click("#refresh"),
-  ]);
-  assert.equal(idle.status(),304);
-  await a.waitForFunction(()=>!document.querySelector("#status").textContent);
   await a.selectOption("#number","64");
   await a.locator("#join").waitFor();
   assert.equal(await a.locator("#visit1").count(),0);

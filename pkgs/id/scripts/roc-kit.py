@@ -1,71 +1,140 @@
 #!/usr/bin/env python3
-"""Discover, scaffold and export portable Roc app code.
+"""Find Roc APIs, start an app, inspect host compatibility, build, or bundle libraries.
 
-Parse the entire command line with argparse before reading inputs or writing.
-The destination must be new and its parent must exist. Never overwrite a tree.
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False`` before reading inputs, checking
+tools, or writing files; unaccounted or malformed arguments exit with status 2.
+Scaffold and bundle require new directories. Build only replaces files with --replace.
 """
 import argparse
-import json
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
-PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit")
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from roc_kit_catalog import MATRIX_HOSTS, PACKAGES, show, show_matrix, show_packages
+
 HOSTS = {"web": "roc-web-wasm", "stdio": "roc-stdio", "program": "roc-world"}
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
 
-def parse_args():
+def nonempty_path(raw):
+    if not raw or not raw.strip() or "\x00" in raw:
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(raw)
+
+
+def new_destination(raw):
+    path = nonempty_path(raw)
+    if raw != raw.strip():
+        raise argparse.ArgumentTypeError("destination must not have leading or trailing whitespace")
+    if os.sep == "/" and "\\" in raw:
+        raise argparse.ArgumentTypeError(
+            "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
+        )
+    parts_src = raw if os.sep == "/" else raw.replace("\\", "/")
+    raw_parts = [part for part in parts_src.split("/") if part]
+    if not raw_parts or raw_parts[-1] in (".", ".."):
+        raise argparse.ArgumentTypeError(
+            "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
+        )
+    name = raw_parts[-1]
+    if not SLUG.fullmatch(name) or len(name) > 55:
+        raise argparse.ArgumentTypeError(
+            "use a lower-kebab-case app directory of at most 55 characters, e.g. my-notes"
+        )
+    return path
+
+
+def bundle_destination(raw):
+    path = nonempty_path(raw)
+    if raw != raw.strip():
+        raise argparse.ArgumentTypeError("destination must not have leading or trailing whitespace")
+    parts_src = raw if os.sep == "/" else raw.replace("\\", "/")
+    raw_parts = [part for part in parts_src.split("/") if part]
+    if not raw_parts or raw_parts[-1] in (".", ".."):
+        raise argparse.ArgumentTypeError("bundle destination must not end in '.' or '..'")
+    return path
+
+
+def nonempty_slug(raw):
+    if not SLUG.fullmatch(raw) or len(raw) > 55:
+        raise argparse.ArgumentTypeError(
+            "expected a lower-kebab-case app ID of at most 55 characters"
+        )
+    return raw
+
+
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+
     listing = commands.add_parser("list", help="search modules and signatures", allow_abbrev=False)
-    listing.add_argument("query", nargs="?", default="")
+    listing.add_argument("query", nargs="*", help="module, signature or qualified member")
+    listing.add_argument("--all", action="store_true", help="include source-only packages outside the portable kit")
+    listing.add_argument("--package", type=nonempty_slug,
+                         help="limit lookup to an exact package name such as id-runtime")
     listing.add_argument("--json", action="store_true")
-    scaffold = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
-    scaffold.add_argument("destination", type=Path, help="new directory with a lower-kebab-case name")
-    scaffold.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
-    bundle = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
-    bundle.add_argument("destination", type=Path)
-    bundle.add_argument("--package", choices=PACKAGES, action="append", help="repeat to select several, defaults to all")
-    args = parser.parse_args()
-    if args.command == "new" and not SLUG.fullmatch(args.destination.name):
-        parser.error("use a lower-kebab-case app directory, e.g. my-notes")
+    listing.add_argument("--matched-signatures", action="store_true",
+                         help="with --json, include only signatures matched by the query")
+
+    inventory = commands.add_parser("packages", help="list known Roc packages and consumer fixtures", allow_abbrev=False)
+    inventory.add_argument("--package", type=nonempty_slug,
+                           help="show manifest and consumer fixtures for one exact package")
+    inventory.add_argument("--json", action="store_true")
+
+    matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
+    matrix.add_argument("--app", action="append", default=[], type=nonempty_slug,
+                        help="filter by exact lower-kebab-case app ID (repeatable)")
+    matrix.add_argument("--host", action="append", default=[], choices=MATRIX_HOSTS,
+                        help="filter by host surface (repeatable)")
+    matrix.add_argument("--project", type=nonempty_path,
+                        help="inspect a single scaffolded or local project directory")
+    matrix.add_argument("--receipts", type=nonempty_path,
+                        help="optional path to app-receipts.toml")
+    matrix.add_argument("--verify", action="store_true",
+                        help="fail non-zero if any manifest or compatibility invariant fails")
+    matrix.add_argument("--json", action="store_true")
+
+    scaffold_cmd = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
+    scaffold_cmd.add_argument("destination", type=new_destination, help="new directory with a lower-kebab-case name")
+    scaffold_cmd.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
+    scaffold_cmd.add_argument("--template", choices=("editor", "live"), default="editor",
+                              help="one-line editor or a live two-pilot river game")
+    scaffold_cmd.add_argument("--dry-run", action="store_true",
+                              help="validate arguments and print planned files without writing")
+
+    bundle_cmd = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
+    bundle_cmd.add_argument("destination", type=bundle_destination)
+    bundle_cmd.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"),
+                            action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
+    bundle_cmd.add_argument("--dry-run", action="store_true",
+                            help="validate arguments and print planned files without writing")
+
+    builder = commands.add_parser("build", help="test a core and build an app", allow_abbrev=False)
+    builder.add_argument("project", type=nonempty_path, help="app directory created by new, or an existing kit app")
+    builder.add_argument("--target", choices=(*HOSTS, "room", "all"), default="web",
+                         help="web (offline HTML, default), stdio (Linux), program (world Wasm), "
+                              "all (these three), or room (multiplayer Worker ZIP)")
+    builder.add_argument("--output", type=nonempty_path,
+                         help="output file or, for all, existing directory (default: PROJECT/dist/)")
+    builder.add_argument("--replace", action="store_true", help="replace an existing output after a successful build")
+    builder.add_argument("--dry-run", action="store_true",
+                         help="validate project and output paths without compiling or writing")
+
+    args = parser.parse_args(argv)
+    if args.command == "list":
+        if any(not q.strip() or "\x00" in q for q in args.query):
+            parser.error("search query terms must not be empty")
+        if args.matched_signatures and not args.json:
+            parser.error("--matched-signatures requires --json")
     return args
-
-
-def catalog(root):
-    """Index the kit's conventions: a module doc line and single-line signatures."""
-    for name in PACKAGES:
-        folder = root / "packages" / f"id-{name}"
-        manifest = (folder / "package.roc").read_text(encoding="utf-8")
-        exports = re.search(r"package\s*\[([^\]]+)\]", manifest)
-        if not exports:
-            raise ValueError(f"missing package exports in {folder}")
-        alias = "kit" if name == "app-kit" else name
-        for module in map(str.strip, exports[1].split(",")):
-            source = (folder / f"{module}.roc").read_text(encoding="utf-8")
-            summary = re.search(rf"^## (.+)\n{module} :=", source, re.M)
-            members = re.findall(r"^    ([a-z][a-z0-9_]* : .+)$", source, re.M)
-            if not summary or not members:
-                raise ValueError(f"missing module summary or signatures for {module}")
-            yield dict(package=f"id-{name}", module=module, summary=summary[1],
-                       path=f"packages/id-{name}/package.roc", alias=alias,
-                       signatures=members)
-
-
-def show(root, args):
-    matches = [r for r in catalog(root) if args.query.casefold() in
-               " ".join([r["package"], r["module"], r["summary"], *r["signatures"]]).casefold()]
-    if args.json:
-        print(json.dumps(matches, indent=2))
-    else:
-        for row in matches:
-            print(f"{row['package']}  import {row['alias']}.{row['module']}  {row['summary']}")
-            for member in row["signatures"]:
-                print(f"    {member}")
-    return 0 if matches else 1
 
 
 def relative(path, base):
@@ -75,16 +144,116 @@ def relative(path, base):
     return rel if rel.startswith("../") else "./" + rel
 
 
-def scaffold(root, dest, target):
-    source = root / "examples/roc-kit-starter/core"
+def _toml_string(value):
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+def render_app_toml(slug, title, target, live):
+    if target == "all":
+        supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+        prog_kind, prog_source = "roc-world", "program/"
+    elif target == "program":
+        supported = ["roc-world"]
+        prog_kind, prog_source = "roc-world", "program/"
+    elif target == "web":
+        supported = ["roc-web-wasm"]
+        prog_kind, prog_source = "roc-web-wasm", "web/"
+    elif target == "stdio":
+        supported = ["roc-stdio"]
+        prog_kind, prog_source = "roc-stdio", "stdio/"
+    else:  # core
+        supported = []
+        prog_kind, prog_source = "roc-core", "core/"
+
+    description = (
+        f"{title}: real-time deterministic simulation across web, world, and terminal."
+        if live else f"{title}: portable line-and-panel app across web, world, and terminal."
+    )
+    lines = [
+        "[app]",
+        f"id = {_toml_string(slug)}",
+        f"name = {_toml_string(title)}",
+        'version = "0.1.0"',
+        f"description = {_toml_string(description)}",
+        "",
+        "[program]",
+        f"kind = {_toml_string(prog_kind)}",
+        f"source = {_toml_string(prog_source)}",
+    ]
+
+    if target in ("stdio", "core"):
+        cmds = (
+            '["frame", "pause", "resume", "next_tick", "restart", "settings"]'
+            if live else '["set", "undo", "redo", "example", "reset", "help"]'
+        )
+        lines.extend([
+            "",
+            "[interfaces.cli]",
+            f"commands = {cmds}",
+        ])
+
+    if target in ("all", "web"):
+        lines.extend([
+            "",
+            "[interfaces.web]",
+            'mode = "adapter"',
+            f"route = {_toml_string('/' + slug)}",
+        ])
+        if live:
+            lines.append('assets = ["web/index.html", "web/live.css", "web/live.mjs", "web/river.mjs"]')
+
+    surface_toml = _toml_string("screen" if live else "semantic")
+    purity_toml = _toml_string("impure" if live else "pure")
+    lines.extend([
+        "",
+        "[platforms]",
+        "supported = [" + ", ".join(_toml_string(item) for item in supported) + "]",
+        f"default_surface = {surface_toml}",
+        "line_mode = true",
+    ])
+    if target in ("all", "web"):
+        lines.append(f"wasm_bundle = {_toml_string(f'web/{slug}-web.wasm')}")
+    lines.append(f"purity = {purity_toml}")
+    perms = '["time.tick", "players"]' if live else "[]"
+    lines.append(f"permissions = {perms}")
+
+    if live:
+        lines.extend([
+            "",
+            "[platforms.transport]",
+            'latency_class = "realtime"',
+            "target_tick_hz = 25",
+            "max_comfortable_rtt_ms = 150",
+            "min_carrier_tier = 1",
+            "supports_asymmetric = false",
+            'preferred_carriers = ["quic", "ws"]',
+            'degraded_carriers = ["poll"]',
+            'degraded_warning = "Polling adds latency to 25 Hz updates; use WebSocket or QUIC."',
+        ])
+
+    return "\n".join(lines) + "\n"
+
+
+def scaffold(root, dest, target, template):
+    live = template == "live"
+    source = root / ("examples/roc-kit-live/core" if live else "examples/roc-kit-starter/core")
     title = dest.name.replace("-", " ").title()
     app = (source / "App.roc").read_text(encoding="utf-8")
-    app = app.replace('"draft-pad"', f'"{dest.name}"').replace('"Draft Pad"', f'"{title}"')
+    slug, original = ("driftline", "Driftline") if live else ("draft-pad", "Draft Pad")
+    app = app.replace(f'"{slug}"', f'"{dest.name}"').replace(f'"{original}"', f'"{title}"')
     deps = (source / "main.roc").read_text(encoding="utf-8")
+    if live:
+        deps = deps.replace("../../../examples/roc-world", relative(root / "examples/roc-world", dest / "core"))
     files = {
+        "app.toml": render_app_toml(dest.name, title, target, live),
         "core/App.roc": app,
         "core/main.roc": deps.replace("../../../packages", relative(root / "packages", dest / "core")),
     }
+    if live and target in ("all", "web"):
+        for name in ("index.html", "live.css", "live.mjs", "river.mjs"):
+            data = (source.parent / "web" / name).read_text(encoding="utf-8")
+            files["web/" + name] = data.replace("Driftline", title) if name == "index.html" else data
     for name, platform in HOSTS.items():
         if target not in ("all", name):
             continue
@@ -136,23 +305,50 @@ def create(dest, files):
     print(f"Created {len(files)} files in {dest}")
 
 
-def main():
-    args = parse_args()
+def main(argv=None):
+    args = parse_args(argv)
     root = Path(__file__).resolve().parents[1]
+    if args.command == "build":
+        from roc_kit_build import build
+        build(root, args, HOSTS)
+        return 0
     if args.command == "list":
+        args.query = " ".join(args.query)
         return show(root, args)
+    if args.command == "packages":
+        return show_packages(root, args)
+    if args.command == "matrix":
+        return show_matrix(root, args)
     # Resolve the parent only. A dangling destination symlink must be refused.
     dest = args.destination.parent.resolve(strict=True) / args.destination.name
     if args.command == "new":
-        files = scaffold(root, dest, args.target)
+        files = scaffold(root, dest, args.target, args.template)
     else:
         files = bundle(root, args.package)
+    if args.dry_run:
+        if os.path.lexists(dest):
+            raise ValueError(f"destination already exists: {dest}")
+        for name in sorted(str(k) for k in files):
+            print(f"[dry-run] {dest / name}")
+        print(f"[dry-run] {len(files)} files planned in {dest}")
+        return 0
     create(dest, files)
+    if args.command == "new":
+        import shlex
+        host = "web" if args.target == "all" else args.target
+        if host == "core":
+            print("Test with " + shlex.join(["roc", "test", str(args.destination / "core/main.roc")]))
+        else:
+            print("Build with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", host]))
+            if args.template == "live" and host == "web":
+                print("Add multiplayer with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", "room"]))
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"roc-kit: {exc.cmd[0]} {exc.cmd[1]} failed (exit {exc.returncode})")
     except (OSError, ValueError) as exc:
         sys.exit(f"roc-kit: {exc}")

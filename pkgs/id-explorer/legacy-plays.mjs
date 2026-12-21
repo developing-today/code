@@ -17,7 +17,7 @@ export const seeds = {
 };
 
 export const plays = {
-  asteroids:["w","w"," "," "," ",...ticks(25)],
+  asteroids:["w"," ",...ticks(6,33),"d","d","w"," ",...ticks(14,33)],
   backgammon:["roll","24/23","24/20","roll","1/4","1/7","roll","23/22","13/10"],
   "basalt-borough":[stair("stair_01"),advance(1),move(1,0),stair("stair_12"),advance(1),move(2,0),move(2,1)],
   battleship:["auto 7","ready fleet-one","as p2","auto 15","ready fleet-two","as p1","fire A1","as p2","fire B1"],

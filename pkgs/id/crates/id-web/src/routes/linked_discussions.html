@@ -12,6 +12,19 @@
       <button type="button" id="discussion-older" hidden>Older posts</button>
     </form>
     <p id="discussion-scope"></p>
+    <details>
+      <summary>Query or download this discussion graph</summary>
+      <p>Use the filters above to select a link and optional category. This reads up to 40 signed messages at a time. Reference packs contain identifiers and relationships, including authors and targets. They omit message text and image bytes.</p>
+      <form id="discussion-graph" autocomplete="off">
+        <label>Graph query (optional)
+          <input id="discussion-match" maxlength="2048" placeholder="MATCH (m)-[e:embeds]->(i) RETURN m.event AS post, i.content AS image">
+        </label>
+        <button type="submit">Read graph</button>
+        <button type="button" id="discussion-pack">Download references</button>
+        <button type="button" id="discussion-more" hidden>Older graph page</button>
+      </form>
+      <div id="discussion-result"></div>
+    </details>
     <section id="discussion-list" aria-label="Signed messages"></section>
     <form id="discussion-write" autocomplete="off">
       <h3>New group message</h3>
@@ -39,6 +52,7 @@
   }
   #linked-discussions :is(input,textarea) { width:100%; display:block; }
   #linked-discussions button { cursor:pointer; margin:.25rem .4rem .25rem 0; }
+  #discussion-result pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20rem; overflow:auto; }
   #linked-discussions article { border-top:1px solid currentColor; padding-block:.6rem; }
   #linked-discussions :is(blockquote,p) { margin-block:.6rem; white-space:pre-wrap; }
   #linked-discussions img { max-width:100%; max-height:24rem; object-fit:contain; }
@@ -75,6 +89,7 @@ async function request(query, body) {
   });
   if (res.status === 401 || res.status === 403) {
     list.replaceChildren();
+    clearGraph();
     get("scope").textContent = "";
     clearSource();
     throw new Error("Group access unavailable. Check your session and membership.");
@@ -159,6 +174,7 @@ async function page(next) {
   loaded = true;
 }
 async function latest() {
+  clearGraph();
   const next = {};
   if (get("filter").value.trim()) next.target = get("filter").value.trim();
   if (get("category").value.trim()) next.category = get("category").value.trim();
@@ -169,6 +185,54 @@ async function latest() {
     get("tag").value = filter.category || "";
   }
 }
+let continuation;
+function clearGraph() {
+  continuation = undefined;
+  get("more").hidden = true;
+  get("result").replaceChildren();
+}
+for (const name of ["filter","category","match"]) get(name).addEventListener("input",clearGraph);
+function graphArgs() {
+  const body = {action:"graph",limit:40};
+  const entry = get("filter").value.trim();
+  const category = get("category").value.trim();
+  const query = get("match").value.trim();
+  if (entry) body.target = entry;
+  if (category && !entry) throw new Error("Select a link or object before filtering this graph by category.");
+  if (category) body.category = category;
+  if (query) body.query = query;
+  return body;
+}
+async function readGraph(body) {
+  clearGraph();
+  const result = await request(null,body);
+  const entries = result.rows || result.objects;
+  get("result").append(node("p",Object.keys(entries).length + (result.rows ? " rows" : " objects")),
+    node("code",result.selection),node("pre",JSON.stringify(entries,null,2)));
+  if (result.before) {
+    continuation = {...body,area:result.area,before:result.before};
+    get("more").hidden = false;
+  }
+}
+get("graph").onsubmit = event => { event.preventDefault(); run(()=>readGraph(graphArgs())); };
+get("more").onclick = () => run(()=>readGraph(continuation));
+get("pack").onclick = () => run(async()=>{
+  const body = graphArgs();
+  if (body.query) throw new Error("Clear the query before exporting the latest graph page.");
+  const response = await fetch(api,{
+    method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,group,format:"pack"}),
+  });
+  if (!response.ok || response.headers.get("content-type") !== "application/octet-stream") {
+    if ([401,403].includes(response.status)) { list.replaceChildren(); clearSource(); clearGraph(); }
+    throw new Error("Graph export unavailable. Check the filters and your membership.");
+  }
+  const a = node("a","Download references");
+  a.href = URL.createObjectURL(await response.blob());
+  a.download = "discussion.idgraph";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+});
 get("browse").onsubmit = event => { event.preventDefault(); run(latest); };
 get("older").onclick = () => run(() => page({...filter, before}));
 get("write").onsubmit = event => {

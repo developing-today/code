@@ -7,14 +7,13 @@ use id_core::json_unique::parse_json_without_duplicate_keys;
 use iroh::{Endpoint, EndpointAddr, TransportAddr, endpoint::Connection};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 use tokio::time::timeout;
 
 use super::{
-    GraphStore, Plan, evidence, now,
+    GraphStore, Plan, admission, evidence, now,
     policy::{Mode, Policy},
     proof::{Answer, Request},
 };
@@ -171,12 +170,12 @@ pub(super) struct Host<'a> {
     pub policy: &'a Policy,
     pub signer: &'a SigningKey,
     pub store: &'a GraphStore,
-    pub seen: BTreeSet<String>,
+    pub seen: admission::Reservations,
     pub relay: bool,
 }
 
 impl Host<'_> {
-    pub async fn handle(&mut self, conn: Connection) -> Result<()> {
+    pub async fn handle(&self, conn: Connection) -> Result<()> {
         let caller = conn.remote_id().to_string();
         ensure!(self.policy.callers.contains(&caller), "unauthorized caller");
         let (send, request) = timeout(Duration::from_secs(10), async {
@@ -199,7 +198,7 @@ impl Host<'_> {
             plan.direct == plan.callback.is_some() && (!plan.direct || path.len() > 1),
             "invalid callback"
         );
-        ensure!(self.seen.insert(request.id()), "duplicate query");
+        self.seen.reserve(request.id())?;
         let reply = if let Some(peer) = next {
             let addr = lookup(self.policy, &peer, self.relay)?;
             let bytes = encode(&request, MAX_REQUEST)?;

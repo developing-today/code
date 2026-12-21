@@ -193,13 +193,24 @@ pub fn run(args: GraphArgs) -> Result<()> {
         Cmd::Resolve { path, owner } => println!("{}", store.resolve(&path, &owner)?),
         Cmd::Names(a) => println!(
             "{}",
-            serde_json::to_value(store.names(
-                &a.owner,
-                a.name.as_deref(),
-                a.prefix.as_deref(),
-                a.since,
-                a.before
-            )?)?
+            if let Some(limit) = a.limit {
+                store.names_page(
+                    &a.owner,
+                    a.prefix.as_deref(),
+                    a.since,
+                    a.before,
+                    a.after.as_deref(),
+                    limit,
+                )?
+            } else {
+                serde_json::to_value(store.names(
+                    &a.owner,
+                    a.name.as_deref(),
+                    a.prefix.as_deref(),
+                    a.since,
+                    a.before,
+                )?)?
+            }
         ),
         Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_) => {
             anyhow::bail!("use graph::dispatch for identity and peer commands")

@@ -15,13 +15,64 @@ not a static site — Pages cannot host it.
   a browser UI — never a copy of, or a window into, any operator's
   node data.
 
+## Live Roc sessions
+
+Read the [session and replay guide](live/README.md) to compare local
+simulation, guest and host roles, Cloudflare rooms and decentralized crews.
+The [Launchpad session filter](https://id-launchpad.developing-today.workers.dev/try/store/?apps=1&mode=replay)
+lists reviewed modes. For a larger shared ocean, open
+[Free Sail](https://id-launchpad.developing-today.workers.dev/try/reach/#free)
+and choose **Beacon Sprint**. Download your route in **Crew & ship** to
+check it on another device and race its ghost.
+
+[Driftline](https://id-launchpad.developing-today.workers.dev/try/live/) uses
+the same Roc simulation for every host. Steer with a drag, the arrow keys,
+WASD or a gamepad. Dash through rocks with Space, the on-screen button or A.
+
+| Choose     | Who runs the simulation               | What to expect                                                                                     |
+| ---------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Start solo | This browser                          | Pause on blur. The downloadable HTML works offline.                                                |
+| Pair tabs  | Inviting browser                      | Open the link in another window in the same profile. Keep both visible.                            |
+| Iroh peer  | Inviting browser                      | Send a temporary link to another device. Keep the host active. Browser traffic uses an Iroh relay. |
+| Cloud room | One Launchpad Durable Object per room | Both browsers submit controls. A pilot can rejoin while the other stays connected.                 |
+
+Opening a link requires a separate Join action. Treat the link as an invitation
+for anyone who holds it. Both seats must be filled to start. Cloud rooms expire
+after 30 minutes or when empty. Reusing an empty room link starts a fresh session.
+Peer runs end on disconnect. Only the solo best score is saved locally.
+
+See the [live template and native host guide](../id/book/development/app-development.md).
+
+## Development
+
+Run the package's node test suites (the `test/*.test.mjs` files, starting
+with the store suite) with:
+
+```sh
+npm test
+```
+
+That is `node --test test/*.test.mjs` from this directory; it exits
+non-zero when any suite fails. Install the package dependencies first
+(`npm install` or `bun install`) — several suites import the declared
+dependencies. The live suites are included but skip their Wasm cases
+unless `LIVE_WASM` is set, as described below; the browser checks below
+need extra setup and are not part of `npm test`.
+
+After staging the apps, run the compiled course and room checks with
+`LIVE_WASM=built/try/live/driftline.wasm node --test test/live-*.test.mjs`.
+With local Wrangler and Playwright, run
+`LIVE_ORIGIN=http://127.0.0.1:8787 node test/live-browser.mjs`.
+Set `LIVE_IROH=1` to include the external relay and `LIVE_PORTABLE` to the
+absolute path of a downloaded HTML file for offline checks.
+
 ## Drift Haven
 
 [Play Sky Courier](https://id-launchpad.developing-today.workers.dev/try/haven/) to learn the three trading routes. [Join a shared dock](https://id-launchpad.developing-today.workers.dev/try/haven/?dock=1) to visit cabins, barter, send gifts and build a beacon. [Signal Loom](https://id-launchpad.developing-today.workers.dev/try/signal/) lets friends compare their solutions on the same board. [Crew Calls](https://id-launchpad.developing-today.workers.dev/try/crew/) schedules game nights across time zones. See the [play guide and storage limits](haven/README.md).
 
 ## Mobile demo controls
 
-Select **All apps** to filter by category or find a demo by name or activity. Chat and Forum
+Select **All apps** to filter by category or find an app by name or activity. Chat and Forums
 open the public room first. The local demo below is a separate scratch
 session. A local form submission only calls the bundled WebAssembly guest.
 It never signs in, posts to the room or changes a private workspace.
@@ -38,26 +89,41 @@ Notes Wall tutorial explicitly because it lives outside the app directory.
 
 ## Public graph
 
-[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=irc),
-[Forum](https://id-launchpad.developing-today.workers.dev/try/player/?app=phpbb)
+[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=chat),
+[Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=forums)
 and [Connections](https://id-launchpad.developing-today.workers.dev/try/graph/)
 share a public graph. Read as a guest. Sign in at the store to post under
-your Launchpad ID. Use the **Public discussion** composer to publish. The
+your Launchpad ID. Send a message or publish a topic from the public composer. The
 app's local input and records stay local. Switch rooms with `?room=your-room`.
 For example, add `&room=books` to the chat link. Room names use 1–48 lower-case
 ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
 
+In Chat, **Enter** sends and **Shift+Enter** inserts a line break. Messages
+appear oldest first, with new arrivals at the bottom. Scroll up to read
+history, then tap the new-message count to catch up. Under **More** you can
+open a post link, quote a message in Forums or inspect its graph references.
+
+**Live** means the public room is connected by WebSocket. The room actor
+sends a notification after a graph commit. Clients read the messages from
+the graph by sequence number, including any missed while disconnected.
+**Checking for messages** means Chat is using short HTTP polls. Closing
+the panel, hiding the page or losing connectivity pauses the live connection.
+Private groups, peer destinations and Forums keep their own readers.
+
 Choose **Topics** for original forum posts and **All posts** for recent activity.
 **View replies** opens a post with its direct children. Follow a reply to open
 a nested conversation. **Post link** opens a shareable room and post URL.
-Drafts stay in memory in the current tab, separated by reply target. Closing
-or reloading the page discards them. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+Unsent text stays on the device under the author, room and reply target.
+Reopening a draft never posts it. If a response was lost, retry the unchanged
+post to reuse the same request ID. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
 also accepts a search term such as `&q=cloud`.
 
 The player uses the app ID by default and the platform examples use their
 profile ID. Explicit peer, iroh, DNS, server or graph targets disable the
 hosted fallback. These need their own transport in the native host. The
-offline edition and private Explorer do not mount the public reader.
+offline edition stays disconnected. Private Explorer has a read-only
+bridge for public events. See [Activity and recent apps](ACTIVITY.md)
+for filters, device history, measurements and D1 archive setup.
 For native use see the [portable client](../id/scripts/graph/README.md).
 
 ### Linked conversations
@@ -70,8 +136,20 @@ full address you post. Remove private parameters before sharing.
 - **Read as forum** and **Read as chat** switch views of the same target.
 - **Quote in forum** starts a topic citing a public post. **Quoted in Forum**
   takes you back from the comment to the topics that cite it.
-- **Add category or image** accepts a category and an uploaded PNG or JPEG
-  or an existing public image ID. **Filter posts** narrows the timeline.
+- **Add category or image** accepts PNG, JPEG and WebP files up to 8 MiB or
+  a public image ID. You can also paste a picture. Check its preview, then
+  send with or without a caption. Only the re-encoded picture is uploaded.
+  Drafts require you to reattach files after a reload. Tap a picture to open
+  it or **Retry picture** if it fails to load. **Filter posts** narrows the timeline.
+- Pinch, double-tap, use the wheel or press + and − to zoom. Drag to pan.
+  **Fit** resets the view. **Download** saves the original or the current edit.
+  The Android hosted app can hand downloads off to the system browser.
+- Start with **Edit** on an upload preview or tap a posted picture. Drag in
+  **Crop** and choose **Apply crop**. **Draw** offers pen colors, widths and
+  **Undo**. Edits stay in memory. **Use edits** updates an attachment.
+  **Add to message** prepares a draft, reusing the original graph ID when
+  unchanged. Only sending the draft publishes it. Edits create a new image
+  and leave the source post intact.
 - **Groups** has its own composer and membership list. The host and all
   current members, including new members, can read prior messages. Group
   text and replies stay out of the public graph.
@@ -80,6 +158,10 @@ Native ID offers signed discussions at `/talk/threads?group=HEX`. Treat
 signed native messages as public to peers that sync the event log.
 See the [app integration guide](../../doc/2026-12-13T00-15-00Z_feature_linked_discussions/2026-12-13T00-15-00Z_feature_linked_discussions.md)
 for the shared target format, membership rules and verification steps.
+
+Run `node test/live-chat-browser.mjs` after staging the player. It exercises
+separate HTTPS browser sessions against an isolated Worker, D1 and R2.
+`test/chat-stream.test.mjs` checks socket admission and room isolation.
 
 ### Read API
 
@@ -96,13 +178,13 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
-| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.          |
-| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                   |
-| `?room=links&images=1&category=maps`             | Posts matching both filters                                                               |
+| `?room=links&target=ID&details=1`                | Object discussion with quote, image and category details. URL-encode the target.         |
+| `?room=forum&quoting=ID`                         | Forum posts that quote this public post                                                  |
+| `?room=links&images=1&category=maps`             | Posts matching both filters                                                              |
 | `?image=FILE_ID`                                 | Same-origin PNG or JPEG preview                                                          |
-| `?room=forum&topics=1`                           | Top-level posts only                                                                      |
-| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
-| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
+| `?room=forum&topics=1`                           | Top-level posts only                                                                     |
+| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`            |
+| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
@@ -140,11 +222,15 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 ## Launchpad
 
+For app developers, [automatic reads and presence](LIVE-READS.md) covers
+the shared refresh queue, retry timing, draft safety and visit lifecycle.
+
 ### Identity and sharing
 
 [Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
-in the browser you use for Launchpad. Android opens the same site for
-signed actions. The public store, graph, Forum, Chat and Realms resolve the
+in the browser you use for Launchpad. Android opens hosted apps inside Launchpad. Google and passkey
+sign-in use a browser tab for verification. A one-time, six-digit code
+approves an independent app session for the same ID. The public store, graph, Forums, Chat and Realms resolve the
 same active publisher. The Access-protected Explorer has its own accounts.
 
 Choose **Linked IDs**, then **Link another ID**. Prove the original ID,
@@ -179,9 +265,10 @@ storage from the online edition.
 
 ### Browsing and publishing
 
-Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
-from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+Open [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/)
+to browse without signing in. If you already use the Access-protected
+Explorer, its **App store** opens a separate catalog. Search by title,
+namespace, capability or alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
 in this store. They are private to the account. A browser-only save from an
 earlier version stays local until you choose **Sync this save**. Guest saves
 stay separate. The library follows the publisher's listing even if a default
@@ -189,16 +276,60 @@ alias changes. **Updates** flags a change of version or package digest since
 the last save. **Mark reviewed** records the current release without running
 or downloading it. **My releases** includes group listings you can update.
 
-Open Chat or Forum in the public store, enter a room name and choose **Join
-room**. **Copy room link** shares the store listing and room together. Room
-names are public. Returning from a directory launch restores the old search,
-category and scroll position. On supported games and apps, Save and Restore
-use local browser storage. Those checkpoints are shared by users of the
-browser profile and are never uploaded to the library or the public graph.
-Use **Forget save** to remove a local checkpoint. Apps that support portable files
-show **Save & move** instead. Both types appear in **Saved in this browser**
-in the directory. The directory also recognizes Midway slot keys without
-reading the contents of the saves.
+Open [Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=chat)
+or [Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=forums).
+Read without signing in. Choose **Change room** to open another public room.
+A private group has a separate membership and composer. **On this device**
+opens the local workspace. Local entries are never posted automatically.
+
+### Where your work goes
+
+- The player reopens your latest device session by app and Launchpad ID.
+  Guests use this browser profile’s shared guest session.
+  **Library → On this device** finds local work by storage key. Clearing site
+  data or leaving a private browsing session can remove it.
+- An ordinary edit saves immediately. Timed games checkpoint periodically
+  and on page hide. Real-time games reopen paused. Timers check overdue
+  alarms on return. A live peer game stays separate from the solo save.
+  Named deals and explicit destinations have separate automatic slots.
+- **Session files & recovery** downloads or reopens an unencrypted session.
+  Finish any drafts first. A version mismatch or invalid snapshot protects
+  the old copy. Download the original before starting over. If another tab
+  changed the save, download your open work before reloading.
+- **Start over** removes automatic recovery, device history and local editor
+  drafts for this app after confirmation. Separate checkpoints, public posts,
+  private account backups and Midway slots stay intact.
+
+### Returning to an app or game
+
+Your last session opens automatically. Open **History & backup** and choose
+**Open checkpoint** to return to your last committed changes. **Earlier
+session** can recover the previous session. **Clear on device** removes
+automatic recovery and history without touching manual slots or separate
+drafts. Fixed deals and explicit destinations have device recovery only.
+Timed games resume paused. Save drafts in the app first. The player records
+committed changes, including applied notebook cells, local seats and deals.
+Host alarms, live peer sessions, public discussions and empty snapshots are
+outside this save. A snapshot including its metadata must fit in 512 KiB.
+
+On public Launchpad, sign in before opening the app. Select **Back up this
+app to Cloudflare** once per app version, ID and browser. The current
+autosave and future changes then back up automatically. On another device,
+sign in, open the same version and choose **Check backups**. Select a time
+to restore it. If another device changed the head, choose its version or
+**Keep this device’s copy**. A tab that lost a local write race must reload.
+Turning off backup stops uploads. **Delete backups** removes the three
+retained versions and turns backup off. Opening a manual save also turns
+off automatic upload so another browser user’s data stays on the device.
+
+Device sessions use browser storage with IndexedDB for large bodies. History uses IndexedDB. Guest, signed-in and unverified sessions have
+separate keys. Local data is accessible to anyone with browser storage
+access. Private backups use a per-account Durable Object and the native
+graph pack format. Reads verify the app, owner and version, follow the
+checkpoint link, verify the snapshot bytes and require an exact restore
+in a separate Roc instance. No private objects enter the public graph.
+Snapshots can contain earlier edits or deleted items. Keep a downloaded
+copy of important work before clearing browser data or changing versions.
 
 ### Working with lists and linked notes
 
@@ -206,13 +337,18 @@ In [Checklist](https://id-launchpad.developing-today.workers.dev/try/player/?app
 enter a task and tap **Add task**. A blank ID generates a unique one. Tap
 the checkbox to update progress. **Edit** exposes the title, ordering
 and delete controls. Search works inside the selected completion filter.
+Open **Paste a list or export Markdown** to review a plain list or Markdown
+checkboxes. The preview skips duplicate titles and keeps existing tasks
+unchanged. Imports commit together after validation. Export the filtered
+list to share task titles and completion marks without IDs or author names.
 
-In [Obsidian Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=obsidian),
+In [Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=vault),
 save a note containing `[[Trip]]` and tap **Trip** to start a linked note.
 Save the new note to follow its backlink. The Markdown download holds
-one note. Use **Save & move** for the saved notes and links in the
-whole vault. Finish editing before exporting or leaving the player.
-Drafts stay in the open tab.
+one note. Use **Manual checkpoint & app files** for the saved notes and links in the
+whole vault. Vault also opens Markdown and text files as drafts. Save a
+draft to include it in a backup. Checklist and Vault keep unfinished edits
+on this device separately from the saved contents.
 
 ### Playing on a shared screen
 
@@ -246,11 +382,17 @@ Some games offer shared controls, others use separate seats. See
 [the invitation protocol](player/club/peers.md) for the relay limits.
 
 [Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
-is a shared online garden. Choose a plot with space, plant flowers, water
+is a shared online garden of 16,777,216 tiles. **Travel** takes you to the
+same plot number in one of 16 regions. Each has a separate map, meetup
+and daily gates. Existing links open Mill Meadow. **World** shows the
+1,024 plots in your current region. A checkmark shows regions visited
+in this tab. Wait for pending moves to finish before travelling.
+
+Choose a plot with space, plant flowers, water
 the buds and collect nectar. Flowers stay where you plant them. Each one
 can be harvested once a day by the whole community.
 
-Choose **Daily meetup** to join the same public plot as other visitors or
+Choose **Daily meetup** to join other visitors in your region or
 **Start here** to follow a Bee Trail on your current plot. Each plot has
 16 patterns. Plant on the gold marks, water the buds and gather nectar.
 **Guide me** selects a tool and moves the cursor. Tap the tile or press
@@ -259,10 +401,22 @@ Mint check marks show everyone's saved harvests. Each UTC midnight
 refreshes the patterns and nectar. **Free play** restores unrestricted
 gardening on the plot.
 
+**Nectar run** gives the plot two daily crossings. Gather a continuous path
+between the pink gates using side-adjacent flowers. Any route counts.
+Gold marks the route with the fewest moves left, including work by other
+gardeners. Gathered flowers cost zero moves. A bloom takes one, a bud two
+and bare soil three. Start from opposite ends with a friend using **Copy
+link** and the direction button. Press R to switch ends or G for guidance.
+
 The [two-player browser check](test/garden-trails-browser.mjs) runs against
 an isolated garden in Chromium, Firefox and WebKit. The [worker check](test/garden-worker.mjs)
 counts omitted JSON bytes on unchanged plot and map reads, excluding
-headers and compression. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+headers and compression. It also submits two sets of 2,048 simulated
+clients with retries, distributed over all 1,024 plots and then concentrated
+on one flower. Run `node test/garden-planner-browser.mjs` for shared
+crossings, and `node test/progress-browser.mjs` after staging for recovery,
+private history and Checklist imports in Chromium, Firefox and WebKit.
+See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
 for the design and [browser checks](test/worlds-release.mjs) for the
 read-only release test.
 
@@ -273,13 +427,13 @@ starts with one gap. Stitch, then walk east three times. Use **Next sky**
 to explore both lanes. The forecast shows when lightning will hit.
 Collect every sunstone and stay within par for three stars in each of
 twelve skies. **Undo** rewinds a move and **Retry** resets the current
-sky. Use **Save & move** to keep the campaign between sessions.
+sky. The campaign reopens at your last move.
 
 [Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)
 starts with two stair projects. Queue each flight, use **Step** to build it,
 then tap the gold gate. Later districts require mining and lighting beacons.
 Each district awards one star plus a second if completed at or below par.
-Retry resets only this district. Use **Save & move** before leaving to
+Retry resets only this district. Use **Manual checkpoint & app files** to
 keep a copy locally or transfer it as a file.
 
 [Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
@@ -298,7 +452,7 @@ and other actions still take one press per order.
 
 On public card, dice and casino games, **Insert starting deal** adds
 a replay link to your discussion draft. Only **Post publicly** publishes
-it. A standalone deal URL on its own line in Chat or Forum also shows a
+it. A standalone deal URL on its own line in Chat or Forums also shows a
 play link. The URL identifies the game and initial seed. Moves, private
 copies and peer settings stay out of it. Each player gets a separate
 local game. A shared seed makes draws reproducible and predictable.
@@ -313,20 +467,20 @@ can use **U** and **V** for the same settings. Computers take turns
 automatically in Launchpad. In the terminal, **C** advances a computer
 seat and **B** plays one practice move for a human.
 
-| Game | What to try |
-| --- | --- |
-| [Euchre Table](../id/apps/euchre-table/README.md) | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
-| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie. |
-| [Summit Bluff](../id/apps/summit-bluff/README.md) | Raise the bid or challenge the last player in Liar’s Dice. |
-| [Coral Casino](../id/apps/coral-casino/README.md) | Play six rounds of Twenty-One with fictional chips. |
-| [Quarry Four](../id/apps/quarry-four/README.md) | Drop stones into columns and connect four before three rivals do. |
-| [Compass Flip](../id/apps/compass-flip/README.md) | Trap multiple lines of discs in a single turn. |
-| [Citadel Race](../id/apps/citadel-race/README.md) | Advance a pawn across the board or eliminate all rival armies. |
-| [Domino Docks](../id/apps/domino-docks/README.md) | Claim two adjacent crates, scoring extra for matching colors. |
-| [Ice Crown](../id/apps/ice-crown/README.md) | Close off a rival's path as the ice melts behind your skater. |
-| [Brass Darts](../id/apps/brass-darts/README.md) | Count down from 101 to zero with a double or a bull. |
-| [Vault Dice](../id/apps/vault-dice/README.md) | Save dice between rolls and decide when to spend each contract. |
-| [Lantern Lanes](../id/apps/lantern-lanes/README.md) | Adjust aim, spin and power to pick up a spare over ten frames. |
+| Game                                                  | What to try                                                                      |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Euchre Table](../id/apps/euchre-table/README.md)     | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
+| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie.                         |
+| [Summit Bluff](../id/apps/summit-bluff/README.md)     | Raise the bid or challenge the last player in Liar’s Dice.                       |
+| [Coral Casino](../id/apps/coral-casino/README.md)     | Play six rounds of Twenty-One with fictional chips.                              |
+| [Quarry Four](../id/apps/quarry-four/README.md)       | Drop stones into columns and connect four before three rivals do.                |
+| [Compass Flip](../id/apps/compass-flip/README.md)     | Trap multiple lines of discs in a single turn.                                   |
+| [Citadel Race](../id/apps/citadel-race/README.md)     | Advance a pawn across the board or eliminate all rival armies.                   |
+| [Domino Docks](../id/apps/domino-docks/README.md)     | Claim two adjacent crates, scoring extra for matching colors.                    |
+| [Ice Crown](../id/apps/ice-crown/README.md)           | Close off a rival's path as the ice melts behind your skater.                    |
+| [Brass Darts](../id/apps/brass-darts/README.md)       | Count down from 101 to zero with a double or a bull.                             |
+| [Vault Dice](../id/apps/vault-dice/README.md)         | Save dice between rolls and decide when to spend each contract.                  |
+| [Lantern Lanes](../id/apps/lantern-lanes/README.md)   | Adjust aim, spin and power to pick up a spare over ten frames.                   |
 
 The solo games use the same level selector. Guide a growing tail past a
 beetle in [Ribbon Rush](../id/apps/ribbon-rush/README.md) or catch
@@ -360,7 +514,7 @@ removes public scores and follow relationships across games while
 leaving local saves intact. The offline edition keeps scores locally.
 
 Use the discussion below a game for public conversation, or open Chat
-and Forum for room messages and threaded replies. Sending a challenge
+and Forums for room messages and threaded replies. Sending a challenge
 does not start a shared live game.
 
 The release build reads every packaged ID app manifest. It fails if a
@@ -471,8 +625,9 @@ start the container.
   is an ID Willow Area, with no access rights. See the
   [comparison contract](../../doc/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer.md).
 - **[Connections](https://id-explorer.developing-today.workers.dev/try/graph/)** opens [portable graph collections](../id/scripts/graph/README.md). Try the field notebook, add your own files, or merge a pack. Select an object to see up to six neighbors, then follow any relationship from the list. Add a link with an optional annotation. Download references or a complete copy before leaving. Reference packs still carry names, sources and annotations. Contents remain in memory in this tab. The editor accepts up to 1,000 objects and 16 MiB including the header.
-- **Flight recorder** lets you follow a bird in the built-in sample or
-  inspect a local recording.
+- **[Flight Simulator](https://id-launchpad.developing-today.workers.dev/try/flight/)** starts two live flocks. Drag the numbered centers to steer or the flag to move a start. Use **New flock** for independent settings and **Flights** to resume a local save. Historical recordings open in [Flight Recorder](https://id-launchpad.developing-today.workers.dev/try/flight/recordings/).
+- **[Sprite Studio](https://id-launchpad.developing-today.workers.dev/try/sprites/)** searches names, packs and tags. In **Browse packs**, choose **+ My packs** to pin a shortcut or **Add pack** to copy images locally. **Import → Open ZIP** supports older Android pickers. Use **Play saved sprite in Pacifism** or select **My sprites** in the game. Open both through **Live** on Android to share device storage. A browser and the bundled player each have separate storage.
+- **Android sign-in** starts at **ID**. Choose **Create a device ID** for a new, app-only identity. Its private key stays in the app, so clearing app data or uninstalling can permanently lose it. To use an existing account, choose **Google, passkey or browser ID**, continue to the browser and approve the code shown by the app. Return to the app and reopen the room to post. Opening a page with **Browser** alone leaves the sign-in in the browser.
 
 - **[Floor Pack](https://id-launchpad.developing-today.workers.dev/try/#floor-pack)** — Price whole boxes for a room.
 - **[Drive Time](https://id-launchpad.developing-today.workers.dev/try/#drive-time)** — Include stops in an arrival estimate.
@@ -510,7 +665,7 @@ node test/everyday-hosts.mjs
 node test/everyday-boundaries.mjs
 ```
 
-Calculator inputs start in memory. **Save here** keeps one copy per app
+Calculator inputs and pinned comparisons reopen in this browser. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.
 Use **Open file** on another device to calculate again. Opening valid inputs
@@ -519,7 +674,7 @@ Clearing browser storage can remove saved inputs. Keep a downloaded copy
 for anything important. The tools never upload your inputs or backups.
 
 In [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/),
-open **Checklist**, add a task and choose **Save & move**. Save one copy here,
+open **Checklist**, add a task and choose **Manual checkpoint & app files**. Save one copy here,
 download a file, or send a file through the device share sheet where supported.
 Choose **All apps → Saved in this browser** to find local app and calculator
 copies. The directory checks storage keys only. The **Library** tab holds
@@ -768,7 +923,9 @@ build under the ID programme — it is not built into this deployment.
 
 ## Aurora Reach
 
-Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Last Rescue opens on a lifeboat in Sunbreak Bay. Tap a castaway’s portrait to plot a course. Return two to the lighthouse to clear the bay, or try for all three and a moon pearl. A jump can carry you over a reef or through a strike. Take an upgrade into the next bay. The three-bay campaign saves locally. The logbook can race a completed run by replaying the other sailor’s commands.
+Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Wake Rush opens in Sunbreak Bay. Drag the stick or steer with WASD or the arrows. Tow three castaways back to the lighthouse before the clock expires. Combine several rescues for extra points. Press Dash or Space to break through a kraken's charge. Clear three bays to earn a faster lap. The run pauses in the background and resumes from a local checkpoint.
+
+Choose **Turn-based rescue** for Last Rescue. Tap a castaway’s portrait to plot a course. Return two to the lighthouse to clear the bay, or try for all three and a moon pearl. A jump can carry you over a reef or through a strike. Take an upgrade into the next bay. The three-bay campaign saves locally. The logbook can race a completed run by replaying the other sailor’s commands.
 
 Choose **Free sail** for the shared ocean. Existing meeting links open this mode directly. Sail east four steps from the training harbor for 125 points. Tap the water or mini chart to set a course. Hold a direction or use WASD for manual steering. The coordinates wrap in both directions. The next lighthouse and distance come from the same Roc guest on all hosts.
 
@@ -790,5 +947,5 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 
 - `node --experimental-transform-types --test test/reach-*.test.mjs` checks the protocol, charts, rendering, reconnects, persistence, real-time bounds and a 4096-node simulated Iroh network.
 - `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
-- After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Follow with `node reach-portable.mjs` and `node test/rescue-browser.mjs` to play the offline campaign on phone and desktop. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
+- After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Run `node test/surf-pilot.mjs` for the live steering oracle. Follow with `node reach-portable.mjs`, `node test/surf-browser.mjs` and `node test/rescue-browser.mjs` to play both campaigns on phone and desktop in `ID-Wake-Rush.html`. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
 - After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.

@@ -17,6 +17,17 @@ use serde_json::{Value, json};
 
 use super::{AppState, DEFAULT_PER_PAGE, MAX_PER_PAGE, hex_encode};
 
+mod graph;
+
+// A graph request must explicitly say "action": "graph". Neither branch
+// accepts fields from the other, so a malformed read cannot sign a post.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Action {
+    Read(graph::Request),
+    Write(Create),
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Create {
@@ -93,7 +104,11 @@ fn respond(status: StatusCode, result: Result<Value, DiscussionError>) -> Respon
         .into_response()
 }
 
-pub(super) async fn create(State(state): State<AppState>, Json(input): Json<Create>) -> Response {
+pub(super) async fn create(State(state): State<AppState>, Json(action): Json<Action>) -> Response {
+    let input = match action {
+        Action::Read(request) => return graph::read(state, request).await,
+        Action::Write(input) => input,
+    };
     let result = async {
         let group = parse(&input.group)?;
         let post = state

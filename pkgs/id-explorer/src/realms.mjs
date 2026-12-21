@@ -1,6 +1,8 @@
 // One SQLite-backed object per realm. Only the public catalog resolves
 // Launchpad sessions. A client never supplies its seat, clock or snapshot.
+import { actVale, createVale, projectVale, validateVale } from "../realms/vale-rules.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
 // Reserve a disjoint version range so a stale LR1 command for seat 1
 // (version 129 or 257) cannot become a command for another seat in LR2.
@@ -21,17 +23,25 @@ export async function routeRealm(request, store, actor) {
   const n = url.searchParams.get("world") ?? "1";
   if (!/^([1-9]|[1-5]\d|6[0-4])$/.test(n)) return error("Choose a realm from 1 to 64.", 400);
   const id = actor && !actor.guest ? actor.id : "";
+  const vale = url.searchParams.has("vale");
+  if (vale && (url.searchParams.get("vale") !== "1" || url.searchParams.getAll("vale").length !== 1))
+    return error("Unknown vale.", 400);
+  if (vale && !id) return error("Sign in and claim a hall to enter the shared vale.", 401);
   let order = null;
   if (request.method === "POST") {
     if (!id) return error("Sign in to claim or command a hall.", 401);
     if (request.headers.get("origin") !== url.origin ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json")
       return error("Same-origin JSON required.", 403);
-    const size = Number(request.headers.get("content-length"));
-    if (!(size > 0 && size <= 256)) return error("Expected a short order.", 413);
-    order = await request.json().catch(() => null);
-    if (!order || typeof order.command !== "string" ||
-        !/^(join|pledge|guild [0-8]|crest ([0-9]|[1-5]\d|6[0-3])|signal [0-4]|[FMBGSPCJH?NOVD]{12}|go (0|[1-9]\d{0,3}) (0|[1-9]\d{0,3})|(aid|link) (0|[1-9]\d{0,2}))$/.test(order.command) ||
+    try {
+      order = await readBoundedJson(request, 256);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) return error("Expected a short order.", 413);
+      return error("Invalid order or version.", 400);
+    }
+    const pattern = vale ? /^[a-z0-9 -]{1,80}$/ :
+      /^(join|pledge|guild [0-8]|crest ([0-9]|[1-5]\d|6[0-3])|signal [0-4]|[FMBGSPCJH?NOVD]{12}|go (0|[1-9]\d{0,3}) (0|[1-9]\d{0,3})|(aid|link) (0|[1-9]\d{0,2}))$/;
+    if (!order || typeof order.command !== "string" || !pattern.test(order.command) ||
         !Number.isSafeInteger(order.version) || order.version < 0 || Object.keys(order).length !== 2)
       return error("Invalid order or version.", 400);
   } else if (request.method !== "GET") return error("GET or POST required.", 405);
@@ -39,7 +49,7 @@ export async function routeRealm(request, store, actor) {
   const validator = order ? null : request.headers.get("if-none-match")?.slice(0, 128);
   const progress = !order && url.searchParams.get("progress") === "1";
   return store.get(realmId(store, n)).fetch("https://realm.internal" + internal + n, {
-    method: "POST", body: JSON.stringify({ id, order, validator, progress }),
+    method: "POST", body: JSON.stringify({ id, order, validator, progress, vale }),
   });
 }
 
@@ -60,6 +70,71 @@ function readFrame(app, world, size) {
 }
 
 const validInt = n => Number.isSafeInteger(n) && n >= 0;
+
+// Low bits bind a request to one seat in one world. The next town
+// revision invalidates every old order, including competing purchases.
+function valeVersion(game, seat) {
+  const n = 2 ** 52 + game.rev * 64 * capacity + (game.world - 1) * capacity + seat - 1;
+  if (!validInt(game.rev) || !validInt(n)) throw new Error("Invalid vale revision");
+  return n;
+}
+
+function valeReply(game, seat, message) {
+  const version = valeVersion(game, seat);
+  return Response.json({ view: projectVale(game, seat), version, message }, {
+    headers: { ETag: `W/"vale1-${version}"`, "Cache-Control": "private, no-store" },
+  });
+}
+
+// Seat zero stores the common town. Keep inventory and rate limits in
+// individual rows. Loading is lazy so normal LR2 reads pay no Vale cost.
+function loadVale(sql, world, members) {
+  sql.exec("CREATE TABLE IF NOT EXISTS realm_vale (seat INTEGER PRIMARY KEY, data TEXT NOT NULL)");
+  const rows = sql.exec("SELECT seat, data FROM realm_vale").toArray();
+  if (!rows.length) return { game: createVale(world), saved: {}, limits: {} };
+  const saved = {}, limits = {}, players = {};
+  let root;
+  for (const { seat, data } of rows) {
+    if (!validInt(seat) || seat > members) throw new Error("Invalid vale roster");
+    if (seat === 0) {
+      root = JSON.parse(data);
+    } else {
+      const { player, minute, count } = JSON.parse(data);
+      if (!validInt(minute) || !validInt(count) || count > 120) throw new Error("Invalid vale limit");
+      saved[seat] = data;
+      limits[seat] = { minute, count };
+      players[seat] = player;
+    }
+  }
+  if (!root?.town || root.count !== rows.length - 1) throw new Error("Incomplete vale save");
+  const game = { ...root.town, players };
+  if (!validateVale(game, world, capacity)) throw new Error("Invalid vale save");
+  return { game, saved, limits };
+}
+
+function saveVale(sql, previous, game, seat, minute, count, members) {
+  const { players, ...town } = game;
+  const ids = Object.keys(players);
+  if (game.world !== previous.game.world || game.rev !== previous.game.rev + 1 ||
+      !players[seat] || ids.length < Object.keys(previous.saved).length)
+    throw new Error("Invalid vale transition");
+  const limits = { ...previous.limits, [seat]: { minute, count } };
+  const saved = { ...previous.saved };
+  const changes = { 0: JSON.stringify({ town, count: ids.length }) };
+  for (const id of ids) {
+    if (String(+id) !== id || !Number.isInteger(+id) || +id < 1 || +id > members)
+      throw new Error("Unclaimed vale seat");
+    if (+id !== seat && players[id] === previous.game.players[id]) continue;
+    const data = JSON.stringify({ player: players[id], ...(limits[id] ?? { minute: 0, count: 0 }) });
+    if (saved[id] !== data) saved[id] = changes[id] = data;
+  }
+  // One synchronous statement commits the town, seller and buyer or
+  // none of them. Do not publish the new memory image until it succeeds.
+  const delta = JSON.stringify(changes);
+  if (new TextEncoder().encode(delta).length > 1_048_576) throw new Error("Vale update too large");
+  sql.exec("INSERT OR REPLACE INTO realm_vale(seat, data) SELECT CAST(key AS INTEGER), value FROM json_each(?)", delta);
+  return { game, saved, limits };
+}
 
 export class Realm {
   constructor(sql, module, world) {
@@ -90,6 +165,38 @@ export class Realm {
       m.version = versionBase + i + 1 + Math.floor((m.version - 1) / stride) * capacity;
     });
     return data;
+  }
+
+  // Reuse hall ownership without executing a single Roc day or writing
+  // the hall checkpoint. A GET neither creates a character nor spends a turn.
+  playVale(id, order, now, validator) {
+    const { members } = this.current ??= this.load();
+    const seats = this.seats ??= new Map(members.map((m, i) => [m.id, i + 1]));
+    const me = seats.get(id);
+    if (!me) return error("Claim a hall here before entering the shared vale.", 403);
+    const previous = this.vale ??= loadVale(this.sql, this.world, members.length);
+    const version = valeVersion(previous.game, me);
+    if (!order) {
+      const etag = `W/"vale1-${version}"`;
+      if (validator === etag)
+        return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, no-store" } });
+      return valeReply(previous.game, me);
+    }
+    if (order.version !== version) return error("The town changed. Refresh before trying again.", 409);
+    const minute = Math.floor(now / 60_000);
+    const limit = previous.limits[me];
+    const count = limit?.minute === minute ? limit.count : 0;
+    if (count >= 120) return error("Rest a moment before your next action.", 429);
+    let result;
+    try {
+      result = actVale(previous.game, me, order.command);
+    } catch (cause) {
+      if (cause?.name !== "Error") throw cause;
+      return error(cause.message, 422);
+    }
+    const response = valeReply(result.state, me, result.message);
+    this.vale = saveVale(this.sql, previous, result.state, me, minute, count + 1, members.length);
+    return response;
   }
 
   // Run synchronously after the body arrives. Reads between days reuse the
@@ -215,9 +322,10 @@ export async function serveRealm(host, state, store, request, module) {
   if (!module || !path.startsWith(internal) || !(world >= 1 && world <= 64) ||
       state.id.toString() !== realmId(store, world).toString())
     return error("Unknown realm.", 404);
-  const { id, order, validator, progress } = await request.json();
+  const { id, order, validator, progress, vale } = await request.json();
   try {
     host.realm ??= new Realm(state.storage.sql, module, world);
+    if (vale) return host.realm.playVale(id, order, Date.now(), validator);
     return host.realm.play(id, order, Date.now(), validator, progress);
   } catch (cause) {
     console.error("Loomdeep realm unavailable", world, cause.message);

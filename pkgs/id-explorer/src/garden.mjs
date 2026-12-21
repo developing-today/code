@@ -1,9 +1,10 @@
-// Bloom Commons. Each 32 x 32 plot has one authority. Neighbouring plots
-// spread across 16 SQLite objects in the existing Launchpad namespace.
-// The map is an eventually consistent read, never a lock on every move.
+// Bloom Commons. A 4 x 4 world of 1,024 x 1,024 tile regions. Each region
+// spreads its 1,024 plots across 16 SQLite owners in the Launchpad namespace.
+// A map reads only its own region. Region zero keeps the original names.
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
-const PLOTS = 1024, SIZE = 1024, SHARDS = 16;
+const PLOTS = 1024, SIZE = 1024, SHARDS = 16, ZONES = 16;
 const EMPTY = "0".repeat(SIZE);
 const today = () => new Date().toISOString().slice(0, 10);
 const endpoint = "/try/garden/api";
@@ -11,6 +12,16 @@ const validIndex = (value, size) => Number.isInteger(value) && value >= 0 && val
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const json = (data, status = 200, extra) => Response.json(data, { status, headers: { ...headers, ...extra } });
 const error = (message, status = 400, extra) => json({ error: message }, status, extra);
+const zonePrefix = zone => zone ? "z" + zone + "-" : "";
+const inZone = (data, zone) => zone ? { ...data, zone } : data;
+const plotTag = (plot, day, revision, zone) => `W/"plot-v1-${zonePrefix(zone)}${plot}-${day}-${revision}"`;
+const unchanged = etag => new Response(null, { status: 304, headers: { ...headers, etag } });
+function knownRevision(value, plot, day, zone) {
+  const match = value && value.length <= 64 && /-(0|[1-9]\d{0,14})"$/.exec(value);
+  if (!match) return -1;
+  const expected = plotTag(plot, day, match[1], zone);
+  return value === expected || value === expected.slice(2) ? Number(match[1]) : -1;
+}
 
 function validBatch(data) {
   if (!data || !validIndex(data.plot, PLOTS) || !Array.isArray(data.moves) ||
@@ -62,7 +73,9 @@ function referenceTile(cell, picked, tool) {
 // rolls over lazily at midnight UTC. The cumulative nectar total survives.
 export function tendPlot(row, moves, module) {
   const table = compiledTable(module);
-  const cells = row.cells.split(""), harvested = row.harvested.split("");
+  // A crowded flower can receive thousands of identical actions. Copy
+  // each plane only when the first actual change to that plane occurs.
+  let cells = row.cells, harvested = row.harvested;
   let { planted, bloomed, nectar } = row;
   for (const [i, kind] of moves) {
     const cell = Number(cells[i]), picked = Number(harvested[i]);
@@ -70,19 +83,28 @@ export function tendPlot(row, moves, module) {
     const next = table ? table[tile * 6 + kind - 1] : referenceTile(cell, picked, kind);
     if (next === tile) continue;
     const flower = next % 9, collected = Math.floor(next / 9);
-    cells[i] = String(flower);
-    harvested[i] = String(collected);
+    if (flower !== cell) {
+      if (typeof cells === "string") cells = cells.split("");
+      cells[i] = String(flower);
+    }
+    if (collected !== picked) {
+      if (typeof harvested === "string") harvested = harvested.split("");
+      harvested[i] = String(collected);
+    }
     planted += Number(flower > 0) - Number(cell > 0);
     bloomed += Number(flower >= 5) - Number(cell >= 5);
     nectar += collected - picked;
   }
   const revision = planted + bloomed + nectar;
-  return { plot: row.plot, day: row.day, revision, cells: cells.join(""), harvested: harvested.join(""),
+  return { plot: row.plot, day: row.day, revision,
+    cells: typeof cells === "string" ? cells : cells.join(""),
+    harvested: typeof harvested === "string" ? harvested : harvested.join(""),
     planted, bloomed, nectar, changed: revision - row.revision, collected: nectar - row.nectar };
 }
 
-// Limits are best-effort per warm object. Never persist a visit log, IPs,
-// accounts or transient player keys in the garden. Counts expire each minute.
+// Each warm owner admits up to 90 batches per actor per minute. Moving to
+// a different region has a separate budget, with no global coordinator.
+// Never persist a visit log, IPs, accounts or transient player keys.
 const windows = new WeakMap();
 function admit(storage, key) {
   const minute = Math.floor(Date.now() / 60000);
@@ -97,19 +119,27 @@ function admit(storage, key) {
   return true;
 }
 
-function readOrApply(storage, plot, batch, module) {
+function readOrApply(storage, plot, batch, module, known, zone) {
   // There are no awaits between the current row and the upsert. Even if
   // several browsers choose one plot, their edits start from the last committed cells.
   const sql = storage.sql;
   const day = today();
-  const row = sql.exec("SELECT * FROM garden_plots WHERE plot=?", plot).toArray()[0] ||
+  // A conditional read still costs one SQL query when another gardener
+  // has moved. On a match SQLite need not return either 1,024-byte string.
+  const prior = knownRevision(known, plot, day, zone);
+  const rows = prior < 0 ? sql.exec("SELECT * FROM garden_plots WHERE plot=?", plot) :
+    sql.exec(`SELECT plot, planted, bloomed, nectar, day,
+        CASE WHEN planted+bloomed+nectar != ? THEN cells END AS cells,
+        CASE WHEN planted+bloomed+nectar != ? THEN harvested END AS harvested
+      FROM garden_plots WHERE plot=?`, prior, prior, plot);
+  const row = rows.toArray()[0] ||
     { plot, cells: EMPTY, planted: 0, bloomed: 0, nectar: 0 };
   if (row.day !== day) {
     row.day = day;
     row.harvested = EMPTY;
   }
   row.revision = row.planted + row.bloomed + row.nectar;
-  if (!batch) return row;
+  if (!batch) return row.revision === prior ? null : row;
   if (batch.moves.some(([, kind]) => kind === 6) && batch.day !== day) return null;
   const next = tendPlot(row, batch.moves, module);
   if (next.changed) {
@@ -133,10 +163,13 @@ export async function gardenShard(request, storage, accounts, module) {
   if (q.has("summary")) {
     return json(storage.sql.exec("SELECT plot,planted,bloomed,nectar FROM garden_plots").toArray());
   }
+  const zone = Number(q.get("zone"));
   if (request.method === "GET") {
-    const row = readOrApply(storage, Number(q.get("plot")));
-    // The writer advances revision on every change except the daily reset.
-    return json(row, 200, { etag: `W/"plot-v1-${row.plot}-${row.day}-${row.revision}"` });
+    const plot = Number(q.get("plot"));
+    const known = request.headers.get("x-garden-known");
+    const row = readOrApply(storage, plot, null, null, known, zone);
+    return row ? json(inZone(row, zone), 200, { etag: plotTag(plot, row.day, row.revision, zone) })
+      : unchanged(known);
   }
   const batch = await request.json();
   if (!admit(storage, request.headers.get("x-garden-rate"))) {
@@ -144,16 +177,16 @@ export async function gardenShard(request, storage, accounts, module) {
       { "retry-after": String(60 - Math.floor(Date.now() / 1000) % 60) });
   }
   const result = storage.transactionSync(() => readOrApply(storage, batch.plot, batch, module));
-  return result ? json({ ...result, guest: request.headers.get("x-garden-guest") === "1" })
+  return result ? json(inZone({ ...result, guest: request.headers.get("x-garden-guest") === "1" }, zone))
     : error("A new UTC day started. Refresh before collecting nectar.", 409);
 }
 
-const shard = n => "garden-v1-" + (n % SHARDS);
+const shard = (n, zone) => "garden-v1-" + zonePrefix(zone) + (n % SHARDS);
 
-async function mapSummary(send, day) {
+async function mapSummary(send, day, zone) {
   const plots = Array.from({ length: PLOTS }, () => [0, 0, 0]);
   const rows = await Promise.all(Array.from({ length: SHARDS }, async (_, n) =>
-    (await send(shard(n), "?summary=1")).json()));
+    (await send(shard(n, zone), "?summary=1")).json()));
   let planted = 0, bloomed = 0, nectar = 0;
   for (const group of rows) {
     for (const row of group) {
@@ -165,72 +198,91 @@ async function mapSummary(send, day) {
   }
   // Concurrent fan-outs can see different plots advance yet report the
   // same totals. Hash the ordered rows once on a map cache miss.
-  const body = JSON.stringify({ plots, planted, bloomed, nectar });
+  const body = JSON.stringify(inZone({ plots, planted, bloomed, nectar }, zone));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
   const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, "0")).join("");
   return new Response(body, { headers: { ...headers, "content-type": "application/json",
-    etag: `W/"map-v1-${day}-${hash}"` } });
+    etag: `W/"map-v1-${zonePrefix(zone)}${day}-${hash}"` } });
 }
 
 // Canonical public cache keys deliberately exclude profiles and cookies.
 // Caching failures (including unavailable Cache API) only affect throughput.
-async function readGarden(request, url, send, cache) {
+async function readGarden(request, url, send, cache, zone) {
   const q = url.searchParams, map = !q.has("plot");
   const raw = q.get("plot");
-  if (q.size !== (map ? 0 : 1) || (!map && (!/^(0|[1-9]\d{0,3})$/.test(raw) ||
-      !validIndex(Number(raw), PLOTS)))) return error("Choose a plot from 0 to 1023.");
-  const suffix = map ? "" : "?plot=" + raw;
+  if (!map && (!/^(0|[1-9]\d{0,3})$/.test(raw) ||
+      !validIndex(Number(raw), PLOTS))) return error("Choose a plot from 0 to 1023.");
+  let suffix = map ? "" : "?plot=" + raw;
+  if (zone) suffix += (map ? "?" : "&") + "zone=" + zone;
   const day = today();
-  const canonical = new Request(url.origin + endpoint + suffix + (map ? "?" : "&") + "day=" + day);
+  const canonical = new Request(url.origin + endpoint + suffix + (suffix ? "&" : "?") + "day=" + day);
+  const condition = request.headers.get("if-none-match");
+  const matches = tag => tag && condition && (condition === "*" ||
+    condition.split(",").some(value => value.trim().replace(/^W\//, "") === tag.replace(/^W\//, "")));
   let result;
   if (cache) {
     try { result = await cache.match(canonical); } catch {}
   }
+  // A shard 304 fills the same two-second edge slot with just a marker.
+  // A matching crowd shares one revision check. An unconditional or
+  // mismatching reader must materialize the entire representation.
+  if (result?.headers.has("x-garden-marker")) {
+    const tag = result.headers.get("etag");
+    if (matches(tag)) return unchanged(tag);
+    result = null;
+  }
   if (!result) {
-    result = map ? await mapSummary(send, day) : await send(shard(Number(raw)), suffix);
-    if (cache && result.ok) {
+    // Only a single canonical validator may become an internal hint.
+    // Never forward arbitrary request headers or make tags cache keys.
+    const revision = map ? -1 : knownRevision(condition, raw, day, zone);
+    const hint = revision >= 0
+      ? { headers: { "x-garden-known": plotTag(raw, day, revision, zone) } } : undefined;
+    result = map ? await mapSummary(send, day, zone) : await send(shard(Number(raw), zone), suffix, hint);
+    if (cache && (result.ok || result.status === 304)) {
       try {
-        const copy = new Response(result.clone().body, result);
+        const copy = result.status === 304
+          ? new Response(null, { headers: { etag: result.headers.get("etag"), "x-garden-marker": "1" } })
+          : new Response(result.clone().body, result);
         copy.headers.set("cache-control", "public, max-age=" + (map ? 30 : 2));
         await cache.put(canonical, copy);
       } catch {}
     }
   }
-  // Compare only after the shared cache contains a full response. GET uses
-  // weak comparison, including when an intermediary changes compression.
-  const etag = result.headers.get("etag"), condition = request.headers.get("if-none-match");
-  if (result.ok && etag && condition && (condition === "*" ||
-      condition.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag.replace(/^W\//, "")))) {
+  const etag = result.headers.get("etag");
+  if (result.status === 304 || (result.ok && matches(etag))) {
     result.body?.cancel().catch(() => {});
-    return new Response(null, { status: 304, headers: { ...headers, etag } });
+    return unchanged(etag);
   }
   const out = new Response(result.body, result);
   out.headers.set("cache-control", "no-store");
   return out;
 }
 
-async function writeGarden(request, url, send) {
+async function writeGarden(request, url, send, zone) {
   if (request.headers.get("origin") !== url.origin ||
       request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return error("Use a same-origin JSON request.", 403);
   }
-  const size = Number(request.headers.get("content-length"));
-  if (!(size > 0 && size <= 1024)) return error("Use a smaller batch.", 413);
   let batch;
-  try { batch = await request.json(); } catch { return error("Invalid JSON."); }
+  try {
+    batch = await readBoundedJson(request, 1024);
+  } catch (err) {
+    if (err instanceof BoundedBodyError && err.status === 413) return error("Use a smaller batch.", 413);
+    return error("Invalid JSON.");
+  }
   if (!validBatch(batch)) return error("Send 1 to 24 planting, watering or nectar actions in order.");
   // Guests do not need a trip to the catalog object. For account holders,
   // use their current Launchpad identity even when they switch devices.
-  const cookie = request.headers.get("cookie");
+  const sessionCookie = request.headers.get("cookie")?.match(/(?:^|;\s*)(__Host-launchpad=[a-f0-9]{64})(?:;|$)/)?.[1];
   let player = null;
-  if (cookie?.includes("__Host-launchpad=")) {
-    const actor = await send("catalog", "?actor=1", { headers: { cookie } });
+  if (sessionCookie) {
+    const actor = await send("catalog", "?actor=1", { headers: { cookie: sessionCookie } });
     player = (await actor.json()).player;
   }
   const source = player || "guest/" + (request.headers.get("cf-connecting-ip") || "local");
-  const input = Math.floor(Date.now() / 60000) + "/" + source;
+  const input = zonePrefix(zone) + Math.floor(Date.now() / 60000) + "/" + source;
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)));
-  return send(shard(batch.plot), "", {
+  return send(shard(batch.plot, zone), zone ? "?zone=" + zone : "", {
     method: "POST", body: JSON.stringify(batch),
     headers: { "content-type": "application/json", "x-garden-guest": player ? "0" : "1",
       "x-garden-rate": Array.from(digest.subarray(0, 16), x => x.toString(16).padStart(2, "0")).join("") },
@@ -246,9 +298,21 @@ export async function gardenResponse(request, store, cache = globalThis.caches?.
     return response;
   };
   try {
-    if (request.method === "GET") return await readGarden(request, url, send, cache);
-    if (request.method === "POST" && !url.search) return await writeGarden(request, url, send);
-    return error("Use GET to view or POST to tend the garden.", 405, { allow: "GET, POST" });
+    const read = request.method === "GET";
+    if (!read && request.method !== "POST") {
+      return error("Use GET to view or POST to tend the garden.", 405, { allow: "GET, POST" });
+    }
+    const q = url.searchParams, raw = q.get("zone"), zone = Number(raw);
+    // The original region has no query field. Reject aliases, duplicate
+    // keys, and unknown parameters before touching the cache or an owner.
+    if (raw !== null && (!zone || !validIndex(zone, ZONES) || String(zone) !== raw)) {
+      return error("Choose a region from 1 to 15 or omit zone for the starting region.");
+    }
+    if (q.size !== Number(q.has("zone")) + Number(read && q.has("plot"))) {
+      return error("Unexpected or repeated garden parameter.");
+    }
+    if (read) return await readGarden(request, url, send, cache, zone);
+    return await writeGarden(request, url, send, zone);
   } catch {
     return error("The garden is busy. Retry in a moment.", 503, { "retry-after": "5" });
   }

@@ -1,4 +1,5 @@
 import Rescue
+import Surf
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -34,18 +35,24 @@ App := {}.{
         view: |m| match m {
             Free(v) => stdio_view(v)
             Mission(v) => Line.format_lines(Rescue.lines(v))
+            Arcade(v) => Line.format_lines(Surf.lines(v))
         },
     }
 }
 
-Play : [Free(Model), Mission(Rescue.State)]
+Play : [Free(Model), Mission(Rescue.State), Arcade(Surf.State)]
 
 begin : U64 -> Play
 begin = |seed| Free(init(seed))
 
 command : Play, U64, Str -> Play
 command = |m, pid, text| {
-    if text == "rescue" { Mission(Rescue.new(0)) }
+    if Str.starts_with(text, "surf ") and Str.count_utf8_bytes(text) == 8 {
+        fields = Str.split_on(text, " ")
+        level = number(fields, 1)
+        seed = number(fields, 2)
+        if level < 3 and seed < 6 { Arcade(Surf.new(level, seed)) } else { m }
+    } else if text == "rescue" { Mission(Rescue.new(0)) }
     else if Str.starts_with(text, "rescue ") and Str.count_utf8_bytes(text) == 8 {
         seed = number(Str.split_on(text, " "), 1)
         if seed < 6 { Mission(Rescue.new(seed)) } else { m }
@@ -54,6 +61,7 @@ command = |m, pid, text| {
         match m {
             Free(v) => Free(update(v, pid, text))
             Mission(v) => Mission(Rescue.step(v, text))
+            Arcade(v) => Arcade(Surf.step(v, text))
         }
     }
 }
@@ -62,20 +70,28 @@ details : Play -> Str
 details = |m| match m {
     Free(v) => records(v)
     Mission(v) => Rescue.records(v)
+    Arcade(v) => Surf.records(v)
 }
 
 checkpoint : Play -> Str
 checkpoint = |m| match m {
     Free(v) => snapshot(v)
     Mission(v) => Rescue.snapshot(v)
+    Arcade(v) => Surf.snapshot(v)
 }
 
 reopen : Str -> Play
-reopen = |s| if Str.starts_with(s, "LR1 ") { Mission(Rescue.restore(s)) } else { Free(restore(s)) }
+reopen = |s| if Str.starts_with(s, "WR1 ") { Arcade(Surf.restore(s)) }
+    else if Str.starts_with(s, "LR1 ") { Mission(Rescue.restore(s)) } else { Free(restore(s)) }
 
 screen : Play, U64, U64 -> Str
 screen = |m, w, h| match m {
     Free(v) => layout(v, w, h)
+    Arcade(v) => {
+        body = List.map(Surf.lines(v), |line| Ui.text(line))
+        root = Ui.document([Ui.page("Wake Rush", body)])
+        Ui.render_json(Ui.doc("Wake Rush", root, [Ui.action("free", "ocean", "Free sail")]))
+    }
     Mission(v) => {
         name = "Last Rescue"
         body = List.map(Rescue.lines(v), |line| Ui.text(line))
@@ -97,6 +113,11 @@ screen = |m, w, h| match m {
             Ui.action("free", "ocean", "Free sail"),
         ]))
     }
+}
+
+expect {
+    race = command(command(begin(0), 1, "surf 1 2"), 1, "tick")
+    Str.starts_with(checkpoint(race), "WR1 1 2 0 1 0 349 ") and details(reopen(checkpoint(race))) == details(race)
 }
 
 expect {

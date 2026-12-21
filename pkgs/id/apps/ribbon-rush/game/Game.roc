@@ -1,3 +1,5 @@
+import lib.RocCap
+
 # A ribbon has an oldest tip, a growing body and a head. Only
 # the oldest tip vacates on an ordinary move. Fruit keeps it in play.
 Model : {
@@ -26,7 +28,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |m| {
+    ms = if m.difficulty == 1 { 600 } else if m.difficulty == 3 { 300 } else { 420 }
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+}
 
 level : Model -> Str
 level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
@@ -35,6 +40,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
+    else if m.turns > 0 and RocCap.is_beat(key) { coast(m) }
     else if key == "v" and m.path == "" {
         { ..m, difficulty: 1 + m.difficulty % 3 }
     }
@@ -124,11 +130,25 @@ move_to = |p, key|
 tangled : List(U64), U64 -> Bool
 tangled = |tail, p| List.any(tail, |v| v == p)
 
+# The last steering input survives a one-shot shed. An impact is
+# recorded only when replay can reproduce the same boundary collision.
+heading : Model -> Str
+heading = |m| List.fold(Str.to_utf8(m.path), "d", |prior, byte|
+    if byte == 120 { prior } else { as_text([byte]) })
+
+coast : Model -> Model
+coast = |m| {
+    direction = heading(m)
+    if move_to(m.pos, direction) == m.pos { step(m, ".") } else { step(m, direction) }
+}
+
 step : Model, Str -> Model
 step = |m, key| {
     p = move_to(m.pos, key)
     cut = key == "x" and !m.shed
-    if p == m.pos and !cut { m }
+    if key == "." and m.turns > 0 and move_to(m.pos, heading(m)) == m.pos {
+        { ..m, turns: m.turns + 1, path: "${m.path}.", phase: "lost" }
+    } else if p == m.pos and !cut { m }
     else {
         turns = m.turns + 1
         grow = !cut and p == goal(m)

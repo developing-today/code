@@ -5,3 +5,12 @@
 Enter departure in 24-hour HH:MM format, distance in miles (0.01–99999.99), average speed in mph while moving (1–999.99) and total planned stop time in whole minutes (0–1440). Driving time rounds up to a whole minute. The result keeps the departure time zone and omits clock changes. It does not query traffic or routing services.
 
 Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
+
+## Workspace Commands
+
+- `preset save <name>` / `preset load <name>` / `preset del <name>` / `presets`
+- `history` (newest first) / `history clear`
+- `pin a` / `pin b` / `compare`
+- `undo` / `redo`
+- `export csv` / `export md` / `export json` / `export graph`
+

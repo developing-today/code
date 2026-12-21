@@ -8,6 +8,27 @@ const format = "id.player-save/v1";
 const utf8 = new TextEncoder();
 export const maxBytes = 512 * 1024;
 
+const fields = new Set(["state", "player", "seats", "opponent", "seed", "order"]);
+export function validProgress(app, text) {
+  if (typeof text !== "string" || text.length > maxBytes || utf8.encode(text).length > maxBytes) return false;
+  let data;
+  try { data = JSON.parse(text); } catch { return false; }
+  // The guest validates its own snapshot on restore. Midway games also
+  // produce non-JSON replay strings and pipe-delimited world snapshots.
+  if (typeof data?.state !== "string" || !data.state || data.state === "{}" ||
+      Object.keys(data).some(key => !fields.has(key))) return false;
+  const { player, seats, opponent, seed, order } = data;
+  const limit = app === "territory" ? 8 : 4;
+  const seat = n => Number.isInteger(n) && n >= 1 && n <= limit;
+  return (player === undefined || seat(player)) &&
+    (seats === undefined || (Array.isArray(seats) && seats.length <= limit &&
+      seats.every(seat) && new Set(seats).size === seats.length)) &&
+    (opponent === undefined || ["shared", "easy", "tactical", "club", "master"].includes(opponent)) &&
+    (seed === undefined || (typeof seed === "string" && /^\d{1,16}$/.test(seed))) &&
+    (order === undefined || (Array.isArray(order) && order.length === 4 &&
+      order.every(n => Number.isInteger(n) && n >= 0 && n < 4) && new Set(order).size === 4));
+}
+
 export class SaveError extends Error {}
 
 function bounded(text) {
@@ -105,14 +126,14 @@ function download(output) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 
-export function installSaves(meta, {current, instantiate, replace}) {
+export function installSaves(meta, {current, instantiate, replace, storage=()=>localStorage, saved}) {
   if (!portable.has(meta.id)) return;
   const el = id => document.getElementById(id);
   const key = format + "/" + meta.id;
   const message = el("copy-status");
   const file = el("copy-file");
   const actions = el("copy-actions");
-  const slot = () => localStorage.getItem(key);
+  const slot = () => storage().getItem(key);
   function refresh() {
     let exists = false;
     try { exists = slot() !== null; } catch { /* File transfer still works. */ }
@@ -164,7 +185,8 @@ export function installSaves(meta, {current, instantiate, replace}) {
     if (slot() !== previous) throw new SaveError(moved);
     if (previous !== null && !confirm("Replace the saved copy for this app in this browser?")) return;
     if (slot() !== previous) throw new SaveError(moved);
-    localStorage.setItem(key, text);
+    storage().setItem(key, text);
+    saved?.();
     message.textContent = "Saved in this browser.";
   });
   action("copy-load", () => open(slot(), true));
@@ -176,7 +198,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     const previous = slot();
     if (!confirm("Remove the saved copy? Download it first if you still need it. The open session will stay here.")) return;
     if (slot() !== previous) throw new SaveError(moved);
-    localStorage.removeItem(key);
+    storage().removeItem(key);
     message.textContent = "Saved copy removed.";
   });
   async function makeFile() {
@@ -209,6 +231,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     } finally { actions.disabled = false; }
   };
   window.addEventListener("storage", refresh);
+  window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="app") refresh(); });
   refresh();
   el("copies").hidden = false;
 }
