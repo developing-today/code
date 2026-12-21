@@ -81,3 +81,10 @@ in projected order starting after the active row and wrapping once.
 It omits the active, Waiting and Out rows. An idle panel keeps its
 existing Ready order. Use this for display only; it does not advance
 the turn or decide who can act.
+
+`TradeReview.difference(review, current)` explains a revised fictional
+inventory offer. It reports revision changes and per-side item quantity
+changes, with zero representing a missing item. Modified and removed
+lines follow the reviewed order, then new lines follow the current
+order. Reordering alone produces no change. This is for display and
+does not authorize or execute an exchange.
