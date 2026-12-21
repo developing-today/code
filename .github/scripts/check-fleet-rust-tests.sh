@@ -12,7 +12,9 @@
 #      toolchain channel pinned in pkgs/fleet/rust-toolchain.toml;
 #   3. the registry row fleet.rust is status "mapped" and names this
 #      workflow as its venue;
-#   4. .github/ci-policy.md carries the fleet-rust-tests tier row.
+#   4. .github/ci-policy.md carries the fleet-rust-tests tier row;
+#   5. its installed toolchain is checked against the ID rust-toolchain.toml
+#      without RUSTUP_TOOLCHAIN or a rustup directory override (#25429).
 # A disagreement fails, naming the broken leg.
 #
 # Usage: check-fleet-rust-tests.sh [ROOT]   (default: repo root)
@@ -22,12 +24,26 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; }; t
   echo "usage: check-fleet-rust-tests.sh [ROOT]" >&2
   exit 2
 fi
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#24089): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [ "$#" -eq 1 ]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
+    printf 'check-fleet-rust-tests: usage error: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 WF="$ROOT/.github/workflows/fleet-rust-tests.yml"
 POLICY="$ROOT/.github/ci-policy.md"
 REGISTRY="$ROOT/.github/test-suite-registry.json"
 TOOLCHAIN="$ROOT/pkgs/fleet/rust-toolchain.toml"
 MANIFEST="$ROOT/pkgs/fleet/Cargo.toml"
+RUSTUP_CHECK="$ROOT/.github/scripts/check-root-rustup-toolchain.sh"
+RUSTUP_TEST="$ROOT/.github/scripts/check-root-rustup-toolchain.test.sh"
 
 fail=0
 err() {
@@ -35,7 +51,7 @@ err() {
   fail=1
 }
 
-for f in "$WF" "$POLICY" "$REGISTRY" "$TOOLCHAIN" "$MANIFEST"; do
+for f in "$WF" "$POLICY" "$REGISTRY" "$TOOLCHAIN" "$MANIFEST" "$RUSTUP_CHECK" "$RUSTUP_TEST"; do
   if [ ! -f "$f" ]; then
     err "required file missing: ${f#"$ROOT"/}"
   fi
@@ -90,6 +106,21 @@ else
   if ! grep -qE "^[[:space:]]*run: cargo \\+${channel_re} test --manifest-path pkgs/fleet/Cargo\\.toml --workspace --all-targets --locked[[:space:]]*$" "$WF"; then
     err "workflow test step is not the locked workspace command (cargo +${channel} test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked)"
   fi
+fi
+
+# 5. The root-toolchain provenance contract is part of the installed Rust
+# workflow, after rustup installs the pinned toolchain and in the same CI
+# path that runs the Rust workspace tests.
+if ! grep -qE '^[[:space:]]*-[[:space:]]*name: Check ID rustup toolchain provenance \(#25429\)$' "$WF"; then
+  err "workflow lacks the named root rustup provenance preflight (#25429)"
+fi
+install_line="$(grep -nE '^[[:space:]]*run: rustup toolchain install [^[:space:]]+ --profile minimal[[:space:]]*$' "$WF" | head -1 | cut -d: -f1 || true)"
+check_line="$(grep -nE '^[[:space:]]*run: bash \.github/scripts/check-root-rustup-toolchain\.sh[[:space:]]*$' "$WF" | head -1 | cut -d: -f1 || true)"
+if [ -z "$install_line" ] || [ -z "$check_line" ] || [ "$check_line" -le "$install_line" ]; then
+  err "root rustup provenance preflight must run after installing the pinned toolchain"
+fi
+if ! grep -qE '^[[:space:]]*bash \.github/scripts/check-root-rustup-toolchain\.test\.sh[[:space:]]*$' "$WF"; then
+  err "workflow contract step does not run the root rustup provenance fixture tests"
 fi
 
 # 3 + 4. Registry row and policy row agree with the workflow.

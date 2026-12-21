@@ -82,16 +82,16 @@ set -euo pipefail
 # empty root must not silently retarget the guard at its own tree, and
 # extra arguments must not be ignored.
 usage() {
-  printf 'usage: %s [repo-root]\n' "$(basename "$0")" >&2
+  printf 'usage: %q [repo-root]\n' "$(basename "$0")" >&2
 }
 
 if [[ $# -gt 1 ]]; then
-  printf '%s: unexpected argument: %s\n' "$(basename "$0")" "$2" >&2
+  printf '%q: unexpected argument: %q\n' "$(basename "$0")" "$2" >&2
   usage
   exit 2
 fi
 if [[ $# -eq 1 && -z $1 ]]; then
-  printf '%s: repo-root must not be empty\n' "$(basename "$0")" >&2
+  printf '%q: repo-root must not be empty\n' "$(basename "$0")" >&2
   usage
   exit 2
 fi
@@ -103,14 +103,14 @@ if [[ $# -eq 1 ]]; then
 else
   script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
   if [[ -z $script_path ]]; then
-    echo "check-openclaw-unit-wants: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    printf 'check-openclaw-unit-wants: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
     exit 2
   fi
   repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 fi
 repo_root="${repo_root%/}"
 if [[ ! -d $repo_root ]]; then
-  printf '%s: repo-root is not a directory: %s\n' "$(basename "$0")" "$repo_root" >&2
+  printf '%q: repo-root is not a directory: %q\n' "$(basename "$0")" "$repo_root" >&2
   usage
   exit 2
 fi

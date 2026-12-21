@@ -74,7 +74,10 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
   echo 'install one with: sdkmanager --install "ndk;27.0.12077973"'
   exit 1
 fi
-echo "NDK: $ANDROID_NDK_HOME"
+# %q: an interior newline in ANDROID_NDK_HOME (the padded check
+# above only rejects leading/trailing whitespace) would otherwise
+# forge a PASS verdict line before validation refuses it (#24163).
+printf 'NDK: %q\n' "$ANDROID_NDK_HOME"
 # An explicitly set ANDROID_NDK_HOME pointing at a non-NDK directory
 # (or a nonexistent RUSTC) otherwise passes this seam and fails only
 # at clang/cargo use, after the full host test run (#23982). Validate
@@ -87,6 +90,22 @@ for ndk_tool in aarch64-linux-android21-clang aarch64-linux-android21-clang++ ll
   fi
 done
 if [ -n "${RUSTC:-}" ]; then
+  # A wrapper-with-args spelling (RUSTC="sccache rustc") is not a
+  # single executable: name it instead of misreporting it as
+  # not-on-PATH / not-an-executable-file (#24084). Cargo treats RUSTC
+  # as one compiler path, and this gate deliberately bypasses the
+  # rustc wrapper for the Android check (passthrough below) while
+  # host tests run with RUSTC unset, so splitting and accepting the
+  # wrapper would break the cache-isolation contract. A real
+  # executable path that merely contains spaces stays accepted.
+  case $RUSTC in
+  *[[:space:]]*)
+    if [ ! -x "$RUSTC" ]; then
+      printf 'check-android.sh: usage error: RUSTC must be a single compiler executable, not a wrapper command with arguments (point RUSTC at rustc itself): %q\n' "$RUSTC" >&2
+      exit 2
+    fi
+    ;;
+  esac
   case $RUSTC in
   */*)
     if [ ! -x "$RUSTC" ]; then

@@ -230,11 +230,17 @@ export function isSafeUrl(url) {
     return !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
   }
   const lower = trimmed.toLowerCase();
-  return (
-    lower.startsWith("https:") ||
-    lower.startsWith("http:") ||
-    lower.startsWith("id:")
-  );
+  if (lower.startsWith("https://") || lower.startsWith("http://")) {
+    const rest = trimmed.slice(lower.indexOf("://") + 3);
+    const authority = rest.split(/[/?#]/, 1)[0];
+    return authority.length > 0 && !authority.includes("\\");
+  }
+  if (lower.startsWith("id:")) {
+    const body = trimmed.slice(3);
+    if (!body || body === "//") return false;
+    return !body.startsWith("\\");
+  }
+  return false;
 }
 
 /**
@@ -564,9 +570,17 @@ function semanticNumber(raw) {
  * @returns {string}
  */
 function formatSemanticNumber(n) {
+  if (Math.abs(n) >= 1e21) return String(n).replace("e+", "e");
   const rounded = Math.round(n * 1000) / 1000;
   const text = String(Number(rounded.toFixed(3)));
   return text === "-0" ? "0" : text;
+}
+
+/** Fraction of a finite range, even when subtracting the endpoints overflows. */
+function finiteSemanticFraction(value, min, max) {
+  const span = max - min;
+  if (Number.isFinite(span)) return (value - min) / span;
+  return (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5);
 }
 
 /**
@@ -618,7 +632,7 @@ function buildSemanticMeter(docRef, node) {
   meter.setAttribute("value", formatSemanticNumber(value));
   meter.setAttribute("aria-label", label);
   const clamped = Math.min(Math.max(value, min), max);
-  const percent = Math.floor(((clamped - min) / (max - min)) * 100);
+  const percent = Math.floor(finiteSemanticFraction(clamped, min, max) * 100);
   const numbers = docRef.createElement("span");
   numbers.className = "sem-meter-value";
   const suffix = unit ? ` ${unit}` : "";
@@ -737,7 +751,7 @@ function buildSemanticSparkline(docRef, node) {
   const glyphs = points
     .map((v) => {
       if (span <= 0) return SPARKLINE_RAMP[SPARKLINE_RAMP.length / 2];
-      const idx = Math.round(((v - lo) / span) * (SPARKLINE_RAMP.length - 1));
+      const idx = Math.round(finiteSemanticFraction(v, lo, hi) * (SPARKLINE_RAMP.length - 1));
       return SPARKLINE_RAMP[Math.min(Math.max(idx, 0), SPARKLINE_RAMP.length - 1)];
     })
     .join("");
@@ -1768,6 +1782,12 @@ export function renderForm(container, doc, opts = {}) {
  */
 export function renderWidget(container, doc, opts = {}) {
   const docRef = getDoc(container);
+  const active = container.getRootNode?.()?.activeElement ?? docRef.activeElement;
+  const activeId = active?.dataset?.controlId;
+  const preserveButton = active?.tagName === "BUTTON" && activeId &&
+    active.dataset.action && active.parentElement?.className === "world-widget-controls" &&
+    container.contains(active) &&
+    Array.from(active.parentElement.children).filter((child) => child.dataset.controlId === activeId).length === 1;
   const wrapper = docRef.createElement("div");
   wrapper.className = "world-widget";
 
@@ -1842,6 +1862,16 @@ export function renderWidget(container, doc, opts = {}) {
 
   wrapper.append(controlsEl);
   container.replaceChildren(wrapper);
+  if (preserveButton) {
+    const matches = Array.from(controlsEl.children).filter((child) => child.dataset.controlId === activeId);
+    const next = matches[0];
+    // An ID reused for a new action or kind is not the same control.
+    if (matches.length === 1 && next.tagName === "BUTTON" &&
+        next.className === active.className && next.dataset.action === active.dataset.action &&
+        !next.disabled) {
+      next.focus({ preventScroll: true });
+    }
+  }
 }
 
 /**

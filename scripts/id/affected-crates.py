@@ -112,11 +112,7 @@ def diff_paths(diff_text: str) -> list[str]:
     if saw_patch_path:
         return sorted(paths)
     return sorted(
-        {
-            _unquote_git(line.strip())
-            for line in diff_text.splitlines()
-            if line.strip()
-        }
+        {_unquote_git(line.strip()) for line in diff_text.splitlines() if line.strip()}
     )
 
 

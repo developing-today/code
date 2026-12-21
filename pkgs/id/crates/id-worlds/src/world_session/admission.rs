@@ -14,6 +14,9 @@
 //! | `test_world_lock` | `GET /world/<w>/locks/<verb>/test/<subject>` | the scope names as a compact JSON array, or empty |
 //! | `add_tag` | `PUT /world/<w>/tags/<subject>/<tag>` | empty |
 //! | `remove_tag` | `DELETE /world/<w>/tags/<subject>/<tag>` | empty |
+//!
+//! [`admission_http`] answers the same frames for an HTTP carrier (slice
+//! 4d), so one signed request works on either transport.
 
 use id_caps::admission_lock::{LockExpr, Verb};
 use serde::Serialize;
@@ -22,9 +25,10 @@ use super::{
     ClientFrame, MAX_ADMIN_TOKEN_BYTES, ServerFrame, SessionIo, audit_admin_frame, send_error,
     send_json,
 };
+use crate::directory::Refusal;
 use crate::directory_auth::Signed;
 use crate::world::{Authority, WorldScopes};
-use crate::world_hub::{WorldHub, WorldLease};
+use crate::world_hub::{ResolveError, WorldHub, WorldLease};
 
 /// One admission lock as a `world_locks` reply lists it.
 #[derive(Debug, Serialize)]
@@ -78,7 +82,7 @@ fn admission_authority(
         return Ok(Authority::Admin);
     }
     let Some(signed) = signed else {
-        anyhow::bail!("admin denied");
+        return Err(Refusal::Unauthenticated("admin denied".to_owned()).into());
     };
     let key = hub.verify_signed(signed, method, target, body.as_bytes())?;
     Ok(Authority::Signed(key))
@@ -300,46 +304,7 @@ pub(super) async fn admission_session<I: SessionIo>(
         Ok(reply) => {
             io.mark_authorized();
             audit_admin_frame(world, action, "accepted", serde_json::json!({}));
-            let frame = match reply {
-                AdmissionReply::LockSet { verb, version } => ServerFrame::WorldLock {
-                    world,
-                    verb,
-                    version,
-                },
-                AdmissionReply::LockCleared { verb, cleared } => ServerFrame::WorldLockCleared {
-                    world,
-                    verb,
-                    cleared,
-                },
-                AdmissionReply::Locks(locks) => ServerFrame::WorldLocks { world, locks },
-                AdmissionReply::Test {
-                    verb,
-                    subject,
-                    locked,
-                    admitted,
-                    deciding,
-                } => ServerFrame::WorldLockTest {
-                    world,
-                    verb,
-                    subject,
-                    locked,
-                    admitted,
-                    deciding,
-                },
-                AdmissionReply::Tag {
-                    subject,
-                    tag,
-                    carried,
-                    changed,
-                } => ServerFrame::Tag {
-                    world,
-                    subject,
-                    tag,
-                    carried,
-                    changed,
-                },
-            };
-            let _ = send_json(meter, io, &frame).await;
+            let _ = send_json(meter, io, &reply_frame(world, reply)).await;
         }
         Err(error) => {
             audit_admin_frame(world, action, "refused", serde_json::json!({}));
@@ -347,6 +312,120 @@ pub(super) async fn admission_session<I: SessionIo>(
         }
     }
     true
+}
+
+/// The server frame that carries `reply` for `world`.
+fn reply_frame(world: &str, reply: AdmissionReply) -> ServerFrame<'_> {
+    match reply {
+        AdmissionReply::LockSet { verb, version } => ServerFrame::WorldLock {
+            world,
+            verb,
+            version,
+        },
+        AdmissionReply::LockCleared { verb, cleared } => ServerFrame::WorldLockCleared {
+            world,
+            verb,
+            cleared,
+        },
+        AdmissionReply::Locks(locks) => ServerFrame::WorldLocks { world, locks },
+        AdmissionReply::Test {
+            verb,
+            subject,
+            locked,
+            admitted,
+            deciding,
+        } => ServerFrame::WorldLockTest {
+            world,
+            verb,
+            subject,
+            locked,
+            admitted,
+            deciding,
+        },
+        AdmissionReply::Tag {
+            subject,
+            tag,
+            carried,
+            changed,
+        } => ServerFrame::Tag {
+            world,
+            subject,
+            tag,
+            carried,
+            changed,
+        },
+    }
+}
+
+/// Why [`admission_http`] gave no answer.
+#[derive(Debug)]
+pub enum AdmissionHttpError {
+    /// The named world could not be leased.
+    Lease(ResolveError),
+    /// The request was malformed or refused. A refusal carries a
+    /// [`Refusal`], so a transport can choose a status without parsing
+    /// the message.
+    Refused(anyhow::Error),
+}
+
+/// Answer one admission lock or tag frame for an HTTP carrier (#21488
+/// slice 4d).
+///
+/// `frame` is the client frame as the session carrier takes it, for
+/// example `{"type": "get_world_locks", "admin_token": "..."}`. The
+/// world is leased without creating it, the frame is judged exactly as
+/// on a session (admin token, or a signed request over the table's
+/// method and target), and the answer is the server frame as JSON. A
+/// frame that is not one of the six admission frames is refused before
+/// any world is leased.
+///
+/// # Errors
+///
+/// [`AdmissionHttpError::Lease`] when the world cannot be leased, and
+/// [`AdmissionHttpError::Refused`] for a malformed or refused frame.
+pub async fn admission_http(
+    hub: &WorldHub,
+    world: Option<&str>,
+    frame: serde_json::Value,
+) -> Result<serde_json::Value, AdmissionHttpError> {
+    let frame: ClientFrame = serde_json::from_value(frame).map_err(|error| {
+        AdmissionHttpError::Refused(anyhow::anyhow!("invalid request: {error}"))
+    })?;
+    if !matches!(
+        frame,
+        ClientFrame::SetWorldLock { .. }
+            | ClientFrame::ClearWorldLock { .. }
+            | ClientFrame::GetWorldLocks { .. }
+            | ClientFrame::TestWorldLock { .. }
+            | ClientFrame::AddTag { .. }
+            | ClientFrame::RemoveTag { .. }
+    ) {
+        return Err(AdmissionHttpError::Refused(anyhow::anyhow!(
+            "not an admission lock or tag request"
+        )));
+    }
+    let lease = hub
+        .lease(world, None)
+        .await
+        .map_err(AdmissionHttpError::Lease)?;
+    let Some(result) = run_admission_frame(hub, &lease, &frame).await else {
+        return Err(AdmissionHttpError::Refused(anyhow::anyhow!(
+            "not an admission lock or tag request"
+        )));
+    };
+    let world = lease.name();
+    let action = action_name(&frame);
+    match result {
+        Ok(reply) => {
+            audit_admin_frame(world, action, "accepted", serde_json::json!({}));
+            serde_json::to_value(reply_frame(world, reply))
+                .map_err(|error| AdmissionHttpError::Refused(error.into()))
+        }
+        Err(error) => {
+            audit_admin_frame(world, action, "refused", serde_json::json!({}));
+            Err(AdmissionHttpError::Refused(error))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -458,6 +537,54 @@ mod tests {
                 AdmissionReply::LockCleared { cleared, .. } => assert_eq!(cleared, expected),
                 _ => panic!("expected a lock-cleared reply"),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_http_carrier_answers_with_the_session_frames() {
+        let (hub, _, _) = moderated_hub();
+        let set = serde_json::json!({
+            "type": "set_world_lock",
+            "verb": "speak",
+            "lock": {"not": {"tag": "muted"}},
+            "admin_token": "secret",
+        });
+        let answer = admission_http(&hub, Some("lobby"), set).await.unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({
+                "type": "world_lock",
+                "world": "lobby",
+                "verb": "speak",
+                "version": 1,
+            })
+        );
+        let list = serde_json::json!({"type": "get_world_locks", "admin_token": "secret"});
+        let answer = admission_http(&hub, Some("lobby"), list).await.unwrap();
+        assert_eq!(answer["type"], "world_locks");
+        assert_eq!(answer["locks"][0]["verb"], "speak");
+    }
+
+    #[tokio::test]
+    async fn the_http_carrier_refuses_other_frames_unknown_worlds_and_strangers() {
+        let (hub, _, _) = moderated_hub();
+        let other = serde_json::json!({"type": "info", "capability": "anything"});
+        assert!(matches!(
+            admission_http(&hub, Some("lobby"), other).await,
+            Err(AdmissionHttpError::Refused(_))
+        ));
+        let list = serde_json::json!({"type": "get_world_locks", "admin_token": "secret"});
+        assert!(matches!(
+            admission_http(&hub, Some("nowhere"), list).await,
+            Err(AdmissionHttpError::Lease(_))
+        ));
+        let stranger = serde_json::json!({"type": "get_world_locks"});
+        match admission_http(&hub, Some("lobby"), stranger).await {
+            Err(AdmissionHttpError::Refused(error)) => assert!(matches!(
+                error.downcast_ref::<Refusal>(),
+                Some(Refusal::Unauthenticated(_))
+            )),
+            other => panic!("expected an unauthenticated refusal, got {other:?}"),
         }
     }
 

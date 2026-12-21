@@ -60,6 +60,12 @@
 # Env: GH_REPO (default $GITHUB_REPOSITORY), GH_TOKEN, GITHUB_EVENT_NAME,
 #      MAIN_BRANCH (default main). Requires the `gh` and `jq` CLIs.
 set -euo pipefail
+# A leaked caller environment could point the ancestor proof and the
+# self-test's git fixtures at another repository (`-C` does not override
+# GIT_DIR), so the verdict would judge a decoy's objects (#24248, the
+# #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 MAIN_BRANCH="${MAIN_BRANCH:-main}"
 
@@ -132,9 +138,24 @@ NON_PUSH_WORKFLOWS=(
 # Read the watched names from the authoritative workflow_run list. Keep
 # this parser intentionally narrow: a formatting change in that YAML
 # fails closed until the release gate is updated to match it.
+# Symlink anchor (#24081): resolve the script file before anchoring
+# any lookup to its tree, or a symlinked invocation judges against
+# the decoy tree beside the symlink. Fail closed, named, when the
+# script path cannot be resolved to a regular file.
+script_self_path() {
+  local resolved
+  resolved="$(readlink -f "${BASH_SOURCE[0]}")" || resolved=""
+  if [ -z "$resolved" ] || [ ! -f "$resolved" ]; then
+    echo "release-gate: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    return 1
+  fi
+  printf '%s\n' "$resolved"
+}
+
 main_broken_workflow_list() {
-  local script_dir
-  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  local script_dir self_path
+  self_path="$(script_self_path)" || return 1
+  script_dir="$(dirname -- "$self_path")"
   awk '
     $0 == "  workflow_run:" { in_workflow=1; next }
     in_workflow && /^  [^ ]/ { in_workflow=0 }
@@ -280,7 +301,13 @@ self_test() {
   # falls back to its latest main run (green passes, red refuses) —
   # all without network access or publishing anything.
   local tmp
-  tmp="$(mktemp -d)"
+  # Guard the mktemp result before use (#24127): an empty result
+  # would build fixtures root-relative / judge garbage.
+  tmp="$(mktemp -d)" || tmp=""
+  if [ -z "$tmp" ] || [ ! -d "$tmp" ]; then
+    echo "release-gate self-test: mktemp -d failed" >&2
+    return 1
+  fi
   trap 'rm -rf "$tmp"' RETURN
   mkdir -p "$tmp/bin"
   cat >"$tmp/bin/gh" <<'FAKE_GH'
@@ -380,7 +407,13 @@ FAKE_GH
   # release SHA or at a parent commit is at-or-before; a run at a
   # descendant, or a SHA that does not exist locally, is not.
   local gtmp parent_sha child_sha
-  gtmp="$(mktemp -d)"
+  # Guard the mktemp result before use (#24127): an empty result
+  # would build fixtures root-relative / judge garbage.
+  gtmp="$(mktemp -d)" || gtmp=""
+  if [ -z "$gtmp" ] || [ ! -d "$gtmp" ]; then
+    echo "release-gate self-test: mktemp -d failed" >&2
+    return 1
+  fi
   git init -q "$gtmp"
   git -C "$gtmp" config user.email gate@example.invalid
   git -C "$gtmp" config user.name gate
@@ -402,7 +435,12 @@ FAKE_GH
   run_gate_ancestor_case() {
     local fixture="$1" expected="$2" main_sha="$3" anc_sha="$4" release_sha="$5" got=0
     local script_path
-    script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+    script_path="$(script_self_path)" || script_path=""
+    if [ -z "$script_path" ]; then
+      echo "NOT OK: cannot resolve script path for ancestor fixture $fixture"
+      failures=$((failures + 1))
+      return
+    fi
     (cd "$gtmp" && GH_FIXTURE="$fixture" RELEASE_GATE_FAKE_MAIN_SHA="$main_sha" \
       RELEASE_GATE_FAKE_ANCESTOR_SHA="$anc_sha" GH_TOKEN=fake-token GH_REPO=owner/repo \
       GITHUB_EVENT_NAME=push PATH="$tmp/bin:$PATH" bash "$script_path" "$release_sha") \
@@ -418,7 +456,20 @@ FAKE_GH
   run_gate_ancestor_case nonpush 0 "$child_sha" "$parent_sha" "$child_sha"
   run_gate_ancestor_case nonpush-red 1 "$child_sha" "$parent_sha" "$child_sha"
   run_gate_ancestor_case nonpush 1 "$parent_sha" "$child_sha" "$parent_sha"
-  rm -rf "$gtmp"
+
+  # Leaked git redirection (#24248): a caller's GIT_DIR/GIT_WORK_TREE
+  # pointing at a decoy repository that lacks these commits must not
+  # change the verdict. Without the unset at the top, the ancestor proof
+  # would look in the decoy, find no objects and refuse the green case.
+  local decoy="$gtmp-decoy"
+  git init -q "$decoy"
+  leaked_gate_case() {
+    GIT_DIR="$decoy/.git" GIT_WORK_TREE="$decoy" GIT_INDEX_FILE="$decoy/.git/index" \
+      run_gate_ancestor_case "$@"
+  }
+  leaked_gate_case nonpush 0 "$child_sha" "$parent_sha" "$child_sha"
+  leaked_gate_case nonpush-red 1 "$child_sha" "$parent_sha" "$child_sha"
+  rm -rf "$gtmp" "$decoy"
 
   # Watched-list drift check (#20114): WATCHED_WORKFLOWS must match
   # main-broken.yml's workflow_run.workflows list exactly. Exercise
@@ -427,7 +478,13 @@ FAKE_GH
   # main-broken.yml sits next to this script in a checkout, check
   # the real pair too.
   local drift_tmp
-  drift_tmp="$(mktemp -d)"
+  # Guard the mktemp result before use (#24127): an empty result
+  # would build fixtures root-relative / judge garbage.
+  drift_tmp="$(mktemp -d)" || drift_tmp=""
+  if [ -z "$drift_tmp" ] || [ ! -d "$drift_tmp" ]; then
+    echo "release-gate self-test: mktemp -d failed" >&2
+    return 1
+  fi
   {
     echo "  workflow_run:"
     echo "    workflows:"
@@ -448,14 +505,105 @@ FAKE_GH
   } >"$drift_tmp/main-broken-drifted.yml"
   check "watched list matches a matching main-broken.yml" 0 -- watched_lists_match "$drift_tmp/main-broken-matching.yml"
   check "watched list fails a drifted main-broken.yml (pm-console nightly missing)" 1 -- watched_lists_match "$drift_tmp/main-broken-drifted.yml"
-  local script_dir
-  script_dir="$(cd "$(dirname "$0")" && pwd)"
-  if [ -f "$script_dir/../workflows/main-broken.yml" ]; then
+  local script_dir self_path
+  self_path="$(script_self_path)" || self_path=""
+  script_dir=""
+  [ -n "$self_path" ] && script_dir="$(dirname -- "$self_path")"
+  if [ -n "$script_dir" ] && [ -f "$script_dir/../workflows/main-broken.yml" ]; then
     check "watched list matches the checkout's main-broken.yml" 0 -- watched_lists_match "$script_dir/../workflows/main-broken.yml"
   else
     echo "ok: main-broken.yml not present next to the script (live drift check skipped)"
   fi
   rm -rf "$drift_tmp"
+
+  # Symlink anchor (#24081): a symlinked copy must judge the script's
+  # own tree's main-broken.yml, not a decoy list beside the symlink.
+  # The real fixture carries the matching list; the decoy carries a
+  # drifted one, so judging the decoy fails the nested self-test.
+  # RELEASE_GATE_ANCHOR_NESTED stops the nested run recursing here.
+  if [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
+    local anchor_tmp anchor_status=0
+    # Guard the mktemp result before use (#24127): an empty result
+    # would build fixtures root-relative / judge garbage.
+    anchor_tmp="$(mktemp -d)" || anchor_tmp=""
+    if [ -z "$anchor_tmp" ] || [ ! -d "$anchor_tmp" ]; then
+      echo "release-gate self-test: mktemp -d failed" >&2
+      return 1
+    fi
+    mkdir -p "$anchor_tmp/real/.github/scripts" "$anchor_tmp/real/.github/workflows" \
+      "$anchor_tmp/decoy/.github/scripts" "$anchor_tmp/decoy/.github/workflows"
+    cp "$(script_self_path)" "$anchor_tmp/real/.github/scripts/release-gate.sh"
+    {
+      echo "  workflow_run:"
+      echo "    workflows:"
+      for wf in "${WATCHED_WORKFLOWS[@]}"; do
+        printf '      - "%s"\n' "$wf"
+      done
+      echo "    branches: [main]"
+    } >"$anchor_tmp/real/.github/workflows/main-broken.yml"
+    sed '/pm-console nightly/d' "$anchor_tmp/real/.github/workflows/main-broken.yml" \
+      >"$anchor_tmp/decoy/.github/workflows/main-broken.yml"
+    ln -s "$anchor_tmp/real/.github/scripts/release-gate.sh" \
+      "$anchor_tmp/decoy/.github/scripts/release-gate.sh"
+    RELEASE_GATE_ANCHOR_NESTED=1 bash \
+      "$anchor_tmp/decoy/.github/scripts/release-gate.sh" --self-test \
+      >"$anchor_tmp/output" 2>&1 || anchor_status=$?
+    if [ "$anchor_status" = 0 ]; then
+      echo "ok: symlinked invocation judges the script tree, not the decoy tree"
+    else
+      echo "NOT OK: symlinked invocation self-test (exit $anchor_status)"
+      cat "$anchor_tmp/output"
+      failures=$((failures + 1))
+    fi
+    rm -rf "$anchor_tmp"
+  fi
+
+  # Unguarded-mktemp regression (#24127): stub mktemp to print
+  # empty on the Nth call (N=1..4, one per guarded site above:
+  # tmp/gtmp/drift_tmp/anchor_tmp); the nested self-test must
+  # fail closed naming mktemp each time.
+  # Skipped in the anchor-nested child: the outer run already
+  # covers all four sites, and re-running four nested self-tests
+  # there multiplies the suite's runtime for no new coverage.
+  if [ -z "${RELEASE_GATE_MKTEMP_NESTED:-}" ] &&
+    [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
+    local stub_dir="$tmp/mktemp-stub" allow nested_status
+    mkdir -p "$stub_dir"
+    cat >"$stub_dir/mktemp" <<'STUB'
+#!/usr/bin/env bash
+count=0
+[ -f "$MKTEMP_COUNT_FILE" ] && count="$(cat "$MKTEMP_COUNT_FILE")"
+count=$((count + 1))
+printf '%s' "$count" >"$MKTEMP_COUNT_FILE"
+if [ "$count" -gt "$MKTEMP_ALLOW" ]; then
+  exit 0
+fi
+exec "$REAL_MKTEMP" "$@"
+STUB
+    chmod +x "$stub_dir/mktemp"
+    for allow in 0 1 2 3; do
+      nested_status=0
+      # Clear ANCHOR_NESTED: when this block runs inside the
+      # anchor-nested child, the anchor mktemp site is skipped
+      # there, so the nested run must re-enable it to reach
+      # site #4.
+      RELEASE_GATE_MKTEMP_NESTED=1 RELEASE_GATE_ANCHOR_NESTED= \
+        MKTEMP_ALLOW="$allow" \
+        MKTEMP_COUNT_FILE="$tmp/mktemp-count" \
+        REAL_MKTEMP="$(command -v mktemp)" \
+        PATH="$stub_dir:$PATH" \
+        bash "$0" --self-test >"$tmp/mktemp-out" 2>&1 || nested_status=$?
+      rm -f "$tmp/mktemp-count"
+      if [ "$nested_status" != 0 ] &&
+        grep -q 'mktemp -d failed' "$tmp/mktemp-out"; then
+        echo "ok: empty mktemp result #$((allow + 1)) fails closed naming mktemp"
+      else
+        echo "NOT OK: empty mktemp result #$((allow + 1)) (exit $nested_status)"
+        cat "$tmp/mktemp-out"
+        failures=$((failures + 1))
+      fi
+    done
+  fi
 
   # Argument handling (no network): unknown flags fail fast, and the
   # whole command line is accounted for (#23753).
@@ -547,14 +695,14 @@ command -v jq >/dev/null 2>&1 || die "the jq CLI is required"
 if [[ ! $GH_TOKEN =~ ^[!-~]+$ ]]; then
   die "GH_TOKEN is malformed (contains whitespace/control characters)"
 fi
-if [[ ! $GH_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
-  || [[ $GH_REPO == .* ]] || [[ $GH_REPO == */.* ]] \
-  || [[ $GH_REPO == *..* ]]; then
+if [[ ! $GH_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+  [[ $GH_REPO == .* ]] || [[ $GH_REPO == */.* ]] ||
+  [[ $GH_REPO == *..* ]]; then
   die "GH_REPO must be exactly owner/repo with safe name characters, got: $GH_REPO"
 fi
-if [[ ! $MAIN_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] \
-  || [[ $MAIN_BRANCH == *..* ]] || [[ $MAIN_BRANCH == *//* ]] \
-  || [[ $MAIN_BRANCH == */ ]] || [[ $MAIN_BRANCH == *. ]]; then
+if [[ ! $MAIN_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
+  [[ $MAIN_BRANCH == *..* ]] || [[ $MAIN_BRANCH == *//* ]] ||
+  [[ $MAIN_BRANCH == */ ]] || [[ $MAIN_BRANCH == *. ]]; then
   die "MAIN_BRANCH is not a safe branch name, got: $MAIN_BRANCH"
 fi
 

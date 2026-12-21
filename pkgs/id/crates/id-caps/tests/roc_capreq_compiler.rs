@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 use id_caps::cap_expr::{CapExpr, CapRequirementsDoc};
-use id_caps::roc_cap_req::generate_cap_req;
+use id_caps::roc_cap_req::{generate_cap_req, generate_cap_result};
 use id_caps::world_caps::PurityLevel;
 
 fn run_roc(compiler: &Path, root: &Path, source: &str) -> (bool, String) {
@@ -111,4 +111,91 @@ fn optional_integer_request_field_is_type_checked() {
         !passed && output.contains("Present") && output.to_lowercase().contains("type mismatch"),
         "{output}"
     );
+}
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn optional_provider_keeps_its_required_string_field() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::AllOf(vec![]),
+        optional: vec![id_caps::cap_expr::OptionalClause {
+            id: "fetch".into(),
+            expr: CapExpr::atom("http.fetch"),
+            degrade_note: None,
+        }],
+    };
+    let declaration = generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    const TAG: &str = "Req687474702E6665746368";
+    let fixture = |record: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             request : CapReq\nrequest = {TAG}({record})\n\n\
+             expect match request {{\n    {TAG}(_) => Bool.True\n}}\n"
+        )
+    };
+
+    let (passed, output) = run_roc(
+        &compiler,
+        &root.join("required-present"),
+        &fixture("{ url: \"https://example.invalid/fixture\" }"),
+    );
+    println!("Required field compiler result:\n{output}");
+    assert!(
+        passed && output.contains("All (1) tests passed"),
+        "{output}"
+    );
+
+    for (case, record) in [
+        ("required-field-absent", "{ other: \"not the URL field\" }"),
+        ("required-field-number", "{ url: 7 }"),
+    ] {
+        let (passed, output) = run_roc(&compiler, &root.join(case), &fixture(record));
+        println!("Invalid required field compiler result ({case}):\n{output}");
+        let diagnostic = output.to_lowercase();
+        assert!(
+            !passed && diagnostic.contains("type mismatch") && diagnostic.contains("url"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn typed_result_compiles_and_requires_refusal_branch() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::atom("time.now"),
+        optional: vec![],
+    };
+    let declaration = generate_cap_result(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    let fixture = |refusal: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             accepted : CapResult -> Bool\n\
+             accepted = |result| match result {{\n    Got74696D652E6E6F77(_) => Bool.True\n{refusal}}}\n\n\
+             expect accepted(Got74696D652E6E6F77({{ now: 7 }}))\n"
+        )
+    };
+    let (passed, output) = run_roc(
+        &compiler,
+        &root.join("result-exhaustive"),
+        &fixture("    Refused(_) => Bool.False\n"),
+    );
+    println!("Typed result compiler success:\n{output}");
+    assert!(
+        passed && output.contains("All (1) tests passed"),
+        "{output}"
+    );
+    let (passed, output) = run_roc(
+        &compiler,
+        &root.join("result-missing-refusal"),
+        &fixture(""),
+    );
+    println!("Missing refusal compiler result:\n{output}");
+    assert!(!passed && output.contains("Refused"), "{output}");
 }

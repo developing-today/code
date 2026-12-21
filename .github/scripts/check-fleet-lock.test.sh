@@ -125,6 +125,36 @@ else
   echo "ok: a newline MANIFEST cannot forge an OK verdict line"
 fi
 
+# An unresolvable newline-bearing BASH_SOURCE must not forge an annotation.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/fakebin/readlink"
+chmod +x "$TMP/fakebin/readlink"
+forge_script="$TMP/"$'check\n::error::FORGED-lock.sh'
+cp "$CHECK" "$forge_script"
+forge_out="$(PATH="$TMP/fakebin:/usr/bin:/bin" "$BASH" "$forge_script" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-lock.sh'; then
+  note_fail "newline BASH_SOURCE must not forge an annotation"
+else
+  echo "ok: newline BASH_SOURCE diagnostic is escaped"
+fi
+
+# Symlink anchor (#24080): invoking a symlinked copy with no
+# MANIFEST must resolve the default manifest in the script's own
+# tree, not the decoy tree beside the symlink (no manifest there).
+ANCHOR_REAL="$TMP/anchor-real"
+mkdir -p "$ANCHOR_REAL/.github/scripts"
+cp -r "$TMP/pkgs" "$ANCHOR_REAL/pkgs"
+cp "$CHECK" "$ANCHOR_REAL/.github/scripts/check-fleet-lock.sh"
+mkdir -p "$TMP/anchor-decoy/.github/scripts"
+ln -s "$ANCHOR_REAL/.github/scripts/check-fleet-lock.sh" \
+  "$TMP/anchor-decoy/.github/scripts/check-fleet-lock.sh"
+if bash "$TMP/anchor-decoy/.github/scripts/check-fleet-lock.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-lock.test: $failures failure(s)"
   exit 1

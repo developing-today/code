@@ -399,6 +399,23 @@ expect_usage_error "an extra argument is a usage error" "$control" extra
 expect_usage_error "a non-directory repo-root is a usage error" "$control/home/common/default.nix"
 expect_usage_error "a missing repo-root is a usage error" "$TMP_ROOT/no-such-tree"
 
+# Newline-forging (#24235): a newline-bearing extra argument or
+# repo-root must be %q-quoted, never echoed raw where it would forge
+# a ::error:: workflow-command line.
+for forge_case in extra root; do
+  forge_status=0
+  if [[ $forge_case == extra ]]; then
+    forge_output="$("$GUARD" "$control" $'x\n::error::FORGED' 2>&1)" || forge_status=$?
+  else
+    forge_output="$("$GUARD" $'x\n::error::FORGED' 2>&1)" || forge_status=$?
+  fi
+  if [[ $forge_status -eq 2 ]] && ! printf '%s\n' "$forge_output" | grep -qx '::error::FORGED'; then
+    pass "a newline-bearing $forge_case cannot forge log lines"
+  else
+    fail "a newline-bearing $forge_case forged a log line (status $forge_status, output: $forge_output)"
+  fi
+done
+
 # Symlink anchor (#23967): invoking a symlinked copy with no repo-root
 # must check the script's own fixture tree, not the decoy tree.
 symlink_tree="$(fixture symlink-real)"

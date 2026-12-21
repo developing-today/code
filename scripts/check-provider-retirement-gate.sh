@@ -305,12 +305,21 @@ for provider in "${providers[@]}"; do
   provider_matches=0
   for cfg in "${resolved_configs[@]}"; do
     stripped_file="$(mktemp)"
+    if [[ -z $stripped_file || ! -f $stripped_file ]]; then
+      echo "::error::mktemp failed creating the stripped-config temp file for '$cfg'; failing closed (exit 2)." >&2
+      exit 2
+    fi
     if ! strip_jsonc_comments "$cfg" >"$stripped_file"; then
       echo "::error::Config file '$cfg' could not be read/searched; failing closed (exit 2)." >&2
       rm -f "$stripped_file"
       exit 2
     fi
     filtered_file="$(mktemp)"
+    if [[ -z $filtered_file || ! -f $filtered_file ]]; then
+      echo "::error::mktemp failed creating the filtered-config temp file for '$cfg'; failing closed (exit 2)." >&2
+      rm -f "$stripped_file"
+      exit 2
+    fi
     if ! strip_disabled_providers "$stripped_file" >"$filtered_file"; then
       echo "::error::Config file '$cfg' could not be read/searched; failing closed (exit 2)." >&2
       rm -f "$stripped_file" "$filtered_file"

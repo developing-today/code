@@ -166,6 +166,16 @@ describe("decodeTaggedViewPatch", () => {
     expect(decodeViewPatch(bytes)).toBeNull();
   });
 
+  it("rejects unknown tagged-cell fields per the strict wire schema", () => {
+    const bytes = frameBytes({
+      version: 2,
+      width: 1,
+      height: 1,
+      runs: [{ start: 0, cells: [{ ...cell("C", []), future: true }] }],
+    });
+    expect(decodeTaggedViewPatch(bytes)).toBeNull();
+  });
+
   it("rejects v1 patches and invalid tag sets", () => {
     expect(decodeTaggedViewPatch(frameBytes({ version: 1, width: 2, height: 1, runs: [] }))).toBeNull();
     expect(

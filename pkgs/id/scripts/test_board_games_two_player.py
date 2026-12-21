@@ -75,5 +75,153 @@ class BoundaryTests(unittest.TestCase):
         self.assert_refused(bg.ck_choose, "." * 64, "red")
 
 
+class ProcessBoundaryTests(unittest.TestCase):
+    def test_port_and_timeout_validation(self):
+        import argparse as _ap
+        for bad in ("0", "-1", "65533", "99999", "x", "1.5"):
+            with self.subTest(bad=bad), self.assertRaises(_ap.ArgumentTypeError):
+                bg._port_base(bad)
+        self.assertEqual(bg._port_base("47310"), 47310)
+        for bad in ("nan", "inf", "-inf", "0", "-1", "x"):
+            with self.subTest(bad=bad), self.assertRaises(_ap.ArgumentTypeError):
+                bg._timeout(bad)
+        self.assertEqual(bg._timeout("60"), 60.0)
+
+    def test_missing_id_bin_is_failure_not_traceback(self):
+        import subprocess as _sp
+        import sys as _sys
+        import tempfile as _tf
+        from pathlib import Path as _P
+        with _tf.TemporaryDirectory() as tmp:
+            result = _sp.run(
+                [_sys.executable,
+                 str(_P(__file__).with_name("board-games-two-player.py")),
+                 "--id-bin", "/nonexistent-id-bin",
+                 "--checkers-wasm", "x", "--chess-wasm", "y",
+                 "--dir", str(_P(tmp) / "run\nRESULT verdict=PASS forged"),
+                 "--topology", "central", "--game", "chess"],
+                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("RESULT verdict=FAIL", result.stdout)
+        self.assertNotIn("\nRESULT verdict=PASS", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_log_escapes_newlines_and_surrogates(self):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bg.log("a\nRESULT verdict=PASS forged \udcff")
+        out = buf.getvalue()
+        self.assertEqual(len(out.strip().splitlines()), 1)
+        self.assertNotIn("\nRESULT", out)
+
+
+class CleanupWaitTests(unittest.TestCase):
+    """stop/quit must bound the post-kill wait and never mask/hang."""
+
+    def fake_proc(self, wait_side_effect):
+        import subprocess as sp
+        calls = []
+
+        class Proc:
+            pid = 4242
+            def poll(self):
+                return None
+            def terminate(self):
+                calls.append("terminate")
+            def kill(self):
+                calls.append("kill")
+            def wait(self, timeout=None):
+                calls.append(("wait", timeout))
+                effect = wait_side_effect.pop(0)
+                if isinstance(effect, BaseException):
+                    raise effect
+                return effect
+        return Proc(), calls
+
+    def test_host_stop_bounds_post_kill_wait(self):
+        import subprocess as sp
+        host = object.__new__(bg.Host)
+        host.proc, calls = self.fake_proc(
+            [sp.TimeoutExpired("serve", 15), sp.TimeoutExpired("serve", 5)])
+        host.stop()  # must return, not hang or raise
+        self.assertEqual(calls, ["terminate", ("wait", 15), "kill",
+                                 ("wait", 5)])
+
+    def test_player_quit_bounds_wait_and_closes_transcript(self):
+        import subprocess as sp
+        player = object.__new__(bg.Player)
+        player.name = "ann"
+        player.proc, calls = self.fake_proc(
+            [sp.TimeoutExpired("join", 20), sp.TimeoutExpired("join", 5)])
+        closed = []
+        player.transcript = type("T", (), {
+            "close": lambda self: closed.append(True)})()
+        player.send = lambda line: calls.append(("send", line))
+        player.quit()
+        self.assertEqual(closed, [True])
+        self.assertIn(("wait", 5), calls)
+
+    def test_choose_validates_side_before_board(self):
+        with self.assertRaisesRegex(ValueError, "side must be"):
+            bg.ck_choose("bad-board", "green")
+        with self.assertRaisesRegex(ValueError, "side must be"):
+            bg.ck_choose(START, None)
+
+
+class IdCallTimeoutTests(unittest.TestCase):
+    """_wait_node/_wait_ready/invite must bound each id call (#24130):
+    one hanging call must not defeat the deadline loops."""
+
+    def fake_host(self):
+        host = object.__new__(bg.Host)
+        host.id_bin = "id"
+        host.data_dir = Path("/tmp")
+        host.world = "w"
+        host.port = 47310
+        host.timeout = 5.0
+        host.node = "node-abc"
+        host.log_path = Path("/tmp/host.log")
+        host.proc = type("P", (), {"poll": lambda self: None})()
+        host.token = "tok"
+        return host
+
+    def patch_run(self, side_effect):
+        calls = []
+        orig = bg.subprocess.run
+        def fake(*args, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            if isinstance(side_effect, BaseException):
+                raise side_effect
+            return side_effect
+        bg.subprocess.run = fake
+        self.addCleanup(setattr, bg.subprocess, "run", orig)
+        return calls
+
+    def test_wait_node_bounds_poll_and_deadline_failure(self):
+        import subprocess as sp
+        calls = self.patch_run(sp.TimeoutExpired("id", 5))
+        with self.assertRaisesRegex(bg.Failure, "no node id within"):
+            self.fake_host()._wait_node()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(0 < calls[0] <= 5.0)
+
+    def test_wait_ready_bounds_poll_and_deadline_failure(self):
+        import subprocess as sp
+        calls = self.patch_run(sp.TimeoutExpired("id", 5))
+        with self.assertRaisesRegex(bg.Failure, "not reachable within"):
+            self.fake_host()._wait_ready()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(0 < calls[0] <= 5.0)
+
+    def test_invite_bounds_call_and_timeout_is_failure(self):
+        import subprocess as sp
+        calls = self.patch_run(sp.TimeoutExpired("id", 5))
+        with self.assertRaisesRegex(bg.Failure, "invite 'ann' failed"):
+            self.fake_host().invite("ann")
+        self.assertEqual(calls, [5.0])
+
+
 if __name__ == "__main__":
     unittest.main()

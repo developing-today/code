@@ -337,7 +337,6 @@ code=$?
 assert_exit "code after a multiline string closes is processed" 1 "$code"
 assert_contains "test after string close named" "$out" "uncovered_after_string_close_gate"
 
-
 # --- argument contract (#23715): any argument is a usage error -------
 out="$("$scratch_guard" extra-arg 2>&1)"
 code=$?
@@ -385,6 +384,23 @@ out="$("$tmp/decoy/.github/scripts/check-crash-gate-coverage.sh" 2>&1)"
 code=$?
 assert_exit "symlinked invocation checks the script tree, not the decoy tree" 0 "$code"
 assert_contains "symlinked invocation counted the real fixture" "$out" "covers all 1"
+
+# Newline forging (#24244): a guard tree under a newline-bearing
+# path with a non-regular crash source must not emit a forged
+# "covers all" verdict line; the source path is %q-quoted.
+nl_root="$tmp/$(printf 'evil\ncrash-gate partition covers all 99')"
+mkdir -p "$nl_root/.github/scripts" "$nl_root/pkgs/id/tests/crash/dir.rs"
+cp "$guard" "$nl_root/.github/scripts/check-crash-gate-coverage.sh"
+cp "$tmp/pkgs/id/justfile" "$nl_root/pkgs/id/justfile"
+out="$("$nl_root/.github/scripts/check-crash-gate-coverage.sh" 2>&1)"
+code=$?
+assert_exit "newline-path non-regular crash source refused" 1 "$code"
+if printf '%s\n' "$out" | grep -q '^crash-gate partition covers all 99'; then
+  fail "newline crash-source path forged a covers-all verdict line"
+else
+  pass "newline crash-source path cannot forge a verdict line"
+fi
+assert_contains "newline crash-source path is %q-escaped" "$out" '\ncrash-gate partition covers all 99'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures check-crash-gate-coverage test(s) FAILED" >&2

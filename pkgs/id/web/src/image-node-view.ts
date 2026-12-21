@@ -65,7 +65,7 @@ export class ImageNodeView implements NodeView {
 
     const img = document.createElement("img");
     img.src = node.attrs.src || "";
-    if (node.attrs.alt) img.alt = node.attrs.alt;
+    if (node.attrs.alt != null) img.alt = node.attrs.alt;
     if (node.attrs.title) img.title = node.attrs.title;
     if (node.attrs.width) {
       img.style.width = `${node.attrs.width}px`;
@@ -149,25 +149,25 @@ export class ImageNodeView implements NodeView {
     // programmatic name without a page-global id that could be duplicated.
     label.appendChild(input);
 
-    // Commit on Enter or blur
-    const commit = () => {
+    const finish = (save: boolean, restoreFocus: boolean) => {
+      if (this.popover !== popover) return;
       const newAlt = input.value;
-      if (newAlt !== (this.node.attrs.alt || "")) {
+      // Remove first so any blur from removal cannot commit a second time,
+      // including when the explicit action was Escape.
+      this.hidePopover();
+      if (save && newAlt !== (this.node.attrs.alt || "")) {
         this.updateAttrs({ alt: newAlt });
       }
-      this.hidePopover();
+      if (restoreFocus && this.dom.isConnected) this.dom.focus();
     };
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commit();
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        this.hidePopover();
-      }
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      if (e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(e.key === "Enter", true);
     });
-    input.addEventListener("blur", commit);
+    input.addEventListener("blur", () => finish(true, false));
 
     // Show width/height info
     const sizeInfo = document.createElement("span");
@@ -183,14 +183,15 @@ export class ImageNodeView implements NodeView {
     this.popover = popover;
 
     // Focus the input
-    requestAnimationFrame(() => input.focus());
+    requestAnimationFrame(() => {
+      if (this.popover === popover && input.isConnected) input.focus();
+    });
   }
 
   private hidePopover(): void {
-    if (this.popover) {
-      this.popover.remove();
-      this.popover = null;
-    }
+    const popover = this.popover;
+    this.popover = null;
+    popover?.remove();
   }
 
   // ── Resize ──
@@ -280,7 +281,8 @@ export class ImageNodeView implements NodeView {
     // (#1392).
     const nextSrc = node.attrs.src || "";
     if (this.img.getAttribute("src") !== nextSrc) this.img.src = nextSrc;
-    if (node.attrs.alt != null) this.img.alt = node.attrs.alt;
+    if (node.attrs.alt == null) this.img.removeAttribute("alt");
+    else this.img.alt = node.attrs.alt;
     this.dom.setAttribute("aria-label", editLabel(node.attrs.alt));
     if (node.attrs.title != null) this.img.title = node.attrs.title;
 

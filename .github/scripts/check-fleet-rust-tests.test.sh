@@ -24,6 +24,8 @@ make_fixture() {
   cp "$REAL_ROOT/.github/workflows/fleet-rust-tests.yml" "$dest/.github/workflows/"
   cp "$REAL_ROOT/.github/ci-policy.md" "$dest/.github/"
   cp "$REAL_ROOT/.github/test-suite-registry.json" "$dest/.github/"
+  cp "$REAL_ROOT/.github/scripts/check-root-rustup-toolchain.sh" "$dest/.github/scripts/"
+  cp "$REAL_ROOT/.github/scripts/check-root-rustup-toolchain.test.sh" "$dest/.github/scripts/"
   cp "$REAL_ROOT/pkgs/fleet/rust-toolchain.toml" "$dest/pkgs/fleet/"
   cp "$REAL_ROOT/pkgs/fleet/Cargo.toml" "$dest/pkgs/fleet/"
 }
@@ -91,9 +93,22 @@ make_fixture "$MUT"
 sed -i 's/^channel = ".*"/channel = "1.85.0"/' "$MUT/pkgs/fleet/rust-toolchain.toml"
 expect_fail "$MUT" "toolchain pin drifted from the workflow"
 
+MUT="$TMP/no-root-rustup-preflight"
+make_fixture "$MUT"
+sed -i '/run: bash \.github\/scripts\/check-root-rustup-toolchain\.sh$/d' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "workflow without the root rustup provenance preflight"
+
+MUT="$TMP/no-root-rustup-fixtures"
+make_fixture "$MUT"
+sed -i '/bash \.github\/scripts\/check-root-rustup-toolchain\.test\.sh$/d' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "workflow without root rustup provenance fixture tests"
+
 # Argument contract (#23720): empty/extra/non-directory ROOT is usage.
 for args in '"" extra' '"$GOOD" extra' '""' '"/nonexistent-be792"'; do
-  set +e; eval "bash \"$CHECK\" $args" >/dev/null 2>&1; rc=$?; set -e
+  set +e
+  eval "bash \"$CHECK\" $args" >/dev/null 2>&1
+  rc=$?
+  set -e
   [ "$rc" -eq 2 ] || note_fail "bad arguments ($args) should exit 2, got $rc"
 done
 echo "ok: empty/extra/non-directory ROOT refused with exit 2"
@@ -102,7 +117,10 @@ echo "ok: empty/extra/non-directory ROOT refused with exit 2"
 MUT="$TMP/registry-misshapen"
 make_fixture "$MUT"
 printf '{"suites": "nope"}' >"$MUT/.github/test-suite-registry.json"
-set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+set +e
+out="$(bash "$CHECK" "$MUT" 2>&1)"
+rc=$?
+set -e
 [ "$rc" -ne 0 ] || note_fail "misshapen registry should fail"
 case "$out" in *Traceback*) note_fail "misshapen registry leaked a traceback" ;; esac
 case "$out" in *"suites must be a list"*) echo "ok: misshapen registry named" ;; *) note_fail "misshapen registry not named: $out" ;; esac
@@ -110,7 +128,10 @@ case "$out" in *"suites must be a list"*) echo "ok: misshapen registry named" ;;
 MUT="$TMP/registry-bad-json"
 make_fixture "$MUT"
 printf 'not json' >"$MUT/.github/test-suite-registry.json"
-set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+set +e
+out="$(bash "$CHECK" "$MUT" 2>&1)"
+rc=$?
+set -e
 [ "$rc" -ne 0 ] || note_fail "non-JSON registry should fail"
 case "$out" in *Traceback*) note_fail "non-JSON registry leaked a traceback" ;; esac
 
@@ -146,6 +167,36 @@ make_fixture "$MUT"
 sed -i '/^| fleet-rust-tests /d' "$MUT/.github/ci-policy.md"
 printf '\n<!-- fleet-rust-tests -->\n' >>"$MUT/.github/ci-policy.md"
 expect_fail "$MUT" "ci-policy tier row replaced by a comment mention"
+
+# Symlink-decoy anchor (#24089): invoking through a symlink in a
+# decoy tree (no required files) with no ROOT argument must judge
+# the script's own (good) tree, not the symlink's tree.
+SYM_GOOD="$TMP/symlink-good"
+make_fixture "$SYM_GOOD"
+cp "$CHECK" "$SYM_GOOD/.github/scripts/check-fleet-rust-tests.sh"
+mkdir -p "$TMP/decoy/.github/scripts"
+ln -s "$SYM_GOOD/.github/scripts/check-fleet-rust-tests.sh" \
+  "$TMP/decoy/.github/scripts/check-fleet-rust-tests.sh"
+if bash "$TMP/decoy/.github/scripts/check-fleet-rust-tests.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation judges script tree, not decoy"
+else
+  note_fail "symlinked invocation should judge script tree, not decoy"
+fi
+
+# A newline in the invoked script path must not forge an annotation when
+# readlink cannot resolve it.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/fakebin/readlink"
+chmod +x "$TMP/fakebin/readlink"
+forge_script="$TMP/"$'check\n::error::FORGED-rust-tests.sh'
+cp "$CHECK" "$forge_script"
+forge_out="$(PATH="$TMP/fakebin:/usr/bin:/bin" "$BASH" "$forge_script" 2>&1)" || forge_rc=$?
+forge_rc=${forge_rc:-0}
+if [ "$forge_rc" -ne 2 ] || printf '%s\n' "$forge_out" | grep -qx '::error::FORGED-rust-tests.sh'; then
+  note_fail "newline BASH_SOURCE must not forge a workflow error"
+else
+  echo "ok: newline BASH_SOURCE diagnostic is escaped"
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-rust-tests.test: $failures failure(s)"

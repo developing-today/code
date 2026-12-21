@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Contract tests for pm-scheduled's task resolver (#5738).
+# Contract tests for pm-scheduled's task resolver (#5738) and direct-run permissions.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/resolve-pm-scheduled-tasks.sh"
@@ -201,5 +201,50 @@ run_resolver "--help" ""
 expect_invalid "option-like schedule" "option-like schedule '--help'"
 run_resolver $'0 1 * * *\n0 13 * * *' ""
 expect_invalid "newline schedule" "schedule must be a single line"
+
+# Non-ASCII/control schedule (#24023): NBSP/BOM/ZWSP-bearing known
+# slots reject atomically instead of missing their mapping and
+# widening to all tasks; unknown ASCII keeps the fallback above.
+run_resolver "$(printf '0\xc2\xa01 * * *')" ""
+expect_invalid "NBSP schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '\xef\xbb\xbf0 1 * * *')" ""
+expect_invalid "BOM schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '0\xe2\x80\x8b 1 * * *')" ""
+expect_invalid "ZWSP schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '0 1 * * *\x7f')" ""
+expect_invalid "DEL schedule" "schedule contains non-ASCII or control characters"
+
+# Non-ASCII/control task input (#24053): rejected atomically like the
+# schedule, never echoed raw (newline/CR/ANSI log forging).
+run_resolver "0 1 * * *" $'bolt\n::error::forged'
+expect_invalid "newline tasks" "task input contains non-ASCII or control characters"
+if grep -Fq '::error::forged' "$TMP/err"; then
+  echo "FAIL: newline tasks error echoes the forged line" >&2
+  exit 1
+fi
+run_resolver "0 1 * * *" "$(printf 'x\rforged')"
+expect_invalid "CR tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\x1b[31mred')"
+expect_invalid "ANSI tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\xc2\xa0')"
+expect_invalid "NBSP-only tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\xef\xbb\xbfbolt')"
+expect_invalid "BOM tasks" "task input contains non-ASCII or control characters"
+
+# A direct workflow_dispatch has no reusable caller to grant OIDC; the
+# central job must grant the minimum token permissions its dispatch action needs.
+workflow="$(dirname "$SCRIPT")/../workflows/pm-scheduled.yml"
+run_job=$(awk '
+  /^jobs:/ { in_jobs = 1; next }
+  in_jobs && /^  run:$/ { in_run = 1; print; next }
+  in_run && /^  [^ ]/ { exit }
+  in_run { print }
+' "$workflow")
+for permission in '      id-token: write' '      contents: read' '      issues: write'; do
+  if ! grep -Fx "$permission" <<<"$run_job" >/dev/null; then
+    echo "FAIL: pm-scheduled run job is missing permission: $permission" >&2
+    exit 1
+  fi
+done
 
 echo "resolve-pm-scheduled-tasks.test.sh: all contract tests passed"
