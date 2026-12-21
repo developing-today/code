@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
+	operationintent "github.com/developing-today/code/pkgs/mcpx/internal/intent"
 	"github.com/developing-today/code/pkgs/mcpx/internal/recipes"
 	"github.com/developing-today/code/pkgs/mcpx/internal/scripting"
 )
@@ -110,11 +111,13 @@ type Resolution struct {
 		Stderr   string `json:"stderr,omitempty"`
 		Error    string `json:"error,omitempty"`
 	} `json:"result,omitempty"`
-	Elicit     string              `json:"elicit,omitempty"`
-	Candidates []recipes.Candidate `json:"candidates,omitempty"`
-	Generated  bool                `json:"generated,omitempty"`
-	Model      string              `json:"model,omitempty"`
-	Message    string              `json:"message,omitempty"`
+	Elicit              string                         `json:"elicit,omitempty"`
+	Candidates          []recipes.Candidate            `json:"candidates,omitempty"`
+	OperationPlan       *operationintent.OperationPlan `json:"operationPlan,omitempty"`
+	OperationCandidates []operationintent.Candidate    `json:"operationCandidates,omitempty"`
+	Generated           bool                           `json:"generated,omitempty"`
+	Model               string                         `json:"model,omitempty"`
+	Message             string                         `json:"message,omitempty"`
 	// Reason is the machine-readable cause when Model is "none": today
 	// provider_payment_required for a provider's HTTP 402 (#13610).
 	Reason string `json:"reason,omitempty"`
@@ -133,7 +136,16 @@ func (c *Client) RunRecipe(ctx context.Context, name string, values map[string]a
 // provider and model are the caller's own choice of generation model for
 // this request; empty leaves the daemon's configured provider in place.
 func (c *Client) Intent(ctx context.Context, prompt, autonomy string, values map[string]any, session, provider, model string) (*Resolution, error) {
+	return c.IntentWithScope(ctx, prompt, autonomy, values, session, provider, model, "")
+}
+
+// IntentWithScope asks the daemon to route a prompt through a named intent
+// scope. The ops scope returns a typed plan and never executes it.
+func (c *Client) IntentWithScope(ctx context.Context, prompt, autonomy string, values map[string]any, session, provider, model, scope string) (*Resolution, error) {
 	body := map[string]any{"prompt": prompt, "autonomy": autonomy, "placeholders": values, "session": session}
+	if scope != "" {
+		body["scope"] = scope
+	}
 	if provider != "" {
 		body["provider"] = provider
 	}
@@ -449,13 +461,14 @@ func parseAssignments(args []string) (map[string]any, error) {
 
 // CmdPrompt turns a request in words into a script, or runs it.
 func (a *App) CmdPrompt(ctx context.Context, args []string) error {
-	args = hoistFlags(args, map[string]bool{"autonomy": true, "session": true, "set": true, "provider": true, "model": true})
+	args = hoistFlags(args, map[string]bool{"autonomy": true, "session": true, "set": true, "provider": true, "model": true, "scope": true})
 	fs := newFlagSet("prompt")
 	run := fs.Bool("run", false, "run the script instead of returning it, the same as --autonomy run")
 	autonomy := fs.String("autonomy", "", "propose returns the script; run executes it (default: prompt.autonomy)")
 	session := fs.String("session", "", "session key")
 	provider := fs.String("provider", "", "model provider to generate with, overriding legacy repair.provider for this request")
 	model := fs.String("model", "", "model or profile for this prompt, overriding prompt.model/model.default; repair.model may override script repair")
+	scope := fs.String("scope", "recipes", "route through saved recipes (default) or return a plan for a declared operation with ops")
 	set := newRepeatable()
 	fs.Var(set, "set", "placeholder value for a matched recipe, key=value; repeatable")
 	if err := parseFlags(a, fs, args); err != nil {
@@ -482,7 +495,7 @@ func (a *App) CmdPrompt(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := c.Intent(ctx, strings.Join(fs.Args(), " "), m, values, *session, *provider, *model)
+	res, err := c.IntentWithScope(ctx, strings.Join(fs.Args(), " "), m, values, *session, *provider, *model, *scope)
 	if err != nil {
 		return err
 	}
@@ -499,6 +512,19 @@ func (a *App) showResolution(res *Resolution) error {
 	}
 	if a.JSON {
 		return a.out(res)
+	}
+	if res.OperationPlan != nil {
+		fmt.Printf("Plan only: %s %s (%s)\n", res.OperationPlan.Method, res.OperationPlan.Path, res.OperationPlan.Effect)
+		fmt.Printf("Operation: %s\n", res.OperationPlan.Operation)
+		for _, arg := range res.OperationPlan.Arguments {
+			required := "optional"
+			if arg.Required {
+				required = "required"
+			}
+			fmt.Printf("Argument: %s %s (%s, %s)\n", arg.Name, arg.Type, arg.In, required)
+		}
+		fmt.Println(res.Message)
+		return nil
 	}
 	// "No model is available" is information, not a failure: it is the
 	// default state of every caller with no provider configured, and exiting
