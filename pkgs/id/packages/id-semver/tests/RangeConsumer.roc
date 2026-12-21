@@ -152,3 +152,28 @@ expect match (VersionRange.highest_bounded("^1.2.0", ["1.2.0", "bad"], 1),
     (Err(CandidateBudgetExceeded), Err(InvalidVersion), Err(InvalidRange), Ok(NoMatch)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    VersionRange.explain_any("1.x", "1.4.0-dev.2"),
+    VersionRange.explain_any("1.x", "2.0.0-dev.1"),
+    VersionRange.explain_any("1.x || >=1.4.0-dev.1 <1.4.0", "1.4.0-dev.2"),
+    VersionRange.explain_any("^1.2.0", "1.4.0-dev.2"),
+    VersionRange.explain_any("1.x || bogus", "bad"),
+    VersionRange.explain_any("1.x", "bad"),
+) {
+    (Ok(VersionRange.Explanation.PrereleaseExcluded), Ok(VersionRange.Explanation.OutsideRange),
+        Ok(VersionRange.Explanation.Matched), Ok(VersionRange.Explanation.PrereleaseExcluded),
+        Err(InvalidRange), Err(InvalidVersion)) => Bool.True
+    _ => Bool.False
+}
+
+expect List.all(["*", "1.x", "^1.2.0", "1.1 - 2.0", ">=1.3.0-dev.1 <1.4.0", "2.0.0", "1.x || 2.0.0-dev.2"], |rule_text|
+    List.all(["1.2.0", "1.3.0-dev.2", "2.0.0-dev.2", "2.0.0+build", "3.0.0"], |value|
+        match (VersionRange.explain_any(rule_text, value), VersionRange.satisfies_any(rule_text, value)) {
+            (Ok(VersionRange.Explanation.Matched), Ok(Bool.True)) => Bool.True
+            (Ok(VersionRange.Explanation.PrereleaseExcluded), Ok(Bool.False)) => Bool.True
+            (Ok(VersionRange.Explanation.OutsideRange), Ok(Bool.False)) => Bool.True
+            _ => Bool.False
+        }
+    )
+)
