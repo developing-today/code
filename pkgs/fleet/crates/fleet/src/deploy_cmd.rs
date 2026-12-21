@@ -227,9 +227,14 @@ fn parse(args: &[String]) -> Result<Command, String> {
         ));
     };
     match sub.as_str() {
-        "-h" | "--help" => Ok(Command::Help(format!(
-            "{PLAN_USAGE}\n\n{REGISTRY_CHECK_USAGE}\n\n{HOST_CHECK_USAGE}\n\n{HOST_PLAN_USAGE}\n\n{HOST_DIFF_USAGE}"
-        ))),
+        "-h" | "--help" => {
+            if args.len() > 1 {
+                return Err(format!("unexpected argument {:?} after {sub}", args[1]));
+            }
+            Ok(Command::Help(format!(
+                "{PLAN_USAGE}\n\n{REGISTRY_CHECK_USAGE}\n\n{HOST_CHECK_USAGE}\n\n{HOST_PLAN_USAGE}\n\n{HOST_DIFF_USAGE}"
+            )))
+        }
         "plan" => parse_plan(&args[1..]),
         "registry" => {
             let Some(verb) = args.get(1) else {
@@ -238,7 +243,12 @@ fn parse(args: &[String]) -> Result<Command, String> {
                 ));
             };
             match verb.as_str() {
-                "-h" | "--help" => Ok(Command::Help(REGISTRY_CHECK_USAGE.to_string())),
+                "-h" | "--help" => {
+                    if args.len() > 2 {
+                        return Err(format!("unexpected argument {:?} after {verb}", args[2]));
+                    }
+                    Ok(Command::Help(REGISTRY_CHECK_USAGE.to_string()))
+                }
                 "check" => parse_registry_check(&args[2..]),
                 other => Err(format!(
                     "unknown deploy registry subcommand {other:?}\n{REGISTRY_CHECK_USAGE}"
@@ -252,9 +262,14 @@ fn parse(args: &[String]) -> Result<Command, String> {
                 ));
             };
             match verb.as_str() {
-                "-h" | "--help" => Ok(Command::Help(format!(
-                    "{HOST_CHECK_USAGE}\n\n{HOST_PLAN_USAGE}\n\n{HOST_DIFF_USAGE}"
-                ))),
+                "-h" | "--help" => {
+                    if args.len() > 2 {
+                        return Err(format!("unexpected argument {:?} after {verb}", args[2]));
+                    }
+                    Ok(Command::Help(format!(
+                        "{HOST_CHECK_USAGE}\n\n{HOST_PLAN_USAGE}\n\n{HOST_DIFF_USAGE}"
+                    )))
+                }
                 "check" => parse_host_check(&args[2..]),
                 "plan" => parse_host_plan(&args[2..]),
                 "diff" => parse_host_diff(&args[2..]),
@@ -271,6 +286,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
 
 fn parse_plan(args: &[String]) -> Result<Command, String> {
     let mut seen = BTreeSet::new();
+    let mut help = false;
     let mut sha: Option<String> = None;
     let mut repo = PathBuf::from(".");
     let mut registry: Option<PathBuf> = None;
@@ -290,7 +306,7 @@ fn parse_plan(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(PLAN_USAGE.to_string()));
+                help = true;
             }
             "--sha" => {
                 reject_dup(&mut seen, "sha", "--sha")?;
@@ -356,6 +372,10 @@ fn parse_plan(args: &[String]) -> Result<Command, String> {
         }
     }
 
+    if help {
+        return Ok(Command::Help(PLAN_USAGE.to_string()));
+    }
+
     let Some(sha) = sha else {
         return Err(format!("missing required option --sha\n{PLAN_USAGE}"));
     };
@@ -379,6 +399,7 @@ fn parse_plan(args: &[String]) -> Result<Command, String> {
 
 fn parse_registry_check(args: &[String]) -> Result<Command, String> {
     let mut seen = BTreeSet::new();
+    let mut help = false;
     let mut repo = PathBuf::from(".");
     let mut sha: Option<String> = None;
     let mut registry: Option<PathBuf> = None;
@@ -392,7 +413,7 @@ fn parse_registry_check(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(REGISTRY_CHECK_USAGE.to_string()));
+                help = true;
             }
             "--repo" => {
                 reject_dup(&mut seen, "repo", "--repo")?;
@@ -421,6 +442,10 @@ fn parse_registry_check(args: &[String]) -> Result<Command, String> {
                 ));
             }
         }
+    }
+
+    if help {
+        return Ok(Command::Help(REGISTRY_CHECK_USAGE.to_string()));
     }
 
     Ok(Command::RegistryCheck(RegistryCheckArgs {
@@ -664,6 +689,7 @@ fn run_registry_check(args: RegistryCheckArgs) -> i32 {
 
 fn parse_host_check(args: &[String]) -> Result<Command, String> {
     let mut seen = BTreeSet::new();
+    let mut help = false;
     let mut manifest: Option<PathBuf> = None;
     let mut ledger: Option<PathBuf> = None;
     let mut target: Option<String> = None;
@@ -678,7 +704,7 @@ fn parse_host_check(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(HOST_CHECK_USAGE.to_string()));
+                help = true;
             }
             "--manifest" => {
                 reject_dup(&mut seen, "manifest", "--manifest")?;
@@ -721,6 +747,10 @@ fn parse_host_check(args: &[String]) -> Result<Command, String> {
         }
     }
 
+    if help {
+        return Ok(Command::Help(HOST_CHECK_USAGE.to_string()));
+    }
+
     let Some(manifest) = manifest else {
         return Err(format!(
             "missing required option --manifest\n{HOST_CHECK_USAGE}"
@@ -738,6 +768,7 @@ fn parse_host_check(args: &[String]) -> Result<Command, String> {
 
 fn parse_host_plan(args: &[String]) -> Result<Command, String> {
     let mut seen = BTreeSet::new();
+    let mut help = false;
     let mut manifest: Option<PathBuf> = None;
     let mut previous: Option<PathBuf> = None;
     let mut ledger: Option<PathBuf> = None;
@@ -754,7 +785,7 @@ fn parse_host_plan(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(HOST_PLAN_USAGE.to_string()));
+                help = true;
             }
             "--manifest" => {
                 reject_dup(&mut seen, "manifest", "--manifest")?;
@@ -808,6 +839,10 @@ fn parse_host_plan(args: &[String]) -> Result<Command, String> {
         }
     }
 
+    if help {
+        return Ok(Command::Help(HOST_PLAN_USAGE.to_string()));
+    }
+
     let Some(manifest) = manifest else {
         return Err(format!(
             "missing required option --manifest\n{HOST_PLAN_USAGE}"
@@ -833,6 +868,7 @@ fn parse_host_plan(args: &[String]) -> Result<Command, String> {
 
 fn parse_host_diff(args: &[String]) -> Result<Command, String> {
     let mut seen = BTreeSet::new();
+    let mut help = false;
     let mut from: Option<PathBuf> = None;
     let mut to: Option<PathBuf> = None;
     let mut format = OutputFormat::Json;
@@ -845,7 +881,7 @@ fn parse_host_diff(args: &[String]) -> Result<Command, String> {
                 if inline.is_some() {
                     return Err(format!("option {flag} takes no value"));
                 }
-                return Ok(Command::Help(HOST_DIFF_USAGE.to_string()));
+                help = true;
             }
             "--from" => {
                 reject_dup(&mut seen, "from", "--from")?;
@@ -868,6 +904,10 @@ fn parse_host_diff(args: &[String]) -> Result<Command, String> {
                 ));
             }
         }
+    }
+
+    if help {
+        return Ok(Command::Help(HOST_DIFF_USAGE.to_string()));
     }
 
     let Some(from) = from else {
@@ -1263,6 +1303,41 @@ mod tests {
             .is_err()
         );
         assert!(parse(&s(&["host", "diff", "--from", "/a"])).is_err());
+    }
+
+    /// Oracle: #3352 strict argument contract — --help followed by bogus/trailing args exits 2.
+    #[test]
+    fn help_with_trailing_or_bogus_args_exits_usage() {
+        let valid_help = [
+            vec!["--help"],
+            vec!["-h"],
+            vec!["plan", "--help"],
+            vec!["registry", "--help"],
+            vec!["registry", "check", "--help"],
+            vec!["host", "--help"],
+            vec!["host", "check", "--help"],
+            vec!["host", "plan", "--help"],
+            vec!["host", "diff", "--help"],
+        ];
+        for argv in valid_help {
+            assert_eq!(run(&s(&argv)), EXIT_OK, "expected exit 0 for {argv:?}");
+        }
+
+        let invalid_help = [
+            vec!["--help", "--bogus"],
+            vec!["-h", "extra"],
+            vec!["plan", "--help", "--bogus"],
+            vec!["plan", "--help", "extra"],
+            vec!["registry", "--help", "--bogus"],
+            vec!["registry", "check", "--help", "--bogus"],
+            vec!["host", "--help", "--bogus"],
+            vec!["host", "check", "--help", "--bogus"],
+            vec!["host", "plan", "--help", "--bogus"],
+            vec!["host", "diff", "--help", "--bogus"],
+        ];
+        for argv in invalid_help {
+            assert_eq!(run(&s(&argv)), EXIT_USAGE, "expected exit 2 for {argv:?}");
+        }
     }
 
     proptest! {

@@ -35,6 +35,9 @@ pub const MAX_START_LIMIT_INTERVAL_SECONDS: u32 = 86_400;
 /// Header line identifying a `release-attestation:v1` tag annotation block.
 pub const ATTESTATION_HEADER: &str = "release-attestation:v1";
 
+/// Maximum container nesting depth permitted by `StrictJsonParser`.
+pub const MAX_JSON_DEPTH: usize = 64;
+
 /// Allowed top-level manifest keys (strict closed set; mirrors `deploy.py`).
 const MANIFEST_FIELDS: &[&str] = &[
     "unit",
@@ -841,6 +844,9 @@ pub enum RefusalReason {
         previous: u64,
         found: u64,
     },
+    GenerationIdOverflow {
+        max: u64,
+    },
     ConflictingGeneration {
         generation: u64,
         reason: String,
@@ -876,6 +882,7 @@ impl RefusalReason {
             Self::ReleaseClaimUnverified { .. } => "release-claim-unverified",
             Self::LedgerTargetMismatch { .. } => "ledger-target-mismatch",
             Self::NonMonotonicGeneration { .. } => "non-monotonic-generation",
+            Self::GenerationIdOverflow { .. } => "generation-id-overflow",
             Self::ConflictingGeneration { .. } => "conflicting-generation",
             Self::NoCurrentGeneration { .. } => "no-current-generation",
             Self::NoRollbackCandidate { .. } => "no-rollback-candidate",
@@ -929,6 +936,10 @@ impl fmt::Display for RefusalReason {
             Self::NonMonotonicGeneration { previous, found } => write!(
                 f,
                 "non-monotonic deploy generation {found} after generation {previous}"
+            ),
+            Self::GenerationIdOverflow { max } => write!(
+                f,
+                "generation id overflow: ledger already contains maximum generation {max}"
             ),
             Self::ConflictingGeneration { generation, reason } => {
                 write!(f, "conflicting duplicate generation {generation}: {reason}")
@@ -1258,12 +1269,13 @@ impl GenerationLedger {
     }
 
     /// Next monotonically increasing generation ID (`max + 1`, or `1` when empty).
-    pub fn next_generation_id(&self) -> u64 {
-        self.entries
-            .iter()
-            .map(|e| e.generation)
-            .max()
-            .map_or(1, |m| m.saturating_add(1))
+    ///
+    /// Returns `None` if the ledger already contains `u64::MAX`, refusing ID reuse.
+    pub fn next_generation_id(&self) -> Option<u64> {
+        match self.entries.iter().map(|e| e.generation).max() {
+            None => Some(1),
+            Some(m) => m.checked_add(1),
+        }
     }
 
     /// Set of generation IDs whose entries disagree on immutable binding fields.
@@ -1289,15 +1301,18 @@ impl GenerationLedger {
         conflicts
     }
 
-    /// Verify ledger integrity: valid entries, single target, monotonic deploy IDs,
-    /// and no conflicting duplicate generation definitions.
+    /// Verify ledger integrity: valid entries, single target, monotonic generation IDs
+    /// across all entry kinds, no ghost or self-rollbacks, and no conflicting duplicate
+    /// generation definitions.
     pub fn verify_integrity(
         &self,
         expected_target: Option<&str>,
     ) -> Result<(), Vec<RefusalReason>> {
         let mut errs = Vec::new();
         let mut seen_target: Option<&str> = expected_target;
-        let mut max_deploy_gen: u64 = 0;
+        let mut max_seen_gen: u64 = 0;
+        let mut deployed_active_gens: BTreeSet<u64> = BTreeSet::new();
+        let mut current_active_gen: Option<u64> = None;
 
         for (idx, entry) in self.entries.iter().enumerate() {
             if let Err(mut entry_errs) = entry.validate() {
@@ -1319,15 +1334,44 @@ impl GenerationLedger {
                 seen_target = Some(entry.target.as_str());
             }
 
-            if entry.action == GenerationAction::Deploy {
-                if entry.generation <= max_deploy_gen {
-                    errs.push(RefusalReason::NonMonotonicGeneration {
-                        previous: max_deploy_gen,
-                        found: entry.generation,
-                    });
-                } else {
-                    max_deploy_gen = entry.generation;
+            match entry.action {
+                GenerationAction::Deploy => {
+                    if entry.generation <= max_seen_gen {
+                        errs.push(RefusalReason::NonMonotonicGeneration {
+                            previous: max_seen_gen,
+                            found: entry.generation,
+                        });
+                    }
+                    if entry.generation > 0 && entry.result.is_active_transition() {
+                        deployed_active_gens.insert(entry.generation);
+                    }
                 }
+                GenerationAction::Rollback => {
+                    if entry.generation > 0 && !deployed_active_gens.contains(&entry.generation) {
+                        errs.push(RefusalReason::InvalidLedgerEntry {
+                            line: idx + 1,
+                            reason: format!(
+                                "ghost rollback references undeployed generation {}",
+                                entry.generation
+                            ),
+                        });
+                    } else if entry.generation > 0 && current_active_gen == Some(entry.generation) {
+                        errs.push(RefusalReason::InvalidLedgerEntry {
+                            line: idx + 1,
+                            reason: format!(
+                                "self-rollback to current active generation {}",
+                                entry.generation
+                            ),
+                        });
+                    }
+                }
+            }
+
+            if entry.generation > max_seen_gen {
+                max_seen_gen = entry.generation;
+            }
+            if entry.generation > 0 && entry.result.is_active_transition() {
+                current_active_gen = Some(entry.generation);
             }
         }
 
@@ -1343,8 +1387,9 @@ impl GenerationLedger {
         if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
-    /// Strictly append a validated entry, enforcing single target, monotonicity on
-    /// `Deploy`, and no conflicting duplicate generation IDs.
+    /// Strictly append a validated entry, enforcing single target, monotonicity across
+    /// all entry kinds, no ghost/self rollbacks, and no conflicting duplicate generation IDs
+    /// (checked against ALL existing entries sharing that generation ID).
     pub fn append(&mut self, entry: GenerationEntry) -> Result<(), Vec<RefusalReason>> {
         entry.validate()?;
         if let Some(first) = self.entries.first()
@@ -1355,38 +1400,67 @@ impl GenerationLedger {
                 found: entry.target,
             }]);
         }
-        if let Some(existing) = self
+        if self
             .entries
             .iter()
-            .find(|e| e.generation == entry.generation)
-            && existing.conflicts_with(&entry)
+            .any(|e| e.generation == entry.generation && e.conflicts_with(&entry))
         {
             return Err(vec![RefusalReason::ConflictingGeneration {
                 generation: entry.generation,
                 reason: "appended entry disagrees with existing generation record".into(),
             }]);
         }
-        if entry.action == GenerationAction::Deploy
-            && let Some(prev_max) = self
-                .entries
-                .iter()
-                .filter(|e| e.action == GenerationAction::Deploy)
-                .map(|e| e.generation)
-                .max()
-            && entry.generation <= prev_max
-        {
-            return Err(vec![RefusalReason::NonMonotonicGeneration {
-                previous: prev_max,
-                found: entry.generation,
-            }]);
+        match entry.action {
+            GenerationAction::Deploy => {
+                if let Some(prev_max) = self.entries.iter().map(|e| e.generation).max()
+                    && entry.generation <= prev_max
+                {
+                    return Err(vec![RefusalReason::NonMonotonicGeneration {
+                        previous: prev_max,
+                        found: entry.generation,
+                    }]);
+                }
+            }
+            GenerationAction::Rollback => {
+                let target_exists = self.entries.iter().any(|e| {
+                    e.action == GenerationAction::Deploy
+                        && e.generation == entry.generation
+                        && e.result.is_active_transition()
+                });
+                if !target_exists {
+                    return Err(vec![RefusalReason::InvalidLedgerEntry {
+                        line: self.entries.len() + 1,
+                        reason: format!(
+                            "ghost rollback references undeployed generation {}",
+                            entry.generation
+                        ),
+                    }]);
+                }
+                let current_active = self
+                    .entries
+                    .iter()
+                    .rev()
+                    .find(|e| e.generation > 0 && e.result.is_active_transition())
+                    .map(|e| e.generation);
+                if current_active == Some(entry.generation) {
+                    return Err(vec![RefusalReason::InvalidLedgerEntry {
+                        line: self.entries.len() + 1,
+                        reason: format!(
+                            "self-rollback to current active generation {}",
+                            entry.generation
+                        ),
+                    }]);
+                }
+            }
         }
         self.entries.push(entry);
         Ok(())
     }
 
     /// Fold successful activation events into `(current, previous)` ignoring failed
-    /// deploys. `previous` excludes `current.generation` AND any conflicting duplicate
-    /// generation IDs (fail-closed rollback safety).
+    /// deploys. Fails closed returning `(None, None)` if the active head generation is
+    /// poisoned by conflicting entries, and `previous` excludes `current.generation`
+    /// and any conflicting duplicate generation IDs.
     pub fn current_and_previous(&self) -> (Option<&GenerationEntry>, Option<&GenerationEntry>) {
         let conflicts = self.conflicting_generations();
         let mut by_gen: BTreeMap<u64, &GenerationEntry> = BTreeMap::new();
@@ -1403,6 +1477,9 @@ impl GenerationLedger {
         let Some(&current_gen) = history.last() else {
             return (None, None);
         };
+        if conflicts.contains(&current_gen) {
+            return (None, None);
+        }
         let current = by_gen.get(&current_gen).copied();
         let prev_gen = history
             .iter()
@@ -1415,7 +1492,7 @@ impl GenerationLedger {
     }
 
     /// Compute the deterministic rollback candidate, disqualifying conflicting
-    /// duplicate generation IDs and reporting explicit refusals when none exists.
+    /// duplicate generation IDs and refusing when the active head itself conflicts.
     pub fn rollback_candidate(&self, unit: &str) -> Result<&GenerationEntry, RefusalReason> {
         let conflicts = self.conflicting_generations();
         let mut by_gen: BTreeMap<u64, &GenerationEntry> = BTreeMap::new();
@@ -1432,6 +1509,12 @@ impl GenerationLedger {
         let Some(&current_gen) = history.last() else {
             return Err(RefusalReason::NoCurrentGeneration { unit: unit.into() });
         };
+        if conflicts.contains(&current_gen) {
+            return Err(RefusalReason::ConflictingGeneration {
+                generation: current_gen,
+                reason: "current generation has conflicting entries".into(),
+            });
+        }
 
         let mut disqualified = Vec::new();
         let mut seen_disq = BTreeSet::new();
@@ -1508,7 +1591,8 @@ pub fn is_clean_release_version(version: &str) -> bool {
 }
 
 /// Parse a `release-attestation:v1` block strictly (fail-closed on any malformation,
-/// duplicate field, non-`success` run conclusion, invalid semver, or non-40-hex commit).
+/// duplicate field, non-`success` run conclusion, invalid semver, non-40-hex commit,
+/// or run `head_sha` mismatching `commit`).
 pub fn parse_attestation(message: &str) -> Option<AttestationBlock> {
     if message.is_empty() {
         return None;
@@ -1564,7 +1648,10 @@ pub fn parse_attestation(message: &str) -> Option<AttestationBlock> {
     if !is_clean_release_version(&version) || !is_valid_git_commit_sha(&commit) {
         return None;
     }
-    if runs.iter().any(|r| r.conclusion != "success") {
+    if runs
+        .iter()
+        .any(|r| r.conclusion != "success" || r.head_sha != commit)
+    {
         return None;
     }
     Some(AttestationBlock {
@@ -1958,13 +2045,20 @@ pub fn plan_host_deploy(
     }
 
     let (current, previous) = ledger.current_and_previous();
-    let next_id = ledger.next_generation_id();
+    let next_id = match ledger.next_generation_id() {
+        Some(id) => Some(id),
+        None => {
+            refusals.push(RefusalReason::GenerationIdOverflow { max: u64::MAX });
+            None
+        }
+    };
     let profile_link = manifest.profile_link();
     let unit_name = manifest.unit_name();
     let timer_unit_name = manifest.timer_unit_name();
     let diff = previous_manifest.map(|prev| diff_manifests(prev, manifest));
 
     let steps = if refusals.is_empty() {
+        let next_id = next_id.expect("checked empty refusals");
         let mut s = vec![
             format!("build the service package: {}", manifest.package),
             format!(
@@ -2031,7 +2125,7 @@ pub fn plan_host_deploy(
         activation_supported: manifest.host_class.is_host_activatable(),
         target: target_filter.map(str::to_string),
         current_generation: current.map(|e| e.generation),
-        target_generation: Some(next_id),
+        target_generation: next_id,
         rollback_generation: previous.map(|e| e.generation),
         profile_link,
         unit_name,
@@ -2043,8 +2137,8 @@ pub fn plan_host_deploy(
     }
 }
 
-/// Produce a deterministic, I/O-free host rollback plan that disqualifies conflicting
-/// duplicate generation entries.
+/// Produce a deterministic, I/O-free host rollback plan that fails closed on any
+/// ledger integrity error including conflicting duplicate generation entries.
 pub fn plan_host_rollback(
     manifest: &HostManifest,
     ledger: &GenerationLedger,
@@ -2055,12 +2149,7 @@ pub fn plan_host_rollback(
         refusals.append(&mut v);
     }
     if let Err(mut v) = ledger.verify_integrity(Some(&manifest.unit)) {
-        // Conflicting generations are also surfaced directly on the rollback refusal path
-        // without blocking us from computing a clean older rollback candidate if one exists.
-        refusals.extend(
-            v.drain(..)
-                .filter(|r| !matches!(r, RefusalReason::ConflictingGeneration { .. })),
-        );
+        refusals.append(&mut v);
     }
     if let Some(req) = target_filter
         && !manifest.targets.iter().any(|t| t == req)
@@ -2194,7 +2283,7 @@ pub fn is_valid_immutable_sha(s: &str) -> bool {
 }
 
 pub fn has_control_chars(s: &str) -> bool {
-    s.chars().any(|c| (c as u32) < 32 || (c as u32) == 127)
+    s.chars().any(char::is_control)
 }
 
 fn has_path_traversal(s: &str) -> bool {
@@ -2256,6 +2345,10 @@ fn is_canonical_decimal(s: &str) -> bool {
     !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn is_valid_port(port_s: &str) -> bool {
+    is_canonical_decimal(port_s) && port_s.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
 pub fn is_valid_health_check_url(url: &str) -> bool {
     if has_control_chars(url) || url.chars().any(char::is_whitespace) {
         return false;
@@ -2275,7 +2368,7 @@ pub fn is_valid_health_check_url(url: &str) -> bool {
         let Some((ipv6, tail)) = after_bracket.split_once(']') else {
             return false;
         };
-        if ipv6.is_empty() {
+        if ipv6.parse::<core::net::Ipv6Addr>().is_err() {
             return false;
         }
         if tail.is_empty() {
@@ -2284,15 +2377,15 @@ pub fn is_valid_health_check_url(url: &str) -> bool {
         let Some(port_s) = tail.strip_prefix(':') else {
             return false;
         };
-        return port_s.parse::<u16>().is_ok_and(|p| p > 0);
+        return is_valid_port(port_s);
     }
     if let Some((host, port_s)) = authority.split_once(':') {
-        if host.is_empty() || port_s.contains(':') {
+        if host.is_empty() || host.contains(['[', ']']) || port_s.contains(':') {
             return false;
         }
-        port_s.parse::<u16>().is_ok_and(|p| p > 0)
+        is_valid_port(port_s)
     } else {
-        true
+        !authority.contains(['[', ']'])
     }
 }
 
@@ -2332,11 +2425,13 @@ fn validate_exec_commands(
 // --- JSON duplicate-key-rejecting parser ------------------------------------
 
 /// Parse JSON text into `serde_json::Value` while rejecting duplicate keys inside
-/// any object at any nesting depth (mirrors `deploy.py`'s `_no_duplicate_keys`).
+/// any object at any nesting depth up to `MAX_JSON_DEPTH` (mirrors `deploy.py`'s
+/// `_no_duplicate_keys`).
 pub fn parse_json_no_duplicates(input: &str) -> Result<Value, RefusalReason> {
     let mut parser = StrictJsonParser {
         bytes: input.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     let val = parser.parse_value()?;
     parser.skip_ws();
@@ -2351,6 +2446,7 @@ pub fn parse_json_no_duplicates(input: &str) -> Result<Value, RefusalReason> {
 struct StrictJsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> StrictJsonParser<'a> {
@@ -2382,8 +2478,25 @@ impl<'a> StrictJsonParser<'a> {
         }
     }
 
+    fn enter_container(&mut self) -> Result<(), RefusalReason> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err(RefusalReason::InvalidJson {
+                detail: format!("JSON nesting depth exceeds maximum of {MAX_JSON_DEPTH}"),
+            });
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     fn parse_object(&mut self) -> Result<Value, RefusalReason> {
+        self.enter_container()?;
         self.pos += 1; // '{'
+        let res = self.parse_object_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_object_inner(&mut self) -> Result<Value, RefusalReason> {
         let mut map = Map::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
@@ -2427,7 +2540,14 @@ impl<'a> StrictJsonParser<'a> {
     }
 
     fn parse_array(&mut self) -> Result<Value, RefusalReason> {
+        self.enter_container()?;
         self.pos += 1; // '['
+        let res = self.parse_array_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_array_inner(&mut self) -> Result<Value, RefusalReason> {
         let mut arr = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
@@ -3157,6 +3277,369 @@ mod tests {
         assert!(!p_cf.allowed);
         assert!(!p_cf.activation_supported);
         assert_eq!(p_cf.refusals[0].code(), "unsupported-activation-class");
+    }
+
+    /// Oracle: `StrictJsonParser` safety bound — MAX_JSON_DEPTH allows 64 and rejects deeper nesting without stack overflow.
+    #[test]
+    fn json_parser_enforces_max_nesting_depth_without_stack_overflow() {
+        let ok_arr = format!(
+            "{}{}",
+            "[".repeat(MAX_JSON_DEPTH),
+            "]".repeat(MAX_JSON_DEPTH)
+        );
+        assert!(parse_json_no_duplicates(&ok_arr).is_ok());
+
+        let deep_arr = format!(
+            "{}{}",
+            "[".repeat(MAX_JSON_DEPTH + 1),
+            "]".repeat(MAX_JSON_DEPTH + 1)
+        );
+        assert!(matches!(
+            parse_json_no_duplicates(&deep_arr),
+            Err(RefusalReason::InvalidJson { .. })
+        ));
+
+        let ok_obj = format!(
+            "{}0{}",
+            r#"{"a":"#.repeat(MAX_JSON_DEPTH),
+            "}".repeat(MAX_JSON_DEPTH)
+        );
+        assert!(parse_json_no_duplicates(&ok_obj).is_ok());
+
+        let deep_obj = format!(
+            "{}0{}",
+            r#"{"a":"#.repeat(MAX_JSON_DEPTH + 1),
+            "}".repeat(MAX_JSON_DEPTH + 1)
+        );
+        assert!(matches!(
+            parse_json_no_duplicates(&deep_obj),
+            Err(RefusalReason::InvalidJson { .. })
+        ));
+
+        // Challenger repro 1a: depth 50_000 array must return InvalidJson cleanly (no SIGABRT).
+        let huge_arr = format!("{}{}", "[".repeat(50_000), "]".repeat(50_000));
+        assert!(matches!(
+            parse_json_no_duplicates(&huge_arr),
+            Err(RefusalReason::InvalidJson { .. })
+        ));
+
+        // Challenger repro 1b: depth 15_000 array on a 2 MiB stack thread must return InvalidJson cleanly.
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let nested = format!("{}{}", "[".repeat(15_000), "]".repeat(15_000));
+                parse_json_no_duplicates(&nested)
+            })
+            .expect("spawn 2 MiB thread");
+        let thread_res = handle.join().expect("thread should not panic or abort");
+        assert!(matches!(thread_res, Err(RefusalReason::InvalidJson { .. })));
+    }
+
+    /// Oracle: Challenger repro 2 — conflicting head generation fails closed and is permutation-invariant.
+    #[test]
+    fn rollback_and_ledger_fail_closed_on_conflicting_head_and_permutations() {
+        let m = sample_manifest();
+        let e1 = gen_entry(
+            1,
+            "/nix/store/pkg-1",
+            SHA_A,
+            GenerationAction::Deploy,
+            GenerationResult::Activated,
+        );
+        let e2a = gen_entry(
+            2,
+            "/nix/store/pkg-2a",
+            SHA_B,
+            GenerationAction::Deploy,
+            GenerationResult::Activated,
+        );
+        let e2b = gen_entry(
+            2,
+            "/nix/store/pkg-2b",
+            SHA_C,
+            GenerationAction::Rollback,
+            GenerationResult::RolledBack,
+        );
+
+        let ab = GenerationLedger::from_entries(vec![e1.clone(), e2a.clone(), e2b.clone()]);
+        let ba = GenerationLedger::from_entries(vec![e1.clone(), e2b, e2a]);
+
+        assert_eq!(ab.current_and_previous(), (None, None));
+        assert_eq!(ba.current_and_previous(), (None, None));
+        assert!(matches!(
+            ab.rollback_candidate("queue-broker"),
+            Err(RefusalReason::ConflictingGeneration { generation: 2, .. })
+        ));
+        assert!(matches!(
+            ba.rollback_candidate("queue-broker"),
+            Err(RefusalReason::ConflictingGeneration { generation: 2, .. })
+        ));
+
+        let plan_ab = plan_host_rollback(&m, &ab, None);
+        let plan_ba = plan_host_rollback(&m, &ba, None);
+        assert!(!plan_ab.allowed);
+        assert!(!plan_ba.allowed);
+        assert_eq!(plan_ab.current_generation, None);
+        assert_eq!(plan_ba.current_generation, None);
+        assert_eq!(plan_ab.target_generation, None);
+        assert_eq!(plan_ba.target_generation, None);
+        assert!(plan_ab.refusals.iter().any(|r| matches!(
+            r,
+            RefusalReason::ConflictingGeneration { generation: 2, .. }
+        )));
+        assert!(plan_ba.refusals.iter().any(|r| matches!(
+            r,
+            RefusalReason::ConflictingGeneration { generation: 2, .. }
+        )));
+        assert!(plan_ba.refusals.iter().any(|r| matches!(
+            r,
+            RefusalReason::NonMonotonicGeneration {
+                previous: 2,
+                found: 2
+            }
+        )));
+
+        // Non-head conflict also causes plan_host_rollback to fail closed.
+        let non_head = GenerationLedger::from_entries(vec![
+            e1,
+            gen_entry(
+                1,
+                "/nix/store/pkg-1-tampered",
+                SHA_B,
+                GenerationAction::Deploy,
+                GenerationResult::Activated,
+            ),
+            gen_entry(
+                2,
+                "/nix/store/pkg-2",
+                SHA_C,
+                GenerationAction::Deploy,
+                GenerationResult::Activated,
+            ),
+        ]);
+        let plan_nh = plan_host_rollback(&m, &non_head, None);
+        assert!(!plan_nh.allowed);
+        assert!(plan_nh.refusals.iter().any(|r| matches!(
+            r,
+            RefusalReason::ConflictingGeneration { generation: 1, .. }
+        )));
+    }
+
+    /// Oracle: Ledger invariants — reject ghost rollback, self-rollback, cross-kind non-monotonicity, and append onto conflicted generation.
+    #[test]
+    fn ledger_rejects_ghost_self_rollback_cross_kind_non_monotonic_and_conflicting_append() {
+        let e1 = gen_entry(
+            1,
+            "/nix/store/pkg-1",
+            SHA_A,
+            GenerationAction::Deploy,
+            GenerationResult::Activated,
+        );
+
+        // Ghost rollback to undeployed gen 99.
+        let ghost = gen_entry(
+            99,
+            "/nix/store/pkg-99",
+            SHA_B,
+            GenerationAction::Rollback,
+            GenerationResult::RolledBack,
+        );
+        let ghost_ledger = GenerationLedger::from_entries(vec![e1.clone(), ghost.clone()]);
+        assert!(ghost_ledger.verify_integrity(Some("queue-broker")).is_err());
+
+        let mut app_ghost = GenerationLedger::from_entries(vec![e1.clone()]);
+        assert!(app_ghost.append(ghost).is_err());
+
+        // Ghost rollback to a failed deploy.
+        let failed_2 = gen_entry(
+            2,
+            "/nix/store/pkg-2",
+            SHA_B,
+            GenerationAction::Deploy,
+            GenerationResult::Failed,
+        );
+        let rb_failed_2 = gen_entry(
+            2,
+            "/nix/store/pkg-2",
+            SHA_B,
+            GenerationAction::Rollback,
+            GenerationResult::RolledBack,
+        );
+        let mut failed_ledger = GenerationLedger::from_entries(vec![e1.clone(), failed_2]);
+        assert!(failed_ledger.append(rb_failed_2.clone()).is_err());
+        let raw_failed = GenerationLedger::from_entries(vec![
+            e1.clone(),
+            gen_entry(
+                2,
+                "/nix/store/pkg-2",
+                SHA_B,
+                GenerationAction::Deploy,
+                GenerationResult::Failed,
+            ),
+            rb_failed_2,
+        ]);
+        assert!(raw_failed.verify_integrity(Some("queue-broker")).is_err());
+
+        // Self-rollback (1 -> 1).
+        let self_rb = gen_entry(
+            1,
+            "/nix/store/pkg-1",
+            SHA_A,
+            GenerationAction::Rollback,
+            GenerationResult::RolledBack,
+        );
+        let mut self_ledger = GenerationLedger::from_entries(vec![e1.clone()]);
+        assert!(self_ledger.append(self_rb.clone()).is_err());
+        let raw_self = GenerationLedger::from_entries(vec![e1.clone(), self_rb]);
+        assert!(raw_self.verify_integrity(Some("queue-broker")).is_err());
+
+        // Non-monotonic Deploy after higher Rollback entry.
+        let cross_kind = GenerationLedger::from_entries(vec![
+            e1.clone(),
+            gen_entry(
+                5,
+                "/nix/store/pkg-5",
+                SHA_B,
+                GenerationAction::Rollback,
+                GenerationResult::RolledBack,
+            ),
+            gen_entry(
+                3,
+                "/nix/store/pkg-3",
+                SHA_C,
+                GenerationAction::Deploy,
+                GenerationResult::Activated,
+            ),
+        ]);
+        let errs = cross_kind
+            .verify_integrity(Some("queue-broker"))
+            .unwrap_err();
+        assert!(errs.iter().any(|r| matches!(
+            r,
+            RefusalReason::NonMonotonicGeneration {
+                previous: 5,
+                found: 3
+            }
+        )));
+
+        // append(1a) onto conflicting [1a, 1b] must fail closed.
+        let e1b = gen_entry(
+            1,
+            "/nix/store/pkg-1b",
+            SHA_B,
+            GenerationAction::Deploy,
+            GenerationResult::Activated,
+        );
+        let mut conflicted = GenerationLedger::from_entries(vec![e1.clone(), e1b]);
+        let err = conflicted.append(e1).unwrap_err();
+        assert_eq!(err[0].code(), "conflicting-generation");
+    }
+
+    /// Oracle: Challenger repro 3 — generation ID at u64::MAX must never saturate/reuse.
+    #[test]
+    fn generation_id_overflow_refuses_plan_host_deploy() {
+        assert_eq!(GenerationLedger::new().next_generation_id(), Some(1));
+
+        let max_ledger = GenerationLedger::from_entries(vec![gen_entry(
+            u64::MAX,
+            "/nix/store/pkg-max",
+            SHA_A,
+            GenerationAction::Deploy,
+            GenerationResult::Activated,
+        )]);
+        assert_eq!(max_ledger.next_generation_id(), None);
+        assert_eq!(
+            max_ledger.summary_json("queue-broker")["nextGeneration"],
+            Value::Null
+        );
+
+        let plan = plan_host_deploy(&sample_manifest(), &max_ledger, None, None, None);
+        assert!(!plan.allowed);
+        assert_eq!(plan.target_generation, None);
+        assert!(
+            plan.refusals
+                .iter()
+                .any(|r| matches!(r, RefusalReason::GenerationIdOverflow { max: u64::MAX }))
+        );
+    }
+
+    /// Oracle: Challenger repro 4 — C1 control characters (U+0080..=U+009F) rejected across all fields.
+    #[test]
+    fn c1_control_chars_rejected_across_manifest_fields() {
+        for c in ['\u{0085}', '\u{009B}', '\u{009F}'] {
+            assert!(has_control_chars(&format!("a{c}b")));
+
+            let mut m_arg = sample_manifest();
+            m_arg.args = vec![format!("flag{c}")];
+            assert!(m_arg.validate().is_err());
+
+            let mut m_env_k = sample_manifest();
+            m_env_k.environment.insert(format!("K{c}"), "v".into());
+            assert!(m_env_k.validate().is_err());
+
+            let mut m_env_v = sample_manifest();
+            m_env_v.environment.insert("K".into(), format!("v{c}"));
+            assert!(m_env_v.validate().is_err());
+
+            let mut m_sec = sample_manifest();
+            m_sec.secrets = vec![format!("sec{c}")];
+            assert!(m_sec.validate().is_err());
+
+            let mut m_wd = sample_manifest();
+            m_wd.working_directory = Some(format!("/srv/app{c}"));
+            assert!(m_wd.validate().is_err());
+
+            let mut m_hc = sample_manifest();
+            m_hc.health_check = Some(format!("http://127.0.0.1:4801/h{c}"));
+            assert!(m_hc.validate().is_err());
+        }
+    }
+
+    /// Oracle: Challenger repro 5 — healthCheck rejects signed/leading-zero ports and invalid IPv6 literals.
+    #[test]
+    fn health_check_url_rejects_malformed_ports_and_ipv6() {
+        let valid = [
+            "http://127.0.0.1:4801/healthz",
+            "https://[::1]:443/health",
+            "http://[::1]/health",
+            "http://[2001:db8::1]:8080/health",
+            "http://localhost/health",
+            "http://example.com:65535/h",
+        ];
+        for url in valid {
+            assert!(is_valid_health_check_url(url), "expected valid: {url}");
+        }
+
+        let invalid = [
+            "http://host:+80/health",
+            "https://[::1]:+443/health",
+            "http://host:00080/health",
+            "http://[::1]:00443/health",
+            "http://[not!an:ipv6]/health",
+            "http://[::1]junk/health",
+            "http://host:0/health",
+            "http://host:65536/health",
+            "http://host:80:90/health",
+            "http://host]bad/health",
+            "http://host[bad/health",
+            "http:///health",
+        ];
+        for url in invalid {
+            assert!(!is_valid_health_check_url(url), "expected invalid: {url}");
+        }
+    }
+
+    /// Oracle: Reviewer nit — parse_attestation fails closed when any run.head_sha mismatches block commit.
+    #[test]
+    fn parse_attestation_rejects_mismatched_run_head_sha() {
+        let mismatched = format!(
+            "release-attestation:v1\n\
+             app: fleet\n\
+             version: 0.1.0\n\
+             commit: {SHA_A}\n\
+             run: fleet rust tests 123456 success {SHA_B}\n"
+        );
+        assert_eq!(parse_attestation(&mismatched), None);
     }
 
     proptest! {
