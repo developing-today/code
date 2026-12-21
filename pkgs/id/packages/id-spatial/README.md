@@ -98,3 +98,9 @@ overlap; a valid empty group costs zero.
 visible cells in a nonempty half-open viewport. The rectangle must be
 wholly in bounds; it is not silently clipped. The supplied map is not
 changed and no observations or live vision are inferred.
+
+`Visibility.visible_prefix(bounds, start, finish, max_cells, opaque)`
+reports the first blocker together with the unblocked ray prefix for
+previews. It includes the origin but omits an obstructed interior tile
+or a corner-blocked step. A clear ray includes its endpoint. The full
+trace must fit the budget; it is not a partial or field-of-view scan.

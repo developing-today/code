@@ -44,3 +44,24 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    ray_bounds = { columns: 4, rows: 4 }
+    origin = { x: 0, y: 0 }
+    end_cell = { x: 3, y: 0 }
+    match (
+        Visibility.visible_prefix(ray_bounds, origin, end_cell, 4, |tile| tile.x == 2),
+        Visibility.visible_prefix(ray_bounds, origin, end_cell, 4, |tile| tile.x == 3),
+        Visibility.visible_prefix(ray_bounds, origin, { x: 2, y: 2 }, 3, |tile| tile.x + tile.y == 1),
+        Visibility.visible_prefix(ray_bounds, origin, end_cell, 3, |_| crash "trace budget comes first"),
+    ) {
+        (Ok(blocked), Ok(clear_ray), Ok(corner), Err(_)) => match (blocked.hit, clear_ray.hit, corner.hit) {
+            (Visibility.Hit.BlockedAt(tile), Visibility.Hit.Clear, Visibility.Hit.CornerBlocked(_, _)) =>
+                tile.x == 2 and List.map(blocked.cells, |cell| cell.x) == [0, 1]
+                and List.map(clear_ray.cells, |cell| cell.x) == [0, 1, 2, 3]
+                and List.map(corner.cells, |cell| (cell.x, cell.y)) == [(0, 0)]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
