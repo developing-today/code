@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 2
+last-modified: 2026-12-21
+revision: 3
 ---
 
 # Programme Status & Tracking Hub
@@ -34,7 +34,7 @@ Central living dashboard for managing status, ownership, branches, PRs, issues, 
 | **ROC Arcade Catalog & Program (`#28437`, `#28315`)** | `IN_PROGRESS` | Docs PR `#28654` (`cabda43f`); Draft PR `#28655` | #28437, #28438, #28443–#28455, #28315–#28324 | `roc` compiler absent locally (`#28655` CI-gated) | `cabda43f` | Run Roc CI on `#28655` (`#28662`); expand remaining per-game docs from `TEMPLATE.md` |
 | **Drive Patch-Series Exchange (`#20785`)** | `IN_PROGRESS` | PRs `#28657`/`#28681`/`#28684`/`#28685` (**62 landed**); Drafts `#28683`/`#28686` | #20785, #28658, #28662, #28687, #27621–#27623 | 264 `#21513` `b398–b463` held (`1Uze7kiegjxSH7YDRBq9MPvHcFmzaPuvc`); `roc`/`zig`/Gradle absent offline | `a46019c6` | Run CI-gate runner (`#28662`) on Draft PRs `#28655`/`#28683`/`#28686`; Drew reviews 264 held `#21513` |
 | **Atlas Cross-Linking (`#8983`, `#9091`)** | `VERIFIED_DONE` | `doc/living/atlas-v1-design-set-ledger.md` (r10), `doc/atlas-sources-inventory.md` | #8983, #9091, #28661 | None | Wave 5 PR | Implement BM25 + `[[` bridge (`#28661`) |
-| **Turso + Cloudflare (`#8805`)** | `BLOCKED` | `doc/living/turso-cloudflare-integration.md` | #8805, #5468, #6581, #5690–#5693 | Missing `turso` CLI and `TURSO_API_TOKEN`/`TURSO_AUTH_TOKEN`/`LIBSQL_AUTH_TOKEN` | `5df45a58` | Keep declarative integration docs current; live DB checks wait on Turso credentials |
+| **Turso + Cloudflare (`#6581`)** | `BLOCKED` | `doc/living/turso-cloudflare-integration.md` | #6581 (open), #5690 (open); closed: #8805 (design register), #5468 (storage surge), #5691–#5693 | Missing `turso` CLI and `TURSO_API_TOKEN`/`TURSO_AUTH_TOKEN`/`LIBSQL_AUTH_TOKEN` | `5df45a58` | Track open migration work on #6581 / #5690; live DB checks wait on Turso credentials |
 | **Multi-Transport Reach (`#13926`)** | `GAP` | Design/queue stage | #13926, #13929 | No active lane dispatched | `5df45a58` | Cross-link in research catalog (`protocols-standards/` & `topics-concepts/`) |
 | **Recursive Research Catalog** | `IN_PROGRESS` | `doc/living/research-catalog/` | #18437, #28437 (new root epic queued in Wave 5) | None | `5df45a58` | Execute Passes 1 & 2 over games, tools, protocols, concepts, and crosscutting concerns |
 
@@ -58,7 +58,7 @@ Items discovered during audits and research passes are queued here and worked th
 | `IN_PROGRESS` | Roc Language & Compiler (`nightly` / `0.1.0`) | Software / Tool | #18437, #28315 | [`../research-catalog/software-tools/roc.md`](../research-catalog/software-tools/roc.md) | Wave 1 seed | Enrich with cross-links in Wave 5 |
 | `IN_PROGRESS` | Iroh P2P Stack (`iroh`, `iroh-blobs`, `iroh-relay`) | Software / Tool | #13926, #28444 | [`../research-catalog/software-tools/iroh.md`](../research-catalog/software-tools/iroh.md) | Wave 1 seed | Cross-link multi-transport & DHT discovery |
 | `IN_PROGRESS` | Cloudflare `workerd` & Durable Objects | Software / Tool | #27686, #28444 | [`../research-catalog/software-tools/cloudflare-workerd.md`](../research-catalog/software-tools/cloudflare-workerd.md) | Wave 1 seed | Update with live `id-hosted-worker` deployment facts in Wave 3/5 |
-| `IN_PROGRESS` | Turso / libSQL | Software / Tool | #8805, #5468 | [`../research-catalog/software-tools/turso-libsql.md`](../research-catalog/software-tools/turso-libsql.md) | Wave 1 seed | Cross-link Hrana & embedded replicas in Wave 5 |
+| `IN_PROGRESS` | Turso / libSQL | Software / Tool | #6581, #5690 (closed: #8805, #5468) | [`../research-catalog/software-tools/turso-libsql.md`](../research-catalog/software-tools/turso-libsql.md) | Wave 1 seed | Cross-link Hrana & embedded replicas in Wave 5 |
 | `IN_PROGRESS` | ProseMirror | Software / Tool | #28444, #28273 | [`../research-catalog/software-tools/prosemirror.md`](../research-catalog/software-tools/prosemirror.md) | Wave 1 seed | Compare vs CRDTs in Wave 5 |
 | `IN_PROGRESS` | `mcpx` MCP Multiplexer | Software / Tool | #8993, #12459 | [`../research-catalog/software-tools/mcpx.md`](../research-catalog/software-tools/mcpx.md) | Wave 1 seed | Link Code Mode & session leasing |
 | `GAP` | `agent-fs` (shared filesystem for AI agents) | Software / Tool | `#28663`, `#28659` | [`../research-catalog/software-tools/agent-fs.md`](../research-catalog/software-tools/agent-fs.md) | Census `look-into-agent-fs-and-llm-wiki-further` | Dedicated research run & ID graph comparison |
@@ -80,7 +80,7 @@ Items discovered during audits and research passes are queued here and worked th
 | `IN_PROGRESS` | Fail-Closed Security & Jurisdiction Isolation | Crosscutting | #27686, #3401, #9935 | [`../research-catalog/crosscutting/security-fail-closed-jurisdictions.md`](../research-catalog/crosscutting/security-fail-closed-jurisdictions.md) | Wave 1 seed | Update with Wave 3 R2 jurisdiction probe |
 | `IN_PROGRESS` | Offline Continuity & Reconnect Revalidation | Crosscutting | #27665, #28175 | [`../research-catalog/crosscutting/offline-sync-revalidation.md`](../research-catalog/crosscutting/offline-sync-revalidation.md) | Wave 1 seed | Link SW fetch-disconnect finding |
 | `IN_PROGRESS` | Testing Doctrine (PBT, MBT, Named Oracles) | Crosscutting | #25896, `AGENTS.md` | [`../research-catalog/crosscutting/testing-doctrine-pbt-mbt.md`](../research-catalog/crosscutting/testing-doctrine-pbt-mbt.md) | Wave 1 seed | Track CI gating for `.roc`/`org.json` |
-| `IN_PROGRESS` | Declarative Cloudflare & Turso Deployment | Crosscutting | #27686, #8805 | [`../research-catalog/crosscutting/declarative-cf-turso-deploy.md`](../research-catalog/crosscutting/declarative-cf-turso-deploy.md) | Wave 1 seed | Document MCP deploy + Surface 7 rule |
+| `IN_PROGRESS` | Declarative Cloudflare & Turso Deployment | Crosscutting | #27686, #6581 (closed: #8805) | [`../research-catalog/crosscutting/declarative-cf-turso-deploy.md`](../research-catalog/crosscutting/declarative-cf-turso-deploy.md) | Wave 1 seed | Document MCP deploy + Surface 7 rule |
 
 | `GAP` | WebTransport vs WebRTC Data Channels | Protocol / Standard | `#28664`, `#28659` | [`../research-catalog/protocols-standards/webtransport-webrtc.md`](../research-catalog/protocols-standards/webtransport-webrtc.md) | Wave 5 Pass 1 | Dedicated research run |
 | `GAP` | WASI Preview 2 / Component Model | Protocol / Standard | `#28665`, `#28659` | [`../research-catalog/protocols-standards/wasi-preview2-component-model.md`](../research-catalog/protocols-standards/wasi-preview2-component-model.md) | Wave 5 Pass 1 | Dedicated research run |
@@ -100,3 +100,4 @@ Items discovered during audits and research passes are queued here and worked th
 
 - r1 (2026-12-20): Initial living Programme Status & Tracking Hub created in Wave 1 with dashboard, live Cloudflare snapshot, and seeded Recursive Exploration Queue.
 - r2 (2026-12-20): Wave 2–5 update — merged PRs `#28651`, `#28652`, `#28654`, `#28656`, `#28657`, `#28681`, `#28684`, `#28685`; Draft PRs `#28655`, `#28683`, `#28686`; live `id-hosted-worker` proof; Epics `#28658`/`#28659`; issues `#28660`–`#28669`, `#28687`; Pass 1 (+8 starter drafts) & Pass 2 (+5 queued discoveries).
+- r3 (2026-12-21): Corrected Turso + Cloudflare issue citations (`#6581`, `#5690` open; `#8805` design register, `#5468` storage surge, and `#5691`–`#5693` verified closed via `gh issue view`).
