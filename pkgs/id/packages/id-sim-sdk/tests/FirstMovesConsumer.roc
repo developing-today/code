@@ -130,27 +130,27 @@ expect {
     obstacle_patterns = List.map_with_index(List.repeat(Bool.True, 16), |_, pattern_id|
         bits(List.keep_if(obstacle_slots, |cell_id| cell_id == 0 or cell_id == 63
             or ((cell_id * 13 + (cell_id / 8) * pattern_id + pattern_id * 3) % 17) >= 4)))
-    targets = bits([0, 63])
+    oracle_goals = bits([0, 63])
     List.all(obstacle_patterns, |terrain| List.all(obstacle_slots, |origin|
-        match (BitBoard.shortest_steps(bits([origin]), targets, terrain), BitBoard.shortest_path(origin, targets, terrain, 64)) {
+        match (BitBoard.shortest_steps(bits([origin]), oracle_goals, terrain), BitBoard.shortest_path(origin, oracle_goals, terrain, 64)) {
             (Err(Unreachable), Err(BitBoard.PathFailure.Unreachable)) => Bool.True
             (Ok(distance), Ok(path)) => {
                 valid_slots = List.all(path, |s| BitBoard.contains(terrain, s) ?? Bool.False)
                 steps = List.map_with_index(List.take_first(path, distance), |s, step_index| {
                     next_slot = List.get(path, step_index + 1) ?? 64
-                    match BitBoard.shortest_first_moves(s, targets, terrain) {
+                    match BitBoard.shortest_first_moves(s, oracle_goals, terrain) {
                         Ok(moves) => cardinal_edge(s, next_slot) and (BitBoard.contains(moves, next_slot) ?? Bool.False)
                             and !List.any(List.take_first(obstacle_slots, next_slot), |earlier|
                                 BitBoard.contains(moves, earlier) ?? Bool.False)
                         _ => Bool.False
                     }
                 })
-                refused = match BitBoard.shortest_path(origin, targets, terrain, distance) {
+                refused = match BitBoard.shortest_path(origin, oracle_goals, terrain, distance) {
                     Err(BitBoard.PathFailure.OverBudget) => Bool.True
                     _ => Bool.False
                 }
                 List.len(path) == distance + 1 and (List.get(path, 0) ?? 64) == origin
-                    and (BitBoard.contains(targets, List.get(path, distance) ?? 64) ?? Bool.False)
+                    and (BitBoard.contains(oracle_goals, List.get(path, distance) ?? 64) ?? Bool.False)
                     and valid_slots and List.all(steps, |is_step| is_step) and refused
             }
             _ => Bool.False
