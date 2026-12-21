@@ -272,3 +272,23 @@ expect match Fog.empty(bounds) {
     }
     _ => Bool.False
 }
+
+expect {
+    vertical = { columns: 1, rows: 4096 }
+    top = cell(0, 0)
+    last = cell(0, 4095)
+    observations = List.append(List.repeat(last, 8191), top)
+    match (Fog.empty(vertical), Fog.empty({ columns: 1, rows: 4097 })) {
+        (Ok(blank), Err(Fog.Failure.InvalidBounds)) => match Fog.observe(blank, observations) {
+            Ok(seen) => match (Fog.at(seen, last), Fog.at(seen, top), Fog.at(seen, cell(0, 4094)), Fog.history(seen)) {
+                (Ok(Fog.Tile.Visible), Ok(Fog.Tile.Visible), Ok(Fog.Tile.Unseen), Ok(history)) =>
+                    List.len(history.explored) == 4096 and
+                    (List.get(history.explored, 4095) ?? Bool.False) and (List.get(history.explored, 0) ?? Bool.False) and
+                    !(List.get(history.explored, 4094) ?? Bool.True)
+                _ => Bool.False
+            }
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
+    }
+}
