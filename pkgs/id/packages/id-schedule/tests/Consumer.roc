@@ -56,3 +56,28 @@ expect {
         _ => Bool.False
     }
 }
+
+focus_totals : Focus.Plan, U64 -> (U64, U64, U64, U64)
+focus_totals = |plan, seconds| match Focus.progress(plan, seconds) {
+    Ok(progress) => (progress.work_elapsed, progress.break_elapsed, progress.completed_blocks, progress.remaining)
+    Err(_) => (999, 999, 999, 999)
+}
+
+expect {
+    summary_plan : Focus.Plan
+    summary_plan = { work_seconds: 10, break_seconds: 4, blocks: 2 }
+    List.map([0.U64, 9, 10, 13, 14, 23, 24, 18446744073709551615], |seconds| focus_totals(summary_plan, seconds))
+        == [(0, 0, 0, 24), (9, 0, 0, 15), (10, 0, 1, 14), (10, 3, 1, 11), (10, 4, 1, 10),
+            (19, 4, 1, 1), (20, 4, 2, 0), (20, 4, 2, 0)]
+}
+
+expect {
+    summary_zero : Focus.Plan
+    summary_zero = { work_seconds: 10, break_seconds: 0, blocks: 2 }
+    focus_totals(summary_zero, 10) == (10, 0, 1, 10)
+        and focus_totals(summary_zero, 20) == (20, 0, 2, 0)
+        and match Focus.progress({ ..summary_zero, blocks: 0 }, 0) {
+            Err(Focus.Failure.InvalidBlockCount) => Bool.True
+            _ => Bool.False
+        }
+}

@@ -23,6 +23,25 @@ Focus := {}.{
         Ok(total) => if elapsed >= total { Ok(0) } else { Ok(total - elapsed) }
     }
 
+    Progress := { work_elapsed : U64, break_elapsed : U64, completed_blocks : U64, remaining : U64 }.{}
+
+    ## Totals for a supplied elapsed time, clamped at the end of the plan.
+    ## A block counts as complete as soon as its working interval ends.
+    progress : Plan, U64 -> Try(Progress, Failure)
+    progress = |plan, elapsed| match validate_total(plan) {
+        Err(reason) => Err(reason)
+        Ok(total) => {
+            bounded = if elapsed < total { elapsed } else { total }
+            cycle = plan.work_seconds + plan.break_seconds
+            whole = bounded / cycle
+            partial = bounded % cycle
+            worked_partial = if partial < plan.work_seconds { partial } else { plan.work_seconds }
+            work_elapsed = whole * plan.work_seconds + worked_partial
+            completed_blocks = whole + (if partial >= plan.work_seconds { 1 } else { 0 })
+            Ok({ work_elapsed, break_elapsed: bounded - work_elapsed, completed_blocks, remaining: total - bounded })
+        }
+    }
+
     ## Blocks are numbered from one. There is never a break after the final
     ## block. A zero-second break goes directly to the next block.
     position : Plan, U64 -> Try(Phase, Failure)
