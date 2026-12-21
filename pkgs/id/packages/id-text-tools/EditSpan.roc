@@ -3,6 +3,19 @@ EditSpan := {}.{
     Span := { start : U64, old_end : U64, new_end : U64 }.{}
     Failure := [TooManyBytes].{}
 
+    ## Exclusive byte end of the longest whole-scalar prefix within budget.
+    ## Combines no graphemes and does not modify the source text.
+    prefix_boundary : Str, U64 -> Try(U64, Failure)
+    prefix_boundary = |text, budget| {
+        bytes = Str.to_utf8(text)
+        length = List.len(bytes)
+        if length > 4096 { Err(Failure.TooManyBytes) }
+        else {
+            stop = if budget < length { budget } else { length }
+            Ok(front_boundary(bytes, bytes, stop))
+        }
+    }
+
     ## All offsets are UTF-8 scalar boundaries. End offsets are exclusive.
     ## This is not a shortest edit script or a grapheme-aware diff.
     between : Str, Str -> Try(Span, Failure)

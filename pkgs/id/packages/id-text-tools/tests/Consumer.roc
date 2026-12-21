@@ -75,3 +75,29 @@ expect match (AsciiWords.convert("café✓URL", 11, AsciiWords.Style.Title),
     (Ok("Caf Url"), Err(OverByteBudget)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    text = "Aé猫🙂Z"
+    ends = [0.U64, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 11]
+    List.all(List.map_with_index(ends, |expected, budget| match EditSpan.prefix_boundary(text, budget) {
+        Ok(actual) => actual == expected
+        _ => Bool.False
+    }), |covered| covered)
+}
+
+expect match (EditSpan.prefix_boundary("", 0),
+    EditSpan.prefix_boundary("猫", 18446744073709551615),
+    EditSpan.prefix_boundary("猫", 0)) {
+    (Ok(0), Ok(3), Ok(0)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    maxed = Str.repeat("é", 2048)
+    oversized = Str.repeat("é", 2049)
+    match (EditSpan.prefix_boundary(maxed, 4095), EditSpan.prefix_boundary(maxed, 4096),
+        EditSpan.prefix_boundary(oversized, 0)) {
+        (Ok(4094), Ok(4096), Err(EditSpan.Failure.TooManyBytes)) => Bool.True
+        _ => Bool.False
+    }
+}
