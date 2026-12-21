@@ -620,6 +620,40 @@
     ],
     "title": "Body Metrics Calculator"
   },
+  "bomber-arena": {
+    "cabinetIcon": "/try/store/cabinet-icons/bomber-arena.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "bomber-arena",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/bomber-arena.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Bomber Arena"
+  },
   "bookmarks": {
     "cabinetIcon": "/try/store/cabinet-icons/bookmarks.svg",
     "category": "tool",
