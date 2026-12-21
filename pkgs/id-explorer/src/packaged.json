@@ -710,6 +710,53 @@
     "screenshot": "/try/store/screenshots/bellhop-peak.png"
   },
   {
+    "id": "berzerk-rooms",
+    "title": "Berzerk Rooms",
+    "version": "0.1.0",
+    "description": "Shoot your way out of three seeded robot rooms. Walls are live, shots turn back once off a wall, and Otto walks in through the walls if you linger.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/berzerk-rooms.svg",
+    "screenshot": "/try/store/screenshots/berzerk-rooms.png"
+  },
+  {
     "id": "bill-split",
     "title": "Bill Split",
     "version": "0.1.0",

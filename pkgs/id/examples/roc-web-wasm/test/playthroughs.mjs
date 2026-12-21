@@ -14,6 +14,7 @@ export const routes = [
   ["elevator-dispatch","sddsdddddg","won",{p1:1500,wait:64,baseline:114}],
   ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
   ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
+  ["berzerk-rooms","w.w.w.d.x..w.d.d.x.d.d.d.d.w.w..a.w.x..w.w.w.w.w.w.d.w..a.a.a.w.a.a.w.w.w.a.a.a.","won",{p1:1400,kills:12,beats:42}],
   ["lemming-rescue","x.......u....u.........g.....df..ddg..af................................","won",{p1:1040,saved:10,lost:0,beats:61}],
   ["cave-copter","xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........","won",{p1:2900,distance:240}],
   ["bomber-arena","d.x..a.s.w.d.d.s.s.d.d.x.d.d.w.s.x.a.a.s.w.d..x.d.d.w.","won",{p1:580,cleared:8,beats:28}],

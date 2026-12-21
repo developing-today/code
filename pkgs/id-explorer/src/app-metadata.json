@@ -511,6 +511,40 @@
     ],
     "title": "Bellhop Peak"
   },
+  "berzerk-rooms": {
+    "cabinetIcon": "/try/store/cabinet-icons/berzerk-rooms.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "berzerk-rooms",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/berzerk-rooms.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "real-time",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Berzerk Rooms"
+  },
   "bill-split": {
     "cabinetIcon": "/try/store/cabinet-icons/bill-split.svg",
     "category": "utility",
