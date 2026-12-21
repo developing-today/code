@@ -85,11 +85,17 @@ jobs:
         working-directory: pkgs/mcpx
         run: go test ./internal/e2e -run '^TestRealSoftwareGuard$' -count=1 -v
 
+      # -skip '^TestRealPlaywright': the Playwright tests belong to the
+      # browser-isolation job below — their server is deliberately absent
+      # from this job's browser-free mcpx-real-servers closure, and
+      # MCPX_TEST_REQUIRE would turn that absence into a hard failure
+      # (#25813; they have run here, failing, since they landed
+      # 2026-12-11 under the shared '^TestReal' prefix).
       - name: Run the real-software subset
         working-directory: pkgs/mcpx
         env:
           MCPX_TEST_REQUIRE: realsoftware
-        run: go test -tags realsoftware -run '^TestReal' ./internal/e2e -count=1 -v -timeout 30m
+        run: go test -tags realsoftware -run '^TestReal' -skip '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 30m
 
   browser-isolation:
     name: Playwright browser session isolation (#1990)

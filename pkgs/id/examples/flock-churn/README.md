@@ -49,12 +49,25 @@ Reject a truncated file (one header and 288 samples expected).
   group remains empty; assignments spread evenly over the others. This makes
   fragmentation and query selectivity visible without changing the fixed
   entity count, tags or replacement tape.
+- The Flecs query-lifetime axis compares a query built and dropped for each
+  group lookup with one query per group held for the full run. Each lifetime is
+  tested with the pinned `flecs_ecs` 0.2.2 cache kinds `none`, `auto` and `all`.
+  The sorted-map oracle checks every tagged `(slot, generation)` result on every
+  tick, including empty groups, replacement and replay. Per-call query creation
+  and destruction are inside the query phase; held-query construction,
+  first-iteration warmup and destruction are reported as `query_setup_ns`,
+  `query_warmup_ns` and `query_destroy_ns`. Cache maintenance caused by
+  structural edits remains in `apply_ns`; none of these costs is attributed to
+  relationship storage.
 - Measure construction separately. Per tick, time mutations including index
-  writes, movement, a tagged group query returning sorted identities, and
-  canonical export including sorting. Flecs includes Rust/C boundary costs,
-  per-command edits, query construction, callbacks and export pair checks.
-  Bevy creates query states during construction. This compares these adapters,
-  without claiming best possible tuning or an isolated FFI microbenchmark.
+  writes, movement, a tagged group query returning sorted identities, and two
+  canonical exports: collect-then-sort by slot, and collect-then-place into a
+  dense slot buffer. Both include host iteration and destination allocation;
+  the dense path rejects duplicate or missing slots. Flecs includes Rust/C
+  boundary costs, per-command edits, query construction, callbacks and export
+  pair checks. Bevy creates query states during construction. This compares
+  these adapters, without claiming best possible tuning or an isolated FFI
+  microbenchmark.
 - A sorted map independently holds the expected live set. Compare every query
   and every exported field exactly, outside the clock. After tick 20 retain
   the **host** export. Reopen it on the next adapter in the ring
@@ -64,16 +77,16 @@ Reject a truncated file (one header and 288 samples expected).
 ## Reading the data
 
 The summary gives size, replacement percentage, group count, store,
-construction, four phases in header order, tick median, tick p95, low and high
-median ticks (all in µs) and peak KiB. Values except the range use the median
-across processes.
+construction, five phases in header order (including sorted and dense exports),
+tick median, tick p95, low and high median ticks (all in µs) and peak KiB.
+Values except the range use the median across processes.
 
 The header identifies the source revision, CPU, affinity and compiler.
 Each process reports accepted entities, replacement percentage, replay target,
 worker count, build nanoseconds, and Linux peak resident KiB through the first
 run. Peak includes the precomputed oracle, action tape, allocator and adapter.
-It cannot be read as component bytes alone. `tick_ns` keeps the four raw times
-in header order. The median and nearest-rank p95 vectors add a fifth entry
+It cannot be read as component bytes alone. `tick_ns` keeps the five raw times
+in header order. The median and nearest-rank p95 vectors add a sixth entry
 for the per-tick sum. These sums exclude presentation, network and input.
 
 ## Fleet measurements
@@ -86,10 +99,12 @@ replayed ticks after switching stores. The [initial verification](https://github
 passed its model checks but failed to locate Cargo's shared target directory
 before sampling. The measurements here use the corrected path.
 
-Times in µs. The range spans the four independent median tick times. Tick p95
-is the median of four process p95s. The median of phase sums and the sum of
-phase medians can differ. The checked-in 96-sample baseline used eight groups;
-new runs include the three group counts above.
+The table below is the original four-phase sorted-export baseline from the
+checked-in `samples.ndjson` (96 samples, eight groups); it predates the
+dense-export comparison and the three group counts above. Times are in µs. The
+range spans the four independent median tick times. Tick p95 is the median of
+four process p95s. The median of phase sums and the sum of phase medians can
+differ.
 
 | Live | Replaced | Store | Build | Apply | Move | Query | Export | Tick | p95 | Range | Peak KiB |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -129,3 +144,26 @@ At 10% replacement its 9.74 µs query came with 476 µs of edits and 434 µs of
 export. Try batched pair updates and amortized export before using it as the
 default. These tiny synthetic bodies do not predict physics, graphics or
 multi-worker scheduling.
+
+## Flecs query lifetime and cache modes
+
+The query comparison is a separate experiment so it does not change the
+existing four-store baseline. Run the oracle, build and four trials for every
+population, replacement rate, group count, query lifetime and cache kind on a
+Fleet runner. The command publishes raw and summarized output with the Fleet
+artifact:
+
+```sh
+fleet queue dispatch --repo developing-today/code --ref <pushed-ref> \
+  --command 'mkdir -p "$GITHUB_WORKSPACE/target/fleet-output" && cd pkgs/id/examples/flock-churn && cargo test --release --locked flecs_query_lifetimes_and_cache_modes_match_sorted_map_oracle && cargo build --release --locked && python3 -I measure-query.py > "$GITHUB_WORKSPACE/target/fleet-output/query-samples.ndjson" && python3 -I summarize-query.py < "$GITHUB_WORKSPACE/target/fleet-output/query-samples.ndjson" > "$GITHUB_WORKSPACE/target/fleet-output/query-summary.txt"' \
+  --dispatch --json
+```
+
+`query-samples.ndjson` keeps every process result and environment fingerprint;
+`query-summary.txt` is the compact generated view. `query_setup_ns`,
+`query_warmup_ns` and `query_destroy_ns` are outside the per-tick phase totals
+for held queries. For per-call queries, creation and destruction are already
+included in `query` and are also broken out for diagnosis. All cache kinds are
+run for both lifetimes; if a pinned binding or query-shape combination fails,
+keep the error in the raw record and do not substitute a different cache
+policy.

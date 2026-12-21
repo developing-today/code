@@ -1,7 +1,13 @@
 //! Multi-annotation PrepareHook ordering oracle for BackupAdmission::admit_delete
 //! (P-ING-06, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -152,9 +158,15 @@ struct MultiAnnHook {
 }
 
 impl PrepareHook for MultiAnnHook {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         let anns = self
             .keys
@@ -202,7 +214,8 @@ fn multiple_annotations_per_hook_preserve_deterministic_order() {
             1,
             &sig,
             &context("alice", TENANT_A),
-        ).unwrap();
+        )
+        .unwrap();
     match res {
         BackupAdmissionOutcome::Committed { annotations, .. } => {
             let keys: Vec<&str> = annotations.iter().map(|a| a.key()).collect();

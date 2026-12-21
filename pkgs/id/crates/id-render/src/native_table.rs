@@ -53,7 +53,7 @@ impl ControlRow {
 }
 
 /// #5852 §2 rows. Kinds whose control depends on a variant
-/// attribute (`field`) are resolved by [`variant_control`]; kinds
+/// attribute (`field`, `preference` or `split`) are resolved by [`variant_control`]; kinds
 /// with no row at all lower to the platform's standard container
 /// and are reported (see [`crate::lower_native`]). Rows the record
 /// groups (card / media / page-section / master-detail, §2 last
@@ -74,6 +74,31 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
     },
     ControlRow {
         kind: "section",
+        mac: "grouped box composition",
+        windows: "card container composition",
+        gnome: "card style class composition",
+    },
+    ControlRow {
+        kind: "divider",
+        mac: "separator rule",
+        windows: "separator line",
+        gnome: "GtkSeparator",
+    },
+    ControlRow {
+        kind: "status-bar",
+        mac: "status text region",
+        windows: "TextBlock status region",
+        gnome: "GtkLabel status region",
+    },
+    // Source-to-artifact fallback only, not a native guest host.
+    ControlRow {
+        kind: "embed-slot",
+        mac: "grouped box fallback",
+        windows: "card container fallback",
+        gnome: "card style class fallback",
+    },
+    ControlRow {
+        kind: "panel",
         mac: "grouped box composition",
         windows: "card container composition",
         gnome: "card style class composition",
@@ -103,6 +128,12 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         gnome: "label (libadwaita typography style class)",
     },
     ControlRow {
+        kind: "note",
+        mac: "label (Dynamic Type text style)",
+        windows: "TextBlock",
+        gnome: "label (libadwaita typography style class)",
+    },
+    ControlRow {
         kind: "strong",
         mac: "label (Dynamic Type text style)",
         windows: "TextBlock",
@@ -113,6 +144,18 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         mac: "label (Dynamic Type text style)",
         windows: "TextBlock",
         gnome: "label (libadwaita typography style class)",
+    },
+    ControlRow {
+        kind: "code",
+        mac: "label (Dynamic Type body, monospaced)",
+        windows: "TextBlock (monospaced theme font)",
+        gnome: "label (libadwaita monospace class)",
+    },
+    ControlRow {
+        kind: "pre",
+        mac: "label (Dynamic Type body, monospaced)",
+        windows: "TextBlock (monospaced theme font)",
+        gnome: "label (libadwaita monospace class)",
     },
     ControlRow {
         kind: "card",
@@ -247,8 +290,14 @@ pub fn variant_control(kind: &str, variant: Option<&str>, platform: &str) -> Opt
         ("field", Some("text" | "password" | "number" | "date" | "file")) => {
             ("text field", "TextBox", "GtkEntry")
         }
-        ("field", Some("checkbox")) => ("checkbox", "CheckBox", "GtkCheckButton"),
-        ("field", Some("choice")) => ("pop-up button", "ComboBox", "GtkDropDown"),
+        ("field", Some("checkbox")) | ("preference", Some("toggle")) => {
+            ("checkbox", "CheckBox", "GtkCheckButton")
+        }
+        ("field" | "preference", Some("choice")) => ("pop-up button", "ComboBox", "GtkDropDown"),
+        ("preference", Some("text")) => ("text field", "TextBox", "GtkEntry"),
+        ("preference", Some("number")) => ("number field", "NumberBox", "GtkSpinButton"),
+        ("split", None | Some("h")) => ("HStack", "horizontal StackPanel", "horizontal GtkBox"),
+        ("split", Some("v")) => ("VStack", "vertical StackPanel", "vertical GtkBox"),
         _ => return None,
     };
     Some(match platform {

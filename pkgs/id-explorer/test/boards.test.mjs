@@ -32,3 +32,10 @@ test("the winning line respects row boundaries and both diagonals",()=>{
   for (const line of [[38,39,40,41],[20,27,34,41],[17,25,33,41],[20,26,32,38]]) assert.deepEqual(win(line),line);
   for (const wrap of [[5,6,7,8],[2,8,14,20],[5,13,21,29],[]]) assert.deepEqual(win(wrap),[]);
 });
+test("shogi maps 9x9 board indices from 9a top-left to 1i bottom-right",()=>{
+  assert.equal(pointCommand("shogi",0),"9a");
+  assert.equal(pointCommand("shogi",8),"1a");
+  assert.equal(pointCommand("shogi",40),"5e");
+  assert.equal(pointCommand("shogi",80),"1i");
+});
+

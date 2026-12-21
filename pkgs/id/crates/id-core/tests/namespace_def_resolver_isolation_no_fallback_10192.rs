@@ -47,8 +47,14 @@ fn resolver_isolates_registries_and_never_falls_back() {
     );
 
     let shared = NamespaceId::new("shared").unwrap();
-    assert_eq!(resolver.resolve(&reg_a_id, &shared).unwrap().core, CoreKind::Content);
-    assert_eq!(resolver.resolve(&reg_b_id, &shared).unwrap().core, CoreKind::Array);
+    assert_eq!(
+        resolver.resolve(&reg_a_id, &shared).unwrap().core,
+        CoreKind::Content
+    );
+    assert_eq!(
+        resolver.resolve(&reg_b_id, &shared).unwrap().core,
+        CoreKind::Array
+    );
 
     let only_a = NamespaceId::new("only-a").unwrap();
     assert_eq!(

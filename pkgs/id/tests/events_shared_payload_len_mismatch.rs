@@ -1,7 +1,13 @@
 //! Carrier payload_length mismatch gate refusal oracle for EventsAdmission::admit_shared
 //! (P-ING-04, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -137,8 +143,12 @@ struct FailIfCalledPrepare {
 }
 
 impl PrepareHook for FailIfCalledPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/never" }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/never"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -175,8 +185,15 @@ fn payload_length_mismatch_is_refused_before_hooks() {
             None,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap_err();
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(prep_calls.load(Ordering::SeqCst), 0);
-    assert!(shared.read(|s| Ok(s.event_by_id(&event.id))).unwrap().unwrap().is_none());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&event.id)))
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
 }

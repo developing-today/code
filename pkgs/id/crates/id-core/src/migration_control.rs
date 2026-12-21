@@ -51,6 +51,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lease::{LeaseDomain, LeaseId, WireLease};
 use crate::residency::Jurisdiction;
 
 /// Durable identifier of one migration. Chosen by the creator, unique per
@@ -192,6 +193,42 @@ impl Lease {
     /// Whether the lease is still live at `now_ms`.
     pub fn is_live(&self, now_ms: u64) -> bool {
         now_ms < self.expires_at_ms
+    }
+
+    /// Return the migration operator lease in the unified relative-time wire
+    /// form. The durable migration record keeps its absolute deadline for
+    /// recovery and CAS; only this boundary value crosses machines.
+    pub fn wire_form(
+        &self,
+        migration_id: &MigrationId,
+        account: &str,
+        now_ms: u64,
+    ) -> WireLease {
+        let mut scope_hasher = blake3::Hasher::new();
+        scope_hasher.update(b"id/migration-operator-lease/scope/v1\0");
+        scope_hasher.update(&(account.len() as u64).to_be_bytes());
+        scope_hasher.update(account.as_bytes());
+        scope_hasher.update(&(migration_id.0.len() as u64).to_be_bytes());
+        scope_hasher.update(migration_id.0.as_bytes());
+        let mut id_hasher = blake3::Hasher::new();
+        id_hasher.update(b"id/migration-operator-lease/id/v1\0");
+        id_hasher.update(&(account.len() as u64).to_be_bytes());
+        id_hasher.update(account.as_bytes());
+        id_hasher.update(&(migration_id.0.len() as u64).to_be_bytes());
+        id_hasher.update(migration_id.0.as_bytes());
+        id_hasher.update(&self.fencing_token.to_be_bytes());
+        let mut id_bytes = [0; 8];
+        id_bytes.copy_from_slice(&id_hasher.finalize().as_bytes()[..8]);
+        WireLease {
+            id: LeaseId(u64::from_be_bytes(id_bytes)),
+            domain: LeaseDomain::Capability,
+            holder: self.holder.clone(),
+            scope: *scope_hasher.finalize().as_bytes(),
+            epoch: self.fencing_token,
+            granted_ttl_ms: self.expires_at_ms.saturating_sub(now_ms),
+            renewable: false,
+            max_renew_ttl_ms: 0,
+        }
     }
 }
 
@@ -1038,6 +1075,50 @@ mod tests {
             .acquire_lease(rec.version(), "op-b", 1_200, TTL)
             .unwrap();
         assert!(lease.fencing_token > first, "tokens are never reused");
+    }
+
+    #[test]
+    fn migration_operator_wire_form_uses_relative_ttl_and_fresh_fencing() {
+        // Oracle: the wire duration is the source record's remaining TTL,
+        // contains no absolute clock value, and carries the record's fresh
+        // fencing token. Durable recovery still retains the absolute lease.
+        let mut rec = record();
+        let original = rec.lease().unwrap().clone();
+        let first = original.wire_form(&rec.id, &rec.account, 2_500);
+        assert_eq!(first.granted_ttl_ms, original.expires_at_ms - 2_500);
+        assert_eq!(first.epoch, original.fencing_token);
+        assert_eq!(first.holder, original.holder);
+        assert!(!serde_json::to_string(&first)
+            .unwrap()
+            .contains("expires_at_ms"));
+
+        let new_lease = rec
+            .acquire_lease(rec.version(), "op-b", 1_000 + TTL, TTL)
+            .unwrap();
+        let second = new_lease.wire_form(&rec.id, &rec.account, 1_000 + TTL);
+        assert!(second.epoch > first.epoch);
+        assert_eq!(second.granted_ttl_ms, TTL);
+        assert_eq!(first.scope, second.scope);
+        assert_ne!(first.scope, original.wire_form(&rec.id, "acct-2", 2_500).scope);
+        assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn migration_wire_ttl_is_relative_for_any_local_clock(
+            expires_at_ms in proptest::prelude::any::<u64>(),
+            now_ms in proptest::prelude::any::<u64>(),
+        ) {
+            // Oracle: the adapter's remaining duration is exactly the
+            // saturating difference; no absolute clock crosses the boundary.
+            let lease = Lease {
+                holder: "op".to_string(),
+                fencing_token: 7,
+                expires_at_ms,
+            };
+            let wire = lease.wire_form(&MigrationId("migration".to_string()), "account", now_ms);
+            proptest::prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
+        }
     }
 
     #[test]

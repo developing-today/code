@@ -28,14 +28,18 @@
 //! **Trust posture, stated plainly.** A live op's record bytes are
 //! verified before they are stored: the bytes must hash to the CID
 //! the op names, so content is bound to its CID exactly as in slices
-//! 1 and 4. What live follow does *not* do is verify the commit
-//! signature or reconstruct the MST for each diff — that is the full
-//! CAR ingest's job, and a mirror that needs the stronger claim
-//! re-runs a full ingest, whose `rev` monotonicity check will refuse
-//! to roll back past anything the follow accepted. Live follow is
-//! therefore a *light* path in the same sense as the PDS light reads
-//! ([`crate::pds`]): timely, CID-checked, and periodically anchored
-//! by a verified snapshot.
+//! 1 and 4. [`LiveFollow::apply_event`] does *not* verify the commit
+//! signature or check the op against the MST — that is a *light* path
+//! in the same sense as the PDS light reads ([`crate::pds`]): timely,
+//! CID-checked, and periodically anchored by a verified snapshot.
+//! For firehose frames, [`LiveFollow::apply_verified_frame`] (in
+//! [`crate::live_verify`]) adds the stronger check: given the
+//! account's signing key, the commit's signature must verify and each
+//! op must agree with the signed MST, proved by the nodes the frame's
+//! CAR slice carries. Neither path proves that a relay delivered
+//! every op of a commit, so a mirror that needs that claim re-runs a
+//! full ingest, whose `rev` monotonicity check will refuse to roll
+//! back past anything the follow accepted.
 //!
 //! **Transport stays injected.** This crate does no network I/O, so
 //! there is no websocket client here: [`subscribe_repos_url`] and

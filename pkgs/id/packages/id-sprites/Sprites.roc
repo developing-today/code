@@ -21,6 +21,12 @@ LayerData : {
 RequestData : { key : Str, slot : Str, width : U64, height : U64, frames : U64 }
 ReplyData : { key : Str, id : Str, sha256 : Str, asset : AssetData }
 Piece : { text : Str, style : { fg : U8, bg : U8, bold : Bool } }
+ThemePackData : {
+    theme_id : Str,
+    base_theme : Str,
+    slot_overrides : List({ slot : Str, replacement : Str }),
+    item_names : List({ item : Str, label : Str }),
+}
 
 Sprites := {}.{
     Frame : FrameData
@@ -28,6 +34,7 @@ Sprites := {}.{
     Layer : LayerData
     Request : RequestData
     Reply : ReplyData
+    ThemePack : ThemePackData
 
     names : List(Str)
     names = Gallery.names
@@ -251,6 +258,36 @@ Sprites := {}.{
 
     thumbnails : U64, Frame -> List(List(Piece))
     thumbnails = |width, image| icon_rows("grove", width, image)
+
+    ## Apply a festival or event ThemePack skin override for a slot if compatible,
+    ## falling back safely to the base Asset when missing or incompatible.
+    resolve_slot : ThemePack, Str, Asset -> Asset
+    resolve_slot = |pack, slot, base| match List.find_first(pack.slot_overrides, |entry| entry.slot == slot) {
+        Ok(entry) => skin(base, entry.replacement)
+        Err(_) => base
+    }
+
+    ## Resolve a festival or event item display label with a safe fallback.
+    label_for : ThemePack, Str, Str -> Str
+    label_for = |pack, item, fallback| match List.find_first(pack.item_names, |entry| entry.item == item) {
+        Ok(entry) => entry.label
+        Err(_) => fallback
+    }
+
+    ## Emit a canonical JSON array describing sprite slots, geometry, frames, and hashes
+    ## so hosts can validate custom art packs without decoding pixel streams.
+    encode_slot_manifest : List(Asset) -> Str
+    encode_slot_manifest = |assets| {
+        items = List.map(assets, |asset| Str.join_with([
+            "{\"name\":${json_quote(asset.name)}",
+            "\"slot\":${json_quote(asset.slot)}",
+            "\"width\":${U64.to_str(asset.width)}",
+            "\"height\":${U64.to_str(asset.height)}",
+            "\"frames\":${U64.to_str(List.len(asset.frames))}",
+            "\"hash\":${json_quote(asset.hash)}}",
+        ], ","))
+        "[${Str.join_with(items, ",")}]"
+    }
 }
 
 empty_image : FrameData
@@ -373,3 +410,51 @@ expect Sprites.shift({ ms: 1, pixels: [0, 1, 2, 3, 4, 5] }, 2, 4, 4).pixels == [
 expect !Sprites.valid({ ..timing_fixture, frames: [{ ms: 10, pixels: [0, 33] }] })
 expect !Sprites.compatible(timing_fixture, { ..timing_fixture, slot: "other" })
 expect !Sprites.compatible(timing_fixture, { ..timing_fixture, frames: [{ ms: 1, pixels: [1, 0] }] })
+
+json_quote : Str -> Str
+json_quote = |text| {
+    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
+        if b == 34 { List.concat(out, [92, 34]) }
+        else if b == 92 { List.concat(out, [92, 92]) }
+        else if b == 10 { List.concat(out, [92, 110]) }
+        else if b == 13 { List.concat(out, [92, 114]) }
+        else if b == 9 { List.concat(out, [92, 116]) }
+        else if b < 32 {
+            hi = b / 16
+            lo = b % 16
+            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
+        } else {
+            List.append(out, b)
+        }
+    })
+    match Str.from_utf8(List.append(escaped, 34)) {
+        Ok(s) => s
+        Err(_) => "\"\""
+    }
+}
+
+# Oracle: ThemePack festival overrides reskin compatible slots safely and preserve incompatible ones.
+expect match Sprites.lookup("hero/scout") {
+    Err(_) => Bool.False
+    Ok(scout) => {
+        pack : Sprites.ThemePack
+        pack = {
+            theme_id: "winter-fair",
+            base_theme: "frost",
+            slot_overrides: [
+                { slot: "hero", replacement: "hero/keeper" },
+                { slot: "mismatch", replacement: "tree/oak" },
+            ],
+            item_names: [{ item: "mote", label: "Snowflake" }],
+        }
+        reskinned = Sprites.resolve_slot(pack, "hero", scout)
+        preserved = Sprites.resolve_slot(pack, "mismatch", scout)
+        manifest_json = Sprites.encode_slot_manifest([scout])
+        reskinned.name == "hero/keeper" and
+            preserved.name == scout.name and
+            Sprites.label_for(pack, "mote", "Mote") == "Snowflake" and
+            Sprites.label_for(pack, "rock", "Rock") == "Rock" and
+            Str.contains(manifest_json, "\"name\":\"hero/scout\"") and
+            Str.contains(manifest_json, "\"frames\":8")
+    }
+}
