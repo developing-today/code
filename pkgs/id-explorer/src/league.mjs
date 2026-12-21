@@ -6,7 +6,7 @@ import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/
 // Local saves, match inputs, private names, other seats and block lists stay private.
 import { initializeVerifiedWake, replayBodyLimit, submitVerifiedWake, verifiedWake } from "./wake-verified.mjs";
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
-import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
+import { hasSoloBoard, hasSuperBoard, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 import { defaultAlias, personID, trueColor } from "../player/club/identity.mjs";
 import { encodePortrait, portraitFor, validPortrait } from "../community/portraits.mjs";
@@ -143,8 +143,14 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
       const score = validFiniteScore(raw.score);
       if (score === null) continue;
       if (typeof raw.playerId !== "string" || !raw.playerId) continue;
-      const rawScope = [raw.scope, raw.appId, raw.game].find(v => typeof v === "string" && normalizeScopeToken(v) !== "") ?? "";
-      const normScope = normalizeScopeToken(rawScope);
+      const normIds = [raw.scope, raw.appId, raw.game]
+        .filter(v => typeof v === "string")
+        .map(v => normalizeScopeToken(v))
+        .filter(Boolean);
+      const normScope = normIds[0] ?? "";
+      // Reject conflicting non-empty board identifiers so scope precedence cannot bypass super-board validation.
+      if (normIds.some(id => id !== normScope)) continue;
+      if (hasSuperBoard(normScope) && (!validPoints(normScope, score) || (raw.metric !== undefined && raw.metric !== "points"))) continue;
       const cohort = typeof raw.cohort === "string" && raw.cohort ? raw.cohort : "default";
       // Non-boolean truthy/null/corrupt flag values fail closed so claims never launder into `verified`.
       const asFlag = v => v !== undefined && v !== false && v !== 0;
@@ -427,12 +433,14 @@ function standings(query, viewer, game, difficulty, friends) {
   const rawFollowing = !viewer ? [] : query(`SELECT id,name,avatar FROM league_follows f
     JOIN league_players p ON f.player=p.id WHERE viewer=? ORDER BY name,id`, viewer);
   const following = isHidden ? rawFollowing.filter(r => !isHidden(r.id)) : rawFollowing;
-  const best = profile && (!isHidden || !isHidden(viewer))
+  const isSuper = hasSuperBoard(game);
+  const rawBest = profile && (!isHidden || !isHidden(viewer))
     ? query("SELECT score FROM league_scores WHERE id=? AND game=? AND difficulty=?",
       viewer, game, difficulty)[0]?.score ?? null
     : null;
-  // Filter moderated players *before* competition ranking and taking the top 100.
-  const limitSql = isHidden ? "" : " LIMIT 100";
+  const best = rawBest !== null && validPoints(game, rawBest) ? rawBest : null;
+  // Filter moderated players and invalid scores *before* competition ranking and taking the top 100.
+  const limitSql = isHidden || isSuper ? "" : " LIMIT 100";
   const rawRows = friends
     ? query(`SELECT id,name,avatar,score FROM
         (SELECT player AS id FROM league_follows WHERE viewer=? UNION ALL SELECT ?)
@@ -440,9 +448,8 @@ function standings(query, viewer, game, difficulty, friends) {
         WHERE game=? AND difficulty=? ORDER BY score DESC,id`, viewer, viewer, game, difficulty)
     : query(`SELECT id,name,avatar,score FROM league_scores JOIN league_players USING(id)
         WHERE game=? AND difficulty=? ORDER BY score DESC,id${limitSql}`, game, difficulty);
-  const rows = isHidden
-    ? (friends ? rawRows.filter(r => !isHidden(r.id)) : rawRows.filter(r => !isHidden(r.id)).slice(0, 100))
-    : rawRows;
+  const visibleRows = rawRows.filter(r => (!isHidden || !isHidden(r.id)) && validPoints(game, r.score));
+  const rows = friends ? visibleRows : visibleRows.slice(0, 100);
   for (const [i, row] of rows.entries()) {
     row.rank = i && rows[i-1].score === row.score ? rows[i-1].rank : i + 1;
   }
@@ -839,6 +846,7 @@ async function generalizedStandings(query, env, viewer, opts) {
         if (!allowRow(r.owner, r.run_id)) continue;
         const score = validFiniteScore(r.score);
         if (score === null) continue;
+        if (hasSuperBoard(scope) && (!validPoints(scope, score) || cleanMetric(r.metric) !== "points")) continue;
         const updatedAt = validUpdatedAt(r);
         if (updatedAt === null) continue;
         if (hasWatermarks) {
@@ -912,6 +920,7 @@ async function generalizedStandings(query, env, viewer, opts) {
     if (!allowRow(r.id, r.run_id)) continue;
     const score = validFiniteScore(r.score);
     if (score === null) continue;
+    if (hasSuperBoard(scope) && (!validPoints(scope, score) || cleanMetric(r.metric) !== "points")) continue;
     const offline = r.offline !== 0;
     if (offline && !includeOffline) continue;
     const nextTickAssisted = r.next_tick_assisted === 1;
@@ -938,8 +947,8 @@ async function generalizedStandings(query, env, viewer, opts) {
     insertClassified(row);
   }
 
-  // 3. Legacy DO `league_scores` (Midway / Pacifism / solo boards -> `self_reported`).
-  if (scope === "pacifism" || hasSoloBoard(scope) || midway.has(scope)) {
+  // 3. Legacy DO `league_scores` (Midway / Pacifism / solo / super boards -> `self_reported`).
+  if (scope === "pacifism" || hasSoloBoard(scope) || hasSuperBoard(scope) || midway.has(scope)) {
     const filterDiff = cohort === "default"
       ? (scope === "pacifism" ? null : 2)
       : cohort !== "all" && /^(0|[1-9]\d{0,4})$/.test(cohort)
@@ -955,7 +964,7 @@ async function generalizedStandings(query, env, viewer, opts) {
       if (isPoolExcluded(r.game)) continue;
       if (!allowRow(r.id, null)) continue;
       const score = validFiniteScore(r.score);
-      if (score === null) continue;
+      if (score === null || (hasSuperBoard(r.game) && !validPoints(r.game, score))) continue;
       pushBest(selfMap, {
         playerId: r.id,
         avatarP2: "",
@@ -1106,6 +1115,7 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     only("score", "cohort", "metric", "offline", "nextTickAssisted", "adjusted", "runId");
     const cleanScore = validFiniteScore(message.score);
     check(cleanScore !== null, "Invalid score.");
+    if (hasSuperBoard(opts.scope)) check(validPoints(opts.scope, cleanScore), "Invalid score.");
     const bodyCohort = message.cohort;
     if (bodyCohort !== undefined) {
       check(
@@ -1127,6 +1137,7 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
       metric = validText(message.metric, 64);
       check(metric && !HTML_ANGLE_RE.test(metric), "Invalid metric.");
     }
+    if (hasSuperBoard(opts.scope)) check(metric === "points", "Invalid metric.");
     const offline = message.offline ?? false;
     const nextTickAssisted = message.nextTickAssisted ?? false;
     const adjusted = message.adjusted ?? false;
@@ -1309,7 +1320,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     check(!write || !wake?.receipt, "Replay downloads are read-only.", 405);
     if (!wake) check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
-    check(wake || game === "pacifism" || hasSoloBoard(game) || midway.has(game), "Select a league game.");
+    check(wake || game === "pacifism" || hasSoloBoard(game) || hasSuperBoard(game) || midway.has(game), "Select a league game.");
     const validBoard = wake ? true : game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
       level === "2" || (midway.get(game)?.playhouse && ["1", "3"].includes(level));
     check(validBoard, "Select a league board.");
