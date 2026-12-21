@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
 last-modified: 2026-12-20
-revision: 1
+revision: 2
 ---
 
 # Software, Tools & Libraries
@@ -14,10 +14,13 @@ revision: 1
 | [`turso-libsql.md`](turso-libsql.md) | `Active Baseline` | Distributed SQLite fork with embedded replicas and HTTP/Hrana protocol | `#8805`, `#5468` |
 | [`prosemirror.md`](prosemirror.md) | `Active Baseline` | Structured rich-text editor toolkit with operational-transform collab steps | `#28273`, `#28444` |
 | [`mcpx.md`](mcpx.md) | `Active Baseline` | MCP multiplexer with Code Mode execution and session leasing | `#8993`, `#12459` |
-| [`agent-fs.md`](agent-fs.md) | `Starter Draft` | Shared filesystem abstraction for coordinating AI agents | Census follow-up |
-| [`llm-wiki.md`](llm-wiki.md) | `Starter Draft` | LLM-maintained interlinked markdown knowledge base | Census follow-up |
+| [`agent-fs.md`](agent-fs.md) | `Starter Draft` | Shared filesystem abstraction for coordinating AI agents | `#28663`, `#28659` |
+| [`llm-wiki.md`](llm-wiki.md) | `Starter Draft` | LLM-maintained interlinked markdown knowledge base | `#28663`, `#28659` |
 | [`openfeature-otel.md`](openfeature-otel.md) | `Starter Draft` | Vendor-neutral feature-flag SDK paired with OpenTelemetry observability | `#25896` |
+| [`mml-webaudio-chiptune.md`](mml-webaudio-chiptune.md) | `Starter Draft` | Text-native Music Macro Language & WebAudio chiptune synthesis | `#28667`, `#28322`, `#28659` |
+| [`accesskit-aria-canvas.md`](accesskit-aria-canvas.md) | `Starter Draft` | Cross-platform accessibility trees & ARIA shadow DOM for canvas UIs | `#28667`, `#27725`, `#28659` |
 
 ## Change log
 
 - r1 (2026-12-20): Initial category index with 9 entries (6 active baseline, 3 starter drafts).
+- r2 (2026-12-20): Added 2 Wave 5 Pass 1 starter drafts (`mml-webaudio-chiptune`, `accesskit-aria-canvas`) and linked `#28663` / `#28659`.
