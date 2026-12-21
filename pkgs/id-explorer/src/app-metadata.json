@@ -4754,6 +4754,31 @@
     ],
     "title": "Knight's Tour"
   },
+  "koi-koi": {
+    "cabinetIcon": "/try/store/cabinet-icons/koi-koi.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "koi-koi",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/koi-koi.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Koi-Koi"
+  },
   "lantern-boxes": {
     "cabinetIcon": "/try/store/cabinet-icons/lantern-boxes.svg",
     "category": "game",

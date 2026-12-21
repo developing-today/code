@@ -161,6 +161,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== koi-koi month matching, yaku, koi-koi calls, hidden hands and restore (#26277) ==="
+roc test apps/koi-koi/core/main.roc
 echo "=== skat auction, skat exchange, contracts, scoring, hidden hands and restore (#26265) ==="
 roc test apps/skat/core/main.roc
 echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
