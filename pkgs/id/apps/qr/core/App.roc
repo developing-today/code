@@ -1488,3 +1488,22 @@ expect {
     and bad.qr_version == 5
     and bad.format == "halfblock"
 }
+
+# 8. The starter catalogue promises QR generation depends only on its input.
+expect {
+    left = update(update(update(init(0), 1, "encode old-left"), 1, "format ascii"), 1, "encode same-qr-input")
+    right = update(update(update(init(42), 9, "encode old-right"), 9, "format svg"), 9, "encode same-qr-input")
+    left_decoded = update(left, 1, "decode_roundtrip")
+    right_decoded = update(right, 9, "decode_roundtrip")
+    List.len(left.qr_modules) > 0
+    and left.qr_modules == right.qr_modules
+    and left.qr_svg == right.qr_svg
+    and left.qr_halfblock == right.qr_halfblock
+    and left.qr_ascii == right.qr_ascii
+    and left.format == "ascii"
+    and right.format == "svg"
+    and left_decoded.last_error == ""
+    and right_decoded.last_error == ""
+    and left_decoded.last_decoded == "same-qr-input"
+    and right_decoded.last_decoded == "same-qr-input"
+}

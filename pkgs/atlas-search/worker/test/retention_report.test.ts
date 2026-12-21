@@ -19,6 +19,7 @@ import {
 import baseSql from "../migrations/0003_retained_objects.sql?raw";
 import retirementSql from "../migrations/0004_retained_objects_retirement.sql?raw";
 import modesSql from "../migrations/0005_retention_modes_and_reports.sql?raw";
+import archiveSql from "../migrations/0006_query_archive_class.sql?raw";
 
 const db = (env as unknown as { HOT_CACHE: D1Database }).HOT_CACHE;
 const HOUR = 3_600_000;
@@ -28,7 +29,7 @@ let clock = T0;
 const store = new RetainedObjectStore(db, () => clock);
 
 beforeAll(async () => {
-  const statements = [baseSql, retirementSql, modesSql]
+  const statements = [baseSql, retirementSql, modesSql, archiveSql]
     .join(";\n")
     .split("\n")
     .filter((line) => !line.trim().startsWith("--"))
@@ -83,6 +84,7 @@ describe("retention dry-run report", () => {
     expect(section(result, "recommendation").candidates.count).toBe(0);
     expect(result.rule_set.map((rule) => rule.class)).toEqual([
       "hot-short",
+      "query-archive",
       "recommendation",
       "search-history",
       "snapshot-audit",
@@ -202,28 +204,52 @@ describe("scheduled cycle", () => {
 
   it("caps the objects one cycle retires in and leaves the rest for the next", async () => {
     const objects = MAX_RETIRE_OBJECTS_PER_CYCLE + 2;
-    for (let i = 0; i < objects; i++) {
-      for (const at of [T0, T0 + HOUR, T0 + 2 * HOUR]) {
-        clock = at;
-        await store.append({
-          objectId: `hot:tenant-a/subject-${String(i).padStart(4, "0")}`,
-          family: "hot_snapshot",
-          class: "hot-short",
-          capturedAt: new Date(at).toISOString(),
-          inputsRef: `parent-snapshot:p${i}-${at}`,
-          payload: { parent_snapshot_id: `p${i}-${at}`, window: 10, items: [] },
-        });
-      }
+    const objectIds = Array.from({ length: objects }, (_, i) => `hot:tenant-a/subject-${String(i).padStart(4, "0")}`);
+    // Append semantics have their own tests. Batch this large fixture to avoid
+    // 1,212 sequential D1 calls before exercising the real cycle and its cap.
+    const inserts = objectIds.flatMap((objectId, i) =>
+      [T0, T0 + HOUR, T0 + 2 * HOUR].map((at, index) =>
+        db
+          .prepare(
+            `INSERT INTO atlas_retained_objects
+              (object_id, version, family, class, captured_at, inputs_ref, payload, written_at_ms)
+             VALUES (?, ?, 'hot_snapshot', 'hot-short', ?, ?, ?, ?)`,
+          )
+          .bind(
+            objectId,
+            index + 1,
+            new Date(at).toISOString(),
+            `parent-snapshot:p${i}-${at}`,
+            JSON.stringify({ parent_snapshot_id: `p${i}-${at}`, window: 10, items: [] }),
+            at,
+          ),
+      ),
+    );
+    for (let offset = 0; offset < inserts.length; offset += 50) {
+      await db.batch(inserts.slice(offset, offset + 50));
     }
     await cycle(T0 + 32 * HOUR);
     await cycle(T0 + 38 * HOUR);
     await promoteClass(db, "hot-short");
     const capped = await cycle(T0 + 44 * HOUR);
-    expect(capped.retired).toHaveLength(MAX_RETIRE_OBJECTS_PER_CYCLE);
+    // Oracle: the sorted first cap objects retire version 1; the remaining
+    // two retire next cycle, while every object's newest two versions stay live.
+    expect(capped.retired).toEqual(objectIds.slice(0, MAX_RETIRE_OBJECTS_PER_CYCLE).map((id) => `${id}@1`));
     expect(capped.deferred).toBe(2);
     const rest = await cycle(T0 + 50 * HOUR);
-    expect(rest.retired).toHaveLength(2);
+    expect(rest.retired).toEqual(objectIds.slice(MAX_RETIRE_OBJECTS_PER_CYCLE).map((id) => `${id}@1`));
     expect(rest.deferred).toBe(0);
+    const rows = await db
+      .prepare(
+        `SELECT version, COUNT(*) AS total, SUM(retired_at_ms IS NOT NULL) AS retired
+         FROM atlas_retained_objects GROUP BY version ORDER BY version`,
+      )
+      .all<{ version: number; total: number; retired: number }>();
+    expect(rows.results).toEqual([
+      { version: 1, total: objects, retired: objects },
+      { version: 2, total: objects, retired: 0 },
+      { version: 3, total: objects, retired: 0 },
+    ]);
   });
 });
 

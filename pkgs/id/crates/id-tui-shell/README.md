@@ -56,11 +56,39 @@ cargo test -p id-tui-shell   # capability-statement tests
   SSH terminal presenter. The answer is checked against the
   form's field model before it is sent, and a rejection with a
   fresh token re-presents the form.
+- **Release preflight — landed** (`src/release.rs`): a host with an
+  active module admits only joins that name it (#19253). Before each
+  connection's join the shell sends an `info` query and verifies the
+  `module_info` reply the way the browser shell verifies its release
+  proof: a signed bundle whose publisher the host's trust list
+  accepted, valid bundle and release-proof signatures, and one module
+  named throughout. The join on the same stream then names the module
+  hash and release identity. A world running anything else is
+  refused unless `--module-hash` pins the module.
+  `tests/release_preflight.rs` checks this against a live host.
 
-Run it against a world host:
+## Join a shared world
+
+Copy just the `id://ticket/…` URI printed by `id share` into a private
+file. The ticket grants access to its holder. Avoid putting the URI
+in shell history or process listings.
 
 ```sh
-cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>]
+id-tui-shell --ticket-file ./world.ticket
+```
+
+You can also pass the URI directly using `--ticket <uri>`. Both paths
+accept legacy `idworld:invite:v1:` invitations. Use `--addr` to replace
+a ticket's direct address hints, or `--no-relay` to disable relays.
+The shell verifies the signed release and publisher for the named world
+before joining and on every reconnect. Manual identity and release
+flags cannot be mixed with a ticket.
+
+## Join with a node ID and capability
+
+```sh
+cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>] \
+  [--module-hash <hash> [--release-identity <id>]]
 ```
 
 ## Capability statement
@@ -92,3 +120,20 @@ check grows the same builder/fold oracles the native shell's
 statement check carries (#10928). The conformance run is
 wired into the check — the `test-tui-shell` flake check runs
 this crate's test suite.
+
+## Using a small terminal
+
+Below 56 columns or 12 rows, the focused panel fills the space above
+the prompt. Tab and Shift-Tab cycle through Chat, Rooms and Document.
+The prompt keeps the end of the draft visible. Esc quits the session.
+
+- In Chat, Enter sends your draft. Switching panels preserves the draft.
+- In Rooms, use Up and Down to scroll through the current records.
+  Enter or Right requests the next page when available. Ctrl-R reloads
+  the first page from any panel.
+- In Document, arrows and typing go directly to the world program.
+
+The interactive display keeps the latest 385–512 events once full.
+Older events remain on the host subject to its retention policy.
+A replay gap starts a fresh join and clears the previous form, room
+list and participant names before showing the replacement snapshot.

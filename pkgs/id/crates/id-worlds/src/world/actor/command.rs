@@ -7,9 +7,14 @@ use super::*;
 
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
+#[cfg(feature = "sandbox-exec")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox-exec")]
+use crate::world_intent::IntentResolver;
 
 impl WorldCommand {
     pub(crate) fn name(&self) -> &'static str {
@@ -24,6 +29,7 @@ impl WorldCommand {
             Self::RevokeAuthorized { .. } => "RevokeAuthorized",
             Self::ParticipantId { .. } => "ParticipantId",
             Self::AuthorizeScope { .. } => "AuthorizeScope",
+            Self::BlobPut { .. } => "BlobPut",
             Self::BindAuthorKey { .. } => "BindAuthorKey",
             Self::Chat { .. } => "Chat",
             Self::Input { .. } => "Input",
@@ -42,6 +48,7 @@ impl WorldCommand {
             Self::ViewAt { .. } => "ViewAt",
             Self::InstallProgram { .. } => "InstallProgram",
             Self::InstallProgramAuthorized { .. } => "InstallProgramAuthorized",
+            Self::UpgradeProgram { .. } => "UpgradeProgram",
             Self::Presence { .. } => "Presence",
             Self::SubmitFormResult { .. } => "SubmitFormResult",
             Self::UpdateCaps { .. } => "UpdateCaps",
@@ -50,12 +57,20 @@ impl WorldCommand {
             Self::ExecutionProfileInfo { .. } => "ExecutionProfileInfo",
             Self::SetPresentationPolicy { .. } => "SetPresentationPolicy",
             Self::PresentationPolicyInfo { .. } => "PresentationPolicyInfo",
+            Self::SetHttpFetchSources { .. } => "SetHttpFetchSources",
+            Self::HttpFetchSourcesInfo { .. } => "HttpFetchSourcesInfo",
+            Self::ActiveInstallInfo { .. } => "ActiveInstallInfo",
+            Self::SetInstallPolicy { .. } => "SetInstallPolicy",
             Self::ManifestState { .. } => "ManifestState",
             Self::AdminScheduleAt { .. } => "AdminScheduleAt",
             Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
+            #[cfg(feature = "sandbox-exec")]
+            Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
+            #[cfg(feature = "sandbox-exec")]
+            Self::PublishFunction { .. } => "PublishFunction",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
             Self::PortalSendPrecheck { .. } => "PortalSendPrecheck",
@@ -64,6 +79,17 @@ impl WorldCommand {
             Self::DeliverPortal { .. } => "DeliverPortal",
             Self::CapsInfo { .. } => "CapsInfo",
             Self::SetIsolation { .. } => "SetIsolation",
+            Self::TrustedBootstrapGovernance { .. } => "TrustedBootstrapGovernance",
+            Self::DelegateGovernance { .. } => "DelegateGovernance",
+            Self::AuthorizeGovernance { .. } => "AuthorizeGovernance",
+            Self::Expel { .. } => "Expel",
+            Self::Admit { .. } => "Admit",
+            Self::SetWorldLock { .. } => "SetWorldLock",
+            Self::ClearWorldLock { .. } => "ClearWorldLock",
+            Self::WorldLocks { .. } => "WorldLocks",
+            Self::TestWorldLock { .. } => "TestWorldLock",
+            Self::AddTag { .. } => "AddTag",
+            Self::RemoveTag { .. } => "RemoveTag",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
             Self::IsolationInfo { .. } => "IsolationInfo",
             Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
@@ -108,6 +134,9 @@ pub(crate) enum WorldCommand {
         action: crate::directory_view::DirectoryAction,
         /// Whether this server has an outbox to queue what the action sends.
         outbox: bool,
+        /// The shared bridge/federation policy to check before an action
+        /// changes directory state for an outbound delivery.
+        envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
         reply: oneshot::Sender<Result<crate::directory_view::DirectoryOutcome>>,
     },
     ApplyDirectory {
@@ -142,6 +171,9 @@ pub(crate) enum WorldCommand {
     },
     ParticipantId {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<u64>>,
     },
     /// Authorize a live capability for a scope set without performing
@@ -153,6 +185,15 @@ pub(crate) enum WorldCommand {
         token: JoinCapability,
         required: WorldScopes,
         reply: oneshot::Sender<Result<u64>>,
+    },
+    /// Store a bounded content-addressed blob on behalf of a joined session.
+    BlobPut {
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+        reply: oneshot::Sender<Result<(String, usize)>>,
     },
     Chat {
         token: JoinCapability,
@@ -184,11 +225,7 @@ pub(crate) enum WorldCommand {
         reply: oneshot::Sender<Result<WorldEvent>>,
     },
     ExportEntity {
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
+        dispatch: crate::world::ExportDispatchPermit,
         reply: oneshot::Sender<Result<HandoffTransferState>>,
     },
     ImportEntity {
@@ -242,6 +279,9 @@ pub(crate) enum WorldCommand {
     },
     Snapshot {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<WorldSnapshot>>,
     },
     /// Admin-authorized web rendering; the caller must validate the admin
@@ -255,10 +295,11 @@ pub(crate) enum WorldCommand {
         sequence: u64,
         reply: oneshot::Sender<Result<EventPage>>,
     },
+    // The committed event stays with its listener. Revalidate once
+    // per delivery, without putting the payload on the actor queue.
     ProjectEvent {
         token: JoinCapability,
-        event: WorldEvent,
-        reply: oneshot::Sender<Result<Option<WorldEvent>>>,
+        reply: oneshot::Sender<Result<WorldScopes>>,
     },
     View {
         token: JoinCapability,
@@ -282,6 +323,21 @@ pub(crate) enum WorldCommand {
         /// The trust decision that admitted the module, for the audit
         /// journal (#1069). `None` records no decision.
         trust: Option<crate::world::TrustDecision>,
+        program: Box<dyn WorldProgram>,
+        reply: oneshot::Sender<Result<WorldEvent>>,
+    },
+    /// Replace the running program with `program` while carrying the
+    /// running program's state into it (#8546). Refused, with the old
+    /// program left running untouched, when the state cannot be carried.
+    UpgradeProgram {
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        /// The builder participant who ordered the upgrade, for the audit
+        /// journal. `None` means the admin upgraded.
+        upgraded_by: Option<u64>,
+        /// The trust decision that admitted the module (#1069).
+        trust: Option<TrustDecision>,
         program: Box<dyn WorldProgram>,
         reply: oneshot::Sender<Result<WorldEvent>>,
     },
@@ -311,6 +367,7 @@ pub(crate) enum WorldCommand {
         /// Authenticated account for attribution of guest fuel during delivery.
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
         reply: oneshot::Sender<Result<FormSubmissionStatus>>,
     },
     /// Admin: change the granted capability set.
@@ -343,6 +400,28 @@ pub(crate) enum WorldCommand {
     /// publishes it so a user can see it before joining (#5970 §5).
     PresentationPolicyInfo {
         reply: oneshot::Sender<id_core::presentation_policy::PresentationPolicy>,
+    },
+    /// Host: durably replace the active program's declared `http.fetch`
+    /// source set (#18746, #18887). Journaled only when it changes; the
+    /// reply says whether it did.
+    SetHttpFetchSources {
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// Read the active program's declared `http.fetch` source set.
+    HttpFetchSourcesInfo {
+        reply: oneshot::Sender<Option<Vec<crate::world_caps::HttpFetchSource>>>,
+    },
+    /// Host: read the active install as journaled (#8546): the active
+    /// module hash and its recorded provenance.
+    ActiveInstallInfo {
+        reply: oneshot::Sender<(Option<String>, Option<ModuleProvenance>)>,
+    },
+    /// Host: change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Replies whether it changed.
+    SetInstallPolicy {
+        policy: crate::world::InstallPolicy,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin: read the manifest-reconciliation state — the active install
     /// seed and the pending schedules. The seed stays inside the actor and
@@ -384,6 +463,22 @@ pub(crate) enum WorldCommand {
     SetScheduleDelivery {
         delivery: std::sync::Arc<dyn ScheduleDelivery>,
         reply: oneshot::Sender<()>,
+    },
+    /// Install the host-owned per-user function mapper and resolver for the
+    /// next tick.
+    #[cfg(feature = "sandbox-exec")]
+    InstallFunctionTickRuntime {
+        driver: FunctionTickDriver,
+        resolver: IntentResolver,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    /// Place a server-compiled candidate into an existing mapped binding.
+    #[cfg(feature = "sandbox-exec")]
+    PublishFunction {
+        user: String,
+        artifact: crate::world_compile::FunctionArtifact,
+        seed: u64,
+        reply: oneshot::Sender<Result<crate::world_functions::PublishAccepted>>,
     },
     /// Admin: set this world's F12.14 portal grant for one peer
     /// (code#1068 wiring slice): `granted: true` grants the portal,
@@ -448,6 +543,79 @@ pub(crate) enum WorldCommand {
         authority: Authority,
         act: &'static str,
         reply: oneshot::Sender<Result<()>>,
+    },
+    TrustedBootstrapGovernance {
+        authority: Authority,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    DelegateGovernance {
+        token: JoinCapability,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    AuthorizeGovernance {
+        token: JoinCapability,
+        required: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    /// A holder of the governance action expel: expel an account (#18842).
+    Expel {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the governance action admit: lift an expulsion (#18842).
+    Admit {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the `EDIT_LOCKS` power: set the world lock for a verb
+    /// (#21488). Replies with the lock's new version.
+    SetWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        lock: id_caps::admission_lock::LockExpr,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    /// A holder of the `EDIT_LOCKS` power: clear the world lock for a verb
+    /// (#21488).
+    ClearWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: read the world's locks (#21488).
+    WorldLocks {
+        authority: Authority,
+        reply: oneshot::Sender<Result<Vec<WorldLockInfo>>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: dry-run the world lock for a
+    /// verb against an account (#21488 slice 4b).
+    TestWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        scopes: Option<WorldScopes>,
+        reply: oneshot::Sender<Result<LockTest>>,
+    },
+    /// A holder of the `TAG` power (`MUTE` for the muted tag): put a tag on
+    /// an account (#21488).
+    AddTag {
+        authority: Authority,
+        subject: String,
+        tag: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// The same power as adding it: take a tag off an account (#21488).
+    RemoveTag {
+        authority: Authority,
+        subject: String,
+        tag: String,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin or moderator: change the world's isolation.
     SetIsolation {

@@ -104,10 +104,10 @@ const BACKUP_USAGE: &str = "usage: fleet kv backup\n\nThe same as `fleet kv sync
 const REBASE_USAGE: &str = "usage: fleet kv rebase --namespace NS KEY\n\nResolve a conflicted key: read central's head, make it the key's base, cancel\nthe key's pending intents and queue one new intent for this session's overlay\nvalue against that base (none after clear-override: the key follows central).\nPrints `rebased onto=VERSION requeued=VERSION|none`. Run `fleet kv sync` next.\n";
 const CLEAR_USAGE: &str = "usage: fleet kv clear-override --namespace NS KEY\n\nDrop the local overlay row, advance the key's fence and cancel unsent sweep\nintents. History is kept. Busy for over 5 s: clear_busy_try_again.\n";
 const SNAPSHOT_USAGE: &str = "usage: fleet kv snapshot DEST\n\nWrite a consistent one-file snapshot of this host's whole store (WAL included)\nto DEST, with a manifest row inside it. Never overwrites DEST. Prints the manifest.\n";
-const RESTORE_USAGE: &str = "usage: fleet kv restore SNAPSHOT\n       fleet kv restore --archive\n\nRestore SNAPSHOT as this host's store after checking its manifest, schema\nversion and integrity. Refuses when a store (or its WAL) already exists.\nPrints the manifest.\n\n--archive instead adopts this session's last central archive checkpoint as new\nlocal writes (queued to sweep). Keys this store already has history for keep\ntheir local rows; keys the archive holds no bytes for are listed as\nprotection_unavailable_needs_phase3. No checkpoint: archive_not_found.\n";
+const RESTORE_USAGE: &str = "usage: fleet kv restore SNAPSHOT\n       fleet kv restore --archive\n\nRestore SNAPSHOT as this host's store after checking its manifest, schema\nversion and integrity. Refuses when a store (or its WAL) already exists.\nPrints the manifest.\n\n--archive instead adopts this session's last central archive checkpoint as new\nlocal writes (queued to sweep). Keys this store already has history for keep\ntheir local rows; keys the archive holds no bytes for are listed as\nprotection_unavailable_needs_phase3. Keys archived as blob references are\nread back through the blob door beside FLEET_KV_URL and verified against\ntheir reference before adoption; a refused or unverifiable key is listed as\nblob_refused with the reason. No checkpoint: archive_not_found.\n";
 const NAMESPACE_USAGE: &str = "usage: fleet kv namespace define NS (--shared SCOPE | --private) [--global-flag] [--blob-threshold BYTES] [--blob-partition JUR/TIER]\n       fleet kv namespace list\n\nDefine a central namespace, or print them all. Needs the central store and an\nadmin credential (the hosted door's kv-admin role); the local store is not\nopened. --shared SCOPE gives every agent one shared scope; --private gives each\n(owner, context) its own. Defining NS again keeps its settings unless a flag\nchanges them, raises its policy epoch, and refuses to change shared to private\nor back (namespace_scope_change). --global-flag marks NS as global (a\ndesignation only). --blob-threshold is the inline ceiling, at most 1 MiB\n(default 256 KiB). --blob-partition JUR/TIER places NS's blobs in that\njurisdiction and sensitivity tier; with none, values over the threshold wait\n(no_blob_placement) and the upload door refuses them. Hosts see a change after their next `fleet kv sync`.\n\ndefine prints `namespace=NS scope=SCOPE epoch=N`; list prints one line per\nnamespace: NS<TAB>SCOPE<TAB>EPOCH<TAB>THRESHOLD<TAB>global|-<TAB>JUR/TIER|-,\nwhere SCOPE is shared:ID or private.\n";
 const BLOB_USAGE: &str = "usage: fleet kv blob gc JURISDICTION/TIER [--grace-ms MS] [--purge]\n\nRun one garbage-collection pass over a central blob partition. Needs the\ncentral store and an admin credential (the hosted door's kv-admin role); the\nlocal store is not opened. The pass marks published blobs that no key\nreferences as candidates, clears candidates that gained a reference or lost\ntheir object, then fences the delete of every candidate unreferenced for at\nleast the grace (--grace-ms, default 24 hours). A reference that lands during\nthe grace keeps the blob. A fenced delete retires the central record only.\n--purge then asks the blob door to remove the bytes of every deleted blob\nthat no published row names, in rounds until none are left.\n\nPrints `partition=JUR/TIER marked=N cleared=N deleted=N`, then\n`deleted content=DIGEST epoch=N` for each fenced delete. With --purge it\nthen prints `purged content=DIGEST` for each removal, `released\ncontent=DIGEST` for each removal the door will retry later, and\n`purged=N released=N`.\n";
-const GRANT_USAGE: &str = "usage: fleet kv grant list GROUP\n       fleet kv grant revoke GROUP DB NS\n\nInspect or remove a group's central grants. Needs the central store and an\nadmin credential (the hosted door's kv-admin role); the local store is not\nopened. `list` prints one line per grant row: GROUP<TAB>DB<TAB>NS<TAB>OPS<TAB>EPOCH,\nwhere OPS is a comma-separated subset of read,write,delete. A group with no\ngrant rows is refused with unknown_group (fail-closed: no grant, no group\ndatabase). `revoke` removes GROUP's grant for NS in DB and prints\n`revoked group=GROUP database=DB namespace=NS`; revoking the group's last\ngrant dissolves the group. Admitting a grant stays with the kv-admin door\nstatement (grants.upsert): this verb never creates a grant row.";
+const GRANT_USAGE: &str = "usage: fleet kv grant list GROUP\n       fleet kv grant revoke GROUP DB NS\n\nInspect or remove a group's central grants. Needs the central store and an\nadmin credential (the hosted door's kv-admin role); the local store is not\nopened. `list` prints one line per grant row: GROUP<TAB>DB<TAB>NS<TAB>OPS<TAB>EPOCH,\nwhere OPS is a comma-separated subset of read,write,delete. A group with no\ngrant rows is refused with unknown_group (fail-closed: no grant, no group\ndatabase). `revoke` removes GROUP's grant for NS in DB and prints\n`revoked group=GROUP database=DB namespace=NS`; revoking the group's last\ngrant dissolves the group. Grant admission is currently unavailable: the\nhosted door refuses grants.upsert until an authoritative, bindingId-keyed\ntenancy membership source and namespace-ownership check are configured. A\nkv-admin role alone is not membership proof; this verb never creates a\ngrant row.";
 const REVERT_USAGE: &str = "usage: fleet kv revert --namespace NS KEY --to VERSION\n       fleet kv revert NS KEY --to VERSION\n\nAppend a new version equal to VERSION from this key's local history.\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -811,9 +811,9 @@ fn parse_grant(args: &[String]) -> Result<Command, ParseError> {
         return Ok(Command::Help(GRANT_USAGE));
     }
     let mut positionals: Vec<String> = Vec::new();
-    let mut rest = args[1..].iter();
+    let rest = args[1..].iter();
     let mut only_positionals = false;
-    while let Some(arg) = rest.next() {
+    for arg in rest {
         if only_positionals || !arg.starts_with("--") {
             positionals.push(arg.clone());
             continue;
@@ -959,6 +959,17 @@ fn blob_plane_from_env() -> BlobPlaneOpened {
 /// The blob door's read side, for central heads that hold a blob
 /// reference (design §9). It reaches the door only when a read meets one.
 fn blob_reader() -> Option<&'static dyn crate::blob_read::BlobReader> {
+    #[cfg(feature = "http")]
+    {
+        Some(&crate::http::EnvBlobReader)
+    }
+    #[cfg(not(feature = "http"))]
+    {
+        None
+    }
+}
+
+fn archive_blob_reader() -> Option<&'static dyn crate::blob_read::ArchiveBlobReader> {
     #[cfg(feature = "http")]
     {
         Some(&crate::http::EnvBlobReader)
@@ -1389,7 +1400,7 @@ fn execute_central(
             if !(forced || due) {
                 return finish(Ok(()), err);
             }
-            match archive::checkpoint(store, identity, primary, now) {
+            match archive::checkpoint_with_blobs(store, identity, primary, plane.as_ref(), now) {
                 Ok(checkpoint) => {
                     let _ = writeln!(err, "note: {}", checkpoint.protection_gap());
                     write_checkpoint(out, &checkpoint)
@@ -1419,10 +1430,12 @@ fn execute_central(
                 }
             }
         }
-        Command::RestoreArchive => match archive::restore(store, identity, primary) {
-            Ok(restored) => write_restored(out, &restored),
-            Err(error) => return refuse_archive(err, &error),
-        },
+        Command::RestoreArchive => {
+            match archive::restore_with_blobs(store, identity, primary, archive_blob_reader()) {
+                Ok(restored) => write_restored(out, &restored),
+                Err(error) => return refuse_archive(err, &error),
+            }
+        }
         command @ (Command::NamespaceDefine { .. }
         | Command::NamespaceList
         | Command::GrantList { .. }
@@ -1758,8 +1771,9 @@ fn refuse_archive(err: &mut dyn Write, error: &archive::ArchiveError) -> i32 {
 fn write_checkpoint(out: &mut dyn Write, checkpoint: &archive::Checkpoint) -> std::io::Result<()> {
     writeln!(
         out,
-        "archive at_ms={} archived={} unprotected={}",
+        "archive at_ms={} blobs={} archived={} unprotected={}",
         checkpoint.at_ms,
+        checkpoint.blobs().count(),
         checkpoint.archived(),
         checkpoint.unprotected().count()
     )?;
@@ -1778,8 +1792,10 @@ fn write_checkpoint(out: &mut dyn Write, checkpoint: &archive::Checkpoint) -> st
 fn write_restored(out: &mut dyn Write, restored: &archive::Restored) -> std::io::Result<()> {
     writeln!(
         out,
-        "restored checkpoint_at_ms={} adopted={} kept_local={} unprotected={}",
+        "restored checkpoint_at_ms={} blob_pending={} blob_refused={} adopted={} kept_local={} unprotected={}",
         restored.checkpoint_at_ms,
+        restored.blob_pending.len(),
+        restored.blob_refused.len(),
         restored.adopted.len(),
         restored.kept_local.len(),
         restored.unprotected.len()
@@ -1793,6 +1809,16 @@ fn write_restored(out: &mut dyn Write, restored: &archive::Restored) -> std::io:
             "unprotected\t{namespace}\t{key}\t{}",
             archive::PROTECTION_UNAVAILABLE
         )?;
+    }
+    for (namespace, key) in &restored.blob_pending {
+        writeln!(
+            out,
+            "blob_pending\t{namespace}\t{key}\t{}",
+            archive::BLOB_RESTORE_PENDING
+        )?;
+    }
+    for (namespace, key, reason) in &restored.blob_refused {
+        writeln!(out, "blob_refused\t{namespace}\t{key}\t{reason}")?;
     }
     Ok(())
 }

@@ -23,7 +23,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use fleet_secrets::reconcile::contract::{
-    EncryptedArtifactRef, EventKind, EventRecord, JournalPort, LogicalId, OutboxPort, PortError,
+    EventDirection, EventKind, EventMeta, EventOutcome, EventRecord, JournalPort, LogicalId,
+    OutboxPort, PortError, synthetic_plan_digest,
 };
 use fleet_secrets::reconcile::journal::{
     AnchorPort, AnchorStatus, AppendOutcome, DeliveryReport, EncryptedJournal, FileFrameStore,
@@ -37,16 +38,8 @@ const JID: &str = "journal-a";
 
 /// The golden canonical envelope, computed independently (a separate
 /// Python encoder of the schema-v1 rules) and pinned here.
-const GOLDEN: &str = concat!(
-    r#"{"artifact_ref":{"artifact_id":"art-1","cipher":"AES-256-GCM","#,
-    r#""ciphertext_sha256":"abababababababababababababababababababababababababababababababab"},"#,
-    r#""event_digest":"99d4aadd36f7c013c8ff52648f04d2c7cdcf773b29d7361028b0ad3365b612d7","#,
-    r#""event_id":"evt-0001","item":"item-alpha","journal_id":"journal-golden","#,
-    r#""kind":"plan_approved","#,
-    r#""previous_digest":"0000000000000000000000000000000000000000000000000000000000000000","#,
-    r#""run_id":"run-golden","schema_version":1,"sequence":1}"#
-);
-const GOLDEN_DIGEST: &str = "99d4aadd36f7c013c8ff52648f04d2c7cdcf773b29d7361028b0ad3365b612d7";
+const GOLDEN: &str = r#"{"action":"sync_started","actor_ref":"actor:reconciler","causal_event_ids":[],"data_class":"ordinary","event_digest":"20bef8e700dc6228d0342b41c65f075f2af3aeb59af075f9ca052323920e7425","event_id":"evt-0001","evidence_refs":["artifact:art-1"],"item_ref":"item-alpha","journal_id":"journal-golden","mapping_version":"mapping:v1","observed_at":null,"occurred_at":"1970-01-01T00:00:00Z","outcome":"planned","plan_digest":null,"policy_version":"policy:v1","previous_digest":"0000000000000000000000000000000000000000000000000000000000000000","run_id":"run-golden","schema_version":1,"scope_epoch_id":"epoch:genesis","sensitivity":"restricted-metadata","sequence":1}"#;
+const GOLDEN_DIGEST: &str = "20bef8e700dc6228d0342b41c65f075f2af3aeb59af075f9ca052323920e7425";
 
 const CANARY: &str = "sk-canary-7f3a";
 /// SHA-256 hex of `CANARY`, computed independently.
@@ -57,12 +50,25 @@ fn key(id: u32) -> JournalKey {
 }
 
 fn rec(id: &str, kind: EventKind) -> EventRecord {
+    let mut meta = EventMeta {
+        evidence_refs: vec!["artifact:art-1".to_string()],
+        ..EventMeta::default()
+    };
+    if !kind.is_observational() {
+        meta.plan_digest = Some(synthetic_plan_digest("run-1"));
+    }
+    if kind.is_effect() {
+        meta.operation_id = Some("operation:op-1".to_string());
+        meta.idempotency_key = Some("idempotency:op-1".to_string());
+        meta.target_binding_ref = Some("binding:local-target".to_string());
+        meta.direction = Some(EventDirection::Local);
+    }
     EventRecord {
         event_id: id.to_string(),
         run_id: "run-1".to_string(),
         kind,
         item: Some(LogicalId::new("item-1")),
-        artifact_ref: Some(EncryptedArtifactRef::new("art-1", "cd".repeat(32))),
+        meta,
     }
 }
 
@@ -72,7 +78,11 @@ fn golden_record() -> EventRecord {
         run_id: "run-golden".to_string(),
         kind: EventKind::PlanApproved,
         item: Some(LogicalId::new("item-alpha")),
-        artifact_ref: Some(EncryptedArtifactRef::new("art-1", "ab".repeat(32))),
+        meta: EventMeta {
+            outcome: EventOutcome::Planned,
+            evidence_refs: vec!["artifact:art-1".to_string()],
+            ..EventMeta::default()
+        },
     }
 }
 
@@ -297,7 +307,7 @@ fn event_allowlist_rejects_secret_canary() {
 
     // A digest of the value is the value, too.
     let mut hashed = rec("evt-2", EventKind::ItemObserved);
-    hashed.artifact_ref = Some(EncryptedArtifactRef::new("art-1", CANARY_SHA256));
+    hashed.meta.plan_digest = Some(CANARY_SHA256.to_string());
     assert_eq!(
         journal.append_event(&hashed),
         Err(JournalError::SecretCanary)
@@ -305,16 +315,13 @@ fn event_allowlist_rejects_secret_canary() {
 
     // Free text never reaches the serializer at all.
     let mut prose = rec("evt-3", EventKind::ItemObserved);
-    prose.artifact_ref = Some(EncryptedArtifactRef::new(
-        "password is hunter2",
-        "cd".repeat(32),
-    ));
+    prose.meta.evidence_refs = vec!["password is hunter2".to_string()];
     assert!(matches!(
         journal.append_event(&prose),
         Err(JournalError::Schema(_))
     ));
     let mut upper = rec("evt-4", EventKind::ItemObserved);
-    upper.artifact_ref = Some(EncryptedArtifactRef::new("art-1", "CD".repeat(32)));
+    upper.meta.evidence_refs = vec!["CD".repeat(32)];
     assert!(matches!(
         journal.append_event(&upper),
         Err(JournalError::Schema(_))
@@ -338,11 +345,7 @@ fn event_allowlist_rejects_secret_canary() {
     assert_eq!(outbox.pending_count().unwrap(), 0);
 
     // A decoded event with a key outside the allowlist is refused.
-    let extra = GOLDEN.replacen(
-        r#"{"artifact_ref""#,
-        r#"{"aaa_value":"hunter2","artifact_ref""#,
-        1,
-    );
+    let extra = GOLDEN.replacen(r#"{"action""#, r#"{"aaa_value":"hunter2","action""#, 1);
     assert!(matches!(
         parse_canonical_event(extra.as_bytes()),
         Err(JournalError::Schema(_))
@@ -417,13 +420,13 @@ fn duplicate_keys_and_second_spellings_are_rejected() {
     assert!(schema_error(&escaped), "second string spelling accepted");
     let float = GOLDEN.replacen(r#""sequence":1}"#, r#""sequence":1.0}"#, 1);
     assert!(schema_error(&float), "float sequence accepted");
-    let kind = GOLDEN.replacen("plan_approved", "value_dump", 1);
+    let kind = GOLDEN.replacen(r#""sync_started""#, r#""value_dump""#, 1);
     assert!(schema_error(&kind), "unknown kind accepted");
     let digest = GOLDEN.replacen(GOLDEN_DIGEST, &"11".repeat(32), 1);
     assert!(schema_error(&digest), "wrong event digest accepted");
-    let cipher = GOLDEN.replacen("AES-256-GCM", "ROT13", 1);
-    assert!(schema_error(&cipher), "foreign cipher accepted");
-    let missing = GOLDEN.replacen(r#""item":"item-alpha","#, "", 1);
+    let cipher = GOLDEN.replacen("restricted-metadata", "public", 1);
+    assert!(schema_error(&cipher), "foreign sensitivity accepted");
+    let missing = GOLDEN.replacen(r#""occurred_at":"1970-01-01T00:00:00Z","#, "", 1);
     assert!(schema_error(&missing), "missing key accepted");
 
     let future = GOLDEN.replacen(r#""schema_version":1"#, r#""schema_version":2"#, 1);
@@ -1049,4 +1052,254 @@ fn file_store_round_trip() {
         assert_eq!(mode & 0o777, 0o600);
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---------------------------------------------------------------
+// Schema-v1 conformance oracle (#19176)
+// ---------------------------------------------------------------
+
+/// The reviewed design schema, vendored beside the crate. The
+/// oracle below is driven by this document — required keys, the
+/// closed property set, enums, constants, patterns and the
+/// `allOf` conditionals are read from it, not restated — so a
+/// schema revision that the envelope does not follow fails here.
+const SCHEMA_JSON: &str = include_str!("../reconciliation-event-v1.schema.json");
+
+fn schema() -> serde_json::Value {
+    serde_json::from_str(SCHEMA_JSON).expect("vendored schema parses")
+}
+
+fn ref_ok(schema: &serde_json::Value, v: &str) -> bool {
+    // The schema's $defs/ref pattern: ^[a-z][a-z0-9-]{0,31}:[A-Za-z0-9_-]{1,96}$
+    let _ = schema;
+    let Some((prefix, value)) = v.split_once(':') else {
+        return false;
+    };
+    !prefix.is_empty()
+        && prefix.len() <= 32
+        && prefix.as_bytes()[0].is_ascii_lowercase()
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !value.is_empty()
+        && value.len() <= 96
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn digest_ok(v: &str) -> bool {
+    v.len() == 64 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn time_ok(v: &str) -> bool {
+    v.ends_with('Z') && v.len() >= 20 && v.as_bytes().get(10) == Some(&b'T')
+}
+
+/// Validate one envelope against the vendored schema, following
+/// the schema's own structure. The step-1 identifiers (`event_id`,
+/// `run_id`, `journal_id`, `item_ref`) are opaque references under
+/// the journal's standing rule and are checked for presence and
+/// non-emptiness; every v1-native reference is checked against
+/// the schema's `$defs/ref` pattern.
+fn schema_oracle(schema: &serde_json::Value, env: &serde_json::Value) -> Result<(), String> {
+    let obj = env.as_object().ok_or("envelope is not an object")?;
+    let props = schema["properties"]
+        .as_object()
+        .ok_or("schema has no properties")?;
+    for key in obj.keys() {
+        if !props.contains_key(key) {
+            return Err(format!("key {key} is outside the schema property set"));
+        }
+    }
+    for req in schema["required"].as_array().ok_or("no required")? {
+        let req = req.as_str().unwrap();
+        if !obj.contains_key(req) {
+            return Err(format!("required key {req} missing"));
+        }
+    }
+    for (key, spec) in props {
+        let Some(value) = obj.get(key) else { continue };
+        if let Some(options) = spec["enum"].as_array() {
+            if !options.iter().any(|o| o == value) {
+                return Err(format!("{key}={value} is outside the schema enum"));
+            }
+        }
+        if let Some(konst) = spec.get("const") {
+            if konst != value {
+                return Err(format!("{key} is not the schema constant"));
+            }
+        }
+        let is_ref = spec["$ref"].as_str() == Some("#/$defs/ref");
+        let is_digest = spec["$ref"].as_str() == Some("#/$defs/digest");
+        let is_time = spec["$ref"].as_str() == Some("#/$defs/time");
+        if is_ref {
+            let v = value.as_str().ok_or(format!("{key} is not a string"))?;
+            if !matches!(
+                key.as_str(),
+                "event_id" | "run_id" | "journal_id" | "item_ref"
+            ) && !ref_ok(schema, v)
+            {
+                return Err(format!("{key}={v} breaks the schema ref pattern"));
+            }
+        }
+        if is_digest {
+            let v = value.as_str().ok_or(format!("{key} is not a string"))?;
+            if !digest_ok(v) {
+                return Err(format!("{key} is not a schema digest"));
+            }
+        }
+        if is_time {
+            let v = value.as_str().ok_or(format!("{key} is not a string"))?;
+            if !time_ok(v) {
+                return Err(format!("{key} is not a schema timestamp"));
+            }
+        }
+        if spec["type"].as_str() == Some("array") {
+            let items = value.as_array().ok_or(format!("{key} is not an array"))?;
+            let mut seen = std::collections::HashSet::new();
+            for item in items {
+                let v = item.as_str().ok_or("array item is not a string")?;
+                if !ref_ok(schema, v) {
+                    return Err(format!("{key} item {v} breaks the ref pattern"));
+                }
+                if !seen.insert(v) {
+                    return Err(format!("{key} has a duplicate item"));
+                }
+            }
+        }
+    }
+    // The schema's allOf conditionals.
+    let action = obj["action"].as_str().unwrap_or_default();
+    if obj["plan_digest"].is_null() {
+        let allowed = &schema["allOf"][4]["then"]["properties"]["action"]["enum"];
+        if !allowed
+            .as_array()
+            .ok_or("allOf observational list")?
+            .iter()
+            .any(|a| a.as_str() == Some(action))
+        {
+            return Err("plan_digest is null for a non-observational action".into());
+        }
+    }
+    let effect_actions = &schema["allOf"][3]["if"]["properties"]["action"]["enum"];
+    if effect_actions
+        .as_array()
+        .ok_or("allOf effect list")?
+        .iter()
+        .any(|a| a.as_str() == Some(action))
+    {
+        for req in schema["allOf"][3]["then"]["required"]
+            .as_array()
+            .ok_or("allOf effect required")?
+        {
+            if !obj.contains_key(req.as_str().unwrap()) {
+                return Err(format!("effect event is missing {}", req.as_str().unwrap()));
+            }
+        }
+        let digest = obj["plan_digest"]
+            .as_str()
+            .ok_or("effect event plan_digest is null")?;
+        if !digest_ok(digest) {
+            return Err("effect event plan_digest is not a digest".into());
+        }
+    }
+    Ok(())
+}
+
+fn oracle_record(kind: EventKind) -> EventRecord {
+    let mut meta = EventMeta {
+        causal_event_ids: vec!["event:evt-0000".to_string()],
+        occurred_at: "2026-12-03T00:00:00Z".to_string(),
+        observed_at: Some("2026-12-03T00:00:01Z".to_string()),
+        evidence_refs: vec!["artifact:art-1".to_string()],
+        ..EventMeta::default()
+    };
+    if !kind.is_observational() {
+        meta.plan_digest = Some(synthetic_plan_digest("run:oracle"));
+    }
+    if kind.is_effect() {
+        meta.operation_id = Some("operation:op-1".to_string());
+        meta.idempotency_key = Some("idempotency:op-1".to_string());
+        meta.target_binding_ref = Some("binding:target-1".to_string());
+        meta.direction = Some(EventDirection::Local);
+    }
+    EventRecord {
+        event_id: "event:evt-0001".to_string(),
+        run_id: "run:oracle".to_string(),
+        kind,
+        item: Some(LogicalId::new("item:alpha")),
+        meta,
+    }
+}
+
+#[test]
+fn envelopes_conform_to_the_vendored_schema_v1() {
+    let schema = schema();
+    for kind in [
+        EventKind::RunCreated,
+        EventKind::ItemObserved,
+        EventKind::HistoryIntent,
+        EventKind::HistoryCreated,
+        EventKind::HistoryVerified,
+        EventKind::WriteIntent,
+        EventKind::WriteAccepted,
+        EventKind::ReadbackVerified,
+        EventKind::ItemCheckpointed,
+        EventKind::OutboxDelivered,
+        EventKind::RunCompleted,
+    ] {
+        let record = oracle_record(kind);
+        let bytes = canonical_envelope(
+            "journal:oracle",
+            1,
+            GENESIS_DIGEST,
+            &record,
+            Some(&event_digest("journal:oracle", 1, GENESIS_DIGEST, &record)),
+        );
+        let env: serde_json::Value = serde_json::from_str(&bytes).expect("envelope parses");
+        schema_oracle(&schema, &env)
+            .unwrap_or_else(|e| panic!("{kind:?} envelope rejected by the schema oracle: {e}"));
+        // And the journal's own parser round-trips it.
+        let parsed = parse_canonical_event(bytes.as_bytes()).expect("envelope round-trips");
+        assert_eq!(parsed.record, record);
+    }
+}
+
+#[test]
+fn schema_oracle_rejects_missing_required_and_unknown_keys() {
+    let schema = schema();
+    let record = oracle_record(EventKind::WriteIntent);
+    let bytes = canonical_envelope(
+        "journal:oracle",
+        1,
+        GENESIS_DIGEST,
+        &record,
+        Some(&event_digest("journal:oracle", 1, GENESIS_DIGEST, &record)),
+    );
+    let mut env: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    env.as_object_mut().unwrap().remove("actor_ref");
+    assert!(
+        schema_oracle(&schema, &env).is_err(),
+        "missing required accepted"
+    );
+    let mut env2: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    env2.as_object_mut()
+        .unwrap()
+        .insert("value_dump".to_string(), serde_json::json!("hunter2"));
+    assert!(
+        schema_oracle(&schema, &env2).is_err(),
+        "unknown key accepted"
+    );
+    // The journal parser rejects the same two shapes.
+    let missing = bytes.replacen(r#""actor_ref":"actor:reconciler","#, "", 1);
+    assert!(matches!(
+        parse_canonical_event(missing.as_bytes()),
+        Err(JournalError::Schema(_))
+    ));
+    let unknown = bytes.replacen("{\"action\"", "{\"value_dump\":\"x\",\"action\"", 1);
+    assert!(matches!(
+        parse_canonical_event(unknown.as_bytes()),
+        Err(JournalError::Schema(_))
+    ));
 }

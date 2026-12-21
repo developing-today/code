@@ -1,0 +1,856 @@
+{
+  "description": "Conformance fixtures for the hosted reconcile engine (#19427). Each case is one board snapshot: pool items (defaults filled by the test) with their parsed Metadata block, and the findings and mutation plan the specification requires. Items' pool rows carry only the fields the checks read.",
+  "repo": "developing-today/code",
+  "cases": [
+    {
+      "name": "clean board: native parent, matching valid block",
+      "spec": "#9060 \u00a73, \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#2",
+            "parentRef": "developing-today/code#1"
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 1,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [],
+      "plan": []
+    },
+    {
+      "name": "missing block, native parent: block written from the native parent",
+      "spec": "#9060 \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#3",
+            "parentRef": "developing-today/code#1"
+          },
+          "metadata": null
+        }
+      ],
+      "findings": [],
+      "plan": [
+        {
+          "op": "write-metadata",
+          "ref": "developing-today/code#3",
+          "replacesInvalidBlock": false,
+          "direct_parent": {
+            "repo": "developing-today/code",
+            "number": 1,
+            "kind": "epic"
+          }
+        }
+      ]
+    },
+    {
+      "name": "missing block, one epic label: block written from the label",
+      "spec": "#9060 \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#4",
+            "labels": ["epic/alpha"]
+          },
+          "metadata": null
+        }
+      ],
+      "findings": [],
+      "plan": [
+        {
+          "op": "write-metadata",
+          "ref": "developing-today/code#4",
+          "replacesInvalidBlock": false,
+          "direct_parent": {
+            "repo": "developing-today/code",
+            "number": 1,
+            "kind": "epic"
+          }
+        }
+      ]
+    },
+    {
+      "name": "missing block, two epic labels: needs triage, nothing guessed",
+      "spec": "#9060 \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#5",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#6",
+            "labels": ["epic/alpha", "epic/beta"]
+          },
+          "metadata": null
+        }
+      ],
+      "findings": [
+        {
+          "kind": "metadata-needs-triage",
+          "subjectRef": "developing-today/code#6"
+        }
+      ],
+      "plan": []
+    },
+    {
+      "name": "invalid block replaced from the native parent",
+      "spec": "#9060 \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#7",
+            "parentRef": "developing-today/code#1"
+          },
+          "metadata": {
+            "pm_meta": 2
+          }
+        }
+      ],
+      "findings": [],
+      "plan": [
+        {
+          "op": "write-metadata",
+          "ref": "developing-today/code#7",
+          "replacesInvalidBlock": true,
+          "direct_parent": {
+            "repo": "developing-today/code",
+            "number": 1,
+            "kind": "epic"
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid block disagrees with native parent: reported, not rewritten",
+      "spec": "#9060 \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#5",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#8",
+            "parentRef": "developing-today/code#1"
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 5,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [
+        {
+          "kind": "metadata-native-divergence",
+          "subjectRef": "developing-today/code#8"
+        }
+      ],
+      "plan": []
+    },
+    {
+      "name": "block names an epic the native slot does not carry: primary-parent label added",
+      "spec": "#9060 \u00a73, \u00a710, \u00a712",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#5",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#9"
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 5,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [],
+      "plan": [
+        {
+          "op": "add-labels",
+          "ref": "developing-today/code#9",
+          "labels": ["primary-parent/beta"]
+        }
+      ]
+    },
+    {
+      "name": "mirroring would need a label removed: finding instead of removal",
+      "spec": "#9060 \u00a710",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#5",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#10",
+            "labels": ["primary-parent/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 5,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [
+        {
+          "kind": "label-mirror-needs-removal",
+          "subjectRef": "developing-today/code#10"
+        }
+      ],
+      "plan": []
+    },
+    {
+      "name": "two primary-parent labels, one naming no epic",
+      "spec": "#9060 \u00a73",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#11",
+            "parentRef": "developing-today/code#1",
+            "labels": ["primary-parent/alpha", "primary-parent/gamma"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 1,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [
+        {
+          "kind": "primary-parent-multiple",
+          "subjectRef": "developing-today/code#11"
+        },
+        {
+          "kind": "primary-parent-unresolved",
+          "subjectRef": "developing-today/code#11"
+        }
+      ],
+      "plan": []
+    },
+    {
+      "name": "label names an ancestor of the native parent: allowed; an unrelated epic: reported",
+      "spec": "#9060 \u00a73",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#1",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#5",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#2",
+            "parentRef": "developing-today/code#1"
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 1,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#12",
+            "parentRef": "developing-today/code#2",
+            "labels": ["primary-parent/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 2,
+              "kind": "issue"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#13",
+            "parentRef": "developing-today/code#2",
+            "labels": ["primary-parent/alpha"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 2,
+              "kind": "issue"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [
+        {
+          "kind": "primary-parent-native-disagreement",
+          "subjectRef": "developing-today/code#12"
+        }
+      ],
+      "plan": []
+    },
+    {
+      "name": "native chain leaves the pool: no disagreement manufactured",
+      "spec": "#9060 \u00a73",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#5",
+            "kind": "Epic",
+            "labels": ["kind/epic", "epic/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#14",
+            "parentRef": "developing-today/code#99",
+            "labels": ["primary-parent/beta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 99,
+              "kind": "issue"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [],
+      "plan": []
+    },
+    {
+      "name": "closed epic with open high bug, open design and unmoved child",
+      "spec": "#9060 \u00a77",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#20",
+            "kind": "Epic",
+            "state": "closed",
+            "labels": ["kind/epic", "epic/gamma"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#21",
+            "parentRef": "developing-today/code#20",
+            "labels": ["kind/bug", "priority/high"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 20,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#22",
+            "parentRef": "developing-today/code#21",
+            "labels": ["kind/design"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 21,
+              "kind": "issue"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#23",
+            "parentRef": "developing-today/code#20",
+            "state": "closed"
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 20,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [
+        {
+          "kind": "closure-gate-skipped",
+          "subjectRef": "developing-today/code#20",
+          "blockers": [
+            {
+              "condition": "designs_incomplete",
+              "refs": ["developing-today/code#22"]
+            },
+            {
+              "condition": "qualifying_open_descendants",
+              "refs": ["developing-today/code#21"]
+            },
+            {
+              "condition": "unfinished_children_without_reparent_destination",
+              "refs": ["developing-today/code#21"]
+            }
+          ]
+        }
+      ],
+      "plan": []
+    },
+    {
+      "name": "closed epic whose whole subtree is closed: no finding",
+      "spec": "#9060 \u00a77",
+      "items": [
+        {
+          "item": {
+            "ref": "developing-today/code#30",
+            "kind": "Epic",
+            "state": "closed",
+            "labels": ["kind/epic", "epic/delta"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": null,
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#31",
+            "parentRef": "developing-today/code#30",
+            "state": "closed"
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 30,
+              "kind": "epic"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        },
+        {
+          "item": {
+            "ref": "developing-today/code#32",
+            "parentRef": "developing-today/code#31",
+            "state": "closed",
+            "labels": ["kind/design"]
+          },
+          "metadata": {
+            "pm_meta": 1,
+            "direct_parent": {
+              "repo": "developing-today/code",
+              "number": 31,
+              "kind": "issue"
+            },
+            "links": [],
+            "lineage": {
+              "design": null,
+              "roadmap_item": null,
+              "priority": null
+            },
+            "provenance": {}
+          }
+        }
+      ],
+      "findings": [],
+      "plan": []
+    }
+  ]
+}

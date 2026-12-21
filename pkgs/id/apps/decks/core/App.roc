@@ -232,18 +232,21 @@ parse_deck = |md| {
 
 split_slide_chunks : List(List(U8)) -> List(List(List(U8)))
 split_slide_chunks = |lines| {
-    acc0 = List.fold(lines, { chunks: [], cur: [] }, |acc, ln| {
+    acc0 = List.fold(lines, { chunks: [], cur: [], fence: no_fence }, |acc, ln| {
         trimmed = trim_ascii_ws(ln)
-        if is_slide_divider(trimmed) {
+        next_fence = advance_fence(acc.fence, trimmed)
+        if acc.fence.width > 0 or next_fence.width > 0 {
+            { ..acc, cur: List.append(acc.cur, trimmed), fence: next_fence }
+        } else if is_slide_divider(trimmed) {
             if List.is_empty(acc.cur) {
                 acc
             } else {
-                { chunks: List.append(acc.chunks, acc.cur), cur: [] }
+                { ..acc, chunks: List.append(acc.chunks, acc.cur), cur: [] }
             }
         } else if List.is_empty(trimmed) {
             acc
         } else {
-            { chunks: acc.chunks, cur: List.append(acc.cur, trimmed) }
+            { ..acc, cur: List.append(acc.cur, trimmed) }
         }
     })
     if List.is_empty(acc0.cur) {
@@ -253,6 +256,39 @@ split_slide_chunks = |lines| {
     }
 }
 
+Fence : { marker : U8, width : U64 }
+
+no_fence : Fence
+no_fence = { marker: 0, width: 0 }
+
+# Accept backtick and tilde fences in the viewer's trimmed line syntax.
+# Only a bare run of the same marker (at least as long) can close it.
+advance_fence : Fence, List(U8) -> Fence
+advance_fence = |fence, line| {
+    marker = byte_at(line, 0)
+    if marker != 96 and marker != 126 {
+        fence
+    } else {
+        width = count_markers(line, marker, 0)
+        valid_info = marker != 96 or List.all(List.drop_first(line, width), |b| b != 96)
+        if fence.width == 0 and width >= 3 and valid_info {
+            { marker: marker, width: width }
+        } else if fence.width > 0 and marker == fence.marker and width >= fence.width and width == List.len(line) {
+            no_fence
+        } else {
+            fence
+        }
+    }
+}
+
+count_markers : List(U8), U8, U64 -> U64
+count_markers = |line, marker, width|
+    if width < List.len(line) and byte_at(line, width) == marker {
+        count_markers(line, marker, width + 1)
+    } else {
+        width
+    }
+
 is_slide_divider : List(U8) -> Bool
 is_slide_divider = |trimmed| {
     len = List.len(trimmed)
@@ -261,17 +297,21 @@ is_slide_divider = |trimmed| {
 
 build_slide : List(List(U8)), U64 -> Slide
 build_slide = |chunk_lines, idx| {
-    st = List.fold(chunk_lines, { title: "", body: [], notes: [] }, |acc, line_bytes| {
+    st = List.fold(chunk_lines, { title: "", body: [], notes: [], fence: no_fence }, |acc, line_bytes| {
         len = List.len(line_bytes)
-        if acc.title == "" and len >= 2 and byte_at(line_bytes, 0) == 35 and byte_at(line_bytes, 1) == 32 {
+        next_fence = advance_fence(acc.fence, line_bytes)
+        if acc.fence.width > 0 or next_fence.width > 0 {
+            ln = Line.format_line(bytes_to_str(line_bytes))
+            { ..acc, body: List.append(acc.body, ln), fence: next_fence }
+        } else if acc.title == "" and len >= 2 and byte_at(line_bytes, 0) == 35 and byte_at(line_bytes, 1) == 32 {
             t = Line.format_line(bytes_to_str(trim_ascii_ws(List.sublist(line_bytes, { start: 2, len: len - 2 }))))
-            { title: t, body: acc.body, notes: acc.notes }
+            { ..acc, title: t }
         } else if is_note_prefix(line_bytes) {
             note_body = Line.format_line(bytes_to_str(trim_ascii_ws(List.sublist(line_bytes, { start: 5, len: len - 5 }))))
-            { title: acc.title, body: acc.body, notes: List.append(acc.notes, note_body) }
+            { ..acc, notes: List.append(acc.notes, note_body) }
         } else {
             ln = Line.format_line(bytes_to_str(line_bytes))
-            { title: acc.title, body: List.append(acc.body, ln), notes: acc.notes }
+            { ..acc, body: List.append(acc.body, ln) }
         }
     })
     final_title = if st.title == "" { "Slide ${U64.to_str(idx + 1)}" } else { st.title }
@@ -857,4 +897,24 @@ expect {
     and bad.slide_index == 0
     and bad.show_notes
     and !bad.outline_mode
+}
+
+# Markdown source examples are body text, not separators or slide metadata.
+expect {
+    md = Str.join_with(["````md", "# literal code", "Note: literal code", "```", "~~~", "---", "````", "# Actual start", "Note: actual speaker", "```inline```", "---", "# Second", "~~~text", "---", "~~~", "---", "# Last"], "\\n")
+    loaded = update(init(0), 1, "load ${md}")
+    slides = parse_deck(loaded.deck_md)
+    first = active_slide(slides, 0)
+    second = active_slide(slides, 1)
+    last = active_slide(slides, 2)
+    List.len(slides) == 3
+    and first.title == "Actual start"
+    and first.speaker_notes == "actual speaker"
+    and List.any(first.body, |line| line == "# literal code")
+    and List.any(first.body, |line| line == "Note: literal code")
+    and List.any(first.body, |line| line == "---")
+    and List.any(first.body, |line| line == "```inline```")
+    and second.title == "Second"
+    and List.any(second.body, |line| line == "---")
+    and last.title == "Last"
 }

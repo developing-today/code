@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the read-only design-register audit every Sunday at 03:45 local (#8986)
+
+[Timer]
+OnCalendar=Sun *-*-* 03:45:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=design-register-audit.service
+
+[Install]
+WantedBy=timers.target

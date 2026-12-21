@@ -12,9 +12,9 @@ use std::sync::Mutex;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags};
 
-use super::{SHARD_PREFIX, ShardEndpoint, ShardLister, ShardLocation};
+use super::{SHARD_PREFIX, ShardEndpoint, ShardLister, ShardLocation, parse_shard_name};
 use crate::error::{Error, Result};
-use crate::turso::PipelineTransport;
+use crate::turso::{PipelineTransport, ReplicaTarget, validate_replica_target};
 use crate::types::{Row, Stmt, Value};
 
 type RValue = rusqlite::types::Value;
@@ -149,6 +149,69 @@ impl PipelineTransport for LocalShardTransport {
             out.push(result);
         }
         Ok(out)
+    }
+}
+
+/// The replica target one scan-shard file in a replica home stands
+/// for: the tier and database from the shard name, the remote URL
+/// the sync owner pulls it from (`<database>-<org>` hosted on
+/// Turso), and the file itself as the local path. Every target is
+/// passed through [`validate_replica_target`] before it is
+/// returned, so a secret-tier file in a replica home fails the
+/// whole listing with `REPLICA_SECRET_TIER_REFUSED` — a replica of
+/// a secret shard must never exist (design 5.5, #11213), and its
+/// presence is a fail-closed error, not a shard discovery quietly
+/// skips. Files that are not scan shards (content stores, foreign
+/// files) are skipped, as [`DirLister`] skips them.
+pub fn replica_home_targets(dir: &Path, org: &str) -> Result<Vec<ReplicaTarget>> {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let rd = std::fs::read_dir(&dir)
+        .map_err(|e| Error::fatal(format!("replica home {}: {e}", dir.display())))?;
+    let mut targets = Vec::new();
+    for ent in rd.flatten() {
+        let p = ent.path();
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if p.extension().and_then(|e| e.to_str()) != Some("db") || !stem.starts_with(SHARD_PREFIX) {
+            continue;
+        }
+        let Some((tier, _, _)) = parse_shard_name(stem) else {
+            continue;
+        };
+        let target = ReplicaTarget {
+            tier,
+            database: stem.to_string(),
+            remote_url: format!("libsql://{stem}-{org}.turso.io"),
+            local_path: p,
+        };
+        validate_replica_target(&target)?;
+        targets.push(target);
+    }
+    targets.sort_by(|a, b| a.database.cmp(&b.database));
+    Ok(targets)
+}
+
+/// Candidate shards from a replica home: a directory of replica
+/// files kept current by the sync-owning process (#11213 slice 3).
+/// Unlike [`DirLister`], listing validates every scan-shard file
+/// as a [`ReplicaTarget`] first (see [`replica_home_targets`]), so
+/// serve mode consumes a replica home only when every replica in
+/// it is one that may exist.
+pub struct ReplicaHomeLister {
+    pub dir: PathBuf,
+    pub org: String,
+}
+
+impl ShardLister for ReplicaHomeLister {
+    fn list(&self) -> Result<Vec<ShardEndpoint>> {
+        Ok(replica_home_targets(&self.dir, &self.org)?
+            .into_iter()
+            .map(|t| ShardEndpoint {
+                name: t.database,
+                location: ShardLocation::File(t.local_path),
+            })
+            .collect())
     }
 }
 

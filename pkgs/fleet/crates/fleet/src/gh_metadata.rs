@@ -73,7 +73,7 @@
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use fleet_config::Config;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -898,6 +898,411 @@ pub fn extract(metadata: &Value) -> Extracted {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------
+// Canonical projection (design §3.2 / §7 slice 2; #19510): the mirror of
+// the aggregator's `projectPmMetadata` (pm-stack/aggregator/src/
+// metadata-store.ts). `extract` preserves the source in place; the
+// projector is the separate canonical view: unknown keys and wrong-typed
+// declared values relocate into `extras`, the source's own `extras`
+// entries flatten in first and are never overwritten (a colliding
+// relocation appends to the reserved `extras["$relocated"]` array), and
+// the source value is never mutated. Oracle: design §3.2 plus the
+// `expected_projection` fixtures in the #9095 conformance set.
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PmRelocation {
+    pub path: String,
+    pub value: Value,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PmCoercionApplication {
+    pub path: String,
+    pub coercion: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProjectedMetadata {
+    pub metadata: Value,
+    pub extras: Map<String, Value>,
+    pub relocations: Vec<PmRelocation>,
+    pub coercions: Vec<PmCoercionApplication>,
+}
+
+/// Largest integer magnitude the shared doctrine treats as exact
+/// (JavaScript's safe-integer bound, so both readers agree).
+const PM_SAFE_INT_MAX: i64 = 9_007_199_254_740_991;
+
+fn projection_json_int(value: &Value) -> Option<i64> {
+    let number = value.as_number()?;
+    if let Some(int) = number.as_i64() {
+        return Some(int);
+    }
+    let float = number.as_f64()?;
+    if float.fract() == 0.0 && float.abs() <= PM_SAFE_INT_MAX as f64 {
+        Some(float as i64)
+    } else {
+        None
+    }
+}
+
+fn canonical_int_string(text: &str) -> Option<i64> {
+    // Canonical decimal only: the string must re-encode to itself, so
+    // "01", "+1", " 1", and integers beyond the safe range never convert.
+    let parsed: i64 = text.parse().ok()?;
+    if parsed.to_string() != text || parsed > PM_SAFE_INT_MAX || parsed < -PM_SAFE_INT_MAX {
+        return None;
+    }
+    Some(parsed)
+}
+
+fn ints_to_strings(value: &Value) -> Option<Value> {
+    let items = value.as_array()?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let int = projection_json_int(item)?;
+        if int > PM_SAFE_INT_MAX || int < -PM_SAFE_INT_MAX {
+            return None;
+        }
+        out.push(Value::String(int.to_string()));
+    }
+    Some(Value::Array(out))
+}
+
+fn strings_to_ints(value: &Value) -> Option<Value> {
+    let items = value.as_array()?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(Value::from(canonical_int_string(item.as_str()?)?));
+    }
+    Some(Value::Array(out))
+}
+
+fn coercion_convert(name: &str, value: &Value) -> Option<Value> {
+    match name {
+        "int-array-to-string-array" => ints_to_strings(value),
+        "string-array-to-int-array" => strings_to_ints(value),
+        _ => None,
+    }
+}
+
+fn coercion_revert(name: &str, value: &Value) -> Option<Value> {
+    match name {
+        "int-array-to-string-array" => strings_to_ints(value),
+        "string-array-to-int-array" => ints_to_strings(value),
+        _ => None,
+    }
+}
+
+struct Projector<'a> {
+    bindings: &'a std::collections::BTreeMap<String, String>,
+    extras: Map<String, Value>,
+    relocations: Vec<PmRelocation>,
+    coercions: Vec<PmCoercionApplication>,
+}
+
+impl Projector<'_> {
+    fn append_relocated(&mut self, path: &str, value: &Value, reason: &str) {
+        let entry = json!({"path": path, "value": value, "reason": reason});
+        if matches!(self.extras.get("$relocated"), Some(Value::Array(_))) {
+            if let Some(Value::Array(items)) = self.extras.get_mut("$relocated") {
+                items.push(entry);
+            }
+        } else if self.extras.contains_key("$relocated") {
+            // A non-array $relocated arrived via flattened source
+            // extras; keep it as an entry of its own, then append.
+            let existing = self.extras.remove("$relocated").unwrap_or(Value::Null);
+            self.relocations.push(PmRelocation {
+                path: "$relocated".to_string(),
+                value: existing.clone(),
+                reason: "unknown-field".to_string(),
+            });
+            self.extras.insert(
+                "$relocated".to_string(),
+                Value::Array(vec![
+                    json!({"path": "$relocated", "value": existing, "reason": "unknown-field"}),
+                    entry,
+                ]),
+            );
+        } else {
+            self.extras
+                .insert("$relocated".to_string(), Value::Array(vec![entry]));
+        }
+        self.relocations.push(PmRelocation {
+            path: path.to_string(),
+            value: value.clone(),
+            reason: reason.to_string(),
+        });
+    }
+
+    fn relocate(&mut self, path: &str, value: &Value, reason: &str) {
+        // Keys beginning with `$` are reserved for the doctrine; a source
+        // key the doctrine does not define relocates into $relocated.
+        if path.starts_with('$') {
+            self.append_relocated(path, value, reason);
+            return;
+        }
+        match self.extras.get(path) {
+            None => {
+                self.extras.insert(path.to_string(), value.clone());
+                self.relocations.push(PmRelocation {
+                    path: path.to_string(),
+                    value: value.clone(),
+                    reason: reason.to_string(),
+                });
+            }
+            Some(existing) if existing == value => {}
+            Some(_) => self.append_relocated(path, value, reason),
+        }
+    }
+
+    /// The profile's coercion outcome for a path: `None` when no binding
+    /// exists, `Some(Ok(value))` when it applied losslessly (round-trip
+    /// verified), `Some(Err(()))` when a binding exists but the value is
+    /// not convertible as a whole.
+    fn try_coerce(&mut self, path: &str, value: &Value) -> Option<Result<Value, ()>> {
+        let name = self.bindings.get(path)?;
+        let Some(converted) = coercion_convert(name, value) else {
+            return Some(Err(()));
+        };
+        let Some(round_trip) = coercion_revert(name, &converted) else {
+            return Some(Err(()));
+        };
+        if round_trip != *value {
+            return Some(Err(()));
+        }
+        self.coercions.push(PmCoercionApplication {
+            path: path.to_string(),
+            coercion: name.clone(),
+        });
+        Some(Ok(converted))
+    }
+}
+
+/// Project a PM Metadata object into its canonical §3.2 form. The input
+/// is treated as read-only; every value placed into the projection is a
+/// copy. `bindings` maps field paths (top-level declared fields or
+/// `provenance.<key>`) to registered coercion names; a path with no
+/// binding is never coerced.
+pub fn project_metadata(
+    metadata: &Value,
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> Result<ProjectedMetadata, String> {
+    let Some(block) = metadata.as_object() else {
+        return Err("Metadata must be a JSON object".to_string());
+    };
+    let version = block.get("pm_meta").and_then(projection_json_int);
+    if version != Some(1) {
+        return Err(format!(
+            "unsupported PM Metadata schema version: {}",
+            block
+                .get("pm_meta")
+                .map(Value::to_string)
+                .unwrap_or_else(|| "undefined".to_string())
+        ));
+    }
+    let mut projector = Projector {
+        bindings,
+        extras: Map::new(),
+        relocations: Vec::new(),
+        coercions: Vec::new(),
+    };
+
+    // 1. Flatten the source's own extras first: those entries already
+    //    hold relocated data and win their keys (§3.2).
+    match block.get("extras") {
+        Some(Value::Object(source_extras)) => {
+            for (key, value) in source_extras {
+                if key == "$relocated" && value.is_array() {
+                    projector.extras.insert(key.clone(), value.clone());
+                } else if key.starts_with('$') {
+                    projector.append_relocated(key, value, "unknown-field");
+                } else {
+                    projector.extras.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        Some(Value::Null) | None => {}
+        Some(other) => projector.relocate("extras", other, "type-mismatch"),
+    }
+
+    let mut projected = Map::new();
+    projected.insert("pm_meta".to_string(), json!(1));
+
+    // 2. direct_parent: valid shape stays; anything else relocates whole
+    //    and the declared view stays absent.
+    match block.get("direct_parent") {
+        None => {}
+        Some(Value::Null) => {
+            projected.insert("direct_parent".to_string(), Value::Null);
+        }
+        Some(parent) => {
+            let coerced = projector.try_coerce("direct_parent", parent);
+            let effective = match &coerced {
+                Some(Ok(value)) => Some(value.clone()),
+                Some(Err(())) => None,
+                None => Some(parent.clone()),
+            };
+            match effective {
+                None => projector.relocate("direct_parent", parent, "unconvertible"),
+                Some(candidate) => {
+                    let shaped = candidate.as_object().and_then(|p| {
+                        Some((
+                            nonempty_json_str(p.get("repo")?)?,
+                            positive_json_int(p.get("number")?)?,
+                            nonempty_json_str(p.get("kind")?)?,
+                        ))
+                    });
+                    if shaped.is_some() {
+                        projected.insert("direct_parent".to_string(), candidate);
+                    } else {
+                        projector.relocate("direct_parent", parent, "type-mismatch");
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. links: an array stays (object entries are caller data,
+    //    preserved verbatim; non-object entries relocate per position).
+    //    A non-array value relocates whole and the view defaults to [].
+    match block.get("links") {
+        None => {}
+        Some(Value::Null) => {
+            projected.insert("links".to_string(), Value::Null);
+        }
+        Some(links) => {
+            let coerced = projector.try_coerce("links", links);
+            let effective = match &coerced {
+                Some(Ok(value)) => Some(value.clone()),
+                Some(Err(())) => None,
+                None => Some(links.clone()),
+            };
+            match effective {
+                None => {
+                    projector.relocate("links", links, "unconvertible");
+                    projected.insert("links".to_string(), json!([]));
+                }
+                Some(Value::Array(items)) => {
+                    let mut view = Vec::with_capacity(items.len());
+                    for (position, raw) in items.iter().enumerate() {
+                        if raw.is_object() {
+                            view.push(raw.clone());
+                        } else {
+                            projector.relocate(&format!("links.{position}"), raw, "type-mismatch");
+                        }
+                    }
+                    projected.insert("links".to_string(), Value::Array(view));
+                }
+                Some(_) => {
+                    projector.relocate("links", links, "type-mismatch");
+                    projected.insert("links".to_string(), json!([]));
+                }
+            }
+        }
+    }
+
+    // 4. lineage: registered, no shape rules; preserved verbatim.
+    if let Some(lineage) = block.get("lineage") {
+        projected.insert("lineage".to_string(), lineage.clone());
+    }
+
+    // 5. provenance: known keys stay (indexed string fields must be
+    //    non-empty strings); unknown keys and wrong-typed indexed fields
+    //    relocate by dotted path.
+    match block.get("provenance") {
+        None => {}
+        Some(Value::Null) => {
+            projected.insert("provenance".to_string(), Value::Null);
+        }
+        Some(provenance) => {
+            let coerced = projector.try_coerce("provenance", provenance);
+            let effective = match &coerced {
+                Some(Ok(value)) => Some(value.clone()),
+                Some(Err(())) => None,
+                None => Some(provenance.clone()),
+            };
+            match effective {
+                None => projector.relocate("provenance", provenance, "unconvertible"),
+                Some(Value::Object(prov)) => {
+                    const KNOWN: [&str; 10] = [
+                        "queue_id",
+                        "session_id",
+                        "lane",
+                        "host",
+                        "worktree",
+                        "picked_up_at",
+                        "work_started_at",
+                        "created_at",
+                        "model",
+                        "lane_start_issues",
+                    ];
+                    const INDEXED: [&str; 4] = ["session_id", "lane", "host", "queue_id"];
+                    let mut view = Map::new();
+                    for (key, value) in &prov {
+                        let path = format!("provenance.{key}");
+                        if !KNOWN.contains(&key.as_str()) {
+                            projector.relocate(&path, value, "unknown-field");
+                            continue;
+                        }
+                        match projector.try_coerce(&path, value) {
+                            Some(Ok(converted)) => {
+                                view.insert(key.clone(), converted);
+                            }
+                            Some(Err(())) => projector.relocate(&path, value, "unconvertible"),
+                            None => {
+                                if INDEXED.contains(&key.as_str()) {
+                                    match nonempty_json_str(value) {
+                                        Some(text) => {
+                                            view.insert(key.clone(), Value::String(text));
+                                        }
+                                        None => {
+                                            if !value.is_null() {
+                                                projector.relocate(&path, value, "type-mismatch");
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    view.insert(key.clone(), value.clone());
+                                }
+                            }
+                        }
+                    }
+                    projected.insert("provenance".to_string(), Value::Object(view));
+                }
+                Some(_) => projector.relocate("provenance", provenance, "type-mismatch"),
+            }
+        }
+    }
+
+    // 6. Unknown top-level keys relocate by name.
+    const REGISTERED: [&str; 6] = [
+        "pm_meta",
+        "direct_parent",
+        "links",
+        "lineage",
+        "provenance",
+        "extras",
+    ];
+    for (key, value) in block {
+        if !REGISTERED.contains(&key.as_str()) {
+            projector.relocate(key, value, "unknown-field");
+        }
+    }
+
+    projected.insert(
+        "extras".to_string(),
+        Value::Object(projector.extras.clone()),
+    );
+    Ok(ProjectedMetadata {
+        metadata: Value::Object(projected),
+        extras: projector.extras,
+        relocations: projector.relocations,
+        coercions: projector.coercions,
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -2452,7 +2857,8 @@ mod tests {
     // through parse and through the stamp assembly round-trip; each
     // `reject` case must fail closed. Doctrine-projection
     // expectations in the fixture are the oracle for design §7 slice
-    // 2 and are not asserted here.
+    // 2 and are asserted by `pm_metadata_doctrine_projection_fixtures`
+    // below (#19510).
     #[test]
     fn pm_metadata_version_conformance_fixtures() {
         let path = concat!(
@@ -2537,5 +2943,180 @@ mod tests {
                 other => panic!("{id}: unknown reader_parse expectation {other}"),
             }
         }
+    }
+
+    // -- #19510 doctrine projection ------------------------------------
+    //
+    // Oracle: the same `expected_projection` fixtures the conformance
+    // test above reads, asserted here against `project_metadata` (the
+    // aggregator's `projectPmMetadata` asserts them identically).
+    // Relocations are compared as (path, reason) pairs sorted by path:
+    // the two readers iterate object keys in different orders, but the
+    // relocation set and the projected objects must agree exactly.
+    #[test]
+    fn pm_metadata_doctrine_projection_fixtures() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pm-metadata-v1.json"
+        );
+        let raw = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("conformance fixture set unreadable at {path}: {e}"));
+        let set: Value = serde_json::from_str(&raw).expect("fixture set is valid JSON");
+        let cases = set["cases"].as_array().expect("fixture set carries cases");
+        let bindings = std::collections::BTreeMap::new();
+        let mut asserted = 0;
+        for case in cases {
+            let Some(expected) = case.get("expected_projection") else {
+                continue;
+            };
+            asserted += 1;
+            let id = case["id"].as_str().expect("case id");
+            let body = case["body"].as_str().expect("case body");
+            let parsed = parse_metadata_block(body)
+                .unwrap_or_else(|e| panic!("{id}: expected parse success, got: {e}"));
+            let block = parsed
+                .block
+                .unwrap_or_else(|| panic!("{id}: expected a block"));
+            let projected = project_metadata(&block, &bindings)
+                .unwrap_or_else(|e| panic!("{id}: expected projection success, got: {e}"));
+            assert_eq!(
+                projected.metadata, expected["metadata"],
+                "{id}: projected metadata"
+            );
+            assert_eq!(
+                Value::Object(projected.extras.clone()),
+                expected["extras"],
+                "{id}: projected extras"
+            );
+            let mut actual: Vec<(String, String)> = projected
+                .relocations
+                .iter()
+                .map(|r| (r.path.clone(), r.reason.clone()))
+                .collect();
+            let mut wanted: Vec<(String, String)> = expected["relocations"]
+                .as_array()
+                .expect("expected relocations")
+                .iter()
+                .map(|r| {
+                    (
+                        r["path"].as_str().expect("relocation path").to_string(),
+                        r["reason"].as_str().expect("relocation reason").to_string(),
+                    )
+                })
+                .collect();
+            actual.sort();
+            wanted.sort();
+            assert_eq!(actual, wanted, "{id}: relocations");
+            assert!(
+                projected.coercions.is_empty(),
+                "{id}: no profile, no coercions"
+            );
+        }
+        assert_eq!(
+            asserted, 2,
+            "both doctrine_projection cases must carry expected_projection"
+        );
+    }
+
+    #[test]
+    fn projection_collision_appends_to_relocated_and_dollar_keys_relocate() {
+        let bindings = std::collections::BTreeMap::new();
+        let projected = project_metadata(
+            &json!({
+                "pm_meta": 1,
+                "extras": {"legacy_tool": "metadata-sweeper", "links": "already-relocated"},
+                "legacy_tool": "other-writer",
+                "links": {"relation": "parent"},
+                "$custom": 1,
+            }),
+            &bindings,
+        )
+        .expect("projection succeeds");
+        // Pre-existing extras entries win their keys (§3.2).
+        assert_eq!(projected.extras["legacy_tool"], json!("metadata-sweeper"));
+        assert_eq!(projected.extras["links"], json!("already-relocated"));
+        let relocated = projected.extras["$relocated"]
+            .as_array()
+            .expect("$relocated array");
+        assert_eq!(relocated.len(), 3);
+        assert!(relocated.contains(
+            &json!({"path": "links", "value": {"relation": "parent"}, "reason": "type-mismatch"})
+        ));
+        assert!(relocated.contains(
+            &json!({"path": "legacy_tool", "value": "other-writer", "reason": "unknown-field"})
+        ));
+        assert!(
+            relocated.contains(&json!({"path": "$custom", "value": 1, "reason": "unknown-field"}))
+        );
+        assert_eq!(projected.metadata["links"], json!([]));
+    }
+
+    #[test]
+    fn projection_registered_coercion_and_unconvertible_whole_value() {
+        // Named test profile: binds a known, unindexed provenance field;
+        // never a PM core field, never `links` from an object.
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert(
+            "provenance.lane_start_issues".to_string(),
+            "int-array-to-string-array".to_string(),
+        );
+        let source = json!({"pm_meta": 1, "provenance": {"lane_start_issues": [9060, 9073]}});
+        let before = source.to_string();
+        let projected = project_metadata(&source, &bindings).expect("projection succeeds");
+        assert_eq!(
+            projected.metadata["provenance"]["lane_start_issues"],
+            json!(["9060", "9073"])
+        );
+        assert_eq!(
+            projected.coercions,
+            vec![PmCoercionApplication {
+                path: "provenance.lane_start_issues".to_string(),
+                coercion: "int-array-to-string-array".to_string(),
+            }]
+        );
+        assert_eq!(
+            source.to_string(),
+            before,
+            "projection never mutates the source"
+        );
+
+        let mut bindings = std::collections::BTreeMap::new();
+        bindings.insert(
+            "provenance.lane_start_issues".to_string(),
+            "string-array-to-int-array".to_string(),
+        );
+        for bad in [
+            json!(["12", "x7"]),
+            json!(["12", "07"]),
+            json!(["9007199254740993"]),
+        ] {
+            let projected = project_metadata(
+                &json!({"pm_meta": 1, "provenance": {"lane_start_issues": bad}}),
+                &bindings,
+            )
+            .expect("projection succeeds");
+            assert_eq!(projected.metadata["provenance"], json!({}));
+            assert_eq!(projected.extras["provenance.lane_start_issues"], bad);
+            assert_eq!(projected.relocations.len(), 1);
+            assert_eq!(projected.relocations[0].reason, "unconvertible");
+            assert!(projected.coercions.is_empty());
+        }
+        let projected = project_metadata(
+            &json!({"pm_meta": 1, "provenance": {"lane_start_issues": ["12", "-3", "0"]}}),
+            &bindings,
+        )
+        .expect("projection succeeds");
+        assert_eq!(
+            projected.metadata["provenance"]["lane_start_issues"],
+            json!([12, -3, 0])
+        );
+    }
+
+    #[test]
+    fn projection_rejects_non_objects_and_unsupported_versions() {
+        let bindings = std::collections::BTreeMap::new();
+        assert!(project_metadata(&json!([1, 2]), &bindings).is_err());
+        assert!(project_metadata(&json!({"pm_meta": 2}), &bindings).is_err());
+        assert!(project_metadata(&json!({"links": []}), &bindings).is_err());
     }
 }

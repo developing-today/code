@@ -5,6 +5,8 @@
  */
 import { loadPoolAsync, loadBoardSummariesAsync } from "./read-api/async-store.ts";
 import type { AsyncSqlDb } from "./tenant-store/libsql-http.ts";
+import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
+import type { TenantJurisdiction } from "./tenant-routing.ts";
 
 export interface BoardStorage {
   get<T>(key: string): Promise<T | undefined>;
@@ -29,6 +31,47 @@ export interface BoardView {
   snapshot: unknown;
   audit: unknown;
   items: unknown[];
+}
+
+export interface ScopedBoardIdentity {
+  bindingId: string;
+  jurisdiction: TenantJurisdiction;
+  boardId: string;
+}
+
+const BOARD_DO_ID_PREFIX = "pm-board-v2";
+
+/** A separate Durable Object id for each tenant binding, jurisdiction,
+ * and board prevents derived live views from crossing tenants. */
+export function boardDoName(identity: ScopedBoardIdentity): string {
+  return [
+    BOARD_DO_ID_PREFIX,
+    encodeURIComponent(identity.bindingId),
+    identity.jurisdiction,
+    encodeURIComponent(identity.boardId),
+  ].join(":");
+}
+
+function parseBoardDoName(value: string | undefined): ScopedBoardIdentity | null {
+  if (!value) return null;
+  const [prefix, binding, jurisdiction, board, ...rest] = value.split(":");
+  if (
+    prefix !== BOARD_DO_ID_PREFIX ||
+    !binding ||
+    !board ||
+    rest.length !== 0 ||
+    (jurisdiction !== "us" && jurisdiction !== "eu" && jurisdiction !== "fedramp")
+  ) {
+    return null;
+  }
+  try {
+    const bindingId = decodeURIComponent(binding);
+    const boardId = decodeURIComponent(board);
+    if (!bindingId || !boardId) return null;
+    return { bindingId, jurisdiction, boardId };
+  } catch {
+    return null;
+  }
 }
 
 export interface BoardSocket {
@@ -114,16 +157,17 @@ export class BoardState {
 }
 
 export interface BoardDOEnv {
-  PM_TENANT_DB_URL?: string;
-  PM_TENANT_DB_TOKEN?: string;
+  PM_TENANT_US_D1?: D1DatabaseLike;
+  PM_TENANT_EU_D1?: D1DatabaseLike;
+  PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
 }
 
 /** Adapter used by the collector after its tenant-DB transaction commits. */
-export function boardDoNotifier(namespace: DurableObjectNamespace) {
+export function boardDoNotifier(namespace: DurableObjectNamespace, identity: Omit<ScopedBoardIdentity, "boardId">) {
   return (boardId: string) => ({
     async snapshotLanded(snapshotId: string): Promise<void> {
-      const stub = namespace.get(namespace.idFromName(boardId));
+      const stub = namespace.get(namespace.idFromName(boardDoName({ ...identity, boardId })));
       const response = await stub.fetch("https://board-do/internal/snapshot-landed", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -144,7 +188,8 @@ export class BoardDO {
   constructor(state: DurableObjectState, env: BoardDOEnv) {
     this.state = state;
     this.env = env;
-    const boardId = state.id.name ?? state.id.toString();
+    const identity = parseBoardDoName(state.id.name);
+    const boardId = identity?.boardId ?? "";
     const storage: BoardStorage = {
       get: <T>(key: string) => state.storage.get<T>(key),
       put: <T>(key: string, value: T) => state.storage.put(key, value),
@@ -153,9 +198,15 @@ export class BoardDO {
       boardId,
       storage,
       async () => {
-        if (!env.PM_TENANT_DB_URL) throw new Error("tenant store is not configured");
-        const { libsqlHttpDb } = await import("./tenant-store/libsql-http.ts");
-        return loadBoardView(libsqlHttpDb({ url: env.PM_TENANT_DB_URL, token: env.PM_TENANT_DB_TOKEN }), boardId);
+        if (!identity) throw new Error("BoardDO id has no authenticated tenant scope");
+        const binding =
+          identity.jurisdiction === "us"
+            ? env.PM_TENANT_US_D1
+            : identity.jurisdiction === "eu"
+              ? env.PM_TENANT_EU_D1
+              : env.PM_TENANT_FEDRAMP_D1;
+        if (!binding) throw new Error(`tenant store for ${identity.jurisdiction} is not configured`);
+        return loadBoardView(d1AsyncDb(binding), boardId);
       },
       () => state.getWebSockets().map((socket) => socket as unknown as BoardSocket),
     );

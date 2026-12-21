@@ -28,7 +28,13 @@ AI client
 ```
 
 `workers_dev` is off; `commander.security.cab` (a Worker route) is
-the only public door.
+the only public door. The Worker admits requests only when the URL origin
+is exactly the HTTPS OAuth issuer (`https://commander.security.cab`);
+other hosts, schemes and ports receive a non-redirecting 421 before route,
+KV or upstream handling. Forwarded and Host headers do not select the door.
+This is an origin admission guard, not a replacement for disabling
+account-side `workers.dev` exposure. See [the origin admission design](origin-admission-design.md)
+for the scope and route model.
 
 ## OAuth front door (src/oauth.ts)
 
@@ -63,13 +69,13 @@ here anymore). The bridge door's service token is unchanged.
 
 ## Secrets — by name only, never values
 
-| Where                                             | Name                                                                                                                                     |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| fleet secrets (Bitwarden)                         | `cloudflare.access.desktop-commander-link-client-id` / `-client-secret` — bridge-door token the Worker presents                          |
-| fleet secrets (Bitwarden)                         | `cloudflare.access.desktop-commander-client-id` / `-client-secret` — the retired public-door token (kept, unused here)                   |
-| fleet secrets (Bitwarden)                         | `cloudflare.api-token-desktop-commander-worker` — scoped deploy token                                                                    |
-| fleet secrets (Bitwarden)                         | `desktop-commander.machine-bearer` — the /mcp machine bearer                                                                             |
-| GitHub environment `desktop-commander-production` | `DESKTOP_COMMANDER_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`      |
+| Where                                             | Name                                                                                                                                                     |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| fleet secrets (Bitwarden)                         | `cloudflare.access.desktop-commander-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                          |
+| fleet secrets (Bitwarden)                         | `cloudflare.access.desktop-commander-client-id` / `-client-secret` — the retired public-door token (kept, unused here)                                   |
+| fleet secrets (Bitwarden)                         | `cloudflare.api-token-desktop-commander-worker` — scoped deploy token                                                                                    |
+| fleet secrets (Bitwarden)                         | `desktop-commander.machine-bearer` — the /mcp machine bearer                                                                                             |
+| GitHub environment `desktop-commander-production` | `DESKTOP_COMMANDER_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`                      |
 | Worker version secrets                            | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by `desktop-commander-auto-release.yml` from the environment secrets |
 
 ## Deploys and rollback

@@ -95,6 +95,10 @@ type Instance struct {
 	// started by the pool itself (restart, exec watch, subscription
 	// monitor) has no caller to re-resolve it from.
 	cwd string
+	// owner is the per-user daemon key whose call created this instance,
+	// "" when the daemon owner created it (#21056). Session resume and the
+	// session inventory answer a per-user key only for its own instances.
+	owner string
 	// execStamp and execIdentity identify the executable actually used by
 	// this instance. Scope-rooted relative commands can differ per instance,
 	// so their exec watch cannot use one pool-wide identity.
@@ -251,11 +255,10 @@ type Pool struct {
 	// stores the scope; enforcing it is Phase 2).
 	schemaDeadline time.Time
 	schemaPrivate  bool
-	// refreshMu serialises catalogue refreshes so concurrent readers of
-	// an expired cache collapse into one re-list instead of each running
-	// their own (#1602: Acquire hands out concurrent leases, so nothing
-	// else serialised this).
-	refreshMu sync.Mutex
+	// refreshMu protects lazy initialization of refreshGate. The gate itself
+	// makes refresh waiting cancellable while coalescing concurrent readers.
+	refreshMu   sync.Mutex
+	refreshGate chan struct{}
 
 	// watched counts, per upstream resource URI, the subscribers that want
 	// its updates; watchKey is the scope key they were resolved under.
@@ -358,6 +361,34 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy {
+				// A supervisor can still have the previous transport attached
+				// briefly after its pool entry was retired. Once it detaches, its
+				// stdin pump may report a partial write and mark the child dirty.
+				// Retry that refusal by restarting the child; both refusals are
+				// transient handoff states, not pool-wide start failures.
+				deadline := time.Now().Add(probeRedialBudget)
+				for time.Now().Before(deadline) {
+					if stdinContaminatedRefusal(err) {
+						in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
+						if err == nil {
+							break
+						}
+					}
+					if !alreadyAttachedRefusal(err) {
+						break
+					}
+					select {
+					case <-ctx.Done():
+					case <-time.After(probeRedialInterval):
+					}
+					if ctx.Err() != nil {
+						err = ctx.Err()
+						break
+					}
+					in, err = p.startLane(ctx, legacy, rs)
+				}
+			}
 
 			p.mu.Lock()
 			p.starting--
@@ -387,6 +418,12 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.failCount = 0
 			p.lastErr = nil
 			p.cooldownUntil = time.Time{}
+			if p.closed {
+				p.cond.Broadcast()
+				p.mu.Unlock()
+				_ = in.Client.Close()
+				return nil, errClosed
+			}
 			// Another caller may have created this key while the lock was
 			// released; keep theirs and retire the duplicate.
 			if dup := p.findLaneLocked(key, legacy); dup != nil {
@@ -425,6 +462,16 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 	}
 }
 
+func alreadyAttachedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "already attached")
+}
+
+func stdinContaminatedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "child stdin stream contaminated")
+}
+
 // followLegacy reports whether this acquisition should get a legacy-only
 // session: the server is configured protocol: follow, the caller speaks a
 // legacy revision, and the server has not already refused initialize.
@@ -446,7 +493,7 @@ func (p *Pool) findLaneLocked(key string, legacy bool) *Instance {
 		if in.key != key || in.retiring {
 			continue
 		}
-		if legacy && (in.legacyLane || in.Client.Era == mcpclient.EraLegacy) || !legacy && !in.legacyLane {
+		if legacy && (in.legacyLane || in.Client.Metadata().Era == mcpclient.EraLegacy) || !legacy && !in.legacyLane {
 			return in
 		}
 	}
@@ -562,6 +609,36 @@ func (p *Pool) ReleaseKey(key string) int {
 	p.forgetUpstreamSession(in)
 	_ = in.Client.Close()
 	return 1
+}
+
+// ResumeKey renews the idle lifetime of an existing live instance without
+// acquiring a holder or spawning a replacement (#1931). The next ordinary
+// call acquires normally, including the exclusive-sharing wait. Retiring and
+// dead instances cannot be resumed.
+func (p *Pool) ResumeKey(key string) int { return p.ResumeKeyFor(key, "") }
+
+// ResumeKeyFor is ResumeKey limited to the instances a per-user daemon key
+// created (#21056). An empty owner is the daemon owner, who may resume any
+// instance; a key never renews another key's instance or the owner's.
+func (p *Pool) ResumeKeyFor(key, owner string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	now := time.Now()
+	// Both modern and legacy lanes can serve the same scope key.
+	for _, in := range p.instances {
+		if owner != "" && in.owner != owner {
+			continue
+		}
+		if in.key == key && !in.retiring && in.Client.Alive() {
+			in.lastUsed = now
+			n++
+		}
+	}
+	return n
 }
 
 // KillKey ends the instance serving a key even when it is in use (#1931).
@@ -806,7 +883,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		opts.Preference, opts.Cached = mcpclient.ForceLegacy, ""
 		cl, err = mcpclient.NewWithOptions(sctx, tr, opts)
 		source = mcpclient.SourceProbe
-		if err == nil && cached.Era != "" && cached.Era != cl.Era {
+		if err == nil && cached.Era != "" && cached.Era != cl.Metadata().Era {
 			cl.CachedEraWrong = true
 		}
 	}
@@ -814,8 +891,9 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		_ = tr.Close()
 		return nil, fmt.Errorf("server %q: %w", p.cfg.Name, p.oauthWaitError(err))
 	}
+	metadata := cl.Metadata()
 	// Self-connection loop guard (#1877): see guardSelfConnection.
-	if cl.ServerInfo.Name == ownServerName {
+	if metadata.ServerInfo.Name == ownServerName {
 		if err := p.guardSelfConnection(sctx, cl, tr); err != nil {
 			return nil, err
 		}
@@ -823,11 +901,11 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	if cl.CachedEraWrong {
 		lifecycle("server.era.stale", map[string]any{
 			"server": p.cfg.Name, "cached": string(cached.Era), "cachedAt": cached.At,
-			"era": string(cl.Era), "negotiated": cl.Negotiated,
+			"era": string(metadata.Era), "negotiated": metadata.Negotiated,
 		})
 	}
 	if eras != nil && !forced && source != mcpclient.SourceCache {
-		rec := EraRecord{Era: cl.Era, Version: cl.Negotiated, At: time.Now(), Source: source}
+		rec := EraRecord{Era: metadata.Era, Version: metadata.Negotiated, At: time.Now(), Source: source}
 		if _, ok := tr.(*mcpclient.LegacySSETransport); ok {
 			rec.Transport = TransportHTTPSSE
 		}
@@ -856,6 +934,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		key:          rs.Key,
 		root:         rs.Root,
 		cwd:          rs.Cwd,
+		owner:        rs.Owner,
 		execStamp:    execStamp,
 		execIdentity: execIdentity,
 		trace:        newTraceID("srv"),
@@ -873,13 +952,13 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	})
 	// A replacement instance -- after a restart, a crash, an eviction --
 	// knows nothing of what its predecessor was subscribed to.
-	p.resubscribe(sctx, in)
+	p.resubscribe(sctx, in, false)
 	lifecycle("server.start", map[string]any{
 		"server": p.cfg.Name, "instance": in.ID, "pid": in.PID(),
 		"trace": in.trace, "sharing": string(p.cfg.Sharing), "scope": string(p.cfg.Scope),
 		"transport": transportName(p.cfg),
 		"key":       rs.Key, "root": rs.Root, "cwdSource": cwdSource,
-		"era": string(cl.Era), "negotiated": cl.Negotiated, "eraSource": source,
+		"era": string(metadata.Era), "negotiated": metadata.Negotiated, "eraSource": source,
 		// Time to ready, not time to spawn: the event fires after the
 		// handshake has answered, so this is when the server could first
 		// take a call.
@@ -889,7 +968,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	// session this start established, and keep saving whenever the
 	// transport adopts a new session id mid-flight. Installed on the
 	// final transport, after every redial path above has settled.
-	p.installSessionPersistence(eff, rs.Key, legacy, ref, cl, tr)
+	p.installSessionPersistence(eff, rs.Key, legacy, ref, in, cl, tr)
 	if resumedSession {
 		// Startup-only probes and configuration notifications are complete;
 		// the next request is the first one exposed to the caller.
@@ -934,19 +1013,20 @@ var ownReactiveTools = []string{"request_tools", "batch_call"}
 // serving mcpx's meta tools with no distinguishable identity is
 // treated as self, the safe side of the ambiguity.
 func (p *Pool) guardSelfConnection(ctx context.Context, cl *mcpclient.Client, tr mcpclient.Transport) error {
-	own, peer := OwnInstanceID, cl.ServerInfo.Instance
+	metadata := cl.Metadata()
+	own, peer := OwnInstanceID, metadata.ServerInfo.Instance
 	if own != "" && peer != "" {
 		if peer != own {
 			lifecycle("server.peer_mcpx_admitted", map[string]any{
-				"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-				"serverInfoVersion": cl.ServerInfo.Version, "instance": peer,
+				"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+				"serverInfoVersion": metadata.ServerInfo.Version, "instance": peer,
 			})
 			return nil
 		}
 		err := fmt.Errorf("server %q: refusing self-connection: upstream is this daemon itself (instance %q matches this process); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, peer)
 		lifecycle("server.self_connection_refused", map[string]any{
-			"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-			"serverInfoVersion": cl.ServerInfo.Version, "instance": peer, "via": "instance",
+			"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+			"serverInfoVersion": metadata.ServerInfo.Version, "instance": peer, "via": "instance",
 		})
 		p.dropSchemas(err)
 		_ = cl.Close()
@@ -965,6 +1045,7 @@ func (p *Pool) guardSelfConnection(ctx context.Context, cl *mcpclient.Client, tr
 // identity check could not clear it, and a catalogue that cannot be
 // listed could not be served either.
 func (p *Pool) refuseIfAggregate(ctx context.Context, cl *mcpclient.Client, tr mcpclient.Transport) error {
+	metadata := cl.Metadata()
 	tools, lerr := cl.ListTools(ctx)
 	meta := ""
 	if lerr == nil {
@@ -989,19 +1070,19 @@ func (p *Pool) refuseIfAggregate(ctx context.Context, cl *mcpclient.Client, tr m
 		}
 		if meta == "" {
 			lifecycle("server.namesake_admitted", map[string]any{
-				"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-				"serverInfoVersion": cl.ServerInfo.Version,
+				"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+				"serverInfoVersion": metadata.ServerInfo.Version,
 			})
 			return nil
 		}
 	}
-	err := fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and serves mcpx's aggregate surface (%s); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, cl.ServerInfo.Name, meta)
+	err := fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and serves mcpx's aggregate surface (%s); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, metadata.ServerInfo.Name, meta)
 	if lerr != nil {
-		err = fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and its tools could not be listed to clear the identity check: %w (#1877)", p.cfg.Name, cl.ServerInfo.Name, lerr)
+		err = fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and its tools could not be listed to clear the identity check: %w (#1877)", p.cfg.Name, metadata.ServerInfo.Name, lerr)
 	}
 	lifecycle("server.self_connection_refused", map[string]any{
-		"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
-		"serverInfoVersion": cl.ServerInfo.Version, "metaTool": meta,
+		"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
+		"serverInfoVersion": metadata.ServerInfo.Version, "metaTool": meta,
 	})
 	p.dropSchemas(err)
 	_ = cl.Close()
@@ -1389,7 +1470,17 @@ func (p *Pool) refreshSchemas(ctx context.Context, staleGen *time.Time) ([]mcpcl
 
 func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.ResolvedScope, staleGen *time.Time) ([]mcpclient.Tool, []mcpclient.Resource, error) {
 	p.refreshMu.Lock()
-	defer p.refreshMu.Unlock()
+	if p.refreshGate == nil {
+		p.refreshGate = make(chan struct{}, 1)
+	}
+	gate := p.refreshGate
+	p.refreshMu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
 	if staleGen != nil {
 		p.schemaMu.RLock()
 		if !p.schemaAt.IsZero() && !p.schemaAt.Equal(*staleGen) {
@@ -1471,17 +1562,17 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 	// prevent overflow. Legacy refreshes keep a zero deadline: their cache
 	// never expires.
 	fetchedAt := time.Now()
+	metadata := cl.Metadata()
 	var deadline time.Time
 	var private bool
-	if cl.Era == mcpclient.EraModern {
-		minTTL := int64(-1) // sentinel: no fetched list yet
+	if metadata.Era == mcpclient.EraModern {
+		var earliest time.Time
 		consider := func(h mcpclient.CacheHints) {
-			eff := int64(0)
-			if h.HasTTL && h.TTLMs > 0 {
-				eff = h.TTLMs
+			if h.FreshUntil.IsZero() {
+				h.FreshUntil = fetchedAt
 			}
-			if minTTL < 0 || eff < minTTL {
-				minTTL = eff
+			if earliest.IsZero() || h.FreshUntil.Before(earliest) {
+				earliest = h.FreshUntil
 			}
 			private = private || h.Private
 		}
@@ -1492,20 +1583,17 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 		if promptsFetched {
 			consider(promptHints)
 		}
-		if minTTL < 0 {
-			minTTL = 0
+		deadline = earliest
+		if cap := fetchedAt.Add(maxSchemaTTL); deadline.After(cap) {
+			deadline = cap
 		}
-		if maxTTL := maxSchemaTTL.Milliseconds(); minTTL > maxTTL {
-			minTTL = maxTTL
-		}
-		deadline = fetchedAt.Add(time.Duration(minTTL) * time.Millisecond)
 	}
 
 	p.schemaMu.Lock()
 	p.prompts = prompts
 	p.tools, p.resources, p.schemaErr, p.schemaAt = tools, resources, nil, fetchedAt
 	p.schemaDeadline, p.schemaPrivate = deadline, private
-	p.instructions = cl.Instructions
+	p.instructions = metadata.Instructions
 	p.schemaMu.Unlock()
 
 	lease.Release()
@@ -1772,6 +1860,9 @@ func (p *Pool) callOnce(ctx context.Context, rs config.ResolvedScope, tool strin
 	catalogue := p.tools
 	p.schemaMu.RUnlock()
 	lease.Client().SeedToolExec(catalogue)
+	// Schema validators are client-local too; the serving connection may be
+	// a different lease from the one that refreshed this catalogue.
+	lease.Client().SeedToolSchemas(catalogue)
 
 	cctx, finish := p.upstream(ctx, sessionKey, lease)
 	started := time.Now()
@@ -1878,11 +1969,14 @@ func keyPIDAliveProbed(key string, probe func(int) error) bool {
 
 // InstanceStatus is a diagnostic snapshot.
 type InstanceStatus struct {
-	ID        string `json:"id"`
-	PID       int    `json:"pid,omitempty"`
-	Holders   int    `json:"holders"`
-	Key       string `json:"key,omitempty"`
-	Root      string `json:"root,omitempty"`
+	ID      string `json:"id"`
+	PID     int    `json:"pid,omitempty"`
+	Holders int    `json:"holders"`
+	Key     string `json:"key,omitempty"`
+	Root    string `json:"root,omitempty"`
+	// Owner is the per-user daemon key that created the instance, omitted
+	// for one the daemon owner created (#21056).
+	Owner     string `json:"owner,omitempty"`
 	Calls     int64  `json:"calls"`
 	UptimeSec int    `json:"uptimeSec"`
 	IdleSec   int    `json:"idleSec"`
@@ -1928,6 +2022,7 @@ func (p *Pool) Status() Status {
 			Holders:   in.holders,
 			Key:       in.key,
 			Root:      in.root,
+			Owner:     in.owner,
 			Calls:     in.calls.Load(),
 			UptimeSec: int(now.Sub(in.startedAt).Seconds()),
 			IdleSec:   int(now.Sub(in.lastUsed).Seconds()),
@@ -2104,10 +2199,30 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 				// the supervisor and surfaces the real failure. A
 				// live supervisor's refusal stays a failure: spawning
 				// another supervisor would be wrong.
+				//
+				// That non-refusal error is often the restarted child
+				// failing at once, on a transport this lane has just
+				// closed; the close is a detach the supervisor clears
+				// asynchronously, so the spawn dial's plain attach can
+				// race it and be refused "already attached", which
+				// would replace the child's stderr in the report
+				// (#18294). Retry that refusal within the same bounded
+				// budget as the restart dial above.
 				p.mu.Lock()
 				p.starting++
 				p.mu.Unlock()
 				in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				deadline := time.Now().Add(2 * time.Second)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) && ctx.Err() == nil {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				}
 				p.mu.Lock()
 				p.starting--
 				p.mu.Unlock()

@@ -17,6 +17,7 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/elicit"
 	"github.com/developing-today/code/pkgs/mcpx/internal/events"
+	"github.com/developing-today/code/pkgs/mcpx/internal/execsvc"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/model"
 	"github.com/developing-today/code/pkgs/mcpx/internal/policy"
@@ -58,12 +59,18 @@ type ConsumerPolicy struct {
 	ModelProfiles       string
 	ModelDefault        string
 	PromptModel         string
+	RepairModel         string
+	RepairAutonomy      string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
 	// SamplingAnswerLocally is sampling.answerLocally: answer upstream
 	// sampling requests from the configured model layer (#1925 slice 3).
 	SamplingAnswerLocally bool
+
+	// ElicitationAnswerLocally is elicitation.answerLocally: answer safe
+	// upstream form elicitations from the configured model layer (#1925).
+	ElicitationAnswerLocally bool
 }
 
 // consumerState is everything the consumer routes need that the daemon did
@@ -141,6 +148,7 @@ func defaultConsumerPolicy() ConsumerPolicy {
 		PromptSampleTimeout: defaults.PromptSampleTimeout,
 		PromptMaxTokens:     defaults.PromptMaxTokens,
 		RunTimeout:          defaults.RunTimeout,
+		RepairAutonomy:      defaults.RepairAutonomy,
 	}
 }
 
@@ -168,9 +176,12 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelProfiles = set.String("model.profiles")
 	p.ModelDefault = set.String("model.default")
 	p.PromptModel = set.String("prompt.model")
+	p.RepairModel = set.String("repair.model")
+	p.RepairAutonomy = set.String("repair.autonomy")
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")
+	p.ElicitationAnswerLocally = set.Bool("elicitation.answerLocally")
 	return p
 }
 
@@ -989,87 +1000,41 @@ type ExecResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// execScript runs generated or rendered source against this daemon.
-//
-// This is the seam, not the design. Running scripts belongs in an exec
-// service with its own options and its own permission model, and one is being
-// built; when it lands, this function becomes a call into it. Until then a
-// recipe that cannot be run is a recipe that is half a feature, so it runs
-// here, through the same runner the CLI uses, against this daemon's own
-// endpoint.
+// execScript runs generated or rendered source through the daemon's shared
+// ExecService, with the caller session and the same endpoint, bearer token,
+// generated clients and execution policy as the public exec path.
 func (s *Server) execScript(ctx context.Context, source, session string) (*ExecResult, error) {
 	s.warmIfCold(ctx)
-	nss, err := s.reg.CodegenNamespaces(nil, config.Profile{All: true})
-	if err != nil {
-		return nil, err
-	}
-	var out, errOut strings.Builder
+	svc := s.ExecService()
+	s.modelLayerForExec(ctx, svc, session)
 	timeout := s.policyFor(ctx).RunTimeout
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	env := map[string]string{
-		"MCPX_SESSION":    session,
-		"MCPX_SESSION_ID": session,
-		"MCPX_ENDPOINT":   s.endpoint,
+	if timeout <= 0 {
+		// The old consumer runner used this bound directly. Keep its
+		// immediate-timeout semantics while satisfying execsvc's positive
+		// per-call timeout contract.
+		timeout = time.Nanosecond
 	}
-	if tok := BearerToken(s.set); tok != "" {
-		// #1975: recipes run against this daemon; with bearer auth on
-		// they need the resolved token, not only an exported env var.
-		env["MCPX_TRANSPORT_BEARER_TOKEN"] = tok
-	}
-
-	res, rerr := runner.Run(rctx, runner.Options{
-		Source:        source,
-		Prelude:       prelude(nss),
-		ClientSource:  codegen.ModuleWithRecipes(nss, s.endpoint, session, s.recipeMetas()),
-		GlobalsSource: codegen.GlobalDeclarations(nss),
-		// A Python one-shot lands here with a Python prelude when the
-		// source chose it (#1917 Phase 2); the same options the runner
-		// itself would derive reach one from daemon callers.
-		Clients: map[string]runner.Client{
-			codegen.Roc.Name: {
-				Module: codegen.RocModule(nss, s.endpoint, session),
-			},
-			codegen.Python.Name: {
-				Module:  codegen.PythonModule(nss, s.endpoint, session),
-				Globals: codegen.PythonGlobals(nss),
-			},
+	var stderr strings.Builder
+	res, rerr := svc.RunWithOutputWriters(ctx, execsvc.Request{
+		Source: source,
+		Opts: execsvc.Options{
+			Session:       session,
+			BorrowSession: session != "",
+			Timeout:       timeout.String(),
 		},
-		Timeout: timeout,
-		Stdout:  &out,
-		Stderr:  &errOut,
-		Env:     env,
-	})
-	result := &ExecResult{Stdout: out.String(), Stderr: errOut.String()}
+	}, nil, nil, &stderr)
+	result := &ExecResult{Stderr: stderr.String()}
+	if res != nil {
+		result.Stdout = res.Stdout
+		result.ExitCode = res.ExitCode
+		if res.TimedOut {
+			result.Error = res.Error
+		}
+	}
 	if rerr != nil {
 		result.Error = rerr.Error()
-		return result, nil
 	}
-	result.ExitCode = res.ExitCode
 	return result, nil
-}
-
-// prelude gives a generated snippet the same surface a file script has:
-// every namespace as a bare identifier, globals installed.
-func prelude(nss []codegen.Namespace) string {
-	var names []string
-	for _, ns := range nss {
-		names = append(names, ns.Name)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	b.WriteString("// --- mcpx prelude (generated) ---\n")
-	fmt.Fprintf(&b, "import tools, { call, readResource, log, emit, ToolError, installGlobals } from %q;\n",
-		"./"+runner.ClientFileName)
-	b.WriteString("installGlobals();\n")
-	if len(names) > 0 {
-		fmt.Fprintf(&b, "const { %s } = tools;\n", strings.Join(names, ", "))
-		b.WriteString("void [" + strings.Join(names, ", ") + "];\n")
-	}
-	b.WriteString("void [tools, call, readResource, log, emit, ToolError];\n")
-	b.WriteString("// --- end prelude ---\n\n")
-	return b.String()
 }
 
 // ---- generation ----
@@ -1270,6 +1235,20 @@ func (pol ConsumerPolicy) promptModel() string {
 	return pol.ModelDefault
 }
 
+// repairModel is the per-operation model selection for script repair.
+// The explicit repair override wins; otherwise repair stays on the model
+// that wrote the script, and the prompt/default selection is the final
+// fallback when that generation did not name one.
+func (pol ConsumerPolicy) repairModel(generatedModel string) string {
+	if m := strings.TrimSpace(pol.RepairModel); m != "" {
+		return m
+	}
+	if m := strings.TrimSpace(generatedModel); m != "" {
+		return m
+	}
+	return pol.promptModel()
+}
+
 func modelLayerConfigured(pol ConsumerPolicy) bool {
 	if pol.ModelProvider != "" && pol.ModelProvider != "none" {
 		return true
@@ -1345,13 +1324,10 @@ func modelMaxTokens(perCall, budget int) int {
 }
 
 // modelRepairProvider adapts the resolved model-layer backend to the
-// scripting.Provider shape Repair speaks, so a script the model layer
-// generated is repaired by the SAME backend -- under the layer's budget
-// -- and never by an independently resolved legacy provider the user
-// did not select for this generation: with prompt.sample=never and a
-// local model.baseURL, the old code sent the generated script and the
-// catalog to an auto-discovered provider on validation failure (Codex
-// review, PR #2592).
+// scripting.Provider shape Repair speaks. A repair.model profile/id can
+// select a repair-specific model; otherwise repair stays on the model
+// that generated the script. Both use the same backend and model-layer
+// budget, never an independently resolved legacy provider.
 type modelRepairProvider struct {
 	s       *Server
 	mp      model.Provider
@@ -1362,10 +1338,7 @@ func (p modelRepairProvider) Name() string { return p.mp.Name() }
 
 func (p modelRepairProvider) Complete(ctx context.Context, req scripting.CompletionRequest) (string, error) {
 	pol := p.s.policyFor(ctx)
-	modelID := p.modelID
-	if modelID == "" {
-		modelID = pol.promptModel()
-	}
+	modelID := pol.repairModel(p.modelID)
 	resp, err := p.mp.Generate(ctx, model.Request{
 		Model: modelID,
 		Messages: []model.Message{
@@ -1383,9 +1356,11 @@ func (p modelRepairProvider) Complete(ctx context.Context, req scripting.Complet
 // brokerSampler is the sampling backend's path into the elicitation
 // broker: a generation request becomes a sampling question for whatever
 // drives mcpx, in the CreateMessage shape answerers already know
-// (elicit.SampleAsk). Nobody answering within the deadline is an
-// unavailable provider, not a hang: the broker's expiry answer lands as
-// an error here and the caller falls back deterministically.
+// (elicit.SampleAsk). Nobody answering within the prompt.sampleTimeout
+// window is an unavailable provider, not a hang: the broker's expiry
+// answer lands as an error here and the caller falls back deterministically.
+// A model.timeout expiry is reported as a deadline even if the broker's
+// expiry answer races the context timer.
 func (s *Server) brokerSampler(session string) model.SampleFunc {
 	return s.brokerSamplerFor(session, "sampling")
 }
@@ -1461,6 +1436,9 @@ func (s *Server) brokerSamplerFor(session string, provider string) model.SampleF
 		}
 		s.reg.publish(events.Event{Kind: events.SampleAnswered, Server: question.Server,
 			Data: mustJSON(elicitAnsweredSummary(question, ans))})
+		if ans.By == "expiry" && pol.ModelTimeout > 0 {
+			return model.Response{}, context.DeadlineExceeded
+		}
 		if ans.Action != elicit.Accept {
 			return model.Response{}, fmt.Errorf("model: %s %s: %w", provider, ans.Action, model.ErrUnavailable)
 		}

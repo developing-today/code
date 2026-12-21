@@ -31,7 +31,10 @@ build() {
   for ref in "$@"; do
     nix eval --raw "$ref.outPath" >/dev/null 2>&1 || continue
     start=$(date +%s)
-    out=$(nix build --no-link --print-out-paths "$ref" | tail -n1)
+    if ! out=$(nix build --no-link --print-out-paths "$ref" | tail -n1) || [ -z "$out" ]; then
+      echo "$name: $ref failed to build" >&2
+      return 1
+    fi
     end=$(date +%s)
     echo "$name: $ref built in $((end - start)) s (includes any cache hits): $out" >&2
     printf '%s\n' "$out"
@@ -46,7 +49,10 @@ mcpx_out=$(build mcpx ".#packages.$system.mcpx" "./pkgs/mcpx#packages.$system.de
 id_bin="$id_out/bin/id"
 mcpx_bin="$mcpx_out/bin/mcpx"
 for bin in "$id_bin" "$mcpx_bin"; do
-  [ -x "$bin" ] || { echo "missing $bin; bin/ holds: $(ls "$(dirname "$bin")")" >&2; exit 1; }
+  [ -x "$bin" ] || {
+    echo "missing $bin; bin/ holds: $(ls "$(dirname "$bin")")" >&2
+    exit 1
+  }
 done
 hyperfine=$(nix build --no-link --print-out-paths nixpkgs#hyperfine | tail -n1)/bin/hyperfine
 
@@ -60,7 +66,9 @@ exec_row() {
   "$hyperfine" --warmup 20 --runs "$runs" --shell=none --export-json "$json" \
     "$bin --version" >&2
   # hyperfine's JSON has every run's wall time in seconds.
-  python3 -c 'import json,sys; [print(t) for t in json.load(open(sys.argv[1]))["results"][0]["times"]]' "$json" >"$secs"
+  # hyperfine 2.0 moved per-run times to measurements[].time_wall_clock.value;
+  # accept both shapes so the script works across hyperfine versions.
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["results"][0]; ts=r["times"] if "times" in r else [m["time_wall_clock"]["value"] for m in r["measurements"]]; [print(t) for t in ts]' "$json" >"$secs"
   awk -v n="$name" -v p50="$(percentile "$secs" 50)" -v p95="$(percentile "$secs" 95)" \
     'BEGIN {printf "| exec `%s --version` | %.0f µs | %.0f µs |\n", n, p50*1e6, p95*1e6}'
 }

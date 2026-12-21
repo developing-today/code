@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use id_core::graph::board_view::{
-    AcceptedEntry, BoardPageBudgets, BoardPageCursor, BoardPageError, CommentNode,
-    project_board, project_board_page,
+    AcceptedEntry, BoardPageBudgets, BoardPageCursor, BoardPageError, CommentNode, project_board,
+    project_board_page,
 };
 use id_core::graph::social::{SocialObject, SocialObjectKind};
 use id_core::graph::term::ObjectRef;
@@ -220,7 +220,11 @@ fn byte_budget_pages_and_cursor_covers_the_rest() {
         )
         .unwrap();
         pages += 1;
-        assert!(page.visited_nodes <= 3, "byte budget binds: {}", page.visited_nodes);
+        assert!(
+            page.visited_nodes <= 3,
+            "byte budget binds: {}",
+            page.visited_nodes
+        );
         collect_seqs(&page.view.topics[0].children, &mut seen);
         match page.next_cursor {
             Some(next) => cursor = Some(next),
@@ -239,7 +243,10 @@ fn cursor_continues_across_topics() {
     let mut by_topic = HashMap::new();
     by_topic.insert(
         oid(2),
-        vec![entry(1, comment(11, Some(2))), entry(2, comment(12, Some(2)))],
+        vec![
+            entry(1, comment(11, Some(2))),
+            entry(2, comment(12, Some(2))),
+        ],
     );
     by_topic.insert(oid(5), vec![entry(1, comment(13, Some(5)))]);
 
@@ -248,8 +255,8 @@ fn cursor_continues_across_topics() {
         max_nodes: 2,
         max_bytes: BoardPageBudgets::default().max_bytes,
     };
-    let page1 = project_board_page(&board, &topics, &by_topic, &HashSet::new(), budgets, None)
-        .unwrap();
+    let page1 =
+        project_board_page(&board, &topics, &by_topic, &HashSet::new(), budgets, None).unwrap();
     assert_eq!(page1.view.topics.len(), 1, "page 1 is topic 2 only");
     assert_eq!(page1.visited_nodes, 2);
 
@@ -285,18 +292,32 @@ fn foreign_board_cursor_is_a_mismatch_not_a_restart() {
         max_nodes: 1,
         max_bytes: BoardPageBudgets::default().max_bytes,
     };
-    let page1 = project_board_page(&oid(1), &topics, &by_topic, &HashSet::new(), budgets, None)
-        .unwrap();
+    let page1 =
+        project_board_page(&oid(1), &topics, &by_topic, &HashSet::new(), budgets, None).unwrap();
     let cursor = page1.next_cursor.unwrap();
 
     // Same cursor, different board: mismatch.
-    let err = project_board_page(&oid(9), &topics, &by_topic, &HashSet::new(), budgets, Some(&cursor))
-        .unwrap_err();
+    let err = project_board_page(
+        &oid(9),
+        &topics,
+        &by_topic,
+        &HashSet::new(),
+        budgets,
+        Some(&cursor),
+    )
+    .unwrap_err();
     assert_eq!(err, BoardPageError::CursorMismatch);
 
     // Garbage bytes: mismatch, never a panic or silent restart.
     let garbage = BoardPageCursor::from_bytes(vec![0xde, 0xad]);
-    let err = project_board_page(&oid(1), &topics, &by_topic, &HashSet::new(), budgets, Some(&garbage))
-        .unwrap_err();
+    let err = project_board_page(
+        &oid(1),
+        &topics,
+        &by_topic,
+        &HashSet::new(),
+        budgets,
+        Some(&garbage),
+    )
+    .unwrap_err();
     assert_eq!(err, BoardPageError::CursorMismatch);
 }

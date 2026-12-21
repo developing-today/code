@@ -109,7 +109,8 @@ test("migration 0002 creates identity_link + identity_link_event with the sectio
   const version = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(version.value, "2");
+  // 0002 set "2"; later migrations (0003, #15538) move it on.
+  assert.ok(Number(version.value) >= 2);
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((r) => r.name);
   assert.deepEqual(cols("identity_link"), [
     "link_id",
@@ -471,4 +472,24 @@ test("atomicity: a failed audit insert on the unlink event rolls back the whole 
     events(db).map((e) => `${e.action}:${e.door}`),
     ["linked:github", "linked:google", "unlinked:github"],
   );
+});
+
+test("bad_door and empty providerSub fail closed before acquiring SQL locks or querying", () => {
+  let execCalls = 0;
+  const countingSql: IdentityLinkSql = {
+    exec() {
+      execCalls++;
+      return { toArray: () => [] };
+    },
+  };
+  assert.deepEqual(linkDoor(countingSql, SESSION, { door: "unknown", providerSub: "sub" }), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.deepEqual(unlinkDoor(countingSql, SESSION, "unknown"), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.equal(resolveAccountIdByDoor(countingSql, "github", ""), null);
+  assert.equal(execCalls, 0);
 });

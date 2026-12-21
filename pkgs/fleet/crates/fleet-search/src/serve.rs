@@ -340,11 +340,11 @@ fn serve_discovery_ceiling(clients: &[server::ClientConfig]) -> atlas_core::shar
         }
     }
     let mut ceiling =
-        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Shareable);
+        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Public);
     for c in clients {
         let cap = atlas_core::shards::TierCeiling::from_sensitivity(
             atlas_core::Sensitivity::from_name(c.ceiling_cap.name())
-                .unwrap_or(atlas_core::Sensitivity::Personal),
+                .unwrap_or(atlas_core::Sensitivity::Internal),
         );
         if height(cap.0) > height(ceiling.0) {
             ceiling = cap;
@@ -471,7 +471,7 @@ mod parity_regression_tests {
         assert_eq!(settings.clients.len(), 1);
         assert_eq!(
             settings.clients[0].ceiling_cap,
-            ProtoSensitivity::LocalOnly,
+            ProtoSensitivity::Private,
             "private must map to local-only exactly like Atlas"
         );
         let path = write_config(
@@ -481,7 +481,7 @@ mod parity_regression_tests {
         );
         let settings =
             server::load_service_settings(&path, server::ServeOverrides::default()).unwrap();
-        assert_eq!(settings.clients[0].ceiling_cap, ProtoSensitivity::Personal);
+        assert_eq!(settings.clients[0].ceiling_cap, ProtoSensitivity::Internal);
     }
 
     #[test]
@@ -621,7 +621,7 @@ mod parity_regression_tests {
         ) -> Result<Vec<ChunkOccurrence>, atlas_core::Error> {
             // Emulate the shard fan-out's ceiling gate: the secret-tier
             // locator is visible only to a secret-bearing caller.
-            if caller_ceiling >= atlas_core::Sensitivity::SecretBearing {
+            if caller_ceiling >= atlas_core::Sensitivity::Sensitive {
                 Ok(vec![secret_occurrence()])
             } else {
                 Ok(Vec::new())
@@ -653,7 +653,7 @@ mod parity_regression_tests {
         // secret-tier provenance; a secret caller sees it.
         use crate::server::SearchEngine;
         let engine = engine();
-        let personal = engine.chunk(7, 0, ProtoSensitivity::Personal).unwrap();
+        let personal = engine.chunk(7, 0, ProtoSensitivity::Internal).unwrap();
         let leaked = personal
             .get("occurrences")
             .and_then(|v| v.as_array())
@@ -668,7 +668,7 @@ mod parity_regression_tests {
             !leaked,
             "personal caller must not receive secret-tier occurrence provenance: {personal}"
         );
-        let secret = engine.chunk(7, 0, ProtoSensitivity::SecretBearing).unwrap();
+        let secret = engine.chunk(7, 0, ProtoSensitivity::Sensitive).unwrap();
         let seen = secret
             .get("occurrences")
             .and_then(|v| v.as_array())

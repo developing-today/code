@@ -53,6 +53,21 @@ describe("broker enqueue", () => {
     expect(calls[0].token).toBe("tok-1");
   });
 
+  test("an HTTP 404 from /enqueue preserves its upstream status and response body", async () => {
+    globalThis.fetch = (async (input: unknown) => {
+      expect(String(input)).toBe("http://broker.test/enqueue");
+      return new Response('{"error":"not found"}', { status: 404 });
+    }) as typeof fetch;
+    const client = new QueueClient("http://broker.test", "tok-1");
+
+    const error = await client.enqueue(packet, "developing-today/code").catch((e) => e);
+
+    expect(error).toBeInstanceOf(QueueError);
+    expect((error as QueueError).httpStatus).toBe(404);
+    expect((error as QueueError & { upstreamStatus?: number }).upstreamStatus).toBe(404);
+    expect((error as Error).message).toBe('queue broker /enqueue failed (HTTP 404): {"error":"not found"}');
+  });
+
   test("a broker validation refusal is a QueueError carrying its message", async () => {
     stubBroker(() => ({ ok: false, exit: 2, error: "packet validation failed (1 error(s))" }));
     const client = new QueueClient("http://broker.test", "tok-1");
@@ -197,17 +212,33 @@ describe("broker reads", () => {
     expect(await client.findByDedupeKey("k")).toBeNull();
   });
 
-  test("findTaskBySessionId matches the live binding, then the cleared record (#5555)", async () => {
-    const live = { ...row7, id: 8, status: "claimed", progress: { session_id: "ses_live" } };
-    const cleared = { ...row7, id: 9, status: "done", progress: { session_cleared: { session_id: "ses_old" } } };
-    stubBroker((_path, body) => {
-      const rows = body.status === "claimed" ? [live] : body.status === "done" ? [cleared] : [];
+  test("findTaskBySessionId: one exact broker call, live before cleared (#5555/#21696)", async () => {
+    // Oracle: #21696 acceptance - 1 call (was up to 320), live/cleared/
+    // none/late-status, and no substring or other-session row returned.
+    const live = { ...row7, id: 8, status: "claimed", progress: { session_id: "ses_x" } };
+    const cleared = { ...row7, id: 9, status: "done", progress: { session_cleared: { session_id: "ses_x" } } };
+    const old = { ...row7, id: 10, status: "done", progress: { session_cleared: { session_id: "ses_old" } } };
+    const all = [cleared, live, old];
+    const calls = stubBroker((_path, body) => {
+      const rows = all.filter((r) => {
+        const p = r.progress as Record<string, any>;
+        return p.session_id === body.session_id || p.session_cleared?.session_id === body.session_id;
+      });
       return { ok: true, rows, total: rows.length };
     });
     const client = new QueueClient("http://broker.test", "tok-1");
-    expect((await client.findTaskBySessionId("ses_live"))?.id).toBe(8);
-    expect((await client.findTaskBySessionId("ses_old"))?.id).toBe(9);
-    expect(await client.findTaskBySessionId("ses_nope")).toBeNull();
+    expect((await client.findTaskBySessionId("ses_x"))?.id).toBe(8);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toMatchObject({ session_id: "ses_x", rich: true });
+    expect((await client.findTaskBySessionId("ses_old"))?.id).toBe(10);
+    expect(await client.findTaskBySessionId("ses_")).toBeNull();
+    expect(calls).toHaveLength(3);
+  });
+
+  test("findTaskBySessionId fails closed if an old broker ignores the filter (#21696)", async () => {
+    stubBroker(() => ({ ok: true, rows: [row7], total: 1 }));
+    const client = new QueueClient("http://broker.test", "tok-1");
+    await expect(client.findTaskBySessionId("ses_x")).rejects.toBeInstanceOf(QueueError);
   });
 
   test("findTaskBySessionId fails closed on a broker refusal (it backs the repo gate)", async () => {
@@ -227,12 +258,17 @@ describe("broker notes and cancels", () => {
     expect((calls[0].body.progress as { dispatch_note: string }).dispatch_note).toContain("lane assignment failed");
   });
 
-  test("cancelTask posts /cancel with the reason", async () => {
+  test("cancelTask posts /cancel with the required terminal resolution", async () => {
     const calls = stubBroker(() => ({ ok: true, row: { ...row7, status: "cancelled" } }));
     const client = new QueueClient("http://broker.test", "tok-1");
     await client.cancelTask(7, "dispatch launch failed: boom");
     expect(calls[0].url).toContain("/cancel");
-    expect(calls[0].body).toMatchObject({ task_id: 7, reason: "dispatch launch failed: boom" });
+    expect(calls[0].body).toMatchObject({
+      task_id: 7,
+      reason: "dispatch launch failed: boom",
+      resolution: "wontfix",
+      substatus: "decided_by_agent",
+    });
   });
 
   test("a transport failure is a QueueError, not a silent success", async () => {

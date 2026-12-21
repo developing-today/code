@@ -175,6 +175,12 @@ type Server struct {
 	// completeLimiter holds the completion/complete admission windows
 	// (#2387). The zero value is ready; every Server gets its own.
 	completeLimiter rateLimiter
+	// scriptAnswerInFlight holds the callers (session + run) with a
+	// script-side generate answer question open (#1925): one per
+	// caller, so the answer path cannot stack or recurse. Guarded by
+	// scriptAnswerMu; the zero value is ready.
+	scriptAnswerMu       sync.Mutex
+	scriptAnswerInFlight map[string]struct{}
 	// pluginSessions is the plugin-session registry (#1873): the
 	// sessions the daemon has issued to connecting plugins, and
 	// everything those sessions own. The zero value is ready;
@@ -512,6 +518,15 @@ func (s *Server) Listen(tcpPort int) error {
 		s.logger.Printf("socket relocated to %s: state path is %d bytes, limit %d",
 			s.paths.Socket, len(preferred), maxSocketPath)
 	}
+	// Serialize concurrent daemon starts (e.g. parallel CLI autostart) across
+	// stale-socket probe, bind, supervisor adoption, and info publication so a
+	// second daemon cannot unlink the first daemon's freshly-bound socket or
+	// overwrite daemon-<key>.json with a mismatched PID (#26579).
+	unlock, err := lockListenPath(s.paths.Socket + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A stale socket from a crashed daemon must not block a fresh one.
 	if err := s.clearStaleSocket(); err != nil {
 		return err
@@ -615,7 +630,15 @@ func (s *Server) publish() error {
 	daemonKey := ""
 	if cfg := s.currentConfig(); cfg != nil {
 		cfgPath = cfg.Path
-		daemonKey = FingerprintConfig(cfg.Sources)
+		// No sources means no key: FingerprintConfig hashes an empty
+		// list to the non-empty SHA-256 prefix e3b0c44298fc, which
+		// would advertise a daemon key that names neither the unkeyed
+		// socket nor the unkeyed info file (Paths.ForConfig("")), so
+		// clients would look for a keyed daemon that does not exist.
+		// Keyed configs keep the fingerprint (#23259).
+		if len(cfg.Sources) > 0 {
+			daemonKey = FingerprintConfig(cfg.Sources)
+		}
 	}
 	return s.paths.WriteInfo(Info{
 		PID:        os.Getpid(),
@@ -657,6 +680,31 @@ func (s *Server) startHTTP() {
 	}
 }
 
+// lockListenPath takes an exclusive advisory flock on path so concurrent daemon
+// starts targeting the same socket serialize across stale-socket probe, bind,
+// supervisor adoption, and info publication. The lock file is intentionally left
+// in place so waiters never lock an unlinked inode.
+func lockListenPath(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, defaults.PrivateMode)
+	if err != nil {
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 func (s *Server) clearStaleSocket() error {
 	info, err := os.Lstat(s.paths.Socket)
 	if err != nil {
@@ -675,6 +723,10 @@ func (s *Server) clearStaleSocket() error {
 	if err == nil {
 		_ = c.Close()
 		return fmt.Errorf("a daemon is already listening on %s", s.paths.Socket)
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return fmt.Errorf("a daemon is already listening on %s (probe timed out: %w)", s.paths.Socket, err)
 	}
 	s.logger.Printf("removing stale socket %s", s.paths.Socket)
 	return os.Remove(s.paths.Socket)
@@ -945,15 +997,22 @@ func (s *Server) stopServing() { s.stopServingForRestart(false) }
 // what is left of the drain window, so the whole stop is bounded by
 // pool.ExecDrainTimeout, the same window a reload gives a replaced pool. The
 // HTTP grace is capped to that window too, so a long http.shutdownGrace cannot
-// stretch the stop past it.
+// stretch the stop past it. The drain is then followed by a second wait for
+// the HTTP server to go quiescent: the drain cuts the calls that outlived the
+// window with the reason they were cut, and their handlers are still writing
+// those errors when the drain returns -- the first Shutdown already gave up
+// waiting (its grace expired while the calls were still inside the window),
+// so without this wait the process exits under the handlers and their
+// callers see a bare EOF instead of the reason. Shutdown waits for
+// connections to go idle, which is exactly the response being written.
 func (s *Server) stopServingForRestart(restart bool) {
 	window := pool.ExecDrainTimeout
 	start := time.Now()
+	grace := defaults.HTTPShutdownGrace
+	if s.set != nil {
+		grace = s.set.Duration("http.shutdownGrace")
+	}
 	if s.httpSrv != nil {
-		grace := defaults.HTTPShutdownGrace
-		if s.set != nil {
-			grace = s.set.Duration("http.shutdownGrace")
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), min(grace, window))
 		_ = s.httpSrv.Shutdown(ctx)
 		cancel()
@@ -961,9 +1020,18 @@ func (s *Server) stopServingForRestart(restart bool) {
 	if s.reg != nil {
 		if restart {
 			s.reg.CloseWithinForRestart(window - time.Since(start))
-			return
+		} else {
+			s.reg.CloseWithin(window - time.Since(start))
 		}
-		s.reg.CloseWithin(window - time.Since(start))
+	}
+	// Let the handlers the drain just cut answer before the process exits.
+	// Bounded so the whole stop stays within window+grace.
+	if s.httpSrv != nil {
+		if remain := window + grace - time.Since(start); remain > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), min(grace, remain))
+			_ = s.httpSrv.Shutdown(ctx)
+			cancel()
+		}
 	}
 }
 
@@ -1039,7 +1107,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-		cc := config.CallContext{SessionID: req.SessionID, CallID: req.CallID}
+		cc := config.CallContext{SessionID: req.SessionID, CallID: req.CallID, Owner: keyOwner(r.Context())}
 		out, err := s.reg.GetPrompt(r.Context(), req.Server, req.Name, req.Arguments, cc)
 		if err != nil {
 			writeJSON(w, failureStatus(err), map[string]any{"error": err.Error()})
@@ -1354,6 +1422,10 @@ type callReq struct {
 // curl can still reach a scoped server without constructing a context object.
 func callContext(r *http.Request, body config.CallContext, session string) config.CallContext {
 	cc := body
+	// The owner comes from the authenticated request alone; the body's
+	// value is ignored (it is not even decoded) so no caller can claim
+	// another key's sessions (#21056).
+	cc.Owner = keyOwner(r.Context())
 	if cc.SessionID == "" {
 		cc.SessionID = firstNonEmpty(session, r.Header.Get("X-Mcpx-Session"))
 	}
@@ -1452,7 +1524,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := withRun(withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), s.callSettings(r)), r.Header.Get("X-Mcpx-Run"))
+	callSet := s.callSettings(r)
+	callPolicy := defaultConsumerPolicy()
+	if callSet != nil {
+		callPolicy = consumerPolicyFrom(callSet)
+	}
+	ctx := withRun(withPolicy(
+		withCallSettings(withFleetCtx(withClientCaps(r.Context(), r), r), callSet),
+		callPolicy,
+	), r.Header.Get("X-Mcpx-Run"))
 	reply := writeJSON
 	if req.Relay != nil {
 		rw := &relayWriter{w: w}
@@ -1496,7 +1576,44 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		s.logger.Printf("call %s.%s failed in %s: %v", req.Server, req.Tool, dur, err)
-		reply(w, failureStatus(err), failureBody(err))
+		body := failureBody(err)
+		if callBody, ok := body.(CallErrorBody); ok && failedCallRepairEligible(req) {
+			policy := s.policyFor(ctx)
+			var proposal *CallRepairProposal
+			if settings.AutonomyAtLeast(policy.RepairAutonomy, "run") && repairFailureSideEffectFree(err) {
+				repairedSource, repairErr := s.buildFailedCallRepairSource(ctx, req.Server, req.Tool, args, err, cc.SessionID)
+				if repairErr == nil {
+					retryStart := time.Now()
+					retryResult, retryArgs, retried, retryErr := s.retryCallFromSource(ctx, req.Server, req.Tool, cc, repairedSource)
+					if retried {
+						s.reportCallFrame(ctx, req.Server, req.Tool, cc.SessionID, retryArgs, retryStart, retryResult, retryErr)
+						callBody.RepairRetried = true
+						if retryErr != nil {
+							callBody.RepairRetryError = retryErr.Error()
+						}
+					}
+					if retried && retryErr == nil {
+						reply(w, http.StatusOK, map[string]any{
+							"result": retryResult, "durationMs": time.Since(start).Milliseconds(),
+							"traceId": cc.CallID, "repairRetried": true,
+						})
+						return
+					}
+					proposal = s.storeCallRepairProposal(repairedSource, r.Header.Get("X-Mcpx-Run"), cc.SessionID)
+				}
+			} else {
+				consented := false
+				if policy.RepairAutonomy == "ask" && repairFailureSideEffectFree(err) {
+					consented = s.askRepairConsent(ctx, req.Server, req.Tool, cc.SessionID, err)
+				}
+				proposal = s.proposeFailedCallRepair(
+					ctx, req.Server, req.Tool, args, err, cc.SessionID, r.Header.Get("X-Mcpx-Run"), consented,
+				)
+			}
+			callBody.RepairProposal = proposal
+			body = callBody
+		}
+		reply(w, failureStatus(err), body)
 		return
 	}
 	reply(w, 200, map[string]any{"result": res, "durationMs": dur.Milliseconds(), "traceId": cc.CallID})
@@ -1736,7 +1853,38 @@ func (s *Server) handleRelease(w http.ResponseWriter, r *http.Request) {
 	if req.Session == "" {
 		req.Session = r.Header.Get("X-Mcpx-Session")
 	}
+	if !s.mayControlLease(w, r, req.Session) {
+		return
+	}
 	writeJSON(w, 200, map[string]any{"released": s.reg.ReleaseCaller(req.Session)})
+}
+
+// mayControlLease refuses, with a typed 403, a per-user key that asks to
+// release or kill a caller lease another key (or the daemon owner)
+// created (#21056). The daemon owner -- the legacy shared token, the
+// owner's unix socket, or any caller when auth is off -- controls every
+// lease, as before. An unknown handle passes: each route answers it as it
+// always has.
+func (s *Server) mayControlLease(w http.ResponseWriter, r *http.Request, session string) bool {
+	who := keyOwner(r.Context())
+	if who == "" {
+		return true
+	}
+	owner, found := s.reg.LeaseOwner(session)
+	if !found || owner == who {
+		return true
+	}
+	writeErr(w, http.StatusForbidden, SessionNotOwned{Session: session})
+	return false
+}
+
+// SessionNotOwned refuses session control from a key that did not create
+// the session (#21056). It names the handle the caller sent and nothing
+// about who does own it.
+type SessionNotOwned struct{ Session string }
+
+func (e SessionNotOwned) Error() string {
+	return fmt.Sprintf("session %q was not created by this key", e.Session)
 }
 
 // handleKill ends the instances a caller session created, even when busy
@@ -1754,6 +1902,9 @@ func (s *Server) handleKill(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Session == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("session is required"))
+		return
+	}
+	if !s.mayControlLease(w, r, req.Session) {
 		return
 	}
 	killed, found := s.reg.KillCaller(req.Session)

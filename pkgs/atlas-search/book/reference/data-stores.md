@@ -187,10 +187,10 @@ The registry's own store, from `schema/stage_registry_v1.sql`, created and
 owned by the staging registry in `atlas-core`. Both tables are created with
 `IF NOT EXISTS`.
 
-| Table             | Columns and shape                                                                                                                                                                                                                                                                         | What it holds                                                                                                                      |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `staging_units`   | `unit_id TEXT PRIMARY KEY`, `db_uri TEXT NOT NULL`, `owner TEXT NOT NULL`, `sensitivity TEXT NOT NULL`, `state TEXT NOT NULL CHECK (state IN ('open','closing','merged'))`, `schema_version INTEGER NOT NULL`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`; index on `(state)` | One row per staging unit: where its DB lives (`db_uri` is a local file path today), who owns it, its tier, and its lifecycle state |
-| `merge_manifests` | `unit_id TEXT PRIMARY KEY`, `rows_in INTEGER NOT NULL`, `rows_promoted INTEGER NOT NULL`, `content_hash TEXT NOT NULL`, `embedding_model TEXT NOT NULL`, `promoted_at TEXT NOT NULL`                                                                                                      | The durable audit record of each successful promotion, kept after the unit leaves the active states                                |
+| Table             | Columns and shape                                                                                                                                                                                                                                                                         | What it holds                                                                                                                                                                                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `staging_units`   | `unit_id TEXT PRIMARY KEY`, `db_uri TEXT NOT NULL`, `owner TEXT NOT NULL`, `sensitivity TEXT NOT NULL`, `state TEXT NOT NULL CHECK (state IN ('open','closing','merged'))`, `schema_version INTEGER NOT NULL`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`; index on `(state)` | One row per staging unit: where its DB lives (`db_uri` is a local file path today), who owns it, its tier, and its lifecycle state                                                                                                                                 |
+| `merge_manifests` | `unit_id TEXT PRIMARY KEY`, `rows_in INTEGER NOT NULL`, `rows_promoted INTEGER NOT NULL`, `content_hash TEXT NOT NULL`, `embedding_model TEXT NOT NULL`, `promoted_at TEXT NOT NULL`, `generation INTEGER NOT NULL DEFAULT 1`                                                             | The durable audit record of each successful promotion, kept after the unit leaves the active states; one row per unit id — a re-registered replacement unit promoted again replaces the row and increments `generation`, the manifest generation identity (#22811) |
 
 ## Gate v1
 
@@ -267,7 +267,7 @@ retention reasoning. See [The Worker HTTP API](worker-api.md).
 
 The live Worker cache is one `QueryCache` Durable Object instance per cache
 key — the instance name is the cache key — with SQLite-backed storage. Its
-constructor creates a single table:
+constructor creates two tables:
 
 ```sql
 CREATE TABLE IF NOT EXISTS entry (
@@ -280,20 +280,53 @@ CREATE TABLE IF NOT EXISTS entry (
   searched_at TEXT,
   embed_ms INTEGER,
   search_ms INTEGER,
-  hit_count INTEGER NOT NULL DEFAULT 0
+  hit_count INTEGER NOT NULL DEFAULT 0,
+  stamp_policy_epoch INTEGER,
+  stamp_watermark INTEGER
 )
 ```
 
-One object holds exactly one row (`id = 1`): the normalised query text and
-its `k`, the query's embedding as a JSON array in the pinned Snowflake space,
-the search result stored verbatim as JSON, the creation and search
+```sql
+CREATE TABLE IF NOT EXISTS control_record (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  sequence INTEGER NOT NULL,
+  gap INTEGER NOT NULL DEFAULT 0,
+  watermark INTEGER,
+  policy_epoch INTEGER,
+  lease_until INTEGER NOT NULL DEFAULT 0
+)
+```
+
+(The stamp columns are added to pre-existing objects by an ALTER migration
+in the same constructor.)
+
+One object holds exactly one entry row (`id = 1`): the normalised query text
+and its `k`, the query's embedding as a JSON array in the pinned Snowflake
+space, the search result stored verbatim as JSON, the creation and search
 timestamps, the embed and search timings in milliseconds, and the hit count.
 The entry moves through the states absent, then embedded (the embedding is
 persisted before the search runs, so a failed search is retried without
-re-embedding), then complete. Entries are retained indefinitely — no
-time-to-live and no eviction in v1 — and the only deletion is an explicit
-operator purge of that one key, which deletes the row and returns the object
-to the absent state.
+re-embedding), then complete. The entry also carries a stamp — the policy
+epoch and corpus watermark of the control record that justified its fill —
+and the second table holds the object's one control record: the event
+sequence, gap flag, watermark, policy epoch and lease expiry that bounded
+serving decides against.
+
+Retention splits by path. An entry filled for a request carrying no cache
+authorization is retained indefinitely — no time-to-live and no eviction in
+v1 — and its only deletion is an explicit operator purge of that one key,
+which deletes the row and returns the object to the absent state. An entry
+filled under an authorization (a tenant plus the policy epoch it was
+authorized at; bounded tenant-safe serving, #10166) is bounded in freshness,
+size and lifetime: it serves only while the control record admits it — no
+record, an event gap, a lapsed lease, an unknown or mismatched epoch, or a
+stamp from an older epoch all fail closed — a source-read result is stored
+only when the decision admits it, the record justifies a stamp, and the
+result fits 256 KiB; a stale stamp evicts the stored result; and a Durable
+Object alarm deletes the entry and its control record once the object has
+been idle for 7 days, so a later request starts from an empty object. The
+live REST and MCP paths thread no authorization yet, so they keep the
+indefinite path until their callers thread a tenant.
 
 ## Failure shapes
 

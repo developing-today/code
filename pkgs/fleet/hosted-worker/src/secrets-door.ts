@@ -234,13 +234,22 @@ export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): 
   }
   const url = new URL(req.url);
   const names = url.searchParams.getAll("name");
-  if (names.length !== 1 || names[0] !== ACTIONS_SECRET_NAME || [...url.searchParams.keys()].some((k) => k !== "name")) {
-    throw new FailClosed(403, "secret_name_denied", "this GitHub Actions identity may read only the Turso platform token");
+  if (
+    names.length !== 1 ||
+    names[0] !== ACTIONS_SECRET_NAME ||
+    [...url.searchParams.keys()].some((k) => k !== "name")
+  ) {
+    throw new FailClosed(
+      403,
+      "secret_name_denied",
+      "this GitHub Actions identity may read only the Turso platform token",
+    );
   }
   const value = await requireStore(deps).get(ACTIONS_SECRET_NAME);
-  const body = value === null
-    ? { name: ACTIONS_SECRET_NAME, found: false, route: SECRETS_ROUTE_NAME }
-    : { name: ACTIONS_SECRET_NAME, found: true, route: SECRETS_ROUTE_NAME, value };
+  const body =
+    value === null
+      ? { name: ACTIONS_SECRET_NAME, found: false, route: SECRETS_ROUTE_NAME }
+      : { name: ACTIONS_SECRET_NAME, found: true, route: SECRETS_ROUTE_NAME, value };
   return new Response(JSON.stringify(body), {
     status: 200,
     headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },

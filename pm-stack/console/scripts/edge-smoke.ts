@@ -605,6 +605,26 @@ try {
         historyAsked.n === askedWhole,
       `whole ${whole}; asked GitHub ${askedWhole} time(s), then ${historyAsked.n}`,
     );
+    // What he chooses when he sends something (src/filing.ts) is
+    // checked by this Worker before anything is filed: a choice that is
+    // none is refused here, saying which, and GitHub is never asked.
+    const asked = () => outside.filter((o) => o.to === "github" && o.method === "POST").length;
+    const githubBefore = asked();
+    const oddChoice = await actAsOwner("ask.send", { text: "Smoke prompt", urgency: "yesterday" });
+    const oddSaid = JSON.stringify(await oddChoice.json().catch(() => null));
+    check(
+      "a prompt sent with a choice that is none is refused here, before anything is filed",
+      oddChoice.status === 400 &&
+        oddSaid.includes("urgency: one of now, today, week, later") &&
+        asked() === githubBefore,
+      `${oddChoice.status} ${oddSaid}; GitHub was written to ${asked() - githubBefore} time(s)`,
+    );
+    const choicesFile = await asOwner("/console/ask-options.js");
+    check(
+      "the app's own checks of his choices are served with it",
+      choicesFile.status === 200 && (await choicesFile.text()).includes("export function askChoices"),
+      String(choicesFile.status),
+    );
     const onceId = "11111111-1111-4111-8111-111111111111";
     const didFirst = (await (await actAsOwner("push.class", { class: "trouble", on: false }, onceId)).json()) as {
       result?: Record<string, boolean>;

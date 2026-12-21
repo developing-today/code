@@ -169,12 +169,18 @@ update = |model, _pid, raw_ev| {
 
 handle_date : Model, Line.Command -> Model
 handle_date = |model, cmd| {
-    d = Line.format_line(tail_after_first_space(cmd.raw))
+    d = trim_str(Line.format_line(tail_after_first_space(cmd.raw)))
     if d == "" {
         {
             ..model,
             steps: model.steps + 1,
             last_msg: "ERROR: missing_date",
+        }
+    } else if !valid_date_seed(d) {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: invalid_date",
         }
     } else {
         next_m = {
@@ -192,6 +198,42 @@ handle_date = |model, cmd| {
         }
     }
 }
+
+# Keep decimal seeds opaque for stable hashing; only calendar-shaped
+# inputs are interpreted using the proleptic Gregorian month lengths.
+valid_date_seed : Str -> Bool
+valid_date_seed = |value| {
+    bytes = Str.to_utf8(value)
+    if !List.is_empty(bytes) and List.all(bytes, is_date_digit) {
+        Bool.True
+    } else if List.len(bytes) != 10 or byte_at(bytes, 4) != 45 or byte_at(bytes, 7) != 45 {
+        Bool.False
+    } else {
+        year_bytes = List.sublist(bytes, { start: 0, len: 4 })
+        month_bytes = List.sublist(bytes, { start: 5, len: 2 })
+        day_bytes = List.sublist(bytes, { start: 8, len: 2 })
+        if List.all(year_bytes, is_date_digit) and List.all(month_bytes, is_date_digit) and List.all(day_bytes, is_date_digit) {
+            year = date_part(year_bytes)
+            month = date_part(month_bytes)
+            day = date_part(day_bytes)
+            leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+            last = match month {
+                2 => if leap { 29 } else { 28 }
+                4 | 6 | 9 | 11 => 30
+                _ => 31
+            }
+            year > 0 and month >= 1 and month <= 12 and day >= 1 and day <= last
+        } else {
+            Bool.False
+        }
+    }
+}
+
+is_date_digit : U8 -> Bool
+is_date_digit = |b| b >= 48 and b <= 57
+
+date_part : List(U8) -> U64
+date_part = |digits| List.fold(digits, 0.U64, |acc, b| acc * 10 + (b - 48).to_u64())
 
 handle_submit : Model, Line.Command -> Model
 handle_submit = |model, cmd| {
@@ -772,4 +814,21 @@ expect {
     and records(rt) == records(m3)
     and view(rt) == view(m3)
     and snapshot(bad) == snapshot(init(0))
+}
+
+expect {
+    leap = update(init(0), 1, "date 2000-02-29")
+    viewed = update(leap, 1, "next")
+    bad_century = update(viewed, 1, "date 1900-02-29")
+    bad_month = update(viewed, 1, "date 2026-13-01")
+    bad_text = update(viewed, 1, "date tomorrow")
+    numeric = update(viewed, 1, "date 123")
+    leap.date_seed == "2000-02-29"
+    and bad_century.last_msg == "ERROR: invalid_date"
+    and bad_century.date_seed == viewed.date_seed
+    and bad_century.offset == viewed.offset
+    and bad_month.last_msg == "ERROR: invalid_date"
+    and bad_text.last_msg == "ERROR: invalid_date"
+    and numeric.date_seed == "123"
+    and numeric.offset == 0
 }

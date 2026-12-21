@@ -70,14 +70,20 @@ pub const VECTOR_ARTIFACT_DOMAIN: &str = "id/vector-artifact/v1";
 /// the `|` separator — such an identity has no canonical context and
 /// no envelope can bind it.
 #[must_use]
-pub fn pipeline_context(pipeline: &PipelineIdentity, source_version: SourceVersion) -> Option<String> {
+pub fn pipeline_context(
+    pipeline: &PipelineIdentity,
+    source_version: SourceVersion,
+) -> Option<String> {
     let fields = [
         pipeline.provider.as_str(),
         pipeline.model.as_str(),
         pipeline.model_revision.as_str(),
         pipeline.preprocess_revision.as_str(),
     ];
-    if fields.iter().any(|field| field.is_empty() || field.contains('|')) {
+    if fields
+        .iter()
+        .any(|field| field.is_empty() || field.contains('|'))
+    {
         return None;
     }
     Some(format!(
@@ -199,8 +205,7 @@ impl ArtifactVerifier for EnvelopeArtifactVerifier {
             && body.signer_id == signature.signer
             && pipeline_context(&artifact.pipeline, artifact.source_version)
                 .is_some_and(|context| body.context == context)
-            && body.subject
-                == Some(ContentId::new(self.subject_profile, artifact.content_id))
+            && body.subject == Some(ContentId::new(self.subject_profile, artifact.content_id))
             && *body.payload_id.content_id().digest() == artifact.vector_digest
     }
 }

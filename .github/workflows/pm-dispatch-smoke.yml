@@ -39,7 +39,7 @@ jobs:
       # pm-dispatch-queue from ./.pm-central in the caller's workspace,
       # so the central checkout must exist before dispatch (issue #4742).
       - name: Check out the pm-dispatch actions (central)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: developing-today/code
           ref: main

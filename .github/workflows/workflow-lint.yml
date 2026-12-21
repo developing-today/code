@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install actionlint (pinned, checksum-verified)
         run: |
           tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
@@ -44,24 +44,45 @@ jobs:
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
           echo "ACTIONLINT_BIN=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
-      - name: Ensure PyYAML for action-metadata validation (best effort)
+      - name: Ensure PyYAML for action-metadata validation and NetworkPolicy checks
         run: |
           python3 -c 'import yaml' 2>/dev/null \
             || python3 -m pip install --break-system-packages --quiet 'pyyaml>=6,<7' \
-            || python3 -m pip install --quiet 'pyyaml>=6,<7' \
-            || echo "PyYAML unavailable; check-workflows.sh uses its structural fallback"
+            || python3 -m pip install --quiet 'pyyaml>=6,<7'
+      - name: Contract tests for NetworkPolicy DNS and default-deny invariants (#24038)
+        run: |
+          python3 -m unittest discover -s infra/basement-cluster/network-policy -p 'test_*.py' -v
+          python3 infra/basement-cluster/network-policy/check.py infra/basement-cluster/network-policy/manifests/*.yaml
       - name: Contract tests for the fleet sync probe (#12235)
         run: bash .github/scripts/fleet-sync-probe.test.sh
       - name: Contract tests for the workflow validator (#5743)
         run: bash .github/scripts/check-workflows.test.sh
+      - name: Contract tests for pm-console-edge-cf-release secret guards (#24087)
+        run: bash .github/scripts/pm-console-edge-cf-release-secrets.test.sh
+      - name: Contract tests for pm-console-edge-deploy secret guard (#24088)
+        run: bash .github/scripts/pm-console-edge-deploy-secrets.test.sh
+      - name: Contract tests for worker-deploy secret guards (#24150)
+        run: bash .github/scripts/worker-deploy-secrets.test.sh
+      - name: Contract tests for kv-nonprod/decision-release secret guards (#24151)
+        run: bash .github/scripts/kv-nonprod-decision-release-secrets.test.sh
+      - name: Contract tests for cf-versions/message-bridge/pm-service secret guards (#24225)
+        run: bash .github/scripts/deploy-ready-gate-secrets.test.sh
+      - name: Contract tests for desktop-commander/mcpx auto-release secret guards (#24226)
+        run: bash .github/scripts/auto-release-secrets.test.sh
       - name: Contract tests for pm-dispatch retry safety (#8950)
         run: bash .github/scripts/pm-dispatch-queue-post.test.sh
+      - name: Contract test for pm-dispatch session retry idempotency (#21835)
+        run: bash .github/scripts/pm-dispatch-start-idempotency.test.sh
       - name: Validate workflows and composite actions
         run: bash .github/scripts/check-workflows.sh
       - name: Contract tests for the ci-policy agreement checker (#7089)
         run: bash .github/scripts/check-ci-policy-agreement.test.sh
       - name: CI-policy agreement check (#7089)
         run: bash .github/scripts/check-ci-policy-agreement.sh
+      - name: Contract tests for the CORS policy checker (#24281)
+        run: bash .github/scripts/check-cors-policy.test.sh
+      - name: CORS policy check (#24281)
+        run: bash .github/scripts/check-cors-policy.sh
       - name: Contract tests for the suite-registry ratchet (#6188)
         run: bash .github/scripts/check-suite-registry.test.sh
       - name: Coverage ratchet — registry vs tree and venues (#6188)
@@ -81,7 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Contract tests for the Rust module-reach check (#12232)
         run: bash .github/scripts/check-rust-module-reach.test.sh
       - name: Every Rust source file is compiled into its crate (#12232)
@@ -96,9 +117,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Contract test for release-gate watched workflow sync (#20114)
+        run: bash .github/scripts/release-gate.sh --self-test
       - name: Contract tests for the remediation budget (#1782)
         run: bash .github/scripts/main-broken-budget.test.sh
+      - name: Contract tests for retrying read-only GitHub calls in main-broken (#25553)
+        run: bash .github/scripts/main-broken-gh-read.test.sh
       - name: Contract tests for the find-existing helper (#9546)
         run: bash .github/scripts/main-broken-find-existing.test.sh
       - name: Contract tests for the fork schedule-stall classifier (#14444)

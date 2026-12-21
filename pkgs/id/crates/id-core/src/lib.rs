@@ -32,14 +32,22 @@ pub mod block_list;
 pub mod boundary;
 pub mod boundary_surfaces;
 pub mod canonical_cbor;
+pub mod cbor_time;
+pub mod cap_area;
 pub mod connectivity;
 pub mod content_id;
+pub mod cose_key_thumbprint;
+pub mod custody;
+pub mod deprecation_notice;
 pub mod discovery;
+pub mod discovery_search;
 pub mod durable_write;
 pub mod existence_receipt;
 pub mod frames;
+pub mod fresh_host_import;
 pub mod freshness;
 pub mod graph;
+pub mod gtfs_schedule;
 pub mod hash_profile;
 pub mod hex;
 pub mod holders;
@@ -50,12 +58,21 @@ pub mod id_uri_format;
 pub mod id_uri_parse;
 pub mod id_uri_v2;
 pub mod idbundle;
+pub mod interest_plan;
 pub mod intranet;
 pub mod ip_evidence;
 pub mod iroh_hash;
+pub mod jini_lease;
 pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
+pub mod lease;
+pub mod lease_bridge;
+pub mod lease_delegation;
+pub mod lease_map;
+pub mod lease_signed;
+pub mod localization;
+pub mod localization_bundle;
 pub mod location_ref;
 pub mod login_binding;
 pub mod membership;
@@ -65,23 +82,32 @@ pub mod numeric_order;
 pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
+pub mod pcap_redaction;
 pub mod port;
+pub mod portable_graph;
 pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_filter;
 pub mod presentation_policy;
+pub mod recovery_codes;
 pub mod rejection;
 pub mod residency;
 pub mod residency_inventory;
 pub mod sanctions;
 pub mod sanctions_store;
+pub mod schema_lens;
 pub mod seed_phrase;
+pub mod setup_ceremony;
+pub mod setup_statement;
 pub mod signed_envelope;
 pub mod social_object;
 pub mod stream_record;
 pub mod swarm;
+pub mod swarm_fetch;
 pub mod sync_method;
 pub mod text;
+pub mod threat_feed;
+pub mod threat_feed_state;
 pub mod time;
 pub mod transport_advertisement;
 pub mod triples;
@@ -91,20 +117,22 @@ mod unicode;
 pub use unicode::is_format_char;
 pub mod vfs_location;
 pub mod waiting;
+pub mod wearable_checklist;
 pub mod world_definition;
 pub mod world_key_status;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod petname;
-#[cfg(feature = "world")]
+pub mod petname_skeleton;
+#[cfg(feature = "world-state")]
 pub mod screen_codec;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world_presentation;
 
-#[cfg(feature = "web")]
+#[cfg(feature = "qr")]
 pub mod qr;
 
 /// A request the directory refuses, carried in the error so transports can

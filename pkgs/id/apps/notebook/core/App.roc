@@ -281,6 +281,38 @@ update = |model, _pid, raw_ev| {
                 }
             }
             "import_ipynb" => apply_import_ipynb(model, split0.rest)
+            "graph" => {
+                sub = lower_ascii(split_first_word(split0.rest).first)
+                if sub == "export" {
+                    exported = graph_records_of(model)
+                    reply = if exported == "" { "GRAPH_EXPORT empty" } else { exported }
+                    {
+                        mode: model.mode,
+                        cells: model.cells,
+                        execution_order: model.execution_order,
+                        cycle_detected: model.cycle_detected,
+                        cycle_nodes: model.cycle_nodes,
+                        steps: model.steps + 1,
+                        last_reply: reply,
+                        stdio_lines: if exported == "" { [reply] } else { split_lines_str(exported) },
+                    }
+                } else if sub == "" {
+                    dep_count = List.fold(model.cells, 0, |acc, c| acc + List.len(add_unique_strs(c.deps, c.auto_deps)))
+                    reply = "GRAPH cells=${U64.to_str(List.len(model.cells))} deps=${U64.to_str(dep_count)}"
+                    {
+                        mode: model.mode,
+                        cells: model.cells,
+                        execution_order: model.execution_order,
+                        cycle_detected: model.cycle_detected,
+                        cycle_nodes: model.cycle_nodes,
+                        steps: model.steps + 1,
+                        last_reply: reply,
+                        stdio_lines: [reply],
+                    }
+                } else {
+                    err_model(model, "ERR: usage: graph [export]")
+                }
+            }
             "clear" => {
                 {
                     mode: model.mode,
@@ -306,7 +338,7 @@ update = |model, _pid, raw_ev| {
                 }
             }
             "help" => {
-                msg = "COMMANDS: mode <roclet|ipynb> | add_md <id> <src> | add_code <id> <src> | dep <id> <dep> | run | export <ipynb|html|roc> | import_ipynb <json> | clear | quit"
+                msg = "COMMANDS: mode <roclet|ipynb> | add_md <id> <src> | add_code <id> <src> | dep <id> <dep> | run | export <ipynb|html|roc> | import_ipynb <json> | graph [export] | clear | quit"
                 err_model(model, msg)
             }
             _ => err_model(model, "ERR: unknown_command")
@@ -467,11 +499,16 @@ run_notebook = |mode, raws| {
     })
     code_analyzed = List.keep_if(analyzed, |a| a.raw.cell_type == "code")
     schedule = if mode == "ipynb" {
-        { order: code_ids, cyclic: [] }
+        { order: code_ids, stalled: [] }
     } else {
         kahn_notebook(code_analyzed, [])
     }
-    cycle_detected = !List.is_empty(schedule.cyclic)
+    cycle_nodes = List.keep_if(schedule.stalled, |cid|
+        match List.find_first(code_analyzed, |c| c.raw.id == cid) {
+            Ok(c) => dependency_reaches(code_analyzed, cid, c.all_deps, [])
+            Err(_) => Bool.False
+        })
+    cycle_detected = !List.is_empty(cycle_nodes)
     exec_res = execute_in_order(schedule.order, analyzed, [], [], 0)
     final_cells = List.map(analyzed, |a| {
         if a.raw.cell_type != "code" {
@@ -484,7 +521,10 @@ run_notebook = |mode, raws| {
                 execution_count: 0,
                 outputs: [],
             }
-        } else if List.any(schedule.cyclic, |cid| cid == a.raw.id) {
+        } else if List.any(schedule.stalled, |cid| cid == a.raw.id) {
+            is_member = List.any(cycle_nodes, |cid| cid == a.raw.id)
+            ename = if is_member { "CycleError" } else { "DependencyError" }
+            evalue = if is_member { "reactive dependency cycle detected" } else { "blocked by a reactive dependency cycle" }
             {
                 id: a.raw.id,
                 cell_type: a.raw.cell_type,
@@ -494,12 +534,12 @@ run_notebook = |mode, raws| {
                 execution_count: 0,
                 outputs: [
                     ErrOutput({
-                        ename: "CycleError",
-                        evalue: "reactive dependency cycle detected",
+                        ename: ename,
+                        evalue: evalue,
                         traceback: [
                             "Traceback (most recent call last):",
                             "  Cell ${a.raw.id}: ${a.raw.source}",
-                            "CycleError: reactive dependency cycle detected",
+                            "${ename}: ${evalue}",
                         ],
                     }),
                 ],
@@ -531,11 +571,11 @@ run_notebook = |mode, raws| {
         cells: final_cells,
         order: schedule.order,
         cycle_detected: cycle_detected,
-        cycle_nodes: schedule.cyclic,
+        cycle_nodes: cycle_nodes,
     }
 }
 
-kahn_notebook : List(AnalyzedCell), List(Str) -> { order : List(Str), cyclic : List(Str) }
+kahn_notebook : List(AnalyzedCell), List(Str) -> { order : List(Str), stalled : List(Str) }
 kahn_notebook = |cells, done| {
     ready = List.fold(cells, [], |acc, c| {
         if List.any(done, |d| d == c.raw.id) {
@@ -549,11 +589,34 @@ kahn_notebook = |cells, done| {
         remaining = List.fold(cells, [], |acc, c| {
             if List.any(done, |d| d == c.raw.id) { acc } else { List.append(acc, c.raw.id) }
         })
-        { order: done, cyclic: remaining }
+        { order: done, stalled: remaining }
     } else {
         kahn_notebook(cells, List.concat(done, ready))
     }
 }
+
+# Kahn's remainder includes downstream cells. A true member has a
+# positive-length path back to itself along dependency edges.
+dependency_reaches : List(AnalyzedCell), Str, List(Str), List(Str) -> Bool
+dependency_reaches = |cells, start, pending, seen|
+    match List.first(pending) {
+        Err(_) => Bool.False
+        Ok(cid) =>
+            if cid == start {
+                Bool.True
+            } else {
+                rest = List.drop_first(pending, 1)
+                if List.any(seen, |id| id == cid) {
+                    dependency_reaches(cells, start, rest, seen)
+                } else {
+                    deps = match List.find_first(cells, |c| c.raw.id == cid) {
+                        Ok(c) => c.all_deps
+                        Err(_) => []
+                    }
+                    dependency_reaches(cells, start, List.concat(deps, rest), List.append(seen, cid))
+                }
+            }
+    }
 
 execute_in_order : List(Str), List(AnalyzedCell), List(VarBinding), List(ExecRecord), U64 -> { env : List(VarBinding), records : List(ExecRecord) }
 execute_in_order = |order, analyzed, env, recs, counter| {
@@ -1539,7 +1602,12 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Line.format_lines(model.stdio_lines)
+stdio_view = |model|
+    if Str.starts_with(model.last_reply, "id.notebook/v1:") {
+        model.last_reply
+    } else {
+        Line.format_lines(model.stdio_lines)
+    }
 
 # --- Records, Snapshot, Restore (RocJson.encode) ---------------------------
 
@@ -1569,9 +1637,54 @@ records = |model| {
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
+            { key: "graph_records", value: RocJson.String(graph_records_of(model)) },
         ]),
     )
 }
+
+## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
+## under id.notebook/v1 for every cell and explicit/automatic dependency edge.
+graph_records_of : Model -> Str
+graph_records_of = |model| {
+    lines = List.fold(model.cells, [], |acc, c| {
+        subject = "id.notebook/v1:cell:${encode_id_component(c.id)}"
+        base = [
+            triple_line(subject, "type", Line.json_quote("notebook_cell")),
+            triple_line(subject, "id", Line.json_quote(c.id)),
+            triple_line(subject, "cell_type", Line.json_quote(c.cell_type)),
+            triple_line(subject, "mode", Line.json_quote(model.mode)),
+            triple_line(subject, "execution_count", U64.to_str(c.execution_count)),
+            triple_line(subject, "source", Line.json_quote(c.source)),
+        ]
+        all_deps = add_unique_strs(c.deps, c.auto_deps)
+        dep_lines = List.map(all_deps, |d| triple_line(subject, "depends_on", Line.json_quote(d)))
+        List.concat(acc, List.concat(base, dep_lines))
+    })
+    Str.join_with(lines, "\n")
+}
+
+triple_line : Str, Str, Str -> Str
+triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
+
+encode_id_component : Str -> Str
+encode_id_component = |text| {
+    encoded = List.fold(Str.to_utf8(text), [], |out, b| {
+        is_unreserved =
+            (b >= 65 and b <= 90) or
+            (b >= 97 and b <= 122) or
+            (b >= 48 and b <= 57) or
+            b == 45 or b == 95 or b == 46
+        if is_unreserved {
+            List.append(out, b)
+        } else {
+            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
+        }
+    })
+    bytes_to_str(encoded)
+}
+
+hex_upper : U8 -> U8
+hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -1874,3 +1987,57 @@ expect {
         and !Line.has_escape(st)
         and wants(m1) == "{}"
 }
+
+expect {
+    a = update(update(init(0), 1, "clear"), 1, "add_code r1 1")
+    b = update(a, 1, "add_code r2 2")
+    c = update(b, 1, "add_code downstream 3")
+    d = update(c, 1, "add_code unrelated 4")
+    e = update(update(d, 1, "dep r1 r2"), 1, "dep r2 r1")
+    run = update(e, 1, "dep downstream r1")
+    downstream_blocked = match List.find_first(run.cells, |cell| cell.id == "downstream") {
+        Ok(cell) => cell.execution_count == 0 and List.any(cell.outputs, |out| match out {
+            ErrOutput(err) => err.ename == "DependencyError"
+            _ => Bool.False
+        })
+        Err(_) => Bool.False
+    }
+    unrelated_ran = match List.find_first(run.cells, |cell| cell.id == "unrelated") {
+        Ok(cell) => cell.execution_count == 1
+        Err(_) => Bool.False
+    }
+    run.cycle_detected
+    and run.cycle_nodes == ["r1", "r2"]
+    and downstream_blocked
+    and unrelated_ran
+}
+
+expect {
+    # ID Graph emission: seeded cells include auto-dependency edge c_derived -> c_base.
+    m0 = init(0)
+    m_sum = update(m0, 1, "graph")
+    m_exp = update(m0, 1, "graph export")
+    exported = stdio_view(m_exp)
+    rec = records(m0)
+    m_empty = update(update(m0, 1, "clear"), 1, "graph export")
+    m_sum.last_reply == "GRAPH cells=3 deps=1"
+    and Str.contains(exported, "id.notebook/v1:cell:c_md\ttype\t\"notebook_cell\"")
+    and Str.contains(exported, "id.notebook/v1:cell:c_derived\tdepends_on\t\"c_base\"")
+    and Str.contains(exported, "id.notebook/v1:cell:c_base\texecution_count\t1")
+    and !Line.has_escape(exported)
+    and Str.contains(rec, "\"graph_records\":\"id.notebook/v1:cell:c_md\\ttype\\t\\\"notebook_cell\\\"")
+    and m_empty.last_reply == "GRAPH_EXPORT empty"
+}
+
+expect {
+    # Explicit dep edges and JSON escaping of quotes/tabs/newlines in cell sources.
+    m1 = update(update(init(0), 1, "clear"), 1, "add_code s1 x = \"a\\\"b\\tc\"")
+    m2 = update(m1, 1, "add_code s2 y = 1")
+    m3 = update(m2, 1, "dep s2 s1")
+    m_exp = update(m3, 1, "graph export")
+    g = stdio_view(m_exp)
+    Str.contains(g, "id.notebook/v1:cell:s1\tsource\t\"x = \\\"a\\\\\\\"b\\\\tc\\\"\"")
+    and Str.contains(g, "id.notebook/v1:cell:s2\tdepends_on\t\"s1\"")
+    and !Line.has_escape(g)
+}
+

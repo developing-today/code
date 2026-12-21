@@ -74,6 +74,12 @@ pub struct WorldManifest {
     /// yet, so a declared table plans a reported-only step until that
     /// path lands.
     pub role_config: Option<RoleConfigSection>,
+    /// The app's declared purity level (#18744): the input classes a fresh
+    /// re-run needs and whether the app has outward effects. Metadata, not
+    /// live state: [`plan`] never applies it. Checked against the level
+    /// derived from the app's code with
+    /// [`crate::app_level::check_declared`].
+    pub level: Option<crate::app_level::DeclaredLevel>,
 }
 
 /// The declarative `[role_config]` table: versioned role definitions a
@@ -524,6 +530,18 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
 /// module hash that is not 1 to `MAX_NAME_BYTES` hex digits (a manifest
 /// should be validated first; this is a defensive re-check, #4769).
 pub fn apply(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
+    // Atomic (#21712): fold into a clone and only publish it when every
+    // step succeeds, so a failing later step (e.g. the state-dependent
+    // schedule cap) leaves the caller state untouched.
+    let mut next = state.clone();
+    let outcome = apply_to(steps, &mut next);
+    if outcome.is_ok() {
+        *state = next;
+    }
+    outcome
+}
+
+fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
     let mut changed = 0;
     for step in steps {
         match step {
@@ -761,6 +779,22 @@ wasm_fuel = 5_000_000
             Some(BTreeMap::from([("round".to_owned(), 1_800_000_000_000)]))
         );
         assert_eq!(round_trip(&manifest).unwrap(), manifest);
+    }
+
+    #[test]
+    fn a_declared_level_parses_round_trips_and_plans_nothing() {
+        // #18744: `[level]` is metadata; it parses, survives a round trip,
+        // rejects unknown keys and never becomes an apply step.
+        let manifest = parse("[level]\nclasses = [\"journal\"]\noutward = true\n").unwrap();
+        let level = manifest.level.clone().unwrap();
+        assert_eq!(
+            level.classes,
+            std::collections::BTreeSet::from([crate::app_level::InputClass::Journal])
+        );
+        assert!(level.outward);
+        assert_eq!(round_trip(&manifest).unwrap(), manifest);
+        assert!(plan(&manifest, &WorldState::default()).is_empty());
+        assert!(parse("[level]\nrank = 2\n").is_err());
     }
 
     #[test]
@@ -1187,7 +1221,12 @@ native_memory_bytes = 16777216",
         let mut state = WorldState::default();
         let err = apply(&steps, &mut state).unwrap_err();
         assert!(format!("{err}").contains("too many schedules"), "{err}");
-        assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
+        // Atomic (#21712): the failed apply left nothing behind.
+        assert_eq!(state, WorldState::default());
+        assert_eq!(
+            apply(&steps[..MAX_PENDING_SCHEDULES], &mut state).unwrap(),
+            MAX_PENDING_SCHEDULES
+        );
         // Replacing an existing schedule at the cap is not growth and
         // still folds.
         let replace = [ApplyStep::ScheduleAt {
@@ -1196,6 +1235,26 @@ native_memory_bytes = 16777216",
         }];
         assert_eq!(apply(&replace, &mut state).unwrap(), 1);
         assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
+    }
+
+    #[test]
+    fn apply_is_atomic_when_a_later_step_fails() {
+        // #21712: earlier steps must not stay folded when a later step errs.
+        let mut state = WorldState::default();
+        let before = state.clone();
+        let steps = [
+            ApplyStep::InstallModule {
+                hash: Some("abc123".to_owned()),
+                source: None,
+                seed: 7,
+            },
+            ApplyStep::ScheduleAt {
+                id: "s0".to_owned(),
+                at_ms: 0,
+            },
+        ];
+        assert!(apply(&steps, &mut state).is_err());
+        assert_eq!(state, before);
     }
 
     #[test]

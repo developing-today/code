@@ -108,6 +108,12 @@ impl GopherRegistry {
         if normalized.is_empty() {
             let mut menu = String::new();
             let _ = write!(menu, "iid Gopher Platform\tfake\t(NULL)\t0\r\n");
+            // #18621 surface declaration, visible before a client opens
+            // any app: this platform is a separate, non-world surface.
+            let _ = write!(
+                menu,
+                "iStandalone app surface - not a world session: apps here run outside any world, with no world authority, history, or journal.\tfake\t(NULL)\t0\r\n"
+            );
             let _ = write!(
                 menu,
                 "0About id Gopher Platform\t/doc/1\t{clean_host}\t{port}\r\n"
@@ -500,6 +506,20 @@ mod tests {
     }
 
     #[test]
+    fn root_menu_declares_standalone_non_world_surface() {
+        // Oracle: #18621 acceptance — the Gopher root, visible before a
+        // client opens any app, declares this platform a separate,
+        // non-world surface.
+        let reg = GopherRegistry::new();
+        let root = reg.dispatch_selector("", "127.0.0.1", 7070);
+        assert!(
+            root.contains("not a world session"),
+            "root menu must declare the non-world surface: {root:?}"
+        );
+        assert!(root.contains("no world authority, history, or journal"));
+    }
+
+    #[test]
     fn search_and_doc_dot_stuffing_and_unknown_selector_sanitization() {
         let reg = GopherRegistry::new();
         reg.register("chess", Arc::new(StaticDriver));
@@ -515,7 +535,8 @@ mod tests {
         assert_strict_gopher_menu(&empty_q);
         assert!(empty_q.contains("7Search Apps\t/search\t127.0.0.1\t7070\r\n"));
 
-        let sanitized_q = reg.dispatch_selector("/search\t\x1b[31mroc-pure\tbad", "127.0.0.1", 7070);
+        let sanitized_q =
+            reg.dispatch_selector("/search\t\x1b[31mroc-pure\tbad", "127.0.0.1", 7070);
         assert_strict_gopher_menu(&sanitized_q);
         assert!(sanitized_q.contains("roc-pure"));
 
@@ -531,7 +552,10 @@ mod tests {
             .strip_suffix("\r\n.\r\n")
             .unwrap()
             .split("\r\n")
-            .map(|l| l.strip_prefix("..").map_or_else(|| l.to_owned(), |r| format!(".{r}")))
+            .map(|l| {
+                l.strip_prefix("..")
+                    .map_or_else(|| l.to_owned(), |r| format!(".{r}"))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         assert!(unstuffed.contains("\n.leading-dot"));
@@ -556,7 +580,10 @@ mod tests {
         s.write_all(b"/search\tfoo\x9b2J\r\n").await.unwrap();
         let mut resp = Vec::new();
         s.read_to_end(&mut resp).await.unwrap();
-        assert!(!resp.is_empty(), "must return RFC 1436 error menu, not 0-byte EOF");
+        assert!(
+            !resp.is_empty(),
+            "must return RFC 1436 error menu, not 0-byte EOF"
+        );
         assert!(!resp.contains(&0x1b));
         assert!(!resp.contains(&0x9b));
         let text = String::from_utf8(resp).unwrap();

@@ -4,7 +4,7 @@ The fleet binary is one Rust workspace, `pkgs/fleet/`, with 18 crates:
 17 library crates and the one binary crate that assembles them. The
 workspace is self-contained — its own `Cargo.toml`, `Cargo.lock` and
 `rust-toolchain.toml`, no workspace relationship to the repository root
-— at version `0.1.0`, edition 2024, rust-version 1.85, licensed
+— at version `0.1.0`, edition 2024, rust-version 1.88, licensed
 `MIT OR Apache-2.0`. Shared externals are pinned once at the workspace
 level (`serde 1` with derive, `serde_json 1`, `sha2 0.11`, `toml 1.2`);
 the fleet crates depend on each other by path only. The release profile
@@ -28,11 +28,16 @@ embedder touches most: [The queue client](queue-client.md),
 
 The bin crate: `[[bin]] name = "fleet"`, plus a `[lib]` target at
 `src/lib.rs` (added for #16333, so `cargo test -p fleet --lib`
-resolves) that exposes only the `id` domain's module closure —
-`id_key`, `id_postcard`, `id_proxy` and `id_serve`, each gated on the
-`id` feature — so the `id_serve` golden tests run under `--lib`; with
-`--no-default-features` the library is empty and still compiles. Its
-`src/main.rs` is the multicall entrypoint — argv0 routing, the
+resolves) that exposes the `id` domain's module closure — `id_key`,
+`id_postcard`, `id_proxy` and `id_serve`, each gated on the `id`
+feature — so the `id_serve` golden tests run under `--lib`. It also
+exposes `fleet::generate` (GEN-01, #18642), a typed, in-memory
+library API defining the generation contract and its entropy/signer
+seams for later generator slices. `generate` is library-only and enabled
+by the `generate` feature in the full variant; it is absent from the
+serve and connect variants and has no CLI verb or registry capability.
+With `--no-default-features` the library is empty and still compiles.
+Its `src/main.rs` is the multicall entrypoint — argv0 routing, the
 capability surface, the stub machinery, root built-ins — and it also
 carries two domains as bin-crate modules rather than library crates:
 `secrets` (the `fleet secrets` verbs, over `fleet-secrets`) and `gh`
@@ -42,6 +47,22 @@ modules). Unconditional modules include
 `invocation_ledger`, `session_state` and `derived_version` (the last
 also included by path from `build.rs`, which bakes the source revision
 and the derived version into the binary).
+
+The full-only `generate` feature also exposes the library generation
+contract in `src/generate.rs`. GEN-01 provides the typed, in-memory
+`generate` API (`GenerateRequest`, `Algorithm`, `Format` and
+`Classification`), with explicit entropy and optional signer seams; it
+has no file, provider, stdout or network effects. GEN-02 adds the
+`PasswordPolicy` / `generate_password` API for ASCII passwords: policy
+controls length, alphabet, required and excluded characters, locator
+and minimum entropy. It samples uniformly over the valid strings
+satisfying that policy, after validating the requested entropy floor.
+The generic `generate()` entry point refuses
+`Algorithm::AsciiPassword`, because a `GenerateRequest` cannot carry its
+policy; callers use `generate_password` instead. This is a library API,
+not a CLI capability or production password-writing operation. The
+crate's `generate` feature is included in `full` and is not enabled by
+`serve` or `connect`.
 
 ### `fleet-agent`
 
@@ -216,7 +237,7 @@ broker surface, and the feature gates between them — is the subject of
 A platform crate with a hard constraint: **dependency-free** (std only,
 strings and tables, no I/O), so it can be compiled into _every_ variant
 — including the size-gated connect build — and `--help` is always
-complete. It owns the 26 capability atoms, the 26 domains, the three
+complete. It owns the 27 capability atoms, the 27 domains, the three
 build variants and the argv0 alias map. Covered in depth in
 [Registry, config and capabilities](registry-and-config.md).
 

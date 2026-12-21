@@ -11,6 +11,8 @@ import lib.RocJson
 ## - Type-7 search selector (`search <query>`) generating search result menus echoing `<query>`.
 ## - RFC 1436 dot-unstuffing (`..escaped leading dot` -> `.escaped leading dot`).
 ## - Safe malformed-line degradation to type `i` with `degraded: true` and zero ESC bytes.
+## - Live fetches over `net.connect` (#21547): `dial <host> <port> [selector]`, or
+##   following a menu item on another host, sends the selector and reads the reply.
 
 GopherItem : {
     item_type : Str,
@@ -32,6 +34,23 @@ Model : {
     degraded_count : U64,
     steps : U64,
     last_msg : Str,
+    net : NetState,
+}
+
+## One live fetch over a raw socket. `stage` is `idle`, `connect` (the
+## `net.connect` request is outstanding), `send` (the selector's
+## `net.send` is outstanding) or `read` (waiting for the server to
+## finish). `req` numbers the requests so each id is new.
+NetState : {
+    stage : Str,
+    req : U64,
+    host : Str,
+    port : U64,
+    selector : Str,
+    as_doc : Bool,
+    socket : U64,
+    buffer : List(U8),
+    truncated : Bool,
 }
 
 App := {}.{
@@ -129,16 +148,77 @@ init = |_seed| {
         degraded_count: parsed.degraded_count,
         steps: 0,
         last_msg: "READY / items=${U64.to_str(List.len(parsed.items))}",
+        net: idle_net(0),
     }
 }
 
+## The outstanding request of a live fetch, if any.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |model| {
+    net = model.net
+    id = "net-${U64.to_str(net.req)}"
+    if net.stage == "connect" {
+        request_doc(
+            id,
+            "net.connect",
+            RocJson.Object([
+                { key: "host", value: RocJson.String(net.host) },
+                { key: "port", value: RocJson.Number(U64.to_str(net.port)) },
+                { key: "protocol", value: RocJson.String("tcp") },
+            ]),
+        )
+    } else if net.stage == "send" {
+        request_doc(
+            id,
+            "net.send",
+            RocJson.Object([
+                { key: "socket", value: RocJson.Number(U64.to_str(net.socket)) },
+                { key: "data", value: RocJson.String(b64_encode(Str.to_utf8("${net.selector}\r\n"))) },
+            ]),
+        )
+    } else {
+        "{}"
+    }
+}
+
+request_doc : Str, Str, RocJson -> Str
+request_doc = |id, cap, args| {
+    request = RocJson.Object([
+        { key: "id", value: RocJson.String(id) },
+        { key: "cap", value: RocJson.String(cap) },
+        { key: "args", value: args },
+    ])
+    encode_json_safe(
+        RocJson.Object([
+            { key: "v", value: RocJson.Number("1") },
+            { key: "requests", value: RocJson.Array([request]) },
+        ]),
+    )
+}
+
+idle_net : U64 -> NetState
+idle_net = |req| {
+    stage: "idle",
+    req: req,
+    host: "",
+    port: 0,
+    selector: "",
+    as_doc: Bool.False,
+    socket: 0,
+    buffer: [],
+    truncated: Bool.False,
+}
+
+## The most reply bytes one fetch keeps.
+max_fetch_bytes : U64
+max_fetch_bytes = 262144
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw_ev| {
+update = |model, pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
-    if split.cmd == "" {
+    if pid == 0 and Str.starts_with(raw_ev, "{") {
+        handle_host_event(model, raw_ev)
+    } else if split.cmd == "" {
         model
     } else {
         match split.cmd {
@@ -148,6 +228,7 @@ update = |model, _pid, raw_ev| {
             "parse" => cmd_parse(model, split.rest)
             "unstuff" => cmd_unstuff(model, split.rest)
             "back" => cmd_back(model)
+            "dial" => cmd_dial(model, split.rest)
             "quit" => with_msg(model, "BYE")
             _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
         }
@@ -181,6 +262,7 @@ open_selector = |model, sel, push_hist| {
             degraded_count: parsed.degraded_count,
             steps: model.steps + 1,
             last_msg: "OPENED menu=/ items=${U64.to_str(List.len(parsed.items))}",
+            net: model.net,
         }
     } else if sel == "/dir/guides" {
         parsed = parse_gophermap(sample_guides_gophermap)
@@ -195,6 +277,7 @@ open_selector = |model, sel, push_hist| {
             degraded_count: parsed.degraded_count,
             steps: model.steps + 1,
             last_msg: "OPENED menu=/dir/guides items=${U64.to_str(List.len(parsed.items))}",
+            net: model.net,
         }
     } else if sel == "/doc/1" {
         lines = unstuff_gopher_text(sample_type0_doc)
@@ -209,10 +292,17 @@ open_selector = |model, sel, push_hist| {
             degraded_count: 0,
             steps: model.steps + 1,
             last_msg: "OPENED doc=/doc/1 lines=${U64.to_str(List.len(lines))}",
+            net: model.net,
         }
     } else if Str.starts_with(sel, "/search") {
-        q = if model.last_query == "" { "gopher" } else { model.last_query }
-        cmd_search(model, q)
+        embedded =
+            if Str.starts_with(sel, "/search?") {
+                bytes_to_str(List.drop_first(Str.to_utf8(sel), 8))
+            } else {
+                ""
+            }
+        previous = if model.last_query == "" { "gopher" } else { model.last_query }
+        open_search(model, if embedded == "" { previous } else { embedded }, next_hist)
     } else {
         doc_raw = "Gopher document for ${sel}\r\n..escaped leading dot\r\n.\r\n"
         lines = unstuff_gopher_text(doc_raw)
@@ -227,6 +317,7 @@ open_selector = |model, sel, push_hist| {
             degraded_count: 0,
             steps: model.steps + 1,
             last_msg: "OPENED doc=${sel} lines=${U64.to_str(List.len(lines))}",
+            net: model.net,
         }
     }
 }
@@ -242,8 +333,16 @@ cmd_follow = |model, rest| {
             Err(_) => with_msg(model, "ERR invalid_item_index=${U64.to_str(idx)}")
             Ok(it) => match it.item_type {
                 "i" => with_msg(model, "INFO: ${it.display}")
-                "0" => open_selector(model, it.selector, Bool.True)
-                "1" => open_selector(model, it.selector, Bool.True)
+                "0" => if is_remote(it.host) {
+                    start_fetch(model, it.host, it.port, it.selector, Bool.True)
+                } else {
+                    open_selector(model, it.selector, Bool.True)
+                }
+                "1" => if is_remote(it.host) {
+                    start_fetch(model, it.host, it.port, it.selector, Bool.False)
+                } else {
+                    open_selector(model, it.selector, Bool.True)
+                }
                 "7" => {
                     q = trim_str(Line.sanitize(sub.rest))
                     if q == "" {
@@ -262,26 +361,174 @@ cmd_follow = |model, rest| {
     }
 }
 
+## `dial <host> <port> [selector]` fetches a menu from a live server.
+cmd_dial : Model, Str -> Model
+cmd_dial = |model, rest| {
+    first = split_command_and_rest(rest)
+    second = split_command_and_rest(first.rest)
+    host = Line.sanitize(first.cmd)
+    port = parse_u64_or(second.cmd, 0)
+    start_fetch(model, host, port, trim_str(Line.sanitize(second.rest)), Bool.False)
+}
+
+## Hosts the built-in sample menus name; following them stays offline.
+is_remote : Str -> Bool
+is_remote = |host| host != "" and host != "gopher.local" and host != "error.host" and host != "fake"
+
+start_fetch : Model, Str, U64, Str, Bool -> Model
+start_fetch = |model, host, port, selector, as_doc| {
+    if host == "" or port < 1 or port > 65535 {
+        with_msg(model, "ERR usage: dial <host> <port> [selector]")
+    } else if model.net.stage != "idle" {
+        with_msg(model, "ERR busy fetching ${model.net.host}")
+    } else {
+        net = {
+            stage: "connect",
+            req: model.net.req + 1,
+            host: host,
+            port: port,
+            selector: selector,
+            as_doc: as_doc,
+            socket: 0,
+            buffer: [],
+            truncated: Bool.False,
+        }
+        m = with_msg(model, "DIALING ${host}:${U64.to_str(port)} selector=${selector}")
+        { ..m, net: net }
+    }
+}
+
+## A host event: a capability result or a `net` socket event.
+handle_host_event : Model, Str -> Model
+handle_host_event = |model, raw| match RocJson.decode(raw) {
+    Err(_) => model
+    Ok(event) => {
+        cap = json_str_or(event, "cap", "")
+        net = model.net
+        if cap == "result" {
+            id = json_str_or(event, "id", "")
+            if net.stage == "idle" or id != "net-${U64.to_str(net.req)}" {
+                model
+            } else if !json_bool_or(event, "ok", Bool.False) {
+                err = json_str_or(event, "error", "failed")
+                reason = json_str_or(event, "reason", "")
+                m = with_msg(model, trim_str("ERR net ${err} ${reason}"))
+                { ..m, net: idle_net(net.req) }
+            } else if net.stage == "connect" {
+                socket = match RocJson.get(event, "value") {
+                    Ok(value) => json_u64_or(value, "socket", 0)
+                    Err(_) => 0
+                }
+                next = { ..net, stage: "send", req: net.req + 1, socket: socket }
+                { ..model, net: next }
+            } else if net.stage == "send" {
+                next = { ..net, stage: "read" }
+                { ..model, net: next }
+            } else {
+                model
+            }
+        } else if cap == "net" and net.socket != 0 and json_u64_or(event, "socket", 0) == net.socket {
+            kind = json_str_or(event, "type", "")
+            if kind == "data" {
+                chunk = b64_decode(json_str_or(event, "data", ""))
+                room = max_fetch_bytes - List.len(net.buffer)
+                next = if List.len(chunk) > room {
+                    { ..net, buffer: List.concat(net.buffer, List.sublist(chunk, { start: 0, len: room })), truncated: Bool.True }
+                } else {
+                    { ..net, buffer: List.concat(net.buffer, chunk) }
+                }
+                { ..model, net: next }
+            } else if kind == "closed" {
+                finish_fetch(model, json_str_or(event, "reason", ""))
+            } else {
+                model
+            }
+        } else {
+            model
+        }
+    }
+}
+
+## The server hung up: show what it sent as a menu or a document.
+finish_fetch : Model, Str -> Model
+finish_fetch = |model, reason| {
+    net = model.net
+    raw = lossy_str(net.buffer)
+    slash = if Str.starts_with(net.selector, "/") { "" } else { "/" }
+    label = "gopher://${net.host}:${U64.to_str(net.port)}${slash}${net.selector}"
+    trunc = if net.truncated { " truncated" } else { "" }
+    idle = idle_net(net.req)
+    history = if model.current_selector != "" and !Str.starts_with(model.current_selector, "gopher://") {
+        List.append(model.history, model.current_selector)
+    } else {
+        model.history
+    }
+    if List.is_empty(net.buffer) {
+        m = with_msg(model, "ERR net no_reply ${reason}")
+        { ..m, net: idle }
+    } else if net.as_doc {
+        lines = unstuff_gopher_text(raw)
+        {
+            ..model,
+            current_selector: label,
+            view_mode: "doc",
+            raw_payload: raw,
+            items: [],
+            doc_lines: lines,
+            history: history,
+            degraded_count: 0,
+            steps: model.steps + 1,
+            last_msg: "FETCHED doc=${label} lines=${U64.to_str(List.len(lines))}${trunc}",
+            net: idle,
+        }
+    } else {
+        parsed = parse_gophermap(raw)
+        {
+            ..model,
+            current_selector: label,
+            view_mode: "menu",
+            raw_payload: raw,
+            items: parsed.items,
+            doc_lines: [],
+            history: history,
+            degraded_count: parsed.degraded_count,
+            steps: model.steps + 1,
+            last_msg: "FETCHED menu=${label} items=${U64.to_str(List.len(parsed.items))}${trunc}",
+            net: idle,
+        }
+    }
+}
+
 cmd_search : Model, Str -> Model
 cmd_search = |model, raw_query| {
+    result = open_search(model, raw_query, model.history)
+    if model.current_selector != "" and result.current_selector != model.current_selector {
+        { ..result, history: List.append(model.history, model.current_selector) }
+    } else {
+        result
+    }
+}
+
+open_search : Model, Str, List(Str) -> Model
+open_search = |model, raw_query, history| {
     q = trim_str(Line.sanitize(raw_query))
     if q == "" {
         with_msg(model, "ERR empty_search_query")
     } else {
         raw = sample_search_menu(q)
         parsed = parse_gophermap(raw)
-        next_hist = List.append(model.history, model.current_selector)
         {
             current_selector: "/search?${q}",
             view_mode: "menu",
             raw_payload: raw,
             items: parsed.items,
             doc_lines: [],
-            history: next_hist,
+            history: history,
             last_query: q,
             degraded_count: parsed.degraded_count,
             steps: model.steps + 1,
             last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
+            net: model.net,
         }
     }
 }
@@ -301,6 +548,7 @@ cmd_parse = |model, raw_menu| {
         degraded_count: parsed.degraded_count,
         steps: model.steps + 1,
         last_msg: "PARSED items=${U64.to_str(List.len(parsed.items))} degraded=${U64.to_str(parsed.degraded_count)}",
+        net: model.net,
     }
 }
 
@@ -319,6 +567,7 @@ cmd_unstuff = |model, raw_text| {
         degraded_count: 0,
         steps: model.steps + 1,
         last_msg: "UNSTUFFED lines=${U64.to_str(List.len(lines))}",
+        net: model.net,
     }
 }
 
@@ -341,6 +590,7 @@ cmd_back = |model| {
             degraded_count: model.degraded_count,
             steps: model.steps,
             last_msg: model.last_msg,
+            net: model.net,
         }
         open_selector(m_trimmed, prev, Bool.False)
     }
@@ -358,6 +608,7 @@ with_msg = |model, msg| {
     degraded_count: model.degraded_count,
     steps: model.steps + 1,
     last_msg: msg,
+    net: model.net,
 }
 
 # --- RFC 1436 Gophermap Parser & Dot-Unstuffing ---
@@ -649,6 +900,7 @@ snapshot = |model| {
             { key: "last_query", value: RocJson.String(model.last_query) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "net_req", value: RocJson.Number(U64.to_str(model.net.req)) },
         ]),
     )
 }
@@ -678,6 +930,7 @@ restore = |raw| {
                         degraded_count: 0,
                         steps: json_u64_or(obj, "steps", 0),
                         last_msg: json_str_or(obj, "last_msg", "READY"),
+                        net: idle_net(json_u64_or(obj, "net_req", 0)),
                     }
                 } else {
                     parsed = parse_gophermap(raw_payload)
@@ -692,6 +945,7 @@ restore = |raw| {
                         degraded_count: parsed.degraded_count,
                         steps: json_u64_or(obj, "steps", 0),
                         last_msg: json_str_or(obj, "last_msg", "READY"),
+                        net: idle_net(json_u64_or(obj, "net_req", 0)),
                     }
                 }
             }
@@ -857,6 +1111,105 @@ parse_u64_loop = |bytes, idx, len, acc, fallback| {
     }
 }
 
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+## Bytes as text; a reply that is not UTF-8 shows `?` for each
+## non-ASCII byte instead of vanishing.
+lossy_str : List(U8) -> Str
+lossy_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => bytes_to_str(List.map(bytes, |b| if b >= 128 { 63 } else { b }))
+}
+
+# --- Standard base64 (RFC 4648 section 4), as the host's socket providers use ---
+
+b64_alphabet : List(U8)
+b64_alphabet = Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+
+b64_encode : List(U8) -> Str
+b64_encode = |bytes| bytes_to_str(b64_encode_loop(bytes, 0, List.len(bytes), []))
+
+b64_encode_loop : List(U8), U64, U64, List(U8) -> List(U8)
+b64_encode_loop = |bytes, idx, len, acc| {
+    if idx >= len {
+        acc
+    } else {
+        remaining = len - idx
+        x0 = byte_at(bytes, idx)
+        x1 = if remaining > 1 { byte_at(bytes, idx + 1) } else { 0 }
+        x2 = if remaining > 2 { byte_at(bytes, idx + 2) } else { 0 }
+        n = x0.to_u64() * 65536 + x1.to_u64() * 256 + x2.to_u64()
+        c0 = b64_char(n / 262144)
+        c1 = b64_char((n / 4096) % 64)
+        c2 = if remaining > 1 { b64_char((n / 64) % 64) } else { 61 }
+        c3 = if remaining > 2 { b64_char(n % 64) } else { 61 }
+        b64_encode_loop(bytes, idx + 3, len, List.concat(acc, [c0, c1, c2, c3]))
+    }
+}
+
+b64_char : U64 -> U8
+b64_char = |v| List.get(b64_alphabet, v) ?? 61
+
+## A base64 digit's value, 64 for `=` padding, or 65 when invalid.
+b64_value : U8 -> U64
+b64_value = |c| {
+    if c >= 65 and c <= 90 {
+        (c - 65).to_u64()
+    } else if c >= 97 and c <= 122 {
+        (c - 71).to_u64()
+    } else if c >= 48 and c <= 57 {
+        (c + 4).to_u64()
+    } else if c == 43 {
+        62
+    } else if c == 47 {
+        63
+    } else if c == 61 {
+        64
+    } else {
+        65
+    }
+}
+
+## Decode padded base64; malformed input decodes to no bytes.
+b64_decode : Str -> List(U8)
+b64_decode = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len % 4 != 0 { [] } else { b64_decode_loop(bytes, 0, len, []) }
+}
+
+b64_decode_loop : List(U8), U64, U64, List(U8) -> List(U8)
+b64_decode_loop = |bytes, idx, len, acc| {
+    if idx >= len {
+        acc
+    } else {
+        v0 = b64_value(byte_at(bytes, idx))
+        v1 = b64_value(byte_at(bytes, idx + 1))
+        v2 = b64_value(byte_at(bytes, idx + 2))
+        v3 = b64_value(byte_at(bytes, idx + 3))
+        last = idx + 4 == len
+        if v0 > 63 or v1 > 63 or v2 > 64 or v3 > 64 or (v2 == 64 and v3 != 64) or (v3 == 64 and !last) {
+            []
+        } else {
+            d2 = if v2 == 64 { 0 } else { v2 }
+            d3 = if v3 == 64 { 0 } else { v3 }
+            n = v0 * 262144 + v1 * 4096 + d2 * 64 + d3
+            o0 = (n / 65536).to_u8_wrap()
+            o1 = ((n / 256) % 256).to_u8_wrap()
+            o2 = (n % 256).to_u8_wrap()
+            decoded = if v2 == 64 { [o0] } else if v3 == 64 { [o0, o1] } else { [o0, o1, o2] }
+            b64_decode_loop(bytes, idx + 4, len, List.concat(acc, decoded))
+        }
+    }
+}
+
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
@@ -947,4 +1300,141 @@ expect {
     and records(rt) == records(m1)
     and view(rt) == view(m1)
     and bad.current_selector == "/"
+}
+
+expect {
+    alpha = update(init(0), 1, "search alpha one")
+    beta = update(alpha, 1, "search beta two")
+    doc = update(beta, 1, "open /doc/1")
+    back_beta = update(doc, 1, "back")
+    back_alpha = update(back_beta, 1, "back")
+    root = update(back_alpha, 1, "back")
+    back_beta.current_selector == "/search?beta two"
+    and back_beta.last_query == "beta two"
+    and back_beta.raw_payload == beta.raw_payload
+    and back_alpha.current_selector == "/search?alpha one"
+    and back_alpha.last_query == "alpha one"
+    and back_alpha.raw_payload == alpha.raw_payload
+    and root.current_selector == "/"
+    and List.is_empty(root.history)
+}
+
+expect {
+    default_search = update(init(0), 1, "open /search?")
+    alpha = update(init(0), 1, "search alpha one")
+    doc = update(alpha, 1, "open /doc/1")
+    reopened = update(doc, 1, "open /search?")
+    malformed_prior = { ..doc, last_query: "  " }
+    rejected = update(malformed_prior, 1, "open /search?")
+    default_search.last_query == "gopher"
+    and reopened.last_query == "alpha one"
+    and reopened.raw_payload == alpha.raw_payload
+    and rejected.last_msg == "ERR empty_search_query"
+    and rejected.current_selector == doc.current_selector
+    and rejected.history == doc.history
+}
+
+expect {
+    first = update(init(0), 1, "search alpha one")
+    repeated = update(first, 1, "search    alpha one   ")
+    distinct = update(repeated, 1, "search beta two")
+    resumed = restore(snapshot(distinct))
+    back_alpha = update(resumed, 1, "back")
+    back_root = update(back_alpha, 1, "back")
+    repeated.current_selector == first.current_selector
+    and repeated.raw_payload == first.raw_payload
+    and repeated.history == ["/"]
+    and resumed.history == ["/", "/search?alpha one"]
+    and back_alpha.current_selector == "/search?alpha one"
+    and back_alpha.raw_payload == first.raw_payload
+    and back_root.current_selector == "/" and List.is_empty(back_root.history)
+}
+
+## Every byte value from `next` to 255, for the base64 round trip.
+byte_run : U64, List(U8) -> List(U8)
+byte_run = |next, acc| if next > 255 { acc } else { byte_run(next + 1, List.append(acc, next.to_u8_wrap())) }
+
+# Base64 (RFC 4648 section 10 test vectors) and a byte round trip.
+expect {
+    vectors = ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
+    encoded = List.map(vectors, |v| b64_encode(Str.to_utf8(v)))
+    all_bytes = byte_run(0, [])
+    encoded == ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"]
+    and List.map(encoded, |e| bytes_to_str(b64_decode(e))) == vectors
+    and b64_decode(b64_encode(all_bytes)) == all_bytes
+    and b64_decode("Zm9v!") == []
+    and b64_decode("Zg==Zg==") == []
+}
+
+# A live fetch: `dial` asks for `net.connect`, then `net.send` of the
+# selector line (RFC 1436: selector then CRLF), reads base64 data
+# events and parses the menu when the server hangs up.
+expect {
+    m1 = update(init(0), 1, "dial gopher.example.org 70 /dir")
+    m2 = update(m1, 0, "{\"cap\":\"result\",\"id\":\"net-1\",\"ok\":true,\"value\":{\"socket\":7,\"protocol\":\"tcp\"}}")
+    m3 = update(m2, 0, "{\"cap\":\"result\",\"id\":\"net-2\",\"ok\":true,\"value\":{\"socket\":7,\"bytes\":6}}")
+    part1 = b64_encode(Str.to_utf8("1Docs\t/docs\tgopher.example.org\t70\r\n0Read"))
+    part2 = b64_encode(Str.to_utf8("me\t/readme\tgopher.example.org\t70\r\n.\r\n"))
+    m4 = update(m3, 0, "{\"cap\":\"net\",\"socket\":7,\"type\":\"data\",\"data\":\"${part1}\"}")
+    m5 = update(m4, 0, "{\"cap\":\"net\",\"socket\":7,\"type\":\"data\",\"data\":\"${part2}\"}")
+    m6 = update(m5, 0, "{\"cap\":\"net\",\"socket\":7,\"type\":\"closed\",\"reason\":\"remote_closed\"}")
+    second = List.get(m6.items, 1) ?? { item_type: "", display: "", selector: "", host: "", port: 0, degraded: Bool.True }
+    wants(m1) == "{\"v\":1,\"requests\":[{\"id\":\"net-1\",\"cap\":\"net.connect\",\"args\":{\"host\":\"gopher.example.org\",\"port\":70,\"protocol\":\"tcp\"}}]}"
+    and wants(m2) == "{\"v\":1,\"requests\":[{\"id\":\"net-2\",\"cap\":\"net.send\",\"args\":{\"socket\":7,\"data\":\"L2Rpcg0K\"}}]}"
+    and wants(m3) == "{}"
+    and m6.view_mode == "menu"
+    and m6.current_selector == "gopher://gopher.example.org:70/dir"
+    and List.len(m6.items) == 2
+    and second.display == "Readme"
+    and second.selector == "/readme"
+    and m6.history == ["/"]
+    and m6.net.stage == "idle"
+    and wants(m6) == "{}"
+    and !Line.has_escape(stdio_view(m6))
+}
+
+# Following an item on another host fetches it live; a type-0 item is
+# shown as a dot-unstuffed document.
+expect {
+    menu = "0Notes\tnotes.txt\tfar.example\t7070\r\n.\r\n"
+    m1 = update(update(init(0), 1, "parse ${menu}"), 1, "follow 1")
+    m2 = update(m1, 0, "{\"cap\":\"result\",\"id\":\"net-1\",\"ok\":true,\"value\":{\"socket\":3,\"protocol\":\"tcp\"}}")
+    m3 = update(m2, 0, "{\"cap\":\"result\",\"id\":\"net-2\",\"ok\":true,\"value\":{\"socket\":3,\"bytes\":11}}")
+    body = b64_encode(Str.to_utf8("hello\r\n..dotted\r\n.\r\n"))
+    m4 = update(m3, 0, "{\"cap\":\"net\",\"socket\":3,\"type\":\"data\",\"data\":\"${body}\"}")
+    m5 = update(m4, 0, "{\"cap\":\"net\",\"socket\":3,\"type\":\"closed\",\"reason\":\"remote_closed\"}")
+    Str.contains(wants(m1), "\"host\":\"far.example\",\"port\":7070")
+    and m5.view_mode == "doc"
+    and m5.doc_lines == ["hello", ".dotted"]
+    and m5.current_selector == "gopher://far.example:7070/notes.txt"
+}
+
+# A refused dial reports the host's error and leaves nothing
+# outstanding; events for other ids or sockets change nothing, and a
+# second dial waits for the first.
+expect {
+    m1 = update(init(0), 1, "dial gopher.example.org 70")
+    busy = update(m1, 1, "dial other.example 70")
+    stray = update(m1, 0, "{\"cap\":\"result\",\"id\":\"net-9\",\"ok\":true,\"value\":{\"socket\":1}}")
+    refused = update(m1, 0, "{\"cap\":\"result\",\"id\":\"net-1\",\"ok\":false,\"error\":\"bad_args\",\"reason\":\"host_not_allowed\"}")
+    other = update(update(m1, 0, "{\"cap\":\"result\",\"id\":\"net-1\",\"ok\":true,\"value\":{\"socket\":5}}"), 0, "{\"cap\":\"net\",\"socket\":6,\"type\":\"closed\",\"reason\":\"remote_closed\"}")
+    bad = update(init(0), 1, "dial gopher.example.org 0")
+    busy.last_msg == "ERR busy fetching gopher.example.org"
+    and wants(busy) == wants(m1)
+    and stray.net == m1.net
+    and refused.last_msg == "ERR net bad_args host_not_allowed"
+    and wants(refused) == "{}"
+    and other.net.stage == "send"
+    and bad.last_msg == "ERR usage: dial <host> <port> [selector]"
+    and wants(bad) == "{}"
+}
+
+# The request counter survives a snapshot, so a resumed viewer never
+# reuses an answered request id.
+expect {
+    m1 = update(init(0), 1, "dial gopher.example.org 70")
+    m2 = update(m1, 0, "{\"cap\":\"result\",\"id\":\"net-1\",\"ok\":false,\"error\":\"failed\",\"reason\":\"connect_failed\"}")
+    resumed = restore(snapshot(m2))
+    again = update(resumed, 1, "dial gopher.example.org 70")
+    Str.contains(wants(again), "\"id\":\"net-2\"")
 }

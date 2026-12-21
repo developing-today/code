@@ -31,7 +31,7 @@
 //! per line, one response object per line), so both the localhost
 //! daemon and the laptop daemon serve the same client.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Condvar, Mutex};
@@ -76,6 +76,16 @@ pub const MINT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long one waiter blocks on an in-flight mint before the
 /// daemon answers with the cached-failure path instead.
 pub const SINGLE_FLIGHT_WAIT: Duration = Duration::from_secs(10);
+/// Total deadline on one mint, as the flight owner sees it
+/// (#20484). Every call inside a mint is bounded on its own, but
+/// a secrets-chain resolution plus a JWT plus paged API calls can
+/// add up past every caller's budget; this bounds the sum. The
+/// mint runs on its own thread: at the deadline the owner answers
+/// with the cached-failure path and the flight is cleared, so the
+/// next caller after the failure TTL starts a fresh mint, while a
+/// late result may still fill the entry cache (never a newer
+/// flight's slot).
+pub const MINT_TOTAL_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a mint/resolution failure stays cached, daemon-side
 /// and (for non-connect classes) client-side: daemon and client
 /// layers expire together, so recovery is noticed within half
@@ -130,34 +140,163 @@ struct State {
     /// HTTP status — never credential material), so serving one
     /// from the cache leaks nothing the direct error would not.
     failures: HashMap<String, (String, Instant)>,
-    inflight: HashSet<String>,
+    /// In-flight mints: key → the flight's generation. A mint's
+    /// landing touches the flight state only while its own
+    /// generation is still the key's current one (#20484).
+    inflight: HashMap<String, u64>,
+    /// Results landed for flights whose owner is still waiting,
+    /// by generation; the owner takes its own.
+    landed: HashMap<u64, Result<(String, u64), String>>,
+    next_generation: u64,
     hits: u64,
     misses: u64,
     started: Instant,
+    /// The mint path's own health, apart from the status plane
+    /// (#26144): when the last upstream mint succeeded and failed,
+    /// and how many failed in a row since the last success.
+    mint: MintRecord,
+}
+
+/// Consecutive mint failures, with no success inside
+/// [`MINT_DEAD_STALE_SECS`], that make a daemon mint-dead (#26144).
+pub const MINT_DEAD_FAILURES: u32 = 3;
+
+/// How recent a success keeps a failing daemon from counting as
+/// mint-dead (#26144): a run of failures right after a good mint
+/// is an upstream blip, not a daemon that can never mint.
+pub const MINT_DEAD_STALE_SECS: u64 = 300;
+
+/// When the daemon last minted, and how its mints have gone since
+/// (#26144). Value-free: instants and a count only.
+#[derive(Default, Clone, Copy)]
+struct MintRecord {
+    last_ok: Option<Instant>,
+    last_failure: Option<Instant>,
+    consecutive_failures: u32,
+}
+
+impl MintRecord {
+    fn record(&mut self, ok: bool, at: Instant) {
+        if ok {
+            self.last_ok = Some(at);
+            self.consecutive_failures = 0;
+        } else {
+            self.last_failure = Some(at);
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        }
+    }
+}
+
+/// The mint path's health word (#26144), which the status line
+/// carries as `mint=<word>` for the init-ensure gate:
+///
+/// - `untested`: no mint has landed since the daemon started;
+/// - `ok`: the last mint succeeded;
+/// - `failing`: the last mint failed, but not yet enough in a row,
+///   or a success landed within [`MINT_DEAD_STALE_SECS`];
+/// - `dead`: [`MINT_DEAD_FAILURES`] or more failed in a row and no
+///   success within [`MINT_DEAD_STALE_SECS`] (a stale proxy
+///   credential or a dead upstream). The gate restarts the daemon.
+pub fn mint_health(
+    consecutive_failures: u32,
+    secs_since_ok: Option<u64>,
+    any_failure: bool,
+) -> &'static str {
+    if consecutive_failures == 0 {
+        if secs_since_ok.is_some() {
+            "ok"
+        } else if any_failure {
+            "failing"
+        } else {
+            "untested"
+        }
+    } else if consecutive_failures >= MINT_DEAD_FAILURES
+        && secs_since_ok.is_none_or(|secs| secs > MINT_DEAD_STALE_SECS)
+    {
+        "dead"
+    } else {
+        "failing"
+    }
+}
+
+/// Land one mint's result (#20484). A success always fills the
+/// entry cache: a valid token is worth serving even from a flight
+/// the owner gave up on. Everything else is guarded by the
+/// flight's generation: only the key's current flight clears its
+/// in-flight mark, caches a failure, and hands its result to the
+/// waiting owner. A late result from an abandoned flight never
+/// touches a newer flight's slot.
+fn land(
+    mu: &Mutex<State>,
+    cv: &Condvar,
+    key: &str,
+    generation: u64,
+    minted: Result<(String, u64), String>,
+) {
+    let mut state = mu.lock().expect("gh cache lock");
+    let current = state.inflight.get(key) == Some(&generation);
+    let minted = minted.map(|(value, ttl)| (value, ttl.max(MIN_TOKEN_TTL_SECS)));
+    // Every landed mint counts toward the mint path's health, a
+    // late one from an abandoned flight included: it is still an
+    // upstream answer (#26144).
+    state.mint.record(minted.is_ok(), Instant::now());
+    match &minted {
+        Ok((value, ttl)) => {
+            if current {
+                state.failures.remove(key);
+            }
+            state.entries.insert(
+                key.to_string(),
+                Entry {
+                    value: value.clone(),
+                    expires_at: Instant::now() + Duration::from_secs(*ttl),
+                },
+            );
+        }
+        Err(e) => {
+            if current {
+                state.failures.insert(
+                    key.to_string(),
+                    (
+                        e.clone(),
+                        Instant::now() + Duration::from_secs(FAILURE_TTL_SECS),
+                    ),
+                );
+            }
+        }
+    }
+    if current {
+        state.inflight.remove(key);
+        state.landed.insert(generation, minted);
+    }
+    cv.notify_all();
 }
 
 /// The memory-only cache over a [`Backend`]. Shareable across
 /// threads (`Arc<Cache<B>>`); the daemon holds one, and the
 /// no-daemon fallback holds a process-local one.
 pub struct Cache<B> {
-    backend: B,
-    mu: Mutex<State>,
-    cv: Condvar,
+    backend: Arc<B>,
+    mu: Arc<Mutex<State>>,
+    cv: Arc<Condvar>,
 }
 
-impl<B: Backend> Cache<B> {
+impl<B: Backend + 'static> Cache<B> {
     pub fn new(backend: B) -> Cache<B> {
         Cache {
-            backend,
-            mu: Mutex::new(State {
+            backend: Arc::new(backend),
+            mu: Arc::new(Mutex::new(State {
                 entries: HashMap::new(),
                 failures: HashMap::new(),
-                inflight: HashSet::new(),
+                inflight: HashMap::new(),
+                landed: HashMap::new(),
+                next_generation: 0,
                 hits: 0,
                 misses: 0,
                 started: Instant::now(),
-            }),
-            cv: Condvar::new(),
+                mint: MintRecord::default(),
+            })),
+            cv: Arc::new(Condvar::new()),
         }
     }
 
@@ -174,7 +313,7 @@ impl<B: Backend> Cache<B> {
     fn get_or_mint(
         &self,
         key: &str,
-        mint: impl FnOnce(&B) -> Result<(String, u64), String>,
+        mint: impl FnOnce(&B) -> Result<(String, u64), String> + Send + 'static,
     ) -> Result<(String, u64), String> {
         self.get_or_mint_with_wait(key, SINGLE_FLIGHT_WAIT, mint)
     }
@@ -185,7 +324,20 @@ impl<B: Backend> Cache<B> {
         &self,
         key: &str,
         wait: Duration,
-        mint: impl FnOnce(&B) -> Result<(String, u64), String>,
+        mint: impl FnOnce(&B) -> Result<(String, u64), String> + Send + 'static,
+    ) -> Result<(String, u64), String> {
+        self.get_or_mint_bounded(key, wait, MINT_TOTAL_TIMEOUT, mint)
+    }
+
+    /// [`Cache::get_or_mint_with_wait`] with the flight owner's
+    /// total deadline made explicit too, so it is testable without
+    /// a 20s test (#20484).
+    fn get_or_mint_bounded(
+        &self,
+        key: &str,
+        wait: Duration,
+        total: Duration,
+        mint: impl FnOnce(&B) -> Result<(String, u64), String> + Send + 'static,
     ) -> Result<(String, u64), String> {
         let mut state = self.mu.lock().expect("gh cache lock");
         let deadline = Instant::now() + wait;
@@ -217,7 +369,7 @@ impl<B: Backend> Cache<B> {
                 }
                 None => {}
             }
-            if !state.inflight.contains(key) {
+            if !state.inflight.contains_key(key) {
                 break;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -251,51 +403,83 @@ impl<B: Backend> Cache<B> {
                 .expect("gh cache lock");
             state = guard;
         }
-        state.inflight.insert(key.to_string());
+        let generation = state.next_generation;
+        state.next_generation += 1;
+        state.inflight.insert(key.to_string(), generation);
         state.misses += 1;
         drop(state);
-        let minted = mint(&self.backend);
+        // The mint runs on its own thread and lands its own result,
+        // so the owner below can stop waiting at its deadline
+        // without abandoning the cache to a mint that never ends.
+        let backend = Arc::clone(&self.backend);
+        let mu = Arc::clone(&self.mu);
+        let cv = Arc::clone(&self.cv);
+        let flight_key = key.to_string();
+        let spawned = std::thread::Builder::new()
+            .name("gh-cache-mint".to_string())
+            .spawn(move || {
+                let minted = mint(&backend);
+                land(&mu, &cv, &flight_key, generation, minted);
+            });
+        let kind = key.split(':').next().unwrap_or("cache");
         let mut state = self.mu.lock().expect("gh cache lock");
-        state.inflight.remove(key);
-        match minted {
-            Ok((value, ttl)) => {
-                let ttl = ttl.max(MIN_TOKEN_TTL_SECS);
-                state.failures.remove(key);
-                state.entries.insert(
-                    key.to_string(),
-                    Entry {
-                        value: value.clone(),
-                        expires_at: Instant::now() + Duration::from_secs(ttl),
-                    },
-                );
-                self.cv.notify_all();
-                Ok((value, ttl))
+        if let Err(e) = spawned {
+            if state.inflight.get(key) == Some(&generation) {
+                state.inflight.remove(key);
             }
-            Err(e) => {
+            self.cv.notify_all();
+            return Err(format!("cache: {kind} mint could not start: {}", e.kind()));
+        }
+        let owner_deadline = Instant::now() + total;
+        loop {
+            if let Some(result) = state.landed.remove(&generation) {
+                return result;
+            }
+            let remaining = owner_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                // The total deadline is spent: clear the flight
+                // and cache the failure shape, so waiters answer
+                // now and a fresh mint may start after the
+                // failure TTL. The detached mint keeps running; a
+                // late success still fills the entry cache, and a
+                // late failure is dropped (the land guard).
+                state.inflight.remove(key);
+                let error = format!(
+                    "cache: {kind} mint exceeded its {}s total deadline; \
+                     answering with the cached-failure path",
+                    total.as_secs()
+                );
                 state.failures.insert(
                     key.to_string(),
                     (
-                        e.clone(),
+                        error.clone(),
                         Instant::now() + Duration::from_secs(FAILURE_TTL_SECS),
                     ),
                 );
                 self.cv.notify_all();
-                Err(e)
+                return Err(error);
             }
+            let (guard, _timed_out) = self
+                .cv
+                .wait_timeout(state, remaining)
+                .expect("gh cache lock");
+            state = guard;
         }
     }
 
     /// A cached secret resolution ([`SECRET_TTL_SECS`]).
     pub fn secret(&self, name: &str) -> Result<String, String> {
-        self.get_or_mint(&format!("secret:{name}"), |b| {
-            b.resolve_secret(name).map(|v| (v, SECRET_TTL_SECS))
+        let owned = name.to_string();
+        self.get_or_mint(&format!("secret:{name}"), move |b| {
+            b.resolve_secret(&owned).map(|v| (v, SECRET_TTL_SECS))
         })
         .map(|(v, _)| v)
     }
 
     /// A cached App JWT (within its own expiry, per the mint).
     pub fn jwt(&self, app: &str) -> Result<String, String> {
-        self.get_or_mint(&format!("jwt:{app}"), |b| b.sign_jwt(app))
+        let owned = app.to_string();
+        self.get_or_mint(&format!("jwt:{app}"), move |b| b.sign_jwt(&owned))
             .map(|(v, _)| v)
     }
 
@@ -305,8 +489,9 @@ impl<B: Backend> Cache<B> {
     /// pairs the backend reported (the cache-stores-strings test
     /// below pins this).
     pub fn installations(&self, app: &str) -> Result<Vec<(String, i64)>, String> {
-        let (raw, _) = self.get_or_mint(&format!("installations:{app}"), |b| {
-            b.list_installations(app).and_then(|pairs| {
+        let owned = app.to_string();
+        let (raw, _) = self.get_or_mint(&format!("installations:{app}"), move |b| {
+            b.list_installations(&owned).and_then(|pairs| {
                 serde_json::to_string(&pairs)
                     .map(|v| (v, INSTALLATIONS_TTL_SECS))
                     .map_err(|e| format!("installations encode error: {e}"))
@@ -325,8 +510,11 @@ impl<B: Backend> Cache<B> {
             .find(|(login, _)| login.eq_ignore_ascii_case(owner))
             .map(|(_, id)| *id)
             .ok_or_else(|| format!("no app installation found for owner '{owner}'"))?;
-        self.get_or_mint(&format!("token:{app}:{owner}"), |b| b.mint_token(app, id))
-            .map(|(v, _)| v)
+        let owned = app.to_string();
+        self.get_or_mint(&format!("token:{app}:{owner}"), move |b| {
+            b.mint_token(&owned, id)
+        })
+        .map(|(v, _)| v)
     }
 
     /// The status snapshot: per-kind entry counts, hit/miss
@@ -354,8 +542,27 @@ impl<B: Backend> Cache<B> {
             "inflight": state.inflight.len(),
             "kinds": kinds,
             "min_ttl_secs": min_ttl.unwrap_or(0),
+            "mint": mint_status(&state.mint, now),
         })
     }
+}
+
+/// The status snapshot's `mint` object (#26144): the health word,
+/// the failure run, and how long ago the last success and failure
+/// landed. Value-free, like the rest of the snapshot.
+fn mint_status(record: &MintRecord, now: Instant) -> serde_json::Value {
+    let ago = |at: Option<Instant>| at.map(|t| now.saturating_duration_since(t).as_secs());
+    let secs_since_ok = ago(record.last_ok);
+    serde_json::json!({
+        "health": mint_health(
+            record.consecutive_failures,
+            secs_since_ok,
+            record.last_failure.is_some(),
+        ),
+        "consecutive_failures": record.consecutive_failures,
+        "last_ok_secs_ago": secs_since_ok,
+        "last_failure_secs_ago": ago(record.last_failure),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +603,10 @@ pub fn request(
 /// Serve one already-parsed request against the cache. Returns the
 /// response object; transport errors never reach here (they fail
 /// the connection, not the request).
-pub fn answer<B: Backend>(cache: &Cache<B>, req: &serde_json::Value) -> serde_json::Value {
+pub fn answer<B: Backend + 'static>(
+    cache: &Cache<B>,
+    req: &serde_json::Value,
+) -> serde_json::Value {
     let err = |message: String| serde_json::json!({"ok": false, "error": message});
     if req.get("v").and_then(|v| v.as_u64()) != Some(u64::from(PROTOCOL_VERSION)) {
         return err(format!(
@@ -561,11 +771,15 @@ pub fn serve_on<B: Backend + 'static>(
     (cache, accept)
 }
 
-fn handle_conn<B: Backend>(cache: &Cache<B>, stream: TcpStream) {
+fn handle_conn<B: Backend + 'static>(cache: &Cache<B>, stream: TcpStream) {
     handle_conn_with_timeout(cache, stream, CONN_TIMEOUT);
 }
 
-fn handle_conn_with_timeout<B: Backend>(cache: &Cache<B>, stream: TcpStream, timeout: Duration) {
+fn handle_conn_with_timeout<B: Backend + 'static>(
+    cache: &Cache<B>,
+    stream: TcpStream,
+    timeout: Duration,
+) {
     // Bound the connection's whole life (code#17165): without
     // socket timeouts a client that connects and never finishes
     // a request line pins this thread and one file descriptor
@@ -1083,6 +1297,116 @@ mod tests {
         );
     }
 
+    // Oracle: #20484 item 1 — the flight owner answers at its
+    // total deadline, not when the mint ends, and the deadline
+    // failure is cached (a second call inside FAILURE_TTL_SECS
+    // answers from it without starting a mint). The mint keeps
+    // running detached, and its late success still fills the
+    // entry cache, so the next call after it lands is a hit.
+    #[test]
+    fn owner_answers_at_the_total_deadline_and_a_late_success_lands() {
+        let cache = Cache::new(FakeBackend::new());
+        let started = Instant::now();
+        let owner = cache.get_or_mint_bounded(
+            "secret:hang",
+            Duration::from_secs(30),
+            Duration::from_millis(150),
+            |_b: &FakeBackend| {
+                std::thread::sleep(Duration::from_millis(600));
+                Ok(("late-tok".to_string(), 60))
+            },
+        );
+        let elapsed = started.elapsed();
+        let err = owner.expect_err("the owner must not wait past its total deadline");
+        assert!(err.contains("exceeded its"), "deadline shape, got: {err}");
+        assert!(
+            !err.contains("hang"),
+            "the error names the key's kind, never the key: {err}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "owner answered within its deadline + slack, took {elapsed:?}"
+        );
+        // Inside the failure TTL: the cached failure answers and
+        // no second mint starts.
+        let again = cache.get_or_mint_bounded(
+            "secret:hang",
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+            |_b: &FakeBackend| panic!("a cached deadline failure must not re-mint"),
+        );
+        assert_eq!(again.unwrap_err(), err, "the cached failure is the answer");
+        // The detached mint lands its success into the entry cache.
+        std::thread::sleep(Duration::from_millis(800));
+        let hit = cache.get_or_mint_bounded(
+            "secret:hang",
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+            |_b: &FakeBackend| panic!("a landed late success must be a hit"),
+        );
+        assert_eq!(hit.unwrap().0, "late-tok");
+    }
+
+    // Oracle: #20484 item 1, the generation guard — a late
+    // failure from a flight whose owner gave up must not cache a
+    // failure over, or clear the in-flight mark of, a newer
+    // flight for the same key; the newer flight's own result is
+    // what its owner gets.
+    #[test]
+    fn a_stale_flight_failure_does_not_clobber_a_newer_flight() {
+        let cache = Arc::new(Cache::new(FakeBackend::new()));
+        let started = Instant::now();
+        // Flight A: the owner gives up at 100ms; the mint fails
+        // late, at ~400ms.
+        let a = cache.get_or_mint_bounded(
+            "secret:k",
+            Duration::from_secs(30),
+            Duration::from_millis(100),
+            |_b: &FakeBackend| {
+                std::thread::sleep(Duration::from_millis(400));
+                Err("late failure from flight A".to_string())
+            },
+        );
+        assert!(a.unwrap_err().contains("exceeded its"));
+        // Drop A's deadline failure so a new flight may start now
+        // instead of after FAILURE_TTL_SECS.
+        cache.mu.lock().unwrap().failures.remove("secret:k");
+        // Flight B: mints for ~900ms and succeeds.
+        let b_cache = Arc::clone(&cache);
+        let b = std::thread::spawn(move || {
+            b_cache.get_or_mint_bounded(
+                "secret:k",
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+                |_b: &FakeBackend| {
+                    std::thread::sleep(Duration::from_millis(900));
+                    Ok(("tok-b".to_string(), 60))
+                },
+            )
+        });
+        // Look between A's late landing (~400ms) and B's (~1000ms).
+        std::thread::sleep(Duration::from_millis(650).saturating_sub(started.elapsed()));
+        {
+            let state = cache.mu.lock().unwrap();
+            assert!(
+                state.inflight.contains_key("secret:k"),
+                "A's late landing must not clear B's in-flight mark"
+            );
+            assert!(
+                !state.failures.contains_key("secret:k"),
+                "A's late failure must not be cached over B's flight"
+            );
+            assert!(
+                state.landed.is_empty(),
+                "A's late result must not be parked for an owner that left"
+            );
+        }
+        assert_eq!(b.join().unwrap().unwrap().0, "tok-b");
+        let state = cache.mu.lock().unwrap();
+        assert!(state.inflight.is_empty() && state.landed.is_empty());
+        assert!(state.entries.contains_key("secret:k"));
+    }
+
     // Oracle: code#16826 design §6 layer 1 — a mint failure is
     // cached (FAILURE_TTL_SECS), so a second call within the TTL
     // answers from the failure cache without re-minting.
@@ -1117,6 +1441,104 @@ mod tests {
             1,
             "the second call was served by the failure cache, not a re-mint"
         );
+    }
+
+    // Oracle: #26144 — the health word the init-ensure gate reads.
+    // Three failures in a row with no success inside the staleness
+    // window is dead; a recent success keeps a failure run at
+    // failing; a daemon that has never minted is untested.
+    #[test]
+    fn mint_health_words() {
+        assert_eq!(mint_health(0, None, false), "untested");
+        assert_eq!(mint_health(0, Some(10), false), "ok");
+        assert_eq!(mint_health(0, Some(10), true), "ok");
+        assert_eq!(mint_health(1, None, true), "failing");
+        assert_eq!(mint_health(MINT_DEAD_FAILURES - 1, None, true), "failing");
+        assert_eq!(mint_health(MINT_DEAD_FAILURES, None, true), "dead");
+        assert_eq!(
+            mint_health(MINT_DEAD_FAILURES, Some(MINT_DEAD_STALE_SECS), true),
+            "failing",
+            "a success inside the window is an upstream blip, not a dead daemon"
+        );
+        assert_eq!(
+            mint_health(MINT_DEAD_FAILURES, Some(MINT_DEAD_STALE_SECS + 1), true),
+            "dead"
+        );
+    }
+
+    /// A backend whose secret resolution fails while `down` is set:
+    /// the stale-proxy-credential daemon of #26144.
+    struct Switchable {
+        down: std::sync::atomic::AtomicBool,
+    }
+
+    impl Backend for Switchable {
+        fn resolve_secret(&self, _n: &str) -> Result<String, String> {
+            if self.down.load(Ordering::SeqCst) {
+                Err("egress: HTTP 407 proxy authentication required".to_string())
+            } else {
+                Ok("tok-switch".to_string())
+            }
+        }
+        fn sign_jwt(&self, _a: &str) -> Result<(String, u64), String> {
+            unreachable!()
+        }
+        fn list_installations(&self, _a: &str) -> Result<Vec<(String, i64)>, String> {
+            unreachable!()
+        }
+        fn mint_token(&self, _a: &str, _i: i64) -> Result<(String, u64), String> {
+            unreachable!()
+        }
+    }
+
+    fn switchable(down: bool) -> Cache<Switchable> {
+        Cache::new(Switchable {
+            down: std::sync::atomic::AtomicBool::new(down),
+        })
+    }
+
+    // Oracle: #26144 acceptance — a daemon spawned under a stale
+    // proxy credential answers status but every mint fails; its
+    // status snapshot says mint dead once the failure run is long
+    // enough, while the status plane itself still answers.
+    #[test]
+    fn status_reports_a_mint_dead_daemon() {
+        let cache = switchable(true);
+        assert_eq!(cache.snapshot()["mint"]["health"], "untested");
+        cache.secret("a").unwrap_err();
+        let snap = cache.snapshot();
+        assert_eq!(snap["mint"]["health"], "failing");
+        assert_eq!(snap["mint"]["consecutive_failures"], 1);
+        cache.secret("b").unwrap_err();
+        cache.secret("c").unwrap_err();
+        let snap = cache.snapshot();
+        assert_eq!(snap["mint"]["health"], "dead", "{snap}");
+        assert_eq!(snap["mint"]["consecutive_failures"], 3);
+        assert!(snap["mint"]["last_ok_secs_ago"].is_null());
+        assert_eq!(snap["mint"]["last_failure_secs_ago"], 0);
+        let text = serde_json::to_string(&snap).unwrap();
+        assert!(!text.contains("407"), "no error text in status: {text}");
+    }
+
+    // Oracle: #26144 — one good mint clears the failure run, and a
+    // run of failures right after a good mint stays failing.
+    #[test]
+    fn a_good_mint_clears_the_dead_signal() {
+        let cache = switchable(true);
+        for name in ["a", "b", "c"] {
+            cache.secret(name).unwrap_err();
+        }
+        assert_eq!(cache.snapshot()["mint"]["health"], "dead");
+        cache.backend.down.store(false, Ordering::SeqCst);
+        assert_eq!(cache.secret("d").unwrap(), "tok-switch");
+        let snap = cache.snapshot();
+        assert_eq!(snap["mint"]["health"], "ok");
+        assert_eq!(snap["mint"]["consecutive_failures"], 0);
+        cache.backend.down.store(true, Ordering::SeqCst);
+        for name in ["e", "f", "g"] {
+            cache.secret(name).unwrap_err();
+        }
+        assert_eq!(cache.snapshot()["mint"]["health"], "failing");
     }
 
     // Oracle: code#16826 design §5/§10 — a daemon that accepts
