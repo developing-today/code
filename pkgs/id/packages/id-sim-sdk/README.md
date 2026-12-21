@@ -51,3 +51,10 @@ Use `DenseGrid.fill_rectangle_clipped` for a solid brush with a signed origin. O
 around a nonempty 8×8 occupancy mask. Empty masks return `Err(Empty)`.
 A single occupied cell has equal left/right and top/bottom edges. The
 scan checks just eight row/column mask pairs and never allocates a grid.
+
+`BitBoard.shortest_path(start, goals, passable, max_cells)` reconstructs
+one shortest cardinal path on the 8×8 board, including both endpoints.
+At each tie it chooses the lowest row-major slot among optimal next
+moves. The result is a list of slots; horizontal movement never wraps.
+The caller's cell budget includes the starting cell. An unreachable
+or over-budget request yields no partial route.
