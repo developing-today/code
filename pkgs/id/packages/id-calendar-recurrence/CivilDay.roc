@@ -76,6 +76,27 @@ CivilDay := {}.{
         }
     }
 
+    MonthGrid := { first : Recurrence.Date, last : Recurrence.Date, weeks : U64 }.{}
+
+    ## Smallest whole-week grid that contains the selected civil month.
+    ## The inclusive endpoints may fall in adjacent months.
+    month_grid : U64, U64, Recurrence.Weekday -> Try(MonthGrid, [InvalidDate, Outside])
+    month_grid = |year, month, first_weekday| {
+        start = { year: year, month: month, day: 1 }
+        if !Recurrence.is_valid_date(start) { Err(InvalidDate) }
+        else {
+            finish = last_valid_day({ ..start, day: 31 })
+            match (week_range(start, first_weekday), week_range(finish, first_weekday)) {
+                (Ok(first_week), Ok(last_week)) => match days_between(first_week.first, last_week.last) {
+                    Ok(span) => Ok({ first: first_week.first, last: last_week.last, weeks: I64.to_u64_wrap(span + 1) / 7 })
+                    Err(err) => Err(err)
+                }
+                (Err(err), _) => Err(err)
+                (_, Err(err)) => Err(err)
+            }
+        }
+    }
+
 }
 
 last_valid_day : Recurrence.Date -> Recurrence.Date

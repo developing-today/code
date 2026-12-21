@@ -69,3 +69,8 @@ This one-date operation does not change recurrence rules or anchors.
 seven-day civil week containing a date, starting on the selected weekday.
 It refuses any week that would extend outside years 1–9999 rather than
 returning a partial range. No time zone is used.
+
+`CivilDay.month_grid(year, month, first_weekday)` returns the inclusive
+date bounds and row count for the smallest whole-week display grid
+containing that month. It yields four to six rows and refuses a grid
+that would extend outside years 1–9999.

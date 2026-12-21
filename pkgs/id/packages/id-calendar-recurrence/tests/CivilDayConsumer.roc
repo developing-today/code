@@ -163,3 +163,27 @@ expect match (
         first_week.first.day == 1 and first_week.last.day == 7
     _ => Bool.False
 }
+
+expect match (
+    CivilDay.month_grid(2021, 2, Recurrence.Weekday.Monday),
+    CivilDay.month_grid(2024, 2, Recurrence.Weekday.Sunday),
+    CivilDay.month_grid(2020, 8, Recurrence.Weekday.Monday),
+) {
+    (Ok(four), Ok(five), Ok(six)) =>
+        four.weeks == 4 and four.first.month == 2 and four.first.day == 1
+        and four.last.month == 2 and four.last.day == 28
+        and five.weeks == 5 and five.first.month == 1 and five.first.day == 28
+        and five.last.month == 3 and five.last.day == 2
+        and six.weeks == 6 and six.first.month == 7 and six.first.day == 27
+        and six.last.month == 9 and six.last.day == 6
+    _ => Bool.False
+}
+
+expect match (
+    CivilDay.month_grid(1, 1, Recurrence.Weekday.Sunday),
+    CivilDay.month_grid(9999, 12, Recurrence.Weekday.Monday),
+    CivilDay.month_grid(2024, 13, Recurrence.Weekday.Monday),
+) {
+    (Err(Outside), Err(Outside), Err(InvalidDate)) => Bool.True
+    _ => Bool.False
+}
