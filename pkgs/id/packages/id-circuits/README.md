@@ -28,3 +28,9 @@ The energy limit is 1,000,000,000,000 mWh; load is capped at 1,000,000,000
 mW and requested sizing duration at 1,000,000 minutes. This models only
 the supplied effective fraction, not product performance or sizing for
 safety-critical use. It does not estimate transient or variable loads.
+
+`Series.voltage_drops(microvolts, ohms)` gives an exact ideal-model
+voltage drop for each resistor in input order. Interpret every result
+as whole microvolts plus remainder divided by denominator. Individual
+zero-ohm entries have no drop; an all-zero chain is undefined. No
+component tolerances, power ratings, or physical safety limits are modeled.
