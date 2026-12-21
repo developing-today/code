@@ -131,6 +131,32 @@ pub struct FanoutAnswer<R> {
     pub unanswered_peers: Vec<String>,
 }
 
+impl<R> FanoutAnswer<R> {
+    /// Whether this is a v1 local-only answer with no remote fan-out.
+    #[must_use]
+    pub const fn is_local_only(&self) -> bool {
+        self.completeness.is_none()
+    }
+
+    /// Whether the fan-out achieved [`Completeness::Complete`].
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        matches!(self.completeness, Some(Completeness::Complete))
+    }
+
+    /// Whether the fan-out finished with [`Completeness::Partial`].
+    #[must_use]
+    pub const fn is_partial(&self) -> bool {
+        matches!(self.completeness, Some(Completeness::Partial))
+    }
+
+    /// Number of eligible remotes that failed to answer before the deadline.
+    #[must_use]
+    pub fn unanswered_count(&self) -> usize {
+        self.unanswered_peers.len()
+    }
+}
+
 /// Why the collector refused to record an outcome.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FanoutError {
@@ -189,6 +215,33 @@ impl<R> FanoutCollector<R> {
             deadline,
             remotes: Vec::new(),
         }
+    }
+
+    /// The fixed fan-out deadline in unix milliseconds.
+    #[must_use]
+    pub const fn deadline(&self) -> u64 {
+        self.deadline
+    }
+
+    /// Number of remotes planned for this fan-out.
+    #[must_use]
+    pub fn planned_count(&self) -> usize {
+        self.remotes.len()
+    }
+
+    /// Number of planned remotes that already have a recorded outcome.
+    #[must_use]
+    pub fn recorded_count(&self) -> usize {
+        self.remotes
+            .iter()
+            .filter(|remote| remote.recorded.is_some())
+            .count()
+    }
+
+    /// Number of planned remotes still awaiting an outcome.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.planned_count() - self.recorded_count()
     }
 
     /// Plans one remote, reached along `path` from the origin. Remotes are
@@ -555,5 +608,33 @@ mod tests {
             fanout.record_answer("slow", Vec::new(), "sig".to_owned(), None, 2),
             Err(FanoutError::AlreadyRecorded("slow".to_owned()))
         );
+    }
+
+    #[test]
+    fn collector_progress_and_answer_predicates_track_fanout_state() {
+        let local_only =
+            FanoutCollector::new("me".to_owned(), vec!["l".to_owned()], 0, DEADLINE).finish();
+        assert!(local_only.is_local_only());
+        assert!(!local_only.is_complete());
+        assert!(!local_only.is_partial());
+        assert_eq!(local_only.unanswered_count(), 0);
+
+        let mut fanout = three_peers();
+        assert_eq!(fanout.deadline(), DEADLINE);
+        assert_eq!(fanout.planned_count(), 3);
+        assert_eq!(fanout.recorded_count(), 0);
+        assert_eq!(fanout.pending_count(), 3);
+
+        fanout
+            .record_answer("good", vec!["g".to_owned()], "sig".to_owned(), None, 10)
+            .unwrap();
+        assert_eq!(fanout.recorded_count(), 1);
+        assert_eq!(fanout.pending_count(), 2);
+
+        let partial = fanout.finish();
+        assert!(!partial.is_local_only());
+        assert!(partial.is_partial());
+        assert!(!partial.is_complete());
+        assert_eq!(partial.unanswered_count(), 2);
     }
 }
