@@ -52,7 +52,7 @@ const beforeSnapshot = typeof before === "string" ? before : JSON.stringify(befo
 if (!beforeSnapshot.includes("Selected color: red")) {
   throw new Error("fixture did not start with the red option selected: " + beforeSnapshot);
 }
-const target = beforeSnapshot.match(/combobox "Color".*?\[ref=(e\d+)\]/);
+const target = beforeSnapshot.match(/combobox \\?"Color\\?".*?\[ref=(e\d+)\]/);
 if (!target) throw new Error("Color dropdown missing from accessibility snapshot: " + beforeSnapshot);
 await browser.browser_select_option({ element: "Color dropdown", target: target[1], values: ["blue"] });
 const after = await browser.browser_snapshot({});
