@@ -126,6 +126,7 @@ jobs:
           import re
           import subprocess
           import sys
+          import urllib.parse
           from pathlib import Path
 
           sys.path.insert(0, str(Path("scripts").resolve()))
@@ -171,13 +172,17 @@ jobs:
                       roc_apps.append(app)
 
           cargo_targets: list[str] = []
-          cargo_target_re = re.compile(r"^[A-Za-z0-9_.-]+(?:::(?:--lib|[A-Za-z0-9_-]+))?$")
+          cargo_pkg_re = re.compile(r"^[A-Za-z0-9_]+(?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$")
+          cargo_target_re = re.compile(
+              r"^[A-Za-z0-9_]+(?:[A-Za-z0-9_-]*[A-Za-z0-9_])?"
+              r"(?:::(?:--lib|[A-Za-z0-9_]+(?:[A-Za-z0-9_-]*[A-Za-z0-9_])?))?$"
+          )
           if raw_cargo_targets:
               for part in raw_cargo_targets.split(","):
                   tgt = part.strip()
                   if not tgt:
                       continue
-                  if not cargo_target_re.fullmatch(tgt):
+                  if ".." in tgt or not cargo_target_re.fullmatch(tgt):
                       raise SystemExit(f"invalid cargo_targets entry: {tgt!r}")
                   if tgt not in cargo_targets:
                       cargo_targets.append(tgt)
@@ -188,31 +193,81 @@ jobs:
           # Resolve base_ref and immutable 40-char target_sha.
           base_ref = input_base_ref or "main"
           target_sha = ""
+          pr_head_sha = ""
           pr_meta: dict[str, object] = {}
+
+          def fail_preflight(msg: str, resolved_sha: str = "") -> None:
+              fail_payload = {
+                  "ok": False,
+                  "preflight_ok": False,
+                  "pr_number": pr_number,
+                  "pr_head_sha": pr_head_sha,
+                  "ref": input_ref or (pr_meta.get("head", {}).get("ref") if isinstance(pr_meta.get("head"), dict) else ""),
+                  "base_ref": base_ref,
+                  "target_sha": resolved_sha or target_sha,
+                  "suite": suite,
+                  "changed_files_count": 0,
+                  "run_roc": False,
+                  "run_android": False,
+                  "run_cargo": False,
+                  "roc_web_build": roc_web_build,
+                  "roc_targets": [],
+                  "cargo_targets": [],
+                  "warnings": warnings,
+                  "errors": [msg],
+              }
+              (out_dir / "preflight-result.json").write_text(json.dumps(fail_payload, indent=2) + "\n", encoding="utf-8")
+              gh_out = Path(os.environ["GITHUB_OUTPUT"])
+              with gh_out.open("a", encoding="utf-8") as fh:
+                  fh.write(f"target_sha={resolved_sha or target_sha}\n")
+                  fh.write("run_roc=false\n")
+                  fh.write("run_android=false\n")
+                  fh.write("run_cargo=false\n")
+                  fh.write(f"roc_web_build={'true' if roc_web_build else 'false'}\n")
+                  fh.write("preflight_ok=false\n")
+                  fh.write("roc_targets_json=[]\n")
+                  fh.write("cargo_targets_json=[]\n")
+              print(json.dumps(fail_payload, indent=2))
+              raise SystemExit(1)
+
           if pr_number is not None:
               res = run_cmd(["gh", "api", f"repos/{repo}/pulls/{pr_number}"])
               pr_meta = json.loads(res.stdout)
               if not input_base_ref:
-                  base_ref = str(pr_meta["base"]["ref"])
-              head_sha = str(pr_meta["head"]["sha"])
+                  cand_base = str(pr_meta["base"]["ref"])
+                  if not ref_re.fullmatch(cand_base) or ".." in cand_base or cand_base.startswith("-"):
+                      fail_preflight(f"invalid PR base_ref: {cand_base!r}")
+                  base_ref = cand_base
+              pr_head_sha = str(pr_meta["head"]["sha"])
+              if not re.fullmatch(r"[0-9a-f]{40}", pr_head_sha):
+                  fail_preflight(f"PR #{pr_number} head SHA is not a 40-char commit SHA: {pr_head_sha!r}")
               if input_ref:
-                  c_res = run_cmd(["gh", "api", f"repos/{repo}/commits/{input_ref}", "--jq", ".sha"])
-                  target_sha = c_res.stdout.strip()
-              else:
-                  target_sha = head_sha
+                  encoded_ref = urllib.parse.quote(input_ref, safe="/")
+                  c_res = run_cmd(["gh", "api", f"repos/{repo}/commits/{encoded_ref}", "--jq", ".sha"])
+                  resolved_ref_sha = c_res.stdout.strip()
+                  if not re.fullmatch(r"[0-9a-f]{40}", resolved_ref_sha):
+                      fail_preflight(f"resolved ref {input_ref!r} is not a 40-char commit SHA: {resolved_ref_sha!r}", resolved_ref_sha)
+                  if resolved_ref_sha != pr_head_sha:
+                      fail_preflight(
+                          f"ref mismatch: ref {input_ref!r} resolved to {resolved_ref_sha}, "
+                          f"which does not match PR #{pr_number} head SHA {pr_head_sha}",
+                          resolved_ref_sha,
+                      )
+              target_sha = pr_head_sha
           elif input_ref:
-              c_res = run_cmd(["gh", "api", f"repos/{repo}/commits/{input_ref}", "--jq", ".sha"])
+              encoded_ref = urllib.parse.quote(input_ref, safe="/")
+              c_res = run_cmd(["gh", "api", f"repos/{repo}/commits/{encoded_ref}", "--jq", ".sha"])
               target_sha = c_res.stdout.strip()
           else:
               target_sha = default_sha
 
           if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
-              raise SystemExit(f"resolved target_sha is not a 40-char commit SHA: {target_sha!r}")
+              fail_preflight(f"resolved target_sha is not a 40-char commit SHA: {target_sha!r}")
 
           # Gather changed files and raw unified diff without checking out untrusted code.
           changed_files: list[str] = []
           diff_bytes = b""
-          if pr_number is not None and not input_ref:
+          if pr_number is not None and not input_base_ref:
               f_res = run_cmd([
                   "gh", "api", f"repos/{repo}/pulls/{pr_number}/files",
                   "--paginate", "--jq", ".[].filename",
@@ -224,14 +279,15 @@ jobs:
               )
               diff_bytes = d_res.stdout
           else:
+              encoded_base = urllib.parse.quote(base_ref, safe="/")
               cmp_res = run_cmd(
-                  ["gh", "api", f"repos/{repo}/compare/{base_ref}...{target_sha}", "--jq", ".files[].filename"],
+                  ["gh", "api", f"repos/{repo}/compare/{encoded_base}...{target_sha}", "--jq", ".files[].filename"],
                   check=False,
               )
               if cmp_res.returncode == 0:
                   changed_files = sorted({line.strip() for line in cmp_res.stdout.splitlines() if line.strip()})
                   d_res = run_cmd(
-                      ["gh", "api", f"repos/{repo}/compare/{base_ref}...{target_sha}", "-H", "Accept: application/vnd.github.v3.diff"],
+                      ["gh", "api", f"repos/{repo}/compare/{encoded_base}...{target_sha}", "-H", "Accept: application/vnd.github.v3.diff"],
                       text=False,
                       check=False,
                   )
@@ -247,20 +303,30 @@ jobs:
               diff_audit_errors.extend(
                   dpt.audit_patch_bytes(diff_bytes, f"diff({base_ref}...{target_sha[:10]})", check_clippy_deny=True)
               )
-              # Also check any added/modified MANIFEST.json or .patch files via git blob API
-              for rel in changed_files:
-                  name = Path(rel).name
-                  if name == "MANIFEST.json":
-                      blob_res = run_cmd(
-                          ["gh", "api", f"repos/{repo}/contents/{rel}?ref={target_sha}", "-H", "Accept: application/vnd.github.raw"],
-                          text=False,
-                          check=False,
-                      )
-                      if blob_res.returncode == 0:
-                          try:
-                              mdata = json.loads(blob_res.stdout.decode("utf-8-sig"))
-                          except Exception as exc:
-                              diff_audit_errors.append(f"{rel}: invalid JSON: {exc}")
+
+          # Always check any added/modified MANIFEST.json or .patch files via git blob API
+          # (even when compare returned empty diff bytes).
+          for rel in changed_files:
+              encoded_rel = urllib.parse.quote(rel, safe="/")
+              name = Path(rel).name
+              if name == "MANIFEST.json":
+                  blob_res = run_cmd(
+                      ["gh", "api", f"repos/{repo}/contents/{encoded_rel}?ref={target_sha}", "-H", "Accept: application/vnd.github.raw"],
+                      text=False,
+                      check=False,
+                  )
+                  if blob_res.returncode == 0:
+                      raw_bytes = blob_res.stdout
+                      if raw_bytes.startswith(b"\xef\xbb\xbf"):
+                          diff_audit_errors.append(f"{rel}: contains UTF-8 BOM")
+                          raw_bytes = raw_bytes[3:]
+                      try:
+                          mdata = json.loads(raw_bytes.decode("utf-8"))
+                      except Exception as exc:
+                          diff_audit_errors.append(f"{rel}: invalid JSON: {exc}")
+                      else:
+                          if not isinstance(mdata, dict):
+                              diff_audit_errors.append(f"{rel}: manifest must be a JSON object")
                           else:
                               for req in ("schema_version", "status", "immutable", "base_sha", "patches", "verification"):
                                   if req not in mdata:
@@ -269,21 +335,38 @@ jobs:
                                   diff_audit_errors.append(f"{rel}: 'immutable' must be true")
                               if mdata.get("status") not in dpt.ALLOWED_MANIFEST_STATUSES:
                                   diff_audit_errors.append(f"{rel}: invalid status {mdata.get('status')!r}")
+                              base_sha_val = mdata.get("base_sha")
+                              if not isinstance(base_sha_val, str) or len(base_sha_val) < 7 or not re.fullmatch(r"[0-9a-fA-F]{7,40}", base_sha_val):
+                                  diff_audit_errors.append(f"{rel}: invalid base_sha {base_sha_val!r}")
                               ver = mdata.get("verification")
                               if isinstance(ver, dict) and not isinstance(ver.get("compiled_by_producer"), bool):
                                   diff_audit_errors.append(f"{rel}: verification.compiled_by_producer must be boolean")
-                      else:
-                          diff_audit_errors.append(f"{rel}: failed to fetch blob at {target_sha[:10]}")
-                  elif rel.endswith(".patch"):
-                      blob_res = run_cmd(
-                          ["gh", "api", f"repos/{repo}/contents/{rel}?ref={target_sha}", "-H", "Accept: application/vnd.github.raw"],
-                          text=False,
-                          check=False,
-                      )
-                      if blob_res.returncode == 0:
-                          diff_audit_errors.extend(dpt.audit_patch_bytes(blob_res.stdout, rel, check_clippy_deny=True))
-                      else:
-                          diff_audit_errors.append(f"{rel}: failed to fetch blob at {target_sha[:10]}")
+                              man_patches = mdata.get("patches")
+                              if not isinstance(man_patches, list):
+                                  diff_audit_errors.append(f"{rel}: 'patches' must be a list")
+                              else:
+                                  for idx, pentry in enumerate(man_patches):
+                                      if not isinstance(pentry, dict):
+                                          diff_audit_errors.append(f"{rel}: patches[{idx}] must be an object")
+                                          continue
+                                      if not pentry.get("filename"):
+                                          diff_audit_errors.append(f"{rel}: patches[{idx}] missing filename")
+                                      psha = pentry.get("sha256")
+                                      if psha is not None and psha != "":
+                                          if not isinstance(psha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", psha):
+                                              diff_audit_errors.append(f"{rel}: patches[{idx}] invalid sha256 {psha!r}")
+                  else:
+                      diff_audit_errors.append(f"{rel}: failed to fetch blob at {target_sha[:10]}")
+              elif rel.endswith(".patch"):
+                  blob_res = run_cmd(
+                      ["gh", "api", f"repos/{repo}/contents/{encoded_rel}?ref={target_sha}", "-H", "Accept: application/vnd.github.raw"],
+                      text=False,
+                      check=False,
+                  )
+                  if blob_res.returncode == 0:
+                      diff_audit_errors.extend(dpt.audit_patch_bytes(blob_res.stdout, rel, check_clippy_deny=True))
+                  else:
+                      diff_audit_errors.append(f"{rel}: failed to fetch blob at {target_sha[:10]}")
 
           # Build Roc target list from explicit roc_apps or touched pkgs/id/{apps,packages,examples}/*
           roc_targets_map: dict[tuple[str, str], dict[str, object]] = {}
@@ -356,6 +439,7 @@ jobs:
               "ok": len(errors) == 0,
               "preflight_ok": preflight_ok,
               "pr_number": pr_number,
+              "pr_head_sha": pr_head_sha,
               "ref": input_ref or (pr_meta.get("head", {}).get("ref") if pr_meta else ""),
               "base_ref": base_ref,
               "target_sha": target_sha,
@@ -499,7 +583,6 @@ jobs:
                           if ep.is_file():
                               run_step("roc_test", f"{name}/{sub}", ["roc", "test", str(ep)])
                               ran_for_target = True
-                              break
                       web_build = base / "web" / "build.sh"
                       if do_web and web_build.is_file():
                           run_step("roc_web_build", name, ["bash", str(web_build)])
@@ -641,26 +724,52 @@ jobs:
           errors_cnt = 0
           skipped = 0
           xml_files = sorted(report_dir.glob("TEST-*.xml")) if report_dir.is_dir() else []
-          for xf in xml_files:
-              root = ET.parse(xf).getroot()
-              tests += int(root.attrib.get("tests", 0))
-              failures += int(root.attrib.get("failures", 0))
-              errors_cnt += int(root.attrib.get("errors", 0))
-              skipped += int(root.attrib.get("skipped", 0))
-
           errors: list[str] = []
+          for xf in xml_files:
+              try:
+                  root = ET.parse(xf).getroot()
+                  t = int(root.attrib.get("tests", 0))
+                  f = int(root.attrib.get("failures", 0))
+                  e = int(root.attrib.get("errors", 0))
+                  s = int(root.attrib.get("skipped", 0))
+              except (ET.ParseError, OSError, ValueError) as exc:
+                  errors.append(f"failed to parse JUnit report {xf.name}: {exc}")
+                  continue
+              if t < 0 or f < 0 or e < 0 or s < 0:
+                  errors.append(
+                      f"negative JUnit count in {xf.name}: "
+                      f"tests={t} failures={f} errors={e} skipped={s}"
+                  )
+              elif f + e + s > t:
+                  errors.append(
+                      f"inconsistent JUnit counts in {xf.name}: "
+                      f"failures+errors+skipped ({f + e + s}) > tests ({t})"
+                  )
+              tests += t
+              failures += f
+              errors_cnt += e
+              skipped += s
+
           if python_rc != 0:
               errors.append(f"test_publish.py failed (rc={python_rc})")
           if shell_rc != 0:
               errors.append(f"check-android-shell.sh failed (rc={shell_rc})")
           if gradle_rc != 0:
               errors.append(f"gradle compile/testDebugUnitTest failed (rc={gradle_rc})")
-          if tests == 0:
-              errors.append("zero JUnit tests executed in :launchpad:testDebugUnitTest")
+          if tests <= 0:
+              errors.append(f"invalid or zero JUnit tests executed in :launchpad:testDebugUnitTest (tests={tests})")
+          if skipped < 0:
+              errors.append(f"negative JUnit skipped count (skipped={skipped})")
           if failures > 0 or errors_cnt > 0:
               errors.append(f"JUnit reported failures={failures} errors={errors_cnt}")
 
-          passed = max(0, tests - failures - errors_cnt - skipped)
+          passed = tests - failures - errors_cnt - skipped
+          if tests > 0 and passed <= 0:
+              errors.append(
+                  f"zero passing JUnit tests in :launchpad:testDebugUnitTest "
+                  f"(tests={tests}, skipped={skipped}, failures={failures}, errors={errors_cnt})"
+              )
+          passed = max(0, passed)
           payload = {
               "ok": len(errors) == 0,
               "python_rc": python_rc,
@@ -728,14 +837,23 @@ jobs:
           cat > "$runner_py" <<'PYEOF'
           import json
           import os
+          import re
           import subprocess
           import sys
           from pathlib import Path
 
+          cargo_pkg_re = re.compile(r"^[A-Za-z0-9_]+(?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$")
+          cargo_target_re = re.compile(
+              r"^[A-Za-z0-9_]+(?:[A-Za-z0-9_-]*[A-Za-z0-9_])?"
+              r"(?:::(?:--lib|[A-Za-z0-9_]+(?:[A-Za-z0-9_-]*[A-Za-z0-9_])?))?$"
+          )
           targets = json.loads(os.environ["CARGO_TARGETS_JSON"])
           out_path = Path(sys.argv[1])
-          if not targets:
+          if not isinstance(targets, list) or not targets:
               raise SystemExit("no cargo targets provided")
+          for t in targets:
+              if not isinstance(t, str) or ".." in t or not cargo_target_re.fullmatch(t):
+                  raise SystemExit(f"invalid cargo target spec: {t!r}")
 
           vb_cmd = [
               "python3", "scripts/drive_patch_tools.py", "verify-batch",
@@ -758,7 +876,10 @@ jobs:
           clippy_results: list[dict[str, object]] = []
           errors = list(vb_payload.get("errors", []))
           for crate in crates:
-              cmd = ["cargo", "clippy", "--locked", "-p", crate, "--all-targets", "--", "-D", "warnings"]
+              if not cargo_pkg_re.fullmatch(crate) or ".." in crate:
+                  errors.append(f"invalid crate name: {crate!r}")
+                  continue
+              cmd = ["cargo", "clippy", "--locked", f"--package={crate}", "--all-targets", "--", "-D", "warnings"]
               cp = subprocess.run(cmd, cwd="pkgs/id", text=True, capture_output=True)
               ok = cp.returncode == 0
               clippy_results.append({
@@ -837,22 +958,32 @@ jobs:
           python3 - "$RUNNER_TEMP/ci-gate-results" "$out_dir" <<'PYEOF'
           import json
           import os
+          import re
           import sys
           from pathlib import Path
 
           res_root = Path(sys.argv[1])
           out_dir = Path(sys.argv[2])
 
-          def load_json(subdir: str, fname: str) -> dict | None:
+          def strict_int(val: object) -> int | None:
+              return val if isinstance(val, int) and not isinstance(val, bool) else None
+
+          def load_json(subdir: str, fname: str) -> tuple[dict | None, str | None]:
               p = res_root / subdir / fname
               if not p.is_file():
-                  return None
-              return json.loads(p.read_text(encoding="utf-8"))
+                  return None, None
+              try:
+                  obj = json.loads(p.read_text(encoding="utf-8"))
+              except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                  return None, f"invalid {fname}: {exc}"
+              if not isinstance(obj, dict):
+                  return None, f"invalid {fname}: expected JSON object, got {type(obj).__name__}"
+              return obj, None
 
-          preflight = load_json("ci-gated-preflight", "preflight-result.json")
-          roc = load_json("ci-gated-roc", "roc-result.json")
-          android = load_json("ci-gated-android", "android-result.json")
-          cargo = load_json("ci-gated-cargo", "cargo-result.json")
+          preflight, pf_load_err = load_json("ci-gated-preflight", "preflight-result.json")
+          roc, roc_load_err = load_json("ci-gated-roc", "roc-result.json")
+          android, android_load_err = load_json("ci-gated-android", "android-result.json")
+          cargo, cargo_load_err = load_json("ci-gated-cargo", "cargo-result.json")
 
           plan_res = os.environ["PLAN_RESULT"]
           run_roc = os.environ.get("RUN_ROC", "") == "true"
@@ -865,28 +996,107 @@ jobs:
           errors: list[str] = []
           if plan_res != "success":
               errors.append(f"plan job result={plan_res}")
-          if preflight is None:
+          if pf_load_err is not None:
+              errors.append(pf_load_err)
+          elif preflight is None:
               errors.append("missing preflight-result.json artifact")
           else:
-              errors.extend(preflight.get("errors", []))
+              pf_errs = preflight.get("errors", [])
+              if not isinstance(pf_errs, list):
+                  errors.append("preflight-result.json errors field is not a list")
+              else:
+                  errors.extend(str(e) for e in pf_errs)
+              if preflight.get("ok") is not True:
+                  errors.append(f"preflight reported ok={preflight.get('ok')!r}")
+              if preflight.get("preflight_ok") is not True:
+                  errors.append(f"preflight reported preflight_ok={preflight.get('preflight_ok')!r}")
 
-          for enabled, name, job_res, data in (
-              (run_roc, "roc", roc_res, roc),
-              (run_android, "android", android_res, android),
-              (run_cargo, "cargo", cargo_res, cargo),
+          suites_passed = 0
+          suite_ok_map: dict[str, bool] = {}
+          for enabled, name, job_res, data, load_err in (
+              (run_roc, "roc", roc_res, roc, roc_load_err),
+              (run_android, "android", android_res, android, android_load_err),
+              (run_cargo, "cargo", cargo_res, cargo, cargo_load_err),
           ):
               if not enabled:
+                  if load_err is not None:
+                      errors.append(load_err)
                   continue
+              suite_errs_before = len(errors)
               if job_res != "success":
                   errors.append(f"{name} job result={job_res}")
-              if data is None:
+              if load_err is not None:
+                  errors.append(load_err)
+              elif data is None:
                   errors.append(f"missing {name}-result.json artifact")
-              elif not data.get("ok"):
-                  errors.extend(data.get("errors", [f"{name} reported ok=false"]))
+              else:
+                  s_errs = data.get("errors", [])
+                  if not isinstance(s_errs, list):
+                      errors.append(f"{name}-result.json errors field is not a list")
+                      s_errs = []
+                  if data.get("ok") is not True:
+                      if s_errs:
+                          errors.extend(str(e) for e in s_errs)
+                      else:
+                          errors.append(f"{name} reported ok={data.get('ok')!r}")
+                  elif s_errs:
+                      errors.extend(str(e) for e in s_errs)
+                  run_cnt = strict_int(data.get("run"))
+                  pass_cnt = strict_int(data.get("passed"))
+                  fail_cnt = strict_int(data.get("failed"))
+                  if run_cnt is None or pass_cnt is None or fail_cnt is None:
+                      errors.append(
+                          f"{name} result has invalid count types: "
+                          f"run={data.get('run')!r} passed={data.get('passed')!r} failed={data.get('failed')!r}"
+                      )
+                  else:
+                      if run_cnt <= 0 or pass_cnt <= 0 or fail_cnt != 0 or pass_cnt > run_cnt:
+                          errors.append(
+                              f"{name} result failed count invariants: "
+                              f"run={run_cnt} passed={pass_cnt} failed={fail_cnt}"
+                          )
+                      elif "skipped" in data:
+                          skip_cnt = strict_int(data.get("skipped"))
+                          if skip_cnt is None or skip_cnt < 0 or pass_cnt + fail_cnt + skip_cnt > run_cnt:
+                              errors.append(
+                                  f"{name} result has invalid skipped count: "
+                                  f"run={run_cnt} passed={pass_cnt} failed={fail_cnt} skipped={data.get('skipped')!r}"
+                              )
+              s_ok = len(errors) == suite_errs_before
+              suite_ok_map[name] = s_ok
+              if s_ok:
+                  suites_passed += 1
 
-          ok = len(errors) == 0 and plan_res == "success"
+          if not (run_roc or run_android or run_cargo):
+              errors.append("no verification suites were selected to run")
+          elif suites_passed == 0:
+              errors.append("zero verification suites passed")
+
           pr_raw = os.environ.get("INPUT_PR_NUMBER", "").strip()
-          pr_num = int(pr_raw) if pr_raw.isdigit() else None
+          pr_num: int | None = None
+          if pr_raw:
+              if not re.fullmatch(r"[1-9][0-9]*", pr_raw):
+                  errors.append(f"invalid pr_number: {pr_raw!r} (must be a positive integer)")
+              else:
+                  pr_num = int(pr_raw)
+
+          head_sha = os.environ.get("TARGET_SHA") or ((preflight or {}).get("target_sha", "") if preflight else "")
+          if pr_num is not None and preflight and preflight.get("pr_head_sha"):
+              pr_head_sha = str(preflight["pr_head_sha"])
+              if head_sha != pr_head_sha:
+                  errors.append(
+                      f"head_sha mismatch: summary head_sha {head_sha!r} != PR #{pr_num} head SHA {pr_head_sha!r}"
+                  )
+
+          ok = (
+              len(errors) == 0
+              and plan_res == "success"
+              and preflight is not None
+              and preflight.get("ok") is True
+              and preflight.get("preflight_ok") is True
+              and suites_passed >= 1
+          )
+          cargo_targets_out = cargo.get("targets", []) if cargo and isinstance(cargo.get("targets"), list) else []
 
           summary = {
               "schema_version": 1,
@@ -895,10 +1105,10 @@ jobs:
               "pr_number": pr_num,
               "ref": (preflight or {}).get("ref", ""),
               "base_ref": (preflight or {}).get("base_ref", ""),
-              "head_sha": os.environ.get("TARGET_SHA") or (preflight or {}).get("target_sha", ""),
+              "head_sha": head_sha,
               "suite": os.environ.get("INPUT_SUITE", ""),
               "run_url": os.environ.get("RUN_URL", ""),
-              "targets": (cargo or {}).get("targets", []),
+              "targets": cargo_targets_out,
               "preflight": preflight,
               "roc": roc,
               "android": android,
@@ -919,21 +1129,21 @@ jobs:
               "| Suite | Status | Counts |",
               "| --- | --- | --- |",
           ]
-          pf_ok = bool(preflight and preflight.get("preflight_ok"))
+          pf_ok = bool(preflight and preflight.get("ok") is True and preflight.get("preflight_ok") is True)
           lines.append(f"| preflight | {'PASS' if pf_ok else 'FAIL'} | changed={(preflight or {}).get('changed_files_count', 0)} |")
           if run_roc:
               r = roc or {}
-              lines.append(f"| roc | {'PASS' if r.get('ok') else 'FAIL'} | running {r.get('run', 0)}, {r.get('passed', 0)} passed, {r.get('failed', 0)} failed |")
+              lines.append(f"| roc | {'PASS' if suite_ok_map.get('roc') else 'FAIL'} | run={r.get('run', 0)}, passed={r.get('passed', 0)}, failed={r.get('failed', 0)} |")
           else:
               lines.append("| roc | SKIPPED | not selected |")
           if run_android:
               a = android or {}
-              lines.append(f"| android | {'PASS' if a.get('ok') else 'FAIL'} | running {a.get('run', 0)}, {a.get('passed', 0)} passed, {a.get('failed', 0)} failed |")
+              lines.append(f"| android | {'PASS' if suite_ok_map.get('android') else 'FAIL'} | run={a.get('run', 0)}, passed={a.get('passed', 0)}, failed={a.get('failed', 0)}, skipped={a.get('skipped', 0)} |")
           else:
               lines.append("| android | SKIPPED | not selected |")
           if run_cargo:
               c = cargo or {}
-              lines.append(f"| cargo | {'PASS' if c.get('ok') else 'FAIL'} | running {c.get('run', 0)}, {c.get('passed', 0)} passed, {c.get('failed', 0)} failed |")
+              lines.append(f"| cargo | {'PASS' if suite_ok_map.get('cargo') else 'FAIL'} | run={c.get('run', 0)}, passed={c.get('passed', 0)}, failed={c.get('failed', 0)} |")
           else:
               lines.append("| cargo | SKIPPED | not selected |")
 
@@ -960,6 +1170,7 @@ jobs:
         if: inputs.post_comment && inputs.pr_number != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -euo pipefail
@@ -967,7 +1178,7 @@ jobs:
             echo "invalid pr_number: $PR_NUMBER" >&2
             exit 2
           fi
-          gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/ci-gate-summary/summary.md"
+          gh pr comment --repo "$GH_REPO" "$PR_NUMBER" --body-file "$RUNNER_TEMP/ci-gate-summary/summary.md"
 
       - name: Enforce overall gate verdict
         env:
@@ -980,7 +1191,7 @@ jobs:
           from pathlib import Path
 
           data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if not data.get("ok"):
+          if data.get("ok") is not True or data.get("ready_for_review") is not True:
               print("CI-gated Drive patch verification FAILED:", file=sys.stderr)
               for err in data.get("errors", []):
                   print(f"  - {err}", file=sys.stderr)
