@@ -47,8 +47,8 @@ use crate::reconcile::contract::{
     RestorePort, ScopeWatermark, VerifiedItemBase,
 };
 use crate::reconcile::journal::{
-    is_opaque_ref, replay, AnchorPort, AnchorStatus, JournalEnvelope, JournalError, Keyring,
-    TailHead,
+    AnchorPort, AnchorStatus, JournalEnvelope, JournalError, Keyring, TailHead, is_opaque_ref,
+    replay,
 };
 
 /// The plan step that owns this module.

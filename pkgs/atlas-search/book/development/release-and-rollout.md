@@ -103,7 +103,25 @@ programme workflow `.github/workflows/atlas-search-worker-deploy.yml`:
    the promoted commit; the workflow records upload and promotion in
    `atlas_versions` and updates `workers.json`. A failed gate restores
    the previous version and never promotes the candidate.
-6. **Rollback** remains a new deployment at the previous version id.
+
+   The recording is the Worker's `record-deploy` script (G4, #18610;
+   design #9099 §6.1), run by the deploy step once per upload, promotion
+   and rollback: `bun run record-deploy -- --version-id <id> --commit
+<sha> --event upload --tag git-<sha12>`, and again with `--event
+promotion` after the promotion. Each run appends one `worker` row to
+   the `atlas_versions` table in the `atlas-hot-cache` D1 database —
+   kind `worker`, name `atlas-search`, version the Cloudflare version
+   id, digest the SHA-256 of
+   `worker<TAB>atlas-search<TAB><version-id><TAB><commit>`, and the
+   commit, tag, event and rollback-of detail as JSON in `source` — via
+   `wrangler d1 execute`; the row is the one
+   `VersionRegistry.recordWorkerDeploy` builds in
+   `src/version_registry.ts`.
+
+6. **Rollback** remains a new deployment at the previous version id, and
+   is recorded the same way with `--event rollback --rollback-of
+<version rolled back from>` (a rollback recording without
+   `--rollback-of` is rejected).
 
 The D1 `database_id` is the provisioned Atlas database
 `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files. The

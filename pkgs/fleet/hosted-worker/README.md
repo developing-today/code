@@ -248,6 +248,17 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+  Group grant admission also requires the namespace owner to be the
+  authenticated caller. Group grant admission and group-door requests
+  require the separate authoritative `TENANCY_D1` binding. `POST
+/v1/kv/memberships` appends kv-admin membership add/remove events;
+  `POST /v1/kv/namespace-owners` appends namespace-owner assignments
+  and revocations. Both require `mutation_id` and `expected_revision`;
+  records retain the actor binding, target, operation, revision, and
+  UTC time. Without `TENANCY_D1`, mutations, grant admission, and
+  membership-dependent group access fail closed with 503. Fixture
+  membership never enables production access. The binding is kept
+  separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
   the PM stack's hosted path to the message bridge, over the same
   service binding and PM credential the console's edge Worker uses.
@@ -295,7 +306,20 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   reads a set back, `GET /v1/decisions/feed` answers resolutions
   in the fleet feed's `decisionResolutions[]` shape, and `POST
 /v1/decisions/sets/<setId>/retire` closes a set without deleting
-  it. The set page is served by the door itself: `GET
+  it. The decisions-store Cloudflare migration (2026-12-10) added
+  the store-of-record completion: `POST /v1/decisions/import`
+  imports one full stored record — verbatim when the door holds
+  no such setId (token, createdAt, source and resolutions
+  preserved), and as a resolution merge when it does (a
+  dual-held set keeps the door's token/createdAt/items; only
+  resolutions the door lacks are copied in, and a differing
+  door resolution is never overwritten — conflicts are
+  reported per question), recording a `set.imported` event
+  and publishing definitions like a raise; `GET
+/v1/decisions/sets` is the token-free set index (identity plus
+  counts); and drafts live in the `decisions_drafts` table
+  behind `GET`/`PUT /v1/decisions/sets/<setId>/draft` and the
+  `GET /v1/decisions/drafts` index. The set page is served by the door itself: `GET
 /decisions/<setId>?t=<token>` and `POST
 /decisions/<setId>/answers` are public routes whose authority is
   the set's per-set token; answers land as resolutions, first
@@ -306,8 +330,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   other door. Store: namespaced `decisions_*` tables in the
   `QUEUE_D1` binding's database when declared, else the fixture
   store (local/dev semantics); no store wired → 503. The
-  seat-side client is `decisions-cli.ts` (resolution order:
-  local aggregator → this door → laptop).
+  seat-side client is `decisions-cli.ts` (submit resolution
+  order: this door → local aggregator → laptop; plus the
+  door-only `list`, `import --store <path>`, `draft` and
+  `draft-put` verbs).
 
 ## What is a stub
 

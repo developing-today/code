@@ -89,6 +89,7 @@ pub fn bench_journal_append(dir: &PathBuf, entries: u64, reps: usize) -> Result<
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -189,6 +190,7 @@ pub fn bench_compaction(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -474,6 +476,7 @@ pub fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -602,6 +605,7 @@ pub fn bench_fanout(clients: usize, rounds: u64, reps: usize) -> Result<Vec<f64>
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -620,6 +624,7 @@ struct HotWorldSustainedConfig {
     senders: usize,
     inputs_per_second: usize,
     duration_secs: u64,
+    ack_mode: JournalAckMode,
 }
 
 impl HotWorldSustainedConfig {
@@ -629,6 +634,7 @@ impl HotWorldSustainedConfig {
             senders: mw_env("ID_BENCH_HWS_SENDERS", 8),
             inputs_per_second: mw_env("ID_BENCH_HWS_INPUTS_PER_SECOND", 20),
             duration_secs: mw_env("ID_BENCH_HWS_DURATION_SECS", 30) as u64,
+            ack_mode: hws_journal_ack_mode(),
         }
     }
 
@@ -638,6 +644,7 @@ impl HotWorldSustainedConfig {
             senders: 4,
             inputs_per_second: 20,
             duration_secs: 1,
+            ack_mode: hws_journal_ack_mode(),
         }
     }
 
@@ -667,6 +674,17 @@ fn sustained_stream_hash(mut hash: u64, event: &WorldEvent) -> u64 {
 
 const SUSTAINED_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
+/// The hot world's journal ack mode: `ID_BENCH_HWS_JOURNAL_ACK_MODE`
+/// (`batched` default, `sync`, `async`). The chapter's cliff-1 plan
+/// measures journal append throughput on the batched path, so the
+/// default is batched rather than the production `sync`.
+fn hws_journal_ack_mode() -> JournalAckMode {
+    match std::env::var("ID_BENCH_HWS_JOURNAL_ACK_MODE") {
+        Ok(value) if !value.trim().is_empty() => parse_journal_ack_mode(&value),
+        _ => JournalAckMode::Batched,
+    }
+}
+
 /// What the `hot_world_sustained` target learned from its one session,
 /// read back by the bench driver after the run: the world's own
 /// journal-append histogram (the batched append path's cost over the
@@ -675,6 +693,11 @@ struct SustainedOutcome {
     journal_append_latency: id::world::HistogramSnapshot,
     member_hashes: Vec<u64>,
     acked_hash: u64,
+    max_backlog_bytes: u64,
+    max_session_backlog_bytes: u64,
+    max_session_queue_age_ms: u64,
+    delivered_frames: u64,
+    refused_frames: u64,
 }
 
 /// The `hot_world_sustained` workload on the loadgen core: session
@@ -683,6 +706,8 @@ struct SustainedOutcome {
 /// one sustained input delivered to all members.
 struct SustainedTarget {
     runtime: tokio::runtime::Runtime,
+    dir: PathBuf,
+    ack_mode: JournalAckMode,
     members: usize,
     senders: usize,
     interval: Duration,
@@ -693,10 +718,14 @@ struct SustainedSession {
     handle: WorldHandle,
     tokens: Vec<JoinCapability>,
     receivers: Vec<tokio::sync::broadcast::Receiver<WorldEvent>>,
+    outbound_metrics: Vec<Arc<SessionQueueMetrics>>,
     member_hashes: Vec<u64>,
     acked_hash: u64,
     input: u64,
     next_slot: Instant,
+    max_backlog_bytes: u64,
+    max_session_backlog_bytes: u64,
+    max_session_queue_age_ms: u64,
 }
 
 impl loadgen::Target<SustainedSession> for SustainedTarget {
@@ -707,40 +736,76 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
     ) -> Result<SustainedSession, loadgen::OpError> {
         let members = self.members;
         let senders = self.senders;
+        let ack_mode = self.ack_mode;
+        let path = self.dir.join("hot-world-sustained.jsonl");
+        let _ = std::fs::remove_file(&path);
         self.runtime.block_on(async move {
-            let mut core = WorldCore::new("bench-hot-world", WorldLimits::default())
+            // A journaled world (#18847 cliff 1): every chat input is
+            // appended through the world's own journal in the selected
+            // ack mode before it is acknowledged, so the profile line's
+            // journal-append histogram measures the real append path
+            // rather than an unjournaled in-memory world.
+            let (journal, recovered) =
+                FileJournal::open_with_ack_mode(&path, "bench-hot-world", ack_mode)
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            // A fresh journal holds only its `Created` header.
+            if !recovered
+                .iter()
+                .all(|entry| matches!(entry, JournalEntry::Created { .. }))
+            {
+                return Err(loadgen::OpError::Failed(
+                    "hot_world_sustained: journal was not fresh".to_owned(),
+                ));
+            }
+            let limits = WorldLimits {
+                journal_ack_mode: ack_mode,
+                ..WorldLimits::default()
+            };
+            let core = WorldCore::new("bench-hot-world", limits)
                 .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            let handle = WorldHandle::spawn_durable(
+                core,
+                Box::<EmptyWorldProgram>::default(),
+                Some(Box::new(journal)),
+            );
             // Rotate inputs across the senders: the per-participant
             // chat rate limit (50 messages / 10 s window) would
             // otherwise refuse a sustained stream from one sender
             // partway through. The rotation is sized so the default
             // rate keeps every sender under the cap; the sender count
-            // is recorded in the profile line.
+            // is recorded in the profile line. The capabilities are
+            // issued through the actor, so they are journaled too.
             let mut tokens = Vec::new();
             for sender in 0..senders {
                 let sender_name = format!("bench-hws-{sender}");
-                let (_participant, token) = core
-                    .issue_capability(
-                        &sender_name,
+                let (_participant, token) = handle
+                    .issue_bounded(
+                        sender_name,
                         WorldScopes::JOIN.union(WorldScopes::CHAT),
                         CapabilityBounds {
                             expires_at: None,
                             uses: None,
                         },
                     )
+                    .await
                     .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
                 tokens.push(token);
             }
-            let handle = WorldHandle::spawn(core);
             let receivers: Vec<_> = (0..members).map(|_| handle.subscribe()).collect();
             Ok(SustainedSession {
                 handle,
                 tokens,
                 member_hashes: vec![SUSTAINED_HASH_SEED; members],
                 receivers,
+                outbound_metrics: (0..members)
+                    .map(|_| Arc::new(SessionQueueMetrics::default()))
+                    .collect(),
                 acked_hash: SUSTAINED_HASH_SEED,
                 input: 0,
                 next_slot: Instant::now(),
+                max_backlog_bytes: 0,
+                max_session_backlog_bytes: 0,
+                max_session_queue_age_ms: 0,
             })
         })
     }
@@ -764,20 +829,43 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
                 session.input += 1;
                 let start = Instant::now();
                 let result = self.runtime.block_on(async {
-                    let token =
-                        session.tokens[(input as usize) % session.tokens.len()].clone();
+                    let token = session.tokens[(input as usize) % session.tokens.len()].clone();
                     let event = session
                         .handle
                         .chat(token, format!("sustained {input}"))
                         .await
                         .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
                     session.acked_hash = sustained_stream_hash(session.acked_hash, &event);
-                    for (member, receiver) in session.receivers.iter_mut().enumerate() {
+                    let encoded_bytes = serde_json::to_vec(&event)
+                        .map_err(|e| loadgen::OpError::Failed(format!("event encode: {e:#}")))?
+                        .len();
+                    let frame_bytes = u64::try_from(encoded_bytes).unwrap_or(u64::MAX);
+                    let tickets = session
+                        .outbound_metrics
+                        .iter()
+                        .map(|metrics| metrics.enqueue(frame_bytes))
+                        .collect::<Vec<_>>();
+                    session.max_backlog_bytes = session
+                        .max_backlog_bytes
+                        .max(frame_bytes.saturating_mul(session.outbound_metrics.len() as u64));
+                    session.max_session_backlog_bytes =
+                        session.max_session_backlog_bytes.max(frame_bytes);
+                    for (member, ((receiver, metrics), ticket)) in session
+                        .receivers
+                        .iter_mut()
+                        .zip(session.outbound_metrics.iter())
+                        .zip(tickets)
+                        .enumerate()
+                    {
                         let delivered = receiver.recv().await.map_err(|e| {
                             loadgen::OpError::Failed(format!("sustained recv: {e}"))
                         })?;
                         session.member_hashes[member] =
                             sustained_stream_hash(session.member_hashes[member], &delivered);
+                        session.max_session_queue_age_ms = session
+                            .max_session_queue_age_ms
+                            .max(metrics.snapshot().oldest_queued_age_ms);
+                        metrics.deliver(ticket);
                     }
                     Ok::<(), loadgen::OpError>(())
                 });
@@ -798,23 +886,60 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
             journal_append_latency: metrics.journal_append_latency,
             member_hashes: session.member_hashes,
             acked_hash: session.acked_hash,
+            max_backlog_bytes: session.max_backlog_bytes,
+            max_session_backlog_bytes: session.max_session_backlog_bytes,
+            max_session_queue_age_ms: session.max_session_queue_age_ms,
+            delivered_frames: session
+                .outbound_metrics
+                .iter()
+                .map(|metrics| metrics.snapshot().delivered_frames)
+                .sum(),
+            refused_frames: session
+                .outbound_metrics
+                .iter()
+                .map(|metrics| metrics.snapshot().refused_frames)
+                .sum(),
         });
         Ok(())
     }
 }
 
-pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
+pub fn bench_hot_world_sustained(dir: &Path, quick: bool) -> Result<()> {
     let config = if quick {
         HotWorldSustainedConfig::quick()
     } else {
         HotWorldSustainedConfig::full()
     };
+    bench_hot_world_sustained_with_config(dir, config)
+}
+
+/// Repeat the same sustained fan-out workload at the design's 32/256/320
+/// recipient sizes. Each line names its host class and reports the measured
+/// delivery/backlog wall; `--quick` remains a single small smoke run.
+pub fn bench_capacity_profile(dir: &Path, quick: bool) -> Result<()> {
+    if quick {
+        return bench_hot_world_sustained(dir, true);
+    }
+    for members in [32, 256, 320] {
+        let mut config = HotWorldSustainedConfig::full();
+        config.members = members;
+        bench_hot_world_sustained_with_config(dir, config)?;
+    }
+    Ok(())
+}
+
+fn bench_hot_world_sustained_with_config(
+    dir: &Path,
+    config: HotWorldSustainedConfig,
+) -> Result<()> {
     let requested = config.requested_inputs();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let mut target = SustainedTarget {
         runtime,
+        dir: dir.to_path_buf(),
+        ack_mode: config.ack_mode,
         members: config.members,
         senders: config.senders,
         interval: Duration::from_secs_f64(1.0 / config.inputs_per_second as f64),
@@ -836,6 +961,7 @@ pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
             scale: "S0".to_owned(),
             surface: loadgen::Surface::InProcess,
             actors: 1,
+            operator_allows_remote: false,
         },
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -849,14 +975,35 @@ pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
         .iter()
         .all(|hash| *hash == outcome.acked_hash);
     let journal = &outcome.journal_append_latency;
+    let machine_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
+    let expected_deliveries = stats.count.saturating_mul(config.members as u64);
+    let capacity_wall = if summary.errors > 0
+        || stats.count < requested
+        || outcome.refused_frames > 0
+        || outcome.delivered_frames != expected_deliveries
+        || !hash_equal
+    {
+        "delivery_or_capacity_error"
+    } else {
+        "none_observed"
+    };
     println!(
-        "profile hot_world_sustained members={} senders={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
+        "profile hot_world_sustained host_class={} transport=in_process_broadcast backlog_model=encoded_event_bytes_times_recipients members={} senders={} journal_ack_mode={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} max_backlog_bytes={} max_session_backlog_bytes={} max_session_queue_age_ms={} delivered_frames={} refused_frames={} capacity_wall={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
+        machine_class,
         config.members,
         config.senders,
+        journal_ack_mode_name(config.ack_mode),
         stats.count,
         stats.percentile_us(500).unwrap_or(0),
         stats.percentile_us(950).unwrap_or(0),
         stats.percentile_us(990).unwrap_or(0),
+        outcome.max_backlog_bytes,
+        outcome.max_session_backlog_bytes,
+        outcome.max_session_queue_age_ms,
+        outcome.delivered_frames,
+        outcome.refused_frames,
+        capacity_wall,
         journal.count,
         histogram_percentile_field(journal, 0.50),
         histogram_percentile_field(journal, 0.95),

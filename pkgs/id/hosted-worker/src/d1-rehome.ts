@@ -48,8 +48,10 @@ export interface RehomeReport {
 }
 
 export interface RehomeOptions {
-  /** Events per ingest batch on the target. */
+  /** Events per ingest batch on the target (positive safe integer, default 256). */
   batchSize?: number;
+  /** Max concurrent signature verifications per chunk (positive safe integer, default 32). */
+  verifyConcurrency?: number;
   /** Runs between the snapshot and the delta pass: the window in
    * which the source may still take writes until its fence lands. */
   beforeDelta?: () => Promise<void> | void;
@@ -77,10 +79,13 @@ function replayOrder(source: BridgeStore, seen: ReadonlySet<string>): Held[] {
   const headers: Held[] = [];
   for (const entry of source.syncEntries()) {
     if (seen.has(entry.id) || waiting.has(entry.id)) continue;
-    const event = applied.get(entry.id) ?? source.heldEvent(entry.id);
-    if (!event) continue;
-    if (applied.has(entry.id)) stored.push(event);
-    else headers.push(event);
+    const appliedEvent = applied.get(entry.id);
+    if (appliedEvent) {
+      stored.push(appliedEvent);
+      continue;
+    }
+    const headerEvent = source.heldEvent(entry.id);
+    if (headerEvent) headers.push(headerEvent);
   }
   const held: Held[] = [];
   for (const id of waitingOrder) {
@@ -91,24 +96,43 @@ function replayOrder(source: BridgeStore, seen: ReadonlySet<string>): Held[] {
   return [...stored.sort(byPosition), ...held, ...headers.sort(byPosition)];
 }
 
-/** Decode and signature-check every event again; any failure
- * refuses the whole rehome before the target is touched for it. */
-async function verified(events: Held[]): Promise<SignedEvent[]> {
-  const out: SignedEvent[] = [];
-  for (const held of events) {
-    let event: SignedEvent;
-    try {
-      event = await decodeEvent(held.bytes);
-    } catch (e) {
-      const why = e instanceof Malformed ? e.message : "event failed to decode";
-      throw new RehomeError("rehome_bad_signature", `held event ${held.id} does not verify: ${why}`);
+async function verifyOne(held: Held): Promise<SignedEvent> {
+  let event: SignedEvent;
+  try {
+    event = await decodeEvent(held.bytes);
+  } catch (e) {
+    const why = e instanceof Malformed ? e.message : "event failed to decode";
+    throw new RehomeError("rehome_bad_signature", `held event ${held.id} does not verify: ${why}`);
+  }
+  if (event.id !== held.id) {
+    throw new RehomeError("rehome_bad_signature", `held event ${held.id} decodes to ${event.id}`);
+  }
+  return event;
+}
+
+/** Decode and signature-check every event again in bounded concurrent
+ * chunks; any failure refuses the whole rehome before the target is
+ * touched for it, reporting the earliest failing event in replay order. */
+async function verified(events: Held[], concurrency: number): Promise<SignedEvent[]> {
+  const out: SignedEvent[] = new Array(events.length);
+  for (let i = 0; i < events.length; i += concurrency) {
+    const end = Math.min(i + concurrency, events.length);
+    const results = await Promise.allSettled(events.slice(i, end).map(verifyOne));
+    for (let j = 0; j < results.length; j++) {
+      const res = results[j]!;
+      if (res.status === "rejected") throw res.reason;
+      out[i + j] = res.value;
     }
-    if (event.id !== held.id) {
-      throw new RehomeError("rehome_bad_signature", `held event ${held.id} decodes to ${event.id}`);
-    }
-    out.push(event);
   }
   return out;
+}
+
+function sameSortedStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 async function replay(target: D1BridgeStore, events: SignedEvent[], nowMs: number, batchSize: number): Promise<void> {
@@ -126,16 +150,33 @@ export async function rehomeEventLog(
   options: RehomeOptions = {},
 ): Promise<RehomeReport> {
   const batchSize = options.batchSize ?? 256;
+  const verifyConcurrency = options.verifyConcurrency ?? 32;
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+    throw new RangeError(`rehome batchSize must be a positive safe integer, got ${batchSize}`);
+  }
+  if (!Number.isSafeInteger(verifyConcurrency) || verifyConcurrency < 1) {
+    throw new RangeError(`rehome verifyConcurrency must be a positive safe integer, got ${verifyConcurrency}`);
+  }
   if ((await target.syncEntries()).length > 0) {
     throw new RehomeError("rehome_target_not_empty", "the tenant D1 database already holds events");
   }
-  const snapshot = await verified(replayOrder(source, new Set()));
+  const snapshot = await verified(replayOrder(source, new Set()), verifyConcurrency);
   await replay(target, snapshot, nowMs, batchSize);
   await options.beforeDelta?.();
   const seen = new Set(snapshot.map((e) => e.id));
-  const delta = await verified(replayOrder(source, seen));
+  const delta = await verified(replayOrder(source, seen), verifyConcurrency);
   await replay(target, delta, nowMs, batchSize);
+  const authors = await verifyRehomed(source, target);
+  return { snapshot: snapshot.length, delta: delta.length, authors };
+}
 
+/** Check that the D1 store holds exactly the source's event log: the
+ * same canonical shape (chains, applied ids, waiting set, fork
+ * proofs) and the same sync set. Returns the number of authors;
+ * throws `RehomeError("rehome_mismatch")` naming what differs. A
+ * rehome run again after it succeeded uses this to confirm the
+ * earlier copy instead of refusing the non-empty target. */
+export async function verifyRehomed(source: BridgeStore, target: D1BridgeStore): Promise<number> {
   const expected = source.canonical();
   const actual = await target.canonical();
   const differing = (Object.keys(expected) as (keyof typeof expected)[]).filter(
@@ -152,10 +193,10 @@ export async function rehomeEventLog(
     .map((e) => e.id)
     .sort();
   const targetIds = (await target.syncEntries()).map((e) => e.id).sort();
-  if (sourceIds.join() !== targetIds.join()) {
+  if (!sameSortedStrings(sourceIds, targetIds)) {
     throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
   }
-  return { snapshot: snapshot.length, delta: delta.length, authors: Object.keys(expected.chains).length };
+  return Object.keys(expected.chains).length;
 }
 
 /** JSON with object keys sorted at every level: the comparison is

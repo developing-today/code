@@ -375,9 +375,7 @@ pub async fn serve_telnet(
 ) -> Result<()> {
     serve_telnet_sessions(
         listener,
-        move || -> Box<dyn TelnetAppDriver> {
-            Box::new(SharedTelnetDriver(Arc::clone(&driver)))
-        },
+        move || -> Box<dyn TelnetAppDriver> { Box::new(SharedTelnetDriver(Arc::clone(&driver))) },
         policy,
         line_mode,
     )
@@ -492,10 +490,8 @@ async fn handle_telnet_connection(
                     line_buf.clear();
                     line_buf.shrink_to(1024);
                     slice = &slice[nl_pos + 1..];
-                    let err_view = format_telnet_view(
-                        "ERROR: input line exceeds maximum length",
-                        line_mode,
-                    );
+                    let err_view =
+                        format_telnet_view("ERROR: input line exceeds maximum length", line_mode);
                     if stream.write_all(err_view.as_bytes()).await.is_err() {
                         break 'session;
                     }
@@ -507,10 +503,8 @@ async fn handle_telnet_connection(
                 line_buf.clear();
                 line_buf.shrink_to(1024);
                 dropping_oversize_line = true;
-                let err_view = format_telnet_view(
-                    "ERROR: input line exceeds maximum length",
-                    line_mode,
-                );
+                let err_view =
+                    format_telnet_view("ERROR: input line exceeds maximum length", line_mode);
                 if stream.write_all(err_view.as_bytes()).await.is_err() {
                     break 'session;
                 }
@@ -551,9 +545,7 @@ impl TelnetSessionIo {
 }
 
 impl crate::world_session::SessionIo for TelnetSessionIo {
-    fn recv(
-        &mut self,
-    ) -> impl std::future::Future<Output = crate::world_session::Inbound> + Send {
+    fn recv(&mut self) -> impl std::future::Future<Output = crate::world_session::Inbound> + Send {
         use tokio::io::AsyncBufReadExt as _;
         async move {
             let mut raw = Vec::new();
@@ -582,8 +574,7 @@ impl crate::world_session::SessionIo for TelnetSessionIo {
         async move {
             let mut bytes = frame.into_bytes();
             bytes.extend_from_slice(b"\r\n");
-            self.writer.write_all(&bytes).await.is_ok()
-                && self.writer.flush().await.is_ok()
+            self.writer.write_all(&bytes).await.is_ok() && self.writer.flush().await.is_ok()
         }
     }
 }
@@ -640,20 +631,27 @@ mod tests {
         let strict = TelnetSecurityPolicy::default();
         assert!(strict.check_peer(IpAddr::V4(Ipv4Addr::LOCALHOST)).is_ok());
         assert!(strict.check_peer(IpAddr::V6(Ipv6Addr::LOCALHOST)).is_ok());
-        assert!(strict.check_peer(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))).is_err());
+        assert!(
+            strict
+                .check_peer(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)))
+                .is_err()
+        );
 
         let overlay = TelnetSecurityPolicy {
             allow_encrypted_overlay_plaintext: true,
         };
-        assert!(overlay.check_peer(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))).is_ok());
+        assert!(
+            overlay
+                .check_peer(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)))
+                .is_ok()
+        );
     }
 
     #[test]
     fn parses_naws_and_ttype_iac_subnegotiations() {
         let mut state = TelnetClientState::default();
         let mut bytes = vec![
-            IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE,
-            IAC, SB, OPT_TTYPE, 0,
+            IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE, IAC, SB, OPT_TTYPE, 0,
         ];
         bytes.extend_from_slice(b"xterm-256color");
         bytes.extend_from_slice(&[IAC, SE]);
@@ -834,7 +832,10 @@ mod tests {
         .await;
 
         // Terminate the oversized line, then send a normal command and /quit.
-        client.write_all(b"\r\nrecovered\r\n/quit\r\n").await.unwrap();
+        client
+            .write_all(b"\r\nrecovered\r\n/quit\r\n")
+            .await
+            .unwrap();
         read_until_contains(&mut client, &mut acc, b"count=1:recovered\r\n").await;
 
         // Server must close the connection cleanly after /quit (no wedge).

@@ -638,9 +638,7 @@ pub fn recount_counts(rows: &[PmRow]) -> BTreeMap<String, u64> {
         if row.mirror_only {
             continue;
         }
-        *counts
-            .entry(cursor_key(row.kind, &row.source))
-            .or_insert(0) += 1;
+        *counts.entry(cursor_key(row.kind, &row.source)).or_insert(0) += 1;
     }
     counts
 }
@@ -649,7 +647,7 @@ pub fn recount_counts(rows: &[PmRow]) -> BTreeMap<String, u64> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::sweep::{filter_candidate, run_once, FilterOutcome, ReasonCode};
+    use crate::sweep::{FilterOutcome, ReasonCode, filter_candidate, run_once};
     use std::collections::HashSet;
     use std::path::PathBuf;
 
@@ -739,8 +737,14 @@ mod tests {
         );
         // A roadmap file's delta is a commit the cursor has
         // not recorded; the same commit is no delta.
-        assert!(PmPosition::Commit("def456".to_string()).is_after(&PmPosition::Commit("abc123".to_string())));
-        assert!(!PmPosition::Commit("abc123".to_string()).is_after(&PmPosition::Commit("abc123".to_string())));
+        assert!(
+            PmPosition::Commit("def456".to_string())
+                .is_after(&PmPosition::Commit("abc123".to_string()))
+        );
+        assert!(
+            !PmPosition::Commit("abc123".to_string())
+                .is_after(&PmPosition::Commit("abc123".to_string()))
+        );
         assert_eq!(PmPosition::decode("bogus:1"), None);
     }
 
@@ -766,19 +770,31 @@ mod tests {
         let done = projector_row("c-1", 1);
         assert_eq!(done.effective_tier(), Tier::Internal);
         assert_eq!(
-            filter_candidate(SourceClass::Reports, &row_facts(&done, "2026-12-03"), &landed),
+            filter_candidate(
+                SourceClass::Reports,
+                &row_facts(&done, "2026-12-03"),
+                &landed
+            ),
             FilterOutcome::Accept
         );
         let mut open = projector_row("c-2", 2);
         open.finalized = false;
         assert_eq!(
-            filter_candidate(SourceClass::Reports, &row_facts(&open, "2026-12-03"), &landed),
+            filter_candidate(
+                SourceClass::Reports,
+                &row_facts(&open, "2026-12-03"),
+                &landed
+            ),
             FilterOutcome::Hold(None)
         );
         let mut secret = store_row("d-1", "2026-12-03T00:00:00Z");
         secret.tier = Some(Tier::Secret);
         assert_eq!(
-            filter_candidate(SourceClass::Reports, &row_facts(&secret, "2026-12-03"), &landed),
+            filter_candidate(
+                SourceClass::Reports,
+                &row_facts(&secret, "2026-12-03"),
+                &landed
+            ),
             FilterOutcome::Hold(Some(ReasonCode::SecretTierHeld))
         );
     }
@@ -790,7 +806,10 @@ mod tests {
             doc.provenance,
             "pm-stack/developing-today/code/comments projector:developing-today/code/comments/c-9 observed 2026-12-03"
         );
-        assert!(doc.text.contains("source: projector developing-today/code/comments"));
+        assert!(
+            doc.text
+                .contains("source: projector developing-today/code/comments")
+        );
         assert!(doc.text.contains("position seq:42"));
         assert!(doc.text.contains("tier: internal"));
         let record = document_to_record(&doc);
@@ -828,7 +847,10 @@ mod tests {
         assert!(delta.iter().all(|row| !row.mirror_only));
         let loaded = PmCursors::from_json(&cursors.to_json());
         assert_eq!(loaded, cursors);
-        assert_eq!(PmCursors::from_json(&json!({ "streams": 42 })), PmCursors::new());
+        assert_eq!(
+            PmCursors::from_json(&json!({ "streams": 42 })),
+            PmCursors::new()
+        );
     }
 
     /// Oracle: a fixture run through the sweep core stages
@@ -957,8 +979,16 @@ mod tests {
         let before = cursors.clone();
         let lines = dry_run(&rows, &cursors, "2026-12-03");
         assert_eq!(lines.len(), 2, "boundary row prints nothing: {lines:?}");
-        assert!(lines.iter().any(|line| line.starts_with("stage projector:")));
-        assert!(lines.iter().any(|line| line.starts_with("exclude mirror-only")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("stage projector:"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("exclude mirror-only"))
+        );
         assert_eq!(cursors, before, "dry run must not advance cursors");
     }
 

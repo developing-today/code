@@ -84,6 +84,8 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   the `VERSION` var) and when (`deployedAt`, the `DEPLOYED_AT` var the
   release stamps with the deploy; `ageSeconds` counts the seconds since,
   so a stale copy cannot pass the deploy's health gate as this one).
+  The canonical root path `/health` and the existing `/console/health`
+  path both return this same public report.
 - **No class keeps the platform's `fetch` itself.** In the Worker
   runtime `fetch` refuses to be called as a method of another object
   ("Illegal invocation"), and bun does not mind, so no test under bun

@@ -182,6 +182,11 @@ impl fmt::Display for CeilingAttenuateError {
 
 impl std::error::Error for CeilingAttenuateError {}
 
+/// Domain separation tag for [`CeilingReadPolicy::authority_generation`],
+/// distinct from `QueryCap`'s tag so cursors cannot be replayed across cap
+/// types or across distinct logical graphs.
+const CEILING_GRAPH_GENERATION_DOMAIN: &[u8] = b"id/query-ceiling-graph-gen/v1\0";
+
 /// The engine read policy derived from a [`CeilingQueryCap`]: exactly
 /// the cap's graph is readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +197,18 @@ struct CeilingReadPolicy {
 impl GraphReadPolicy for CeilingReadPolicy {
     fn may_read(&self, graph: &LogicalGraphId) -> bool {
         *graph == self.graph
+    }
+
+    fn authority_generation(&self) -> u64 {
+        use sha2::{Digest as _, Sha256};
+
+        let mut hasher = Sha256::new();
+        hasher.update(CEILING_GRAPH_GENERATION_DOMAIN);
+        hasher.update(self.graph.as_bytes());
+        let digest = hasher.finalize();
+        u64::from_be_bytes([
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+        ])
     }
 }
 
@@ -358,10 +375,7 @@ mod tests {
     /// A one-input freshness frontier: the `feed` list input at
     /// head sequence `head_seq`.
     fn frontier_at(head_seq: u64) -> FreshnessFrontier {
-        FreshnessFrontier::from_inputs([(
-            InputId::new("feed"),
-            InputFrontier::list(head_seq, 0),
-        )])
+        FreshnessFrontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
     }
 
     fn cap_with_ceiling(head_seq: u64, expires_at: u64) -> CeilingQueryCap {
@@ -428,13 +442,10 @@ mod tests {
         let cap = cap_with_ceiling(10, 1_000);
         // A frontier over a different input set cannot be compared
         // with the ceiling, so it cannot be shown to be within it.
-        let foreign = FreshnessFrontier::from_inputs([(
-            InputId::new("other"),
-            InputFrontier::relation(3),
-        )]);
-        let error =
-            serve_within_ceiling(&cap, &query, &snapshot, &foreign, &Profile::INITIAL, 500)
-                .unwrap_err();
+        let foreign =
+            FreshnessFrontier::from_inputs([(InputId::new("other"), InputFrontier::relation(3))]);
+        let error = serve_within_ceiling(&cap, &query, &snapshot, &foreign, &Profile::INITIAL, 500)
+            .unwrap_err();
         assert_eq!(error, CeilingServeError::IncomparableFrontier);
         assert_eq!(error.class(), "cap_frontier_incomparable");
     }
@@ -521,10 +532,8 @@ mod tests {
         );
 
         // An incomparable ceiling cannot be shown to narrow.
-        let foreign = FreshnessFrontier::from_inputs([(
-            InputId::new("other"),
-            InputFrontier::relation(3),
-        )]);
+        let foreign =
+            FreshnessFrontier::from_inputs([(InputId::new("other"), InputFrontier::relation(3))]);
         assert_eq!(
             cap.attenuate(600, foreign).unwrap_err(),
             CeilingAttenuateError::IncomparableCeiling

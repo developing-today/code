@@ -68,25 +68,28 @@ test("derive: an outstanding durable intent is pending, above saved", () => {
 });
 
 test("derive: acceptance names the accepting peer, above pending", () => {
-  assert.deepEqual(
-    custodyReport({ ...NONE, committed: true, pendingDelivery: true, acceptedBy: "peer-b" }, NOW),
-    { state: "accepted", accepted_by: "peer-b", retained_until: null },
-  );
+  assert.deepEqual(custodyReport({ ...NONE, committed: true, pendingDelivery: true, acceptedBy: "peer-b" }, NOW), {
+    state: "accepted",
+    accepted_by: "peer-b",
+    retained_until: null,
+  });
 });
 
 test("derive: a live retention commitment is retained-until and names its end, above accepted", () => {
-  assert.deepEqual(
-    custodyReport({ ...NONE, committed: true, acceptedBy: "peer-b", retainedUntil: LATER }, NOW),
-    { state: "retained-until", accepted_by: null, retained_until: LATER },
-  );
+  assert.deepEqual(custodyReport({ ...NONE, committed: true, acceptedBy: "peer-b", retainedUntil: LATER }, NOW), {
+    state: "retained-until",
+    accepted_by: null,
+    retained_until: LATER,
+  });
 });
 
 test("derive: at expiry the promise is removed and weaker evidence shows through", () => {
   // research-operations.md: "At expiry, remove the promise."
-  assert.deepEqual(
-    custodyReport({ ...NONE, committed: true, acceptedBy: "peer-b", retainedUntil: EARLIER }, NOW),
-    { state: "accepted", accepted_by: "peer-b", retained_until: null },
-  );
+  assert.deepEqual(custodyReport({ ...NONE, committed: true, acceptedBy: "peer-b", retainedUntil: EARLIER }, NOW), {
+    state: "accepted",
+    accepted_by: "peer-b",
+    retained_until: null,
+  });
   assert.deepEqual(custodyReport({ ...NONE, committed: true, retainedUntil: NOW }, NOW), {
     state: "saved",
     accepted_by: null,
@@ -95,8 +98,9 @@ test("derive: at expiry the promise is removed and weaker evidence shows through
 });
 
 test("derive: an unparseable commitment time is not valid evidence", () => {
-  assert.deepEqual(
-    custodyReport({ ...NONE, committed: true, retainedUntil: "not-a-time" }, NOW),
-    { state: "saved", accepted_by: null, retained_until: null },
-  );
+  assert.deepEqual(custodyReport({ ...NONE, committed: true, retainedUntil: "not-a-time" }, NOW), {
+    state: "saved",
+    accepted_by: null,
+    retained_until: null,
+  });
 });

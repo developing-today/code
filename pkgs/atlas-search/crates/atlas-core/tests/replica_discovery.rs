@@ -113,8 +113,8 @@ fn home(tag: &str) -> PathBuf {
 }
 
 fn scan(set: &atlas_core::shards::ShardSet) -> Vec<(i64, String)> {
-    let filters = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None)
-        .expect("filters");
+    let filters =
+        Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).expect("filters");
     let hits = fanout_scan(
         set,
         &FanoutQuery {
@@ -128,9 +128,7 @@ fn scan(set: &atlas_core::shards::ShardSet) -> Vec<(i64, String)> {
     )
     .expect("fanout")
     .hits;
-    hits.iter()
-        .map(|h| (h.chunk_id, h.shard.clone()))
-        .collect()
+    hits.iter().map(|h| (h.chunk_id, h.shard.clone())).collect()
 }
 
 #[test]
@@ -143,8 +141,12 @@ fn replica_home_serves_the_same_set_and_hits_as_the_dir_spec() {
         DEFAULT_VEC_TABLE,
     )
     .expect("replica spec opens");
-    let plain = open_from_spec(&format!("dir:{}", dir.display()), ceiling, DEFAULT_VEC_TABLE)
-        .expect("dir spec opens");
+    let plain = open_from_spec(
+        &format!("dir:{}", dir.display()),
+        ceiling,
+        DEFAULT_VEC_TABLE,
+    )
+    .expect("dir spec opens");
 
     assert_eq!(replica.shards().len(), 2);
     assert_eq!(

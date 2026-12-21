@@ -1,7 +1,7 @@
 ---
 created: 2026-12-01
-last-modified: 2026-12-01
-revision: 3
+last-modified: 2026-12-19
+revision: 5
 ---
 
 # Patch-series exchange
@@ -209,6 +209,96 @@ addendum is the decision record.
   tracker — mechanical conversion would have closed the wrong
   issue.
 
+## Verification: compiler labels and the no-compile handoff
+
+A series is code someone has to compile, and the authoring seat may
+have no compiler. r4 makes the expected toolchain explicit and keeps
+"the producer says it is done" apart from "it was checked".
+
+- **Compiler labels.** Every issue in scope for the exchange carries a
+  `compiler/<toolchain>` label, set when the issue is filed or when the
+  producer picks it up: `compiler/rust-1.99.1`, `compiler/go`,
+  `compiler/nix`, `compiler/bun`, or `compiler/none` for docs-only
+  work. The labels exist on `developing-today/code` and
+  `developing-today/fleet`.
+- **The manifest repeats the toolchain.** `MANIFEST.json` carries a
+  `verification` block, so the expectation travels with the patches:
+
+  ```json
+  "verification": {
+    "toolchain": "rust-1.99.1",
+    "compiled_by_producer": true,
+    "commands": ["cargo test -p <crate>"]
+  }
+  ```
+
+- **No-compile handoff.** A producer with no compiler access sets
+  `"compiled_by_producer": false` and lists the exact commands that
+  should pass. The landing side then:
+  1. Lands the series by merge-up exactly as usual (branch from the
+     base, `git am` untouched, merge `origin/main` in, conflicts only
+     in the merge commit).
+  2. Opens the PR as a **draft**.
+  3. Runs the declared commands with the declared toolchain through
+     fleet Actions exec, never on a laptop or in a sandbox.
+  4. On green, marks the PR ready and merges it (merge commit only).
+  5. On red, hands back to the producer with the failure log and asks
+     for a new generation. Series commits are never edited on the
+     landing side; a fix arrives as a new generation (the one hard
+     rule).
+- **Producer-complete is not done.** The states stay distinct:
+  - **producer-complete:** the series is published `ready`; nothing is
+    verified yet.
+  - **replay ok:** the stack replays cleanly on its stated base
+    (verify-only replay, above).
+  - **verified: pass:** the declared commands pass with the declared
+    toolchain. The PR may merge, and referenced issues may close under
+    the usual one-by-one `Refs` to `Closes` rule.
+  - **verified: fail:** the commands ran and failed. Hand back for a
+    new generation (step 5).
+  - **verification blocked:** the commands could not run at all
+    (transport, runner or toolchain unavailable). The PR stays an
+    open, unverified draft. It is never merged, and no referenced
+    issue is closed, until verification passes.
+
+## Operational guardrails and stop beacons (r5, 2026-12-19)
+
+Enforced by `scripts/drive_patch_tools.py` (tests in `scripts/test_drive_patch_tools.py`,
+Epic `#27621`):
+
+1. **Finite scope manifest and `FOCUS-EXHAUSTED.md` stop rule (`#27624`).** Every
+   focus issue and `claims/` note must declare an explicit finite target checklist
+   or cell budget before batching begins. Once every listed item is published or
+   already present on `origin/main`, the producer publishes `FOCUS-EXHAUSTED.md`
+   in `claims/` and halts instead of inventing off-scope batches.
+2. **Pre-batch `claims/` stop/rotation beacon check.** Before authoring a new
+   batch, producers check `claims/` for `FOCUS-ROTATED-*.md` or
+   `PROGRESS-*-STOP-CLOSED.md` beacons alongside the live `CURRENT FOCUS` line on
+   `#20785`. (Grounded in `21513-b343..b371`, which continued past `#21513`'s
+   closure on 2026-12-18 before the `claims/` stop beacons were posted.)
+3. **Pre-publish deduplication (`#27625`).** Run
+   `python3 scripts/drive_patch_tools.py dedupe --repo-root . [--published-json <listing>] <candidates...>`
+   to catch exact `doc/` directory collisions, normalized slug overlaps, and
+   canonicalized primary-URL collisions (`http`/`https`, trailing slash,
+   fragment) prior to claiming or uploading.
+4. **MIME fidelity, hunk integrity, and Edition 2024 static audit (`#27626`).**
+   Upload `.patch` and `SHA256SUMS` as raw `application/octet-stream` (never
+   Google Docs conversion) and `MANIFEST.json` strictly last. Run
+   `python3 scripts/drive_patch_tools.py audit-patch <dir> --require-manifest`
+   to reject UTF-8 BOMs, corrupt diff hunks or mismatched `@@` line counts (such
+   as the unescaped CR/LF split in `21513-b88`), Rust Edition 2024 reserved
+   keyword `gen` used as an identifier, and disallowed `.unwrap(`/`.expect(`
+   /`panic!(`/`todo!(` calls in non-test `src/` files.
+5. **Disjointness and zero-test landing guard (`#27628`).** Landing harnesses run
+   `python3 scripts/drive_patch_tools.py verify-batch` (with `CARGO_INCREMENTAL=0`)
+   to verify `SHA256SUMS`, strict file disjointness across batched series, and
+   that every Cargo test target executes **more than zero tests** (`running N`
+   with `N > 0`, `0 failed`).
+6. **Formula-safe Sheet sync (`#27627` foundation).** Before running
+   `gsheets mutate batch`, run `scripts/drive_patch_tools.py check-sheet-ops`
+   against the live formula snapshot to guarantee zero `write`/`clear` ops
+   touch cells starting with `=`.
+
 ## Evidence: the first run (2026-11-30 – 2026-12-01)
 
 - **Series A** (Drive folder `feat-id-multiplatform-suite`, 21 patches):
@@ -236,3 +326,5 @@ addendum is the decision record.
 - r1 (2026-12-01): Document created from the first patch-series exchange (Series A PR #18145; Series B PR #18154): the immutability rule, the authoring-side manifest and rebase duties, the landing-side merge-up procedure with the prefix + send-back fallback, and the rebase/merge-up sync split.
 - r2 (2026-12-01): Review addendum — the producer-side workflow writeup reconciled against the landings: SELF manifest trick, verify-only replay, and rerere/lockfile rule adopted; stacked per-slice PRs, squash-merge machinery, in-place folder mutation, Drive merge ledger, and manifest Fixes/Closes rejected with evidence.
 - r3 (2026-12-01): Published-folder layout and lifecycle, adopted from the producer's post-r2 compliance update: flat colocation (manifest, README, merge guide, checksums, patches — zero subfolders) with `MANIFEST.json` uploaded strictly last as the atomic publish barrier (`status: ready`, `immutable: true`); `staging/` (mutable, `DO_NOT_LAND.md`, ignored by landing lanes) vs `published/<slug>-v<N>/` (immutable); the manifest status lifecycle (`ready` → `landed` with PR number → `superseded`) as the one permitted post-publish change, all other files immutable; zero trashed items at publish time; optional `compatibility_notes`; collision-free SELF manifest paths; the producer's Drive root as the worked example, including the `<slug>--LANDED-PR-<n>-SUPERSEDED/` archive naming.
+- r4 (2026-12-03): Verification (#19282): the five `compiler/*` issue labels, the manifest `verification` block (`toolchain`, `compiled_by_producer`, `commands`), the no-compile producer handoff (draft PR, declared commands run through fleet Actions exec, merge on green or hand back for a new generation on red), and the distinct producer-complete / replay ok / verified pass / verified fail / verification blocked states, with nothing merged or closed from the blocked state.
+- r5 (2026-12-19): Operational guardrails (#27624, #27625, #27626, #27628, plus #27627 Sheet formula guard) implemented in `scripts/drive_patch_tools.py` (`audit-patch`, `dedupe`, `verify-batch`, `check-sheet-ops`): mandatory finite scope manifests + `FOCUS-EXHAUSTED.md`, `claims/` stop/rotation beacons, slug/URL deduplication, BOM/hunk/Edition-2024 `gen` static checks, file-disjointness and non-zero Cargo test guards, and formula-safe Sheet batch checks.

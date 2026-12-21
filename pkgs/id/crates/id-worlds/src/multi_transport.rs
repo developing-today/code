@@ -66,7 +66,9 @@ impl CarrierKind {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
     /// Proposed carrier has a lower security tier than the session's floor.
-    #[error("carrier downgrade refused: {proposed:?} (tier {proposed_tier}) < required {required:?} (tier {required_tier})")]
+    #[error(
+        "carrier downgrade refused: {proposed:?} (tier {proposed_tier}) < required {required:?} (tier {required_tier})"
+    )]
     CarrierDowngrade {
         /// Minimum required carrier.
         required: CarrierKind,
@@ -284,7 +286,12 @@ pub trait ExternalChatProxyAdapter: Send + Sync {
     /// Network handled by this adapter.
     fn network(&self) -> ExternalChatNetwork;
     /// Convert an external payload into a normalized [`ExternalChatMessage`].
-    fn normalize_inbound(&self, external_channel: &str, author: &str, body: &str) -> ExternalChatMessage;
+    fn normalize_inbound(
+        &self,
+        external_channel: &str,
+        author: &str,
+        body: &str,
+    ) -> ExternalChatMessage;
 }
 
 #[cfg(test)]

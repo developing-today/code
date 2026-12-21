@@ -62,6 +62,7 @@ pub mod doc;
 pub mod find;
 pub mod gallery;
 pub mod get;
+pub mod graph_journal;
 pub mod group;
 pub mod host;
 pub mod hosted;
@@ -70,9 +71,11 @@ pub mod key;
 pub mod keyset;
 pub mod keyset_recovery;
 pub mod list;
-#[cfg(feature = "sandbox")]
+pub mod login;
+#[cfg(feature = "sandbox-exec")]
 pub mod match_audit;
 pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod peers;
 pub mod petname;
@@ -84,11 +87,13 @@ pub mod send;
 pub mod serve;
 #[cfg(feature = "web")]
 pub mod serve_publications;
+pub mod setup;
+pub mod shell_listing;
 pub mod tag;
 pub mod talk;
 pub mod text;
 pub mod walk;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world;
 pub mod writer_set;
 
@@ -108,10 +113,12 @@ pub use id::cmd_id;
 pub use key::cmd_key;
 pub use keyset::cmd_keyset;
 pub use list::{cmd_list, cmd_list_remote};
-#[cfg(feature = "sandbox")]
+pub use login::cmd_login;
+#[cfg(feature = "sandbox-exec")]
 pub use match_audit::cmd_match_audit;
-pub use mcp::cmd_mcp;
-pub use nav::cmd_nav;
+pub use mcp::{cmd_mcp, cmd_mcp_with};
+pub use moderation::cmd_moderation;
+pub use nav::{NavExtend, cmd_nav, cmd_nav_with};
 pub use peers::{PeersOptions, cmd_peers};
 pub use petname::cmd_petname;
 pub use publish::{cmd_publications, cmd_publish, cmd_unpublish};
@@ -123,12 +130,14 @@ pub use registry::cmd_registry;
 pub use repl::{ReplContext, ReplContextInner};
 pub use send::cmd_send;
 pub use serve::{
-    ServeInfo, ServeOptions, build_access_policy, cmd_serve, create_serve_lock, get_serve_info,
-    is_process_alive, remove_serve_lock,
+    ServeInfo, ServeOptions, build_access_policy, cmd_serve, cmd_serve_with_protocol,
+    create_serve_lock, get_serve_info, is_process_alive, remove_serve_lock,
 };
+pub use setup::cmd_setup;
+pub use shell_listing::cmd_shell_listing;
 pub use tag::{cmd_migrate_tags, cmd_tag};
 pub use talk::cmd_talk;
 pub use walk::cmd_walk;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use world::cmd_world;
 pub use writer_set::cmd_writer_sets;

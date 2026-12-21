@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { rehomeEventLog, RehomeError } from "../src/d1-rehome.ts";
+import { exportSetsToWire, produceTwoSourceExport } from "../src/export.ts";
 import { DRAIN_RETENTION_MS, DrainError, drainDueAt, drainRehomedEventLog } from "../src/d1-drain.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -145,6 +146,7 @@ test("rehome replays the whole event log and serves identically", async () => {
   assert.equal(report.snapshot, src.store.syncEntries().length);
   assert.equal(report.authors, 4);
   assert.deepEqual(await d1.canonical(), shape);
+  assert.equal(await d1.storedBytes(), src.store.storedBytes(), "the D1 plane meters the same bytes");
   assert.deepEqual(await d1.heads(), src.store.heads());
   assert.deepEqual(await d1.conflictReports(), src.store.conflictReports());
   for (const entry of src.store.syncEntries()) {
@@ -278,4 +280,118 @@ test("the drain refuses when the DO holds an event D1 lacks", async () => {
     (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing",
   );
   assert.deepEqual(src.store.canonical(), shape);
+});
+
+// #15538: "Make export two-source: events from tenant D1, KV/meta from
+// the DO, both watermarks stamped." After a rehome the D1 store is the
+// event source, and it yields exactly the sets the DO would have.
+test("after a rehome, export reads its events from D1 and stamps both watermarks", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const noBlobs = async () => null;
+  const fromDo = await produceTwoSourceExport(
+    { residency: "do", appliedEvents: () => src.store.appliedEvents() },
+    7,
+    [],
+    noBlobs,
+  );
+  const fromD1 = await produceTwoSourceExport(
+    { residency: "d1", appliedEvents: () => d1.appliedEvents() },
+    7,
+    [],
+    noBlobs,
+  );
+  const { watermarks: doMarks, ...doSets } = fromDo;
+  const { watermarks: d1Marks, ...d1Sets } = fromD1;
+  assert.deepEqual(exportSetsToWire(d1Sets), exportSetsToWire(doSets), "the same sets from either store");
+  assert.ok(d1Sets.object_count > 0);
+  assert.deepEqual(d1Marks, { events: { residency: "d1", watermark: d1Sets.object_count }, state: 7 });
+  assert.deepEqual(doMarks.events, { residency: "do", watermark: doSets.object_count });
+
+  // The DO drained after the interval still exports completely: the
+  // events come from D1, and the DO keeps no copy to fall back on.
+  await drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS);
+  const afterDrain = await produceTwoSourceExport(
+    { residency: "d1", appliedEvents: () => d1.appliedEvents() },
+    8,
+    [],
+    noBlobs,
+  );
+  assert.equal(afterDrain.objects_digest, d1Sets.objects_digest);
+  assert.deepEqual(src.store.appliedEvents(), []);
+
+  await assert.rejects(
+    () => produceTwoSourceExport({ residency: "d1", appliedEvents: () => d1.appliedEvents() }, -1, [], noBlobs),
+    /state watermark/,
+  );
+});
+
+test("drainDueAt and drainRehomedEventLog reject negative or non-finite retention and clock inputs", async () => {
+  assert.equal(drainDueAt(FLIPPED_AT, -1), null);
+  assert.equal(drainDueAt(FLIPPED_AT, Number.NaN), null);
+  assert.equal(drainDueAt(FLIPPED_AT, Number.POSITIVE_INFINITY), null);
+
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, Number.NaN),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_too_early",
+  );
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS, -1),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_not_rehomed",
+  );
+  assert.deepEqual(src.store.canonical(), shape, "refused drain must leave the DO untouched");
+});
+
+test("drainRehomedEventLog skips remote D1 syncEntries read when the DO event log is already empty", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  await drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS);
+
+  let d1Reads = 0;
+  const guardedTarget = {
+    async syncEntries() {
+      d1Reads++;
+      throw new Error("should not query D1 when DO has no events to drain");
+    },
+  } as unknown as Parameters<typeof drainRehomedEventLog>[1];
+
+  const second = await drainRehomedEventLog(
+    src.store,
+    guardedTarget,
+    D1_RESIDENT,
+    NOW + DRAIN_RETENTION_MS + 1,
+  );
+  assert.equal(d1Reads, 0);
+  assert.deepEqual(second, { events: 0, proofHeaders: 0, waiting: 0 });
+});
+
+test("rehomeEventLog rejects non-positive or non-integer batchSize and verifyConcurrency before touching target", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(() => rehomeEventLog(src.store, d1, NOW + 1, { batchSize: bad }), RangeError);
+    await assert.rejects(() => rehomeEventLog(src.store, d1, NOW + 1, { verifyConcurrency: bad }), RangeError);
+  }
+  assert.equal((await d1.syncEntries()).length, 0);
+});
+
+test("rehomeEventLog produces identical state with bounded concurrent verification", async () => {
+  const src = await richSource();
+  const shape = src.store.canonical();
+  const d1Concurrent = await target();
+  const report = await rehomeEventLog(src.store, d1Concurrent, NOW + 1, {
+    batchSize: 4,
+    verifyConcurrency: 4,
+  });
+  assert.equal(report.snapshot, src.store.syncEntries().length);
+  assert.equal(report.delta, 0);
+  assert.equal(report.authors, 4);
+  assert.deepEqual(await d1Concurrent.canonical(), shape);
 });

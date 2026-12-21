@@ -193,9 +193,12 @@ rows is refused with `unknown_group` (fail-closed: no grant, no group
 database). `revoke` removes GROUP's grant for NS in DB and prints
 `revoked group=GROUP database=DB namespace=NS`; an ungranted
 namespace refuses `namespace_not_granted`, and revoking the group's
-last grant dissolves the group. Admitting a grant stays with the
-kv-admin door statement (`grants.upsert`): this verb never creates a
-grant row. (#13316, PR #16384)
+last grant dissolves the group. Grant admission is unavailable until
+the hosted tenancy directory can prove current group membership for the
+authenticated binding ID and verify namespace ownership. The raw
+`grants.upsert` statement is refused by the hosted door with
+`kv_membership_unavailable`, even for `kv-admin`; admin role alone is
+not membership proof. (#19892)
 
 ## fleet kv blob
 

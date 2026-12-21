@@ -126,7 +126,7 @@ describe("world page reconnect resume (#12648)", () => {
 
   it("re-snapshots after a disconnect instead of applying a patch from an unproven history", async () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    clickWorldJoin(root);
+    await clickWorldJoin(root);
     const first = FakeSocket.all.at(-1) as FakeSocket;
     first.open();
     expect(first.sent("join")).toHaveLength(1);

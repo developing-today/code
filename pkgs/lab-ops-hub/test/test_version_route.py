@@ -79,9 +79,7 @@ class DeployPathsStampVersion(unittest.TestCase):
 
     def test_staged_release_helper_and_bootstrap_stamp_version(self):
         self.assertIn('--var "VERSION:$commit"', RELEASE_HELPER)
-        self.assertIn(
-            'deploy_args=(deploy --var "VERSION:${GITHUB_SHA}")', WORKFLOW
-        )
+        self.assertIn('deploy_args=(deploy --var "VERSION:${GITHUB_SHA}")', WORKFLOW)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,9 @@
 //! `world/mod.rs` stays within the production-line limit; they are
 //! re-exported from [`crate::world`], so every public path is unchanged.
 
-use std::io::Read;
+use std::io::{Cursor, Read};
+use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -37,6 +39,10 @@ pub enum CoordinatorJournalEntry {
         source_region: String,
         /// Region the entity enters.
         target_region: String,
+        /// Explicit catalog-derived destination jurisdiction. Absent in legacy
+        /// journals; never inferred from a region name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination_jurisdiction: Option<String>,
         /// Owner epoch the coordinator expects at the source.
         expected_owner_epoch: u64,
         /// Region-map epoch observed when the transfer was requested.
@@ -48,6 +54,13 @@ pub enum CoordinatorJournalEntry {
         /// Unix milliseconds the handoff was requested (operator
         /// visibility only; ordering comes from journal order).
         requested_at: u64,
+    },
+    /// The coordinator serialized the beginning of source export dispatch.
+    /// Once this is journaled, cancellation refuses even before the source
+    /// receipt arrives, closing the in-flight request race.
+    HandoffExportDispatched {
+        /// Handoff ID.
+        handoff_id: String,
     },
     /// The coordinator verified the source's durable, applied export
     /// receipt for this handoff.
@@ -251,6 +264,132 @@ pub enum JournalEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revoked_at: Option<u64>,
     },
+    /// An account was expelled from the world (#18842, the governance
+    /// action **expel**). The `Revoked` entries for its live capabilities
+    /// come first; this entry records that the world mints no capability
+    /// acting for the account until an `Admitted` entry lifts it. Requires
+    /// [`JOURNAL_VERSION_MEMBERSHIP`].
+    Expelled {
+        /// The expelled account (a capability `subject`).
+        subject: String,
+        /// The signing key that expelled it, as lower-case hex. `None`
+        /// means the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the expulsion, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// An expelled account was admitted again (#18842, the governance
+    /// action **admit**): the world may mint capabilities for it once
+    /// more. Requires [`JOURNAL_VERSION_MEMBERSHIP`].
+    Admitted {
+        /// The admitted account.
+        subject: String,
+        /// The signing key that admitted it, as lower-case hex. `None`
+        /// means the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the admission, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// A domain's admission lock for one verb was set (#21488, design
+    /// §4.3). The lock is stored canonical and already validated; the
+    /// version is 1 when the verb had no lock and one more than the
+    /// replaced lock's otherwise. Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    LockSet {
+        /// The domain the lock guards. Only `world` today.
+        domain: String,
+        /// The verb the lock narrows.
+        verb: id_caps::admission_lock::Verb,
+        /// The lock expression.
+        lock: id_caps::admission_lock::LockExpr,
+        /// The lock's version.
+        version: u64,
+        /// The signing key that set it, as lower-case hex. `None` means
+        /// the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// A domain's admission lock for one verb was cleared, so the verb
+    /// admits whoever the scope check admits again (#21488). Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    LockCleared {
+        /// The domain the lock guarded.
+        domain: String,
+        /// The verb whose lock was cleared.
+        verb: id_caps::admission_lock::Verb,
+        /// The signing key that cleared it; `None` for the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// The world put a tag on an account (#21488). Tags carry no authority
+    /// of their own; they matter only through locks. Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    TagAdded {
+        /// The tagged account (a capability `subject`).
+        subject: String,
+        /// The tag.
+        tag: String,
+        /// The signing key that tagged it; `None` for the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// The world took a tag off an account (#21488). Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    TagRemoved {
+        /// The account.
+        subject: String,
+        /// The tag.
+        tag: String,
+        /// The signing key that removed it; `None` for the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// Explicit governance assignment, immutable for this participant. `None`
+    /// is trusted root bootstrap; `Some` names a prior attenuating grant.
+    /// Requires [`JOURNAL_VERSION_GOVERNANCE_GRANTS`].
+    GovernanceGranted {
+        participant_id: u64,
+        scopes: id_caps::governance::GovernanceScopes,
+        delegated_by: Option<u64>,
+    },
+    /// The world adopted a charter (#21495, the design's #6004 checklist):
+    /// the world admin's first charter, or a community amendment that
+    /// passed under the charter then in force. The charter is valid, the
+    /// version is newer than the last adoption's, and it takes effect at
+    /// `effective_at_ms`, replacing every earlier adoption that would only
+    /// take effect at or after it. Requires
+    /// [`JOURNAL_VERSION_CONSTITUTION`].
+    CharterAdopted {
+        /// The adopted charter.
+        charter: id_caps::constitution::Charter,
+        /// The adoption's version: 1 for the first, one more each time.
+        version: u64,
+        /// Unix milliseconds from which the charter is in force.
+        effective_at_ms: u64,
+        /// The signing key that recorded it, as lower-case hex. `None`
+        /// means the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the adoption, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
     /// A builder-scoped participant installed a program. Journal-only: it is
     /// the audit record for the builder authority, written alongside the
     /// `ProgramInstalled` event that carries the install itself.
@@ -279,6 +418,19 @@ pub enum JournalEntry {
         from_module_hash: String,
         /// The replacement's starting state, as program snapshot text.
         snapshot: String,
+    },
+    /// The owner changed how the active bundle install follows later
+    /// versions (#8546). Restore sets the policy on the install record of
+    /// the install named by `module_hash`, and refuses an entry that names
+    /// another module or follows an install with no bundle record. A
+    /// checkpoint carries the record whole, so compaction keeps the policy
+    /// without re-emitting this entry. Requires
+    /// [`JOURNAL_VERSION_INSTALL_POLICY`].
+    InstallPolicySet {
+        /// Module hash of the active install the policy applies to.
+        module_hash: String,
+        /// The install's new policy.
+        policy: super::InstallPolicy,
     },
     /// The world was forked from another world (F12.2). Journal-only: the
     /// copied entries already reproduce the parent's state, and this entry
@@ -1196,10 +1348,40 @@ pub const JOURNAL_VERSION_CHAT_REFUSAL: u32 = 24;
 /// constant is the next integer after it.)
 pub const JOURNAL_VERSION_SAFETY_RECORDS: u32 = 25;
 
+/// Journal version 26 (#8546): a [`JournalEntry::InstallPolicySet`]
+/// entry. A version-25 binary cannot parse the entry kind, and if it
+/// skipped it the install would restore with the policy it had before the
+/// owner changed it, so a journal containing one must be refused at the
+/// header check instead.
+pub const JOURNAL_VERSION_INSTALL_POLICY: u32 = 26;
+
+/// Journal version 27 (#18842): the [`JournalEntry::Expelled`] and
+/// [`JournalEntry::Admitted`] membership entries. A version-26 binary
+/// cannot parse them, and if it skipped them an expelled account could
+/// be issued a capability again after a restart, so a journal containing
+/// one must be refused at the header check instead.
+pub const JOURNAL_VERSION_MEMBERSHIP: u32 = 27;
+
+/// Version 28: explicit participant governance assignments (#18842).
+/// Older readers must refuse rather than discard a grant's ancestry.
+pub const JOURNAL_VERSION_GOVERNANCE_GRANTS: u32 = 28;
+
+/// Version 29 (#21488): admission locks and account tags, the
+/// [`JournalEntry::LockSet`], [`JournalEntry::LockCleared`],
+/// [`JournalEntry::TagAdded`] and [`JournalEntry::TagRemoved`] entries.
+/// A version-28 binary that skipped them would admit agents a lock
+/// refuses, so it must refuse the journal at the header check instead.
+pub const JOURNAL_VERSION_ADMISSION_LOCKS: u32 = 29;
+
+/// Version 30 (#21495): the [`JournalEntry::CharterAdopted`] entry. A
+/// version-29 binary that skipped it would run the world under its old
+/// charter, so it must refuse the journal at the header check instead.
+pub const JOURNAL_VERSION_CONSTITUTION: u32 = 30;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_SAFETY_RECORDS;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CONSTITUTION;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1336,6 +1518,14 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {
             JOURNAL_VERSION_SAFETY_RECORDS
         }
+        JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
+        JournalEntry::Expelled { .. } | JournalEntry::Admitted { .. } => JOURNAL_VERSION_MEMBERSHIP,
+        JournalEntry::GovernanceGranted { .. } => JOURNAL_VERSION_GOVERNANCE_GRANTS,
+        JournalEntry::CharterAdopted { .. } => JOURNAL_VERSION_CONSTITUTION,
+        JournalEntry::LockSet { .. }
+        | JournalEntry::LockCleared { .. }
+        | JournalEntry::TagAdded { .. }
+        | JournalEntry::TagRemoved { .. } => JOURNAL_VERSION_ADMISSION_LOCKS,
         JournalEntry::Checkpoint {
             transfers,
             lease,
@@ -1507,6 +1697,21 @@ pub enum JournalAckMode {
 /// as that mode's documented bound, and never ahead of the journal
 /// itself.
 pub trait WorldJournal: Send + 'static {
+    /// The directory for host-private durable sidecars, when this journal is
+    /// file-backed. These files are not journal events and are not included
+    /// in participant-visible replication snapshots.
+    fn host_private_state_dir(&self) -> Option<&Path> {
+        None
+    }
+
+    /// Synced journal cursor used to fence host-private function checkpoints.
+    #[cfg(feature = "sandbox-exec")]
+    fn function_tick_position(
+        &mut self,
+    ) -> Result<crate::world_store::FunctionTickJournalPosition> {
+        anyhow::bail!("journal does not support private function runtime durability")
+    }
+
     /// The acknowledgement mode this journal runs (see
     /// [`JournalAckMode`]). The default is [`JournalAckMode::Sync`],
     /// the original durability-before-ack contract; a journal that
@@ -1566,13 +1771,18 @@ pub trait WorldJournal: Send + 'static {
         bail!("this journal cannot provide a replication snapshot")
     }
 
-    /// Capture a lightweight, readable source for the initial replication
-    /// feed. Durable file journals should pin the file and its current length
-    /// here, then defer reading the bytes until the network layer requests it.
-    /// Journals that cannot provide a deferred source should leave this
-    /// unsupported rather than materializing the full image in the actor.
+    /// Capture a lightweight, readable source for a replication snapshot
+    /// image — the initial replication feed, and the image a header-version
+    /// or compaction reset republishes. Durable file journals should pin the
+    /// file and its current length here, then defer reading the bytes until
+    /// the network layer requests it. The default serves the owned bytes of
+    /// [`replication_snapshot`](Self::replication_snapshot) back as a source,
+    /// which is correct for journals whose image already lives in memory;
+    /// journals that can provide neither should leave both unsupported
+    /// rather than materializing a durable journal in the actor.
     fn replication_snapshot_source(&mut self) -> Result<JournalSnapshotSource> {
-        bail!("this journal cannot provide a deferred replication snapshot source")
+        let snapshot = self.replication_snapshot()?;
+        Ok(JournalSnapshotSource::from_bytes(snapshot))
     }
 
     /// Current journal header version, when the implementation can report it.
@@ -1617,12 +1827,27 @@ pub struct JournalSnapshot {
 /// A captured snapshot reader. File-backed journals keep only a pinned file
 /// handle and the captured byte length in the actor; the network layer reads
 /// the bytes after the actor has resumed handling commands.
+///
+/// A source is re-openable: every [`read`](Self::read) or scan starts a fresh
+/// reader over the same captured image, so one captured source can be cloned
+/// (for example into a broadcast reset update) and materialized independently
+/// by every consumer, each off the actor's serial command path.
 pub struct JournalSnapshotSource {
     /// Version in the journal's `Created` header.
     pub header_version: u32,
     /// Number of bytes belonging to this captured image.
     pub byte_len: u64,
-    reader: Box<dyn Read + Send>,
+    opener: Arc<dyn Fn() -> std::io::Result<Box<dyn Read + Send>> + Send + Sync>,
+}
+
+impl Clone for JournalSnapshotSource {
+    fn clone(&self) -> Self {
+        Self {
+            header_version: self.header_version,
+            byte_len: self.byte_len,
+            opener: Arc::clone(&self.opener),
+        }
+    }
 }
 
 impl std::fmt::Debug for JournalSnapshotSource {
@@ -1636,15 +1861,41 @@ impl std::fmt::Debug for JournalSnapshotSource {
 }
 
 impl JournalSnapshotSource {
-    pub(crate) fn from_reader<R>(header_version: u32, byte_len: u64, reader: R) -> Self
+    /// Build a source from a reader factory. The factory is called once per
+    /// materialization and must return a reader positioned at the start of
+    /// the same captured image every time — for a file journal, a fresh
+    /// position-independent reader over the pinned file; the captured length
+    /// bounds what any one materialization reads.
+    pub(crate) fn from_opener<F>(header_version: u32, byte_len: u64, opener: F) -> Self
     where
-        R: Read + Send + 'static,
+        F: Fn() -> std::io::Result<Box<dyn Read + Send>> + Send + Sync + 'static,
     {
         Self {
             header_version,
             byte_len,
-            reader: Box::new(reader),
+            opener: Arc::new(opener),
         }
+    }
+
+    /// Build a source that serves an already-owned snapshot image. This is
+    /// the fallback for journals whose image lives in memory (see the
+    /// [`WorldJournal::replication_snapshot_source`] default); durable file
+    /// journals override it with a pinned deferred source instead.
+    pub(crate) fn from_bytes(snapshot: JournalSnapshot) -> Self {
+        let bytes = Arc::new(snapshot.bytes);
+        let byte_len = bytes.len() as u64;
+        Self::from_opener(snapshot.header_version, byte_len, move || {
+            Ok(Box::new(Cursor::new((*bytes).clone())) as Box<dyn Read + Send>)
+        })
+    }
+
+    /// Open a fresh reader over the captured image, positioned at its start.
+    ///
+    /// # Errors
+    ///
+    /// If the underlying pinned image can no longer be opened for reading.
+    fn open(&self) -> Result<Box<dyn Read + Send>> {
+        (self.opener)().context("open captured journal snapshot source")
     }
 
     /// Read exactly the captured image. This consumes the source, so its file
@@ -1657,7 +1908,7 @@ impl JournalSnapshotSource {
     pub fn read(self) -> Result<JournalSnapshot> {
         let capacity = usize::try_from(self.byte_len).context("journal snapshot is too large")?;
         let mut bytes = Vec::with_capacity(capacity);
-        self.reader
+        self.open()?
             .take(self.byte_len)
             .read_to_end(&mut bytes)
             .context("read captured journal snapshot")?;
@@ -1683,7 +1934,7 @@ impl JournalSnapshotSource {
     /// Returns `(ordinal, encoded_size)` with a zero-based ordinal and size
     /// including the trailing newline.
     pub(crate) fn first_oversized_entry(self) -> Result<Option<(usize, usize)>> {
-        let mut reader = self.reader.take(self.byte_len);
+        let mut reader = self.open()?.take(self.byte_len);
         let mut remaining = self.byte_len;
         let mut buffer = [0_u8; 8192];
         let mut line = Vec::new();

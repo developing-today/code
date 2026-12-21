@@ -1,6 +1,7 @@
 //! `id world` subcommand definitions: invites, joins, programs,
 //! records, profiles, and the remaining world-management arguments.
 
+use std::fmt::{self, Formatter};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -49,7 +50,7 @@ pub struct WorldRuntimeArgs {
 /// Phase 1 of the crate split (#3447): `RuntimeLimits::from_args` lives in
 /// `id-core`'s `world_limits` and validates through this trait, which the
 /// CLI argument struct implements here in its own crate.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl id_caps::world_limits::WorldLimitArgs for WorldRuntimeArgs {
     fn world_fuel(&self) -> u64 {
         self.world_fuel
@@ -129,6 +130,87 @@ pub struct WorldInviteArgs {
     /// Unlimited when omitted.
     #[arg(long, value_name = "N")]
     pub uses: Option<u32>,
+    /// Print one pasteable invitation and its identical QR payload instead
+    /// of the raw capability. Requires an explicit named world and a
+    /// verifiable signed app release; defaults to one use unless --uses is set.
+    #[arg(long)]
+    pub share: bool,
+    /// Write the same invitation as a private, create-only SVG QR image.
+    #[arg(long, requires = "share", value_name = "PATH")]
+    pub qr_svg: Option<PathBuf>,
+}
+
+/// The arguments of `id share`: always mint a signed-release invitation,
+/// never a raw capability. A named world is required at the CLI boundary.
+#[derive(Args)]
+pub struct ShareTicketArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// Display name for the new participant.
+    #[arg(long)]
+    pub name: String,
+    /// Exact named world on the host (no default-world fallback).
+    #[arg(long)]
+    pub world: String,
+    /// Role preset; defaults to guest.
+    #[arg(long, value_parser = ["spectator", "observer", "player", "guest", "delegator", "builder", "moderator"])]
+    pub role: Option<String>,
+    /// How long the invite works (default 7 days, maximum 30 days).
+    #[arg(long, value_name = "DURATION", value_parser = crate::helpers::parse_duration_secs)]
+    pub expires_in: Option<u64>,
+    /// How many committed actions the invite may take (default 1; at least 1).
+    #[arg(long, value_name = "N")]
+    pub uses: Option<u32>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+    /// Write the same ticket as a private, create-only SVG QR image.
+    #[arg(long, value_name = "PATH")]
+    pub qr_svg: Option<PathBuf>,
+}
+
+impl fmt::Debug for ShareTicketArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShareTicketArgs")
+            .field("node", &self.node)
+            .field("admin_token", &"<redacted>")
+            .field("name", &self.name)
+            .field("world", &self.world)
+            .field("role", &self.role)
+            .field("expires_in", &self.expires_in)
+            .field("uses", &self.uses)
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("qr_svg", &self.qr_svg)
+            .finish()
+    }
+}
+
+impl ShareTicketArgs {
+    /// Reuse the existing invite handler's authorization, bounded issuance,
+    /// signed-release verification and identical ticket/QR output.
+    #[must_use]
+    pub fn into_world_invite(self) -> WorldInviteArgs {
+        WorldInviteArgs {
+            node: self.node,
+            admin_token: self.admin_token,
+            name: self.name,
+            role: self.role,
+            world: Some(self.world),
+            addrs: self.addrs,
+            no_relay: self.no_relay,
+            expires_in: self.expires_in,
+            uses: self.uses,
+            share: true,
+            qr_svg: self.qr_svg,
+        }
+    }
 }
 
 /// The arguments of `id world install`, extracted into
@@ -252,13 +334,31 @@ pub struct WorldDownloadArgs {
 /// (#4751): keeping clap's derive-generated construction in its
 /// own function bounds the stack frame of the parent enum's
 /// `augment_subcommands`.
-#[derive(Args, Debug)]
+#[derive(Args)]
 pub struct WorldJoinArgs {
-    /// The host's node ID (64 hex characters).
-    pub node: String,
+    /// The host's node ID (64 hex characters); paired with --capability.
+    #[arg(required_unless_present = "invitation")]
+    pub node: Option<String>,
     /// Guest capability from `id world invite`.
-    #[arg(long, env = "ID_WORLD_CAPABILITY", hide_env_values = true)]
-    pub capability: String,
+    #[arg(
+        long,
+        env = "ID_WORLD_CAPABILITY",
+        hide_env_values = true,
+        required_unless_present = "invitation"
+    )]
+    pub capability: Option<String>,
+    /// One complete text invitation from `id world invite --share`.
+    #[arg(long, value_name = "TEXT")]
+    pub invitation: Option<String>,
+    /// Write a private, create-only JSON receipt after the invitation joins
+    /// and receives the world's first snapshot.
+    #[arg(
+        long,
+        requires = "invitation",
+        conflicts_with = "after",
+        value_name = "PATH"
+    )]
+    pub receipt: Option<PathBuf>,
     /// Replay events after this sequence instead of a full snapshot.
     #[arg(long)]
     pub after: Option<u64>,
@@ -288,6 +388,111 @@ pub struct WorldJoinArgs {
     /// Disable relay servers (direct connection only).
     #[arg(long)]
     pub no_relay: bool,
+    /// Bind the join to this module hash instead of verifying the
+    /// world's signed release first (#19253): for a module you trust
+    /// some other way, such as a raw module you installed yourself.
+    #[arg(long, value_name = "HASH")]
+    pub module_hash: Option<String>,
+    /// With `--module-hash`: the release identity (the SHA-256 of the
+    /// signed manifest) to bind the join to as well.
+    #[arg(long, value_name = "HASH", requires = "module_hash")]
+    pub release_identity: Option<String>,
+}
+
+impl fmt::Debug for WorldJoinArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJoinArgs")
+            .field("node", &self.node)
+            .field(
+                "capability",
+                &self.capability.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "invitation",
+                &self.invitation.as_ref().map(|_| "<redacted>"),
+            )
+            .field("receipt", &self.receipt)
+            .field("after", &self.after)
+            .field("command_mode", &self.command_mode)
+            .field("json", &self.json)
+            .field("via", &self.via)
+            .field("ssh_host_key", &self.ssh_host_key)
+            .field("world", &self.world)
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("module_hash", &self.module_hash)
+            .field("release_identity", &self.release_identity)
+            .finish()
+    }
+}
+
+/// The arguments of `id join`: a complete invitation ticket and the
+/// non-identity connection options that the invitation join supports.
+#[derive(Args)]
+pub struct JoinTicketArgs {
+    /// One complete `id://ticket/<base32>` invitation from
+    /// `id world invite --share`.
+    #[arg(value_name = "TICKET")]
+    pub ticket: String,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+    /// Replay events after this sequence instead of a full snapshot.
+    #[arg(long)]
+    pub after: Option<u64>,
+    /// Write a private, create-only JSON receipt after the join receives
+    /// the world's first snapshot.
+    #[arg(long, value_name = "PATH")]
+    pub receipt: Option<PathBuf>,
+    /// Parse stdin as commands (`/chat`, `/records`, `/stats`, `/caps`,
+    /// `/quit`, ...) instead of sending every line as chat.
+    #[arg(long)]
+    pub command_mode: bool,
+    /// Emit local command responses as JSONL records on stdout.
+    #[arg(long, requires = "command_mode")]
+    pub json: bool,
+}
+
+impl fmt::Debug for JoinTicketArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JoinTicketArgs")
+            .field("ticket", &"<redacted>")
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("after", &self.after)
+            .field("receipt", &self.receipt)
+            .field("command_mode", &self.command_mode)
+            .field("json", &self.json)
+            .finish()
+    }
+}
+
+impl JoinTicketArgs {
+    /// Adapt onto the existing world invitation join. The ticket supplies
+    /// the node, capability, world and release identity; caller options
+    /// cannot override those ticket-bound values.
+    #[must_use]
+    pub fn into_world_join(self) -> WorldJoinArgs {
+        WorldJoinArgs {
+            node: None,
+            capability: None,
+            invitation: Some(self.ticket),
+            receipt: self.receipt,
+            after: self.after,
+            command_mode: self.command_mode,
+            json: self.json,
+            via: WorldVia::Iroh,
+            ssh_host_key: None,
+            world: None,
+            addrs: self.addrs,
+            no_relay: self.no_relay,
+            module_hash: None,
+            release_identity: None,
+        }
+    }
 }
 
 /// The arguments of `id world sshtunnel`, extracted into
@@ -663,6 +868,13 @@ pub struct WorldLogsArgs {
     /// Disable relay servers (direct connection only).
     #[arg(long)]
     pub no_relay: bool,
+    /// Bind the tail's join to this module hash instead of verifying
+    /// the world's signed release first (as for `id world join`).
+    #[arg(long, value_name = "HASH")]
+    pub module_hash: Option<String>,
+    /// With `--module-hash`: the release identity to bind as well.
+    #[arg(long, value_name = "HASH", requires = "module_hash")]
+    pub release_identity: Option<String>,
 }
 
 /// The arguments of `id world stats`, extracted into
@@ -798,6 +1010,91 @@ pub struct WorldIsolationArgs {
     /// other unisolated worlds).
     #[arg(value_parser = ["isolated", "unisolated"])]
     pub mode: String,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// World on the host to change (default: the host's default world).
+    #[arg(long, env = "ID_WORLD")]
+    pub world: Option<String>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+}
+
+/// The arguments of `id world lock` (#21488), extracted into their
+/// own `Args` struct for the same reason as `ServeArgs` (#4751).
+#[derive(Args, Debug)]
+pub struct WorldLockArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// `set` the locks in `--file`, `show` the world's locks, `clear`
+    /// one verb's lock, or `test` one verb's lock against `--subject`
+    /// without changing anything.
+    #[arg(value_parser = ["set", "show", "clear", "test"])]
+    pub action: String,
+    /// The verb to clear or test: `enter`, `use`, `speak`, `build` or
+    /// `delegate`.
+    #[arg(
+        value_parser = ["enter", "use", "speak", "build", "delegate"],
+        required_if_eq_any([("action", "clear"), ("action", "test")])
+    )]
+    pub verb: Option<String>,
+    /// A lock document of `[lock.<verb>]` tables to set, one lock per verb.
+    #[arg(long, required_if_eq("action", "set"))]
+    pub file: Option<PathBuf>,
+    /// For `test`: the account to test the lock against, by its
+    /// directory id, or by petname with `--petnames`.
+    #[arg(long, required_if_eq("action", "test"))]
+    pub subject: Option<String>,
+    /// For `test`: a scope the account's capability would carry, for
+    /// `scope` atoms (repeatable). With none, a `scope` atom fails.
+    #[arg(long = "scope")]
+    pub scopes: Vec<String>,
+    /// A petname journal to resolve petnames with (`{ petname = "…" }`
+    /// atoms and a petname `--subject`). Read locally; petnames never reach the host.
+    #[arg(long, requires = "owner")]
+    pub petnames: Option<PathBuf>,
+    /// Whose petnames to read from `--petnames` (64 hex characters).
+    #[arg(long, requires = "petnames")]
+    pub owner: Option<String>,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// World on the host to change (default: the host's default world).
+    #[arg(long, env = "ID_WORLD")]
+    pub world: Option<String>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+}
+
+/// The arguments of `id world tag` (#21488), extracted into their own
+/// `Args` struct for the same reason as `ServeArgs` (#4751).
+#[derive(Args, Debug)]
+pub struct WorldTagArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// `add` the tag to the account or `remove` it.
+    #[arg(value_parser = ["add", "remove"])]
+    pub action: String,
+    /// The account to tag, by its directory id, or by petname with
+    /// `--petnames`.
+    pub subject: String,
+    /// The tag, such as `muted` or `vip`.
+    pub tag: String,
+    /// A petname journal to resolve the subject with. Read locally;
+    /// petnames never reach the host.
+    #[arg(long, requires = "owner")]
+    pub petnames: Option<PathBuf>,
+    /// Whose petnames to read from `--petnames` (64 hex characters).
+    #[arg(long, requires = "petnames")]
+    pub owner: Option<String>,
     /// Admin secret configured with `serve --world-admin-token`.
     #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
     pub admin_token: String,
@@ -1038,6 +1335,21 @@ pub enum WorldCommand {
         /// one pass. Fails if any shell fails.
         #[arg(long, value_name = "FILE", conflicts_with = "check")]
         check_suite: Option<PathBuf>,
+        /// Emit a machine-readable, evidence-bound suite report.
+        #[arg(long, requires = "check_suite")]
+        json: bool,
+    },
+    /// Preview a saved preflight manifest for the CLI terminal, without joining.
+    Preflight {
+        /// Local JSON manifest to validate and display. No host is contacted.
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+        /// Expected lowercase BLAKE3 digest of the saved manifest.
+        #[arg(long, value_name = "HEX")]
+        expect_manifest_digest: Option<String>,
+        /// Emit one JSON report; no live checks are performed.
+        #[arg(long)]
+        json: bool,
     },
     /// Measure a compiled `.wasm` world program's fuel use, offline.
     ///
@@ -1077,6 +1389,12 @@ pub enum WorldCommand {
     /// worlds (needs the host's admin token). Worlds are isolated by default;
     /// writes never cross worlds.
     Isolation(WorldIsolationArgs),
+    /// Set, show or clear a world's admission locks (needs the host's
+    /// admin token): who may enter, use, speak, build or delegate (#21488).
+    Lock(WorldLockArgs),
+    /// Put a world-held tag on an account, or take it off, for admission
+    /// locks to test (needs the host's admin token).
+    Tag(WorldTagArgs),
     /// Let other unisolated worlds write into a world (needs the host's admin token).
     CrossWorldWrite(WorldCrossWorldWriteArgs),
     /// Force cross-world writes on for an unisolated world, overriding its own
@@ -1162,7 +1480,6 @@ pub enum WorldCommand {
     /// bundle. A program with no matching bundle is recorded in the
     /// world's `template-gaps.json` instead. Local only; no host or
     /// network is contacted.
-    #[cfg(feature = "sandbox")]
     TemplateCreate {
         /// Template file written by `id world template-export`.
         template: PathBuf,
@@ -1193,7 +1510,6 @@ pub enum WorldCommand {
     /// program whose exact bundle is given with `--bundle`, through the
     /// same verification as a sideloaded bundle. Programs still missing
     /// stay recorded. Local only; no host or network is contacted.
-    #[cfg(feature = "sandbox")]
     TemplateResume {
         /// Directory of the template-created world.
         dir: PathBuf,
@@ -1243,6 +1559,10 @@ pub enum WorldCommand {
     /// Inspect or copy a durable world's journal file (F11.12 journal
     /// format management). Local only; no host is contacted.
     Journal(WorldJournalArgs),
+    /// Discover, apply or follow updates to a durable world's installed
+    /// program bundle (#8546). Local only: the world is opened offline
+    /// for one owner act, and no host or registry is contacted.
+    Program(WorldProgramArgs),
     /// Publish a signed world announcement to pkarr relays (#10706).
     ///
     /// Signs with the world key in `--key-file` (an owner-only file,
@@ -1293,6 +1613,24 @@ pub struct WorldAnnounceArgs {
     /// Stay up and republish on the heartbeat until interrupted.
     #[arg(long)]
     pub watch: bool,
+    /// The world's ruleset or facet. Supplying any facts flag enables
+    /// pre-join facts publication and requires all facts fields.
+    #[arg(long)]
+    pub ruleset: Option<String>,
+    /// A capability this world will exercise (repeatable). Each must
+    /// be offered by the selected platform declaration.
+    #[arg(long = "capability")]
+    pub capabilities: Vec<String>,
+    /// Persistence policy: ephemeral, local-durable or replicated-durable.
+    #[arg(long, value_parser = ["ephemeral", "local-durable", "replicated-durable"])]
+    pub persistence_policy: Option<String>,
+    /// Platform declaration to cite: roc-world or gemini.
+    #[arg(long, value_parser = ["roc-world", "gemini"])]
+    pub platform: Option<String>,
+    /// Monotonically increasing facts epoch. Increment it when the
+    /// world's pre-join facts change; defaults to 1 for first publication.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+    pub facts_epoch: Option<u64>,
 }
 
 /// The arguments of `id world lookup` (#10706).
@@ -1304,6 +1642,87 @@ pub struct WorldLookupArgs {
     /// developing-today relay.
     #[arg(long = "relay")]
     pub relays: Vec<String>,
+}
+
+/// The arguments of `id world program`: an owner act on a durable
+/// world's installed program bundle (#8546).
+#[derive(Args, Debug)]
+pub struct WorldProgramArgs {
+    #[command(subcommand)]
+    pub action: ProgramCommand,
+}
+
+/// How a bundle install follows later versions of its program.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramPolicyArg {
+    /// Exactly the installed content hash; nothing changes without a new
+    /// install.
+    Pinned,
+    /// Discover later versions on the install's own (author, name) line.
+    Tracking,
+}
+
+/// What `id world program` does to a durable world's installed bundle.
+#[derive(Subcommand, Debug)]
+pub enum ProgramCommand {
+    /// List which of the given bundle files are later releases of the
+    /// world's installed program line. Changes nothing.
+    Updates {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// A program bundle file to check (repeatable).
+        #[arg(long = "bundle", value_name = "FILE")]
+        bundles: Vec<PathBuf>,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update the world's installed program to a later release from a
+    /// bundle file. The running state carries into the new version. An
+    /// update outside the envelope (a new ABI, wider capabilities) only
+    /// applies with `--approve`; without it nothing changes.
+    Update {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// The program bundle file of the later release.
+        #[arg(long = "bundle", value_name = "FILE")]
+        bundle: PathBuf,
+        /// An author key (64 hex characters) whose bundles the world
+        /// trusts (repeatable). With none, the world keeps no trust list.
+        #[arg(long = "trust-key", value_name = "HEX")]
+        trust_keys: Vec<String>,
+        /// Deterministic seed supplied to the program's initializer.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Approve an update that falls outside the envelope.
+        #[arg(long)]
+        approve: bool,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the world's bundle installs, oldest first, as its journal
+    /// records them: each version, its journal sequence and the policy
+    /// chosen at that install. Reads only; the world is not opened.
+    History {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set how the world's bundle install follows later versions. The
+    /// change is journaled and survives a restart.
+    Policy {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// The policy to set.
+        #[arg(value_enum)]
+        policy: ProgramPolicyArg,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The arguments of `id world journal`: a subcommand over a world

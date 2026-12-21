@@ -35,6 +35,26 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Tables       | `graph_spo`, `graph_pos`, `graph_osp`, `graph_index_meta`. |
 | Sort profile | `address-asc/v1`.                                          |
 
+## The blob object and migration store (`id-store::blob_object_store`)
+
+| Item           | Value                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | `redb` (`crates/id-store/src/blob_object_store.rs` and `crates/id-store/src/blob_migration/mod.rs`).                                                                                                                                    |
+| Schema marker  | `BLOB_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `blob_meta_v1`.                                                                                                                                                 |
+| Core tables (7) | `blob_meta_v1`, `blob_objects_v1`, `blob_by_content_v1` (content-digest refcount index across sibling `BlobObjectV1` envelopes), `blob_by_logical_v1`, `blob_lineage_v1`, `blob_payloads_v1`, `blob_pins_v1` (reserves `migration:` pins). |
+| Migration tables (3) | Additive Pass 4 `id-store::blob_migration` tables (v1-compatible, 10 tables total): `blob_migrations_v1` (`id.blob-migration-record/v1`), `blob_migration_staged_v1` (`id.blob-migration-staged/v1`), `blob_migration_pins_v1` (`id.blob-migration-pin/v1`). |
+| Sealed framing | `IDBM` v1 (`SEALED_BLOB_VERSION = 1`, `SEALED_CIPHER_XCHACHA20_POLY1305 = 1`, XChaCha20Poly1305 + HKDF-SHA256 in `id-core::graph::blob_migration`).                                                                                     |
+| Partition-safe GC | `id-store::graph_gc` (`BlobGcStorage` trait + `PartitionGcBarrier` with 6 `PinHoldReason` variants, wired into `BlobObjectStore::gc_delete_blobs` and atomic `delete_unpinned_blob`).                                                 |
+
+## The graph-native journal and maintenance store (`id-store::graph_journal_store`)
+
+| Item           | Value                                                                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | `redb` (`crates/id-store/src/graph_journal_store.rs` and `crates/id-store/src/graph_journal_maintenance/mod.rs`).                                                                                                                             |
+| Schema marker  | `JOURNAL_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `gj_meta_v1`.                                                                                                                                                      |
+| Core tables (6) | `gj_meta_v1`, `gj_genesis_v1`, `gj_entries_v1`, `gj_by_writer_prev_v1`, `gj_checkpoints_v1`, `gj_high_water_v1`.                                                                                                                             |
+| Maintenance tables (6) | Additive Pass 4 `id-store::graph_journal_maintenance` tables (v1-compatible, 12 tables total): `gj_handovers_v1` (`id.gj-handover-record/v1`), `gj_prune_tombstones_v1` (`id.gj-prune-tombstone/v1`), `gj_retention_pins_v1` (`id.gj-retention-pin/v1`), `gj_writer_fences_v1` (`id.gj-writer-fence/v1`), `gj_fork_resolutions_v1` (`id.gj-fork-resolution/v1`), `gj_fork_archive_v1` (`id.gj-fork-archive/v1`). |
+
 ## Sidecar snapshots
 
 | Item           | Value                                       |
@@ -43,6 +63,14 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Snapshot files | `hash.metadata.<hex digest of content id>`. |
 | Record format  | CBOR records with `RECORD_VERSION = 1`.     |
 | Head domain    | `id.sidecar-head/v1`.                       |
+
+Related links are stored in the sidecar payload addressed by `hash.metadata`,
+with no separate index required to preserve them. The public
+`id_store::related_links` module orders links canonically so input order
+does not change the snapshot ID. Path references are normalized relative to
+their namespace, and unresolved targets remain explicit dangling links on
+rewrite. The [shipped implementation](https://github.com/developing-today/code/pull/13801)
+has conformance coverage for these rules.
 
 ## The event store (id-events)
 
@@ -105,6 +133,23 @@ In addition, the group operation kinds are carried by `id_events::groups` — gr
 | Format       | One JSON `DirectoryEntry` per line. Serde-tagged on the field `entry`, snake_case. Replayed through the same `apply` path as live changes, so replay and live writes cannot diverge in effect. |
 | Secrets rule | Account secrets enter only as SHA-256 digests. The account key domain is `id-account-v1`.                                                                                                      |
 
+### Signed replica log records
+
+The separate [signed directory log](../../crates/id-directory/src/directory_log.rs)
+wraps an entry with its author, Lamport counter, digest, and signature. Its
+JSONL loader parses the outer line, then recomputes the signed body from the
+typed `author`, `lamport`, and `entry` fields. SHA-256 and Ed25519 cover that
+body, not whitespace, key order, or the newline in the outer JSONL record.
+A byte-for-byte copy is still useful for archival provenance; it is not the
+signature check used by this log.
+
+[RFC 7464 JSON text sequences](https://www.rfc-editor.org/rfc/rfc7464.html) use a
+record-separator byte before each JSON text. That is a different framing
+choice from this line-wise loader. Keep the existing signed-body format;
+changing framing would require an explicit adapter and must not silently
+change what a signature covers. This is not a claim that every ID journal uses
+the same signing format.
+
 ### DirectoryEntry kinds: 17
 
 ```text
@@ -143,14 +188,14 @@ The profile is pinned by a conformance vector file; see "Test vectors" below.
 
 No listing, suspension or delisting record kind exists in `crates/id-directory`. That family lives in three other places:
 
-| Location                                                     | Format                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/id-sync/src/registry.rs`                             | Signed registry lists: a canonical-CBOR body with a registry-key Ed25519 signature. Entries are `RegistryEntry{announcement, included_at, registry_seq}`, where `announcement` is verbatim and world-key-signed. Delistings are `Tombstone{world_id, removed_at, reason, registry_seq}`; `reason` is at most 200 characters. The policy statement is at most 2000 characters. Unlisted worlds are refused at inclusion and skipped on import. |
-| `crates/id-caps/src/declaration.rs`                          | Provider declaration lifecycle: `Filed → Admitted → Live → Suspended / Superseded / Stale → Tombstoned`. Suspension is registry state; the provider's contents are unchanged. Signing domains: `id.provider-manifest.v1`, `id.provider-withdrawal.v1`, `id.host-attested-provider:`.                                                                                                                                                          |
-| `crates/id-caps/src/platform_declaration.rs`                 | Platform declaration artefact (#18876): one signed, versioned declaration per platform in the provider format family — ed25519 over a domain-separated canonical encoding (signing domain `id.platform-manifest.v1`), forward-only epochs, offered capabilities checked against the `world_caps` catalogue. V1 declares components + offered capabilities; specializations, companion processes and performance class are named reserved extensions, not fields.                                                                                                                                                          |
-| `crates/id-caps/src/world_facts.rs`                 | Pre-join world facts record (#18843 step 2): one signed, versioned facts record per world in the platform declaration format family — ed25519 over a domain-separated canonical encoding (signing domain `id.world-facts.v1`), forward-only epochs, SHA-256 digest stated on the record (`digest_bytes` is the raw 32 bytes a discovery `facts_hash` binding carries). States operator identity, ruleset/facet, exercised capabilities (catalogue-checked and validated exercised ⊆ offered against the cited platform declaration) and the persistence policy (`ephemeral` / `local-durable` / `replicated-durable`); cites the platform declaration by its digest.                                                                                                                                                          |
-| `crates/id-worlds/src/program_gallery_admission.rs`          | Gallery listing decisions and transparency entries (removal, refusal, reinstatement) behind the routes in [The web UI: pages and HTTP API](web-ui.md).                                                                                                                                                                                                                                                                                        |
-| `crates/id-sync/src/federation/slices/b02_key_revocation.rs` | Key suspension records: operator maintenance suspension, bounded or indefinite.                                                                                                                                                                                                                                                                                                                                                               |
+| Location                                                     | Format                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/id-sync/src/registry.rs`                             | Signed registry lists: a canonical-CBOR body with a registry-key Ed25519 signature. Entries are `RegistryEntry{announcement, included_at, registry_seq}`, where `announcement` is verbatim and world-key-signed. Delistings are `Tombstone{world_id, removed_at, reason, registry_seq}`; `reason` is at most 200 characters. The policy statement is at most 2000 characters. Unlisted worlds are refused at inclusion and skipped on import.                                                                                                                                                                                                                        |
+| `crates/id-caps/src/declaration.rs`                          | Provider declaration lifecycle: `Filed → Admitted → Live → Suspended / Superseded / Stale → Tombstoned`. Suspension is registry state; the provider's contents are unchanged. Signing domains: `id.provider-manifest.v1`, `id.provider-withdrawal.v1`, `id.host-attested-provider:`.                                                                                                                                                                                                                                                                                                                                                                                 |
+| `crates/id-caps/src/platform_declaration.rs`                 | Platform declaration artefact (#18876): one signed, versioned declaration per platform in the provider format family — ed25519 over a domain-separated canonical encoding (signing domain `id.platform-manifest.v1`), forward-only epochs, offered capabilities checked against the `world_caps` catalogue. V1 declares components + offered capabilities; specializations, companion processes and performance class are named reserved extensions, not fields.                                                                                                                                                                                                     |
+| `crates/id-caps/src/world_facts.rs`                          | Pre-join world facts record (#18843 step 2): one signed, versioned facts record per world in the platform declaration format family — ed25519 over a domain-separated canonical encoding (signing domain `id.world-facts.v1`), forward-only epochs, SHA-256 digest stated on the record (`digest_bytes` is the raw 32 bytes a discovery `facts_hash` binding carries). States operator identity, ruleset/facet, exercised capabilities (catalogue-checked and validated exercised ⊆ offered against the cited platform declaration) and the persistence policy (`ephemeral` / `local-durable` / `replicated-durable`); cites the platform declaration by its digest. |
+| `crates/id-worlds/src/program_gallery_admission.rs`          | Gallery listing decisions and transparency entries (removal, refusal, reinstatement) behind the routes in [The web UI: pages and HTTP API](web-ui.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `crates/id-sync/src/federation/slices/b02_key_revocation.rs` | Key suspension records: operator maintenance suspension, bounded or indefinite.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## FileOps and the archive naming rule
 
@@ -203,7 +248,7 @@ The hosted Worker's `UserDO` (see [The hosted Worker API](hosted-worker.md)) use
 | Tables                                                                                                                                                 | Group                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `meta`, `kv`, `blobs`                                                                                                                                  | Core object state: metadata, per-user KV, blob references.                                           |
-| `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta` | The bridge store: the signed-object sync peer state, mirroring the native event store's table roles. |
+| `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, `bridge_ws_sessions` | The bridge store: the signed-object sync peer state (mirroring the native event store's table roles) plus persisted bridge WebSocket session state. |
 
 Two related proof-of-concept schemas, neither a production format:
 
@@ -274,6 +319,70 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 | Array address format (id-core)   | `FORMAT_VERSION 0x01`.                                                                                                                                        |
 | Typed value format (id-core)     | `FORMAT_VERSION 0x02`.                                                                                                                                        |
 | Config schema                    | `id-config` version `1`, plus the negotiation transcript domain `id-config/negotiation-transcript/v1`; see [Configuration and environment](configuration.md). |
+| Distributed lease & `QuotaCap` domains (`id-core::jini_lease`, `id-caps::quota_cap`) | NUL-terminated signing/digest domains `id.lease.v1`, `id.lease.cancel.v1`, `id.lease.delegate.v1` (plus digest domains) and `id.quota_cap.{v1,digest.v1}`. |
+| Blob migration framing & domains (`id-core::graph::blob_migration`) | Magic `IDBM` v1 (`SEALED_BLOB_VERSION = 1`, `SEALED_CIPHER_XCHACHA20_POLY1305 = 1`); NUL-terminated domains `id.blob-migration.{plan,waiver,receipt,plan-digest,waiver-digest,receipt-digest,aead-salt,aead-key-info,aead-nonce-info,aead-aad,coaf-locator}.v1`. |
+| Journal handover domains (`id-core::graph::journal_handover`) | NUL-terminated domains `id.journal-handover.{outgoing-auth,incoming-ack,prune-tombstone,handover-id,tombstone-id,policy-digest,anchor-digest}.v1`. |
+| Journal reconciliation domains (`id-core::graph::journal_reconcile`) | NUL-terminated domains `id.journal-reconcile.{fork-proof-digest,branch-digest,report-digest,scope-digest,archived-receipt-digest,reintegration-plan-digest,resolution,resolution-id}.v1`. |
+| Pre-flight synthesis media type & domains (`id-caps::session_synth`) | HTTP/Gemini JSON media type `application/vnd.id.preflight+json; version=1`, plus 5 NUL-terminated digest/signing domains. |
+
+## Distributed lease conformance
+
+The [lease codec](../../crates/id-core/src/jini_lease/codec.rs) accepts closed,
+canonical CBOR maps. Wire records express durations in milliseconds, not a
+wall-clock expiration timestamp. After receipt, anchor the granted duration
+once to the caller's local monotonic clock. Do not interpret its deadline as a
+portable timestamp.
+
+| Boundary | Expected result |
+| --- | --- |
+| Canonical signed token | Verify, decode and re-encode to the same bytes. Cancellation records and renewal delegates have separate round-trip cases. |
+| Noncanonical CBOR or trailing bytes | Return `LeaseError::Cbor` with the canonical codec's reason, such as `KeysOutOfOrder` or `TrailingBytes`. |
+| Well-formed unsigned schema version other than 1 | Return `LeaseError::UnsupportedVersion`, not a framing error. |
+| Additional field in a closed map | Return `LeaseError::UnknownField`; a receiver does not silently ignore an unsupported field. |
+| Optional renewal delegate absent vs. explicit null | Omission is valid. An explicitly null value returns `LeaseError::InvalidField`. |
+| Monotonic instant at the grant or just before the deadline | Active. The interval includes the grant and excludes the deadline. |
+| Monotonic instant at the deadline | Expired, with zero remaining milliseconds. |
+| Monotonic instant before the grant | Not active. Remaining time is capped at the granted duration; renewal reports `MonotonicClockRegression`. |
+| Deadline addition overflows | Saturate at `u64::MAX`; that instant is still outside the active interval. |
+| Fence epoch at zero, behind the current epoch, or incremented past the maximum | Return `InvalidEpoch`, `StaleEpoch`, or `EpochOverflow`, respectively. |
+
+The exact witnesses are in the [lease tests](../../crates/id-core/src/jini_lease/tests.rs):
+`canonical_cbor_strict_decoding_and_tamper_detection`,
+`local_lease_window_boundaries_saturation_and_regression`,
+`wire_format_has_zero_wall_clock_timestamps_and_clock_skew_immunity`, and
+`lease_fence_monotonicity_stale_rejection_and_u64_max_overflow`. Run
+`cargo test --locked -p id-core --lib jini_lease::` from `pkgs/id` on the
+[Fleet runner](../../../../pkgs/fleet/doc/agents/remote-build-and-test.md).
+These cases describe the library boundary, not live host lease enforcement
+or a guarantee that network delays are bounded.
+
+## Sealed blob migration conformance
+
+The [IDBM payload codec](../../crates/id-core/src/graph/blob_migration/crypto.rs)
+is distinct from the [store's migration metadata codec](../../crates/id-store/src/blob_migration/codec.rs).
+The former is a binary authenticated payload; the latter stores plans, staged
+artifacts and pins as closed canonical CBOR records. Do not parse one as the
+other.
+
+| Wire region | Meaning |
+| --- | --- |
+| Bytes 0–7 | IDBM magic, version, cipher suite, encryption profile and reserved byte. |
+| Bytes 8–39 | Big-endian encryption epoch and 24-byte nonce. |
+| From byte 40 | Ciphertext followed by its 16-byte authentication tag. |
+
+| Boundary | Expected result and witness |
+| --- | --- |
+| Header too short or inconsistent with the expected encryption binding | `InvalidSealedFormat`, not an unsupported migration-plan schema. See `zero_key_receipt_and_verify_reject_plaintext_substitution_and_framing_violations`. |
+| Well-framed ciphertext or associated context fails authentication | Reject opening. The authentication tag is not an independent checksum, and a content hash does not replace context authentication. See `aead_tamper_aad_mismatch_and_zero_key_rejected`. |
+| Multiple authorized epoch rotations | Each verified migration keeps its own lineage link and preserves the logical object. See `multi_hop_aead_rotation_chain_and_lineage_graph`. |
+| Restart after plan or stage, before commit | The source remains intact and the migration can be recovered. See `crash_after_planned_and_crash_after_staged_recover_cleanly`. |
+| Staged payload bytes fail verification | Refuse commit without writing the target. See `commit_migration_rejects_corrupted_staged_payload_bytes_without_writing_target`. |
+
+The first three cases live in the [core migration tests](../../crates/id-core/src/graph/blob_migration/tests.rs);
+the last two are in the [store migration tests](../../crates/id-store/src/blob_migration/tests.rs).
+Run the `blob_migration::` library filter in `id-core` and `id-store` separately
+on Fleet. These tests cover codec and local durable state boundaries, not live
+cross-host key rotation or the deletion of previously distributed copies.
 
 ## Test vectors
 
@@ -284,7 +393,7 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 | `schema.json`                     | A JSON Schema (draft 2020-12) titled "ID/Atlas shared conformance test vectors", with `schema_version` const `1`. `port_kind` is one of `record_store`, `blob_store`, `event_log`, `world_store`, `object_bucket`, `message_stream`, `request_transport`. Operations are `negotiate`, `append`, `read`, `ack`. Negotiation outcomes are `granted`, `unsupported_capability`, `version_mismatch`. |
 | `atlas-content-hash-v1.json`      | `"schema": "atlas-content-hash-compatibility-v1"`. It records the Atlas `chunks.content_hash` field as `producer_unavailable` with empty vectors, and states the interop claim verbatim: "forbidden: do not equate Atlas chunks.content_hash with any ID ContentId profile".                                                                                                                     |
 | `legacy-artifact-signatures.json` | `"schema": "id-atlas-signed-artifact-profiles/v1"`. It pins the legacy `id-artifact-serde-json` signed-bytes definition, the SHA-256 hash rule and the Ed25519 signature rule, using a test-only Ed25519 key (seed = 32 × `0x07`). The file itself warns that this key is never a production key.                                                                                                |
-| `vfs-location-v1.json`            | `"profile": "atlas.vfs-location/v1"`. The golden vectors for the VFS location-record profile v1 (#14177): named records whose typed `LocationView` projections the `id-core` `vfs_location` reading is checked against. The file's own note says expectations are regenerated only by hand review against the profile note.                                                                                                                  |
+| `vfs-location-v1.json`            | `"profile": "atlas.vfs-location/v1"`. The golden vectors for the VFS location-record profile v1 (#14177): named records whose typed `LocationView` projections the `id-core` `vfs_location` reading is checked against. The file's own note says expectations are regenerated only by hand review against the profile note.                                                                      |
 
 ## `id compact`: event-store compaction
 

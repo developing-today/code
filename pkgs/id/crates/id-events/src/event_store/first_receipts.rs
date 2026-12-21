@@ -258,7 +258,10 @@ mod tests {
         let event = chain.set(subject(), "a");
         store.ingest(&event.bytes, 1_000).unwrap();
         let again = store.ingest(&event.bytes, 9_999).unwrap();
-        assert!(matches!(again, crate::event_store::Ingest::Duplicate { .. }));
+        assert!(matches!(
+            again,
+            crate::event_store::Ingest::Duplicate { .. }
+        ));
         assert_eq!(store.first_receipt(&event.id).unwrap(), Some(1_000));
     }
 
@@ -290,9 +293,7 @@ mod tests {
         store.ingest(&late.bytes, 2_000).unwrap();
         store.ingest(&early.bytes, 1_000).unwrap();
         let legacy = Hash::digest(b"first-receipts-legacy-event");
-        let snapshot = store
-            .first_receipts(&[late.id, early.id, legacy])
-            .unwrap();
+        let snapshot = store.first_receipts(&[late.id, early.id, legacy]).unwrap();
         assert_eq!(snapshot.len(), 2);
         assert_eq!(snapshot.get(&legacy), None);
         assert_eq!(

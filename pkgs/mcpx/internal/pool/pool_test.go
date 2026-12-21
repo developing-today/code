@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
@@ -385,6 +386,54 @@ func TestCrashRespawnNotRefusedByCooldown(t *testing.T) {
 	}
 }
 
+func TestAcquireRetriesTransientAlreadyAttachedSupervisor(t *testing.T) {
+	bin := testsupport.FakeMCPBinary(t)
+	stateDir := t.TempDir()
+	held, err := mcpclient.NewSupervised(mcpclient.SupervisedOptions{
+		Name:       "fake",
+		Instance:   "session:same",
+		StateDir:   stateDir,
+		Command:    bin,
+		InheritEnv: true,
+	})
+	if err != nil {
+		t.Fatalf("start the initially attached supervisor: %v", err)
+	}
+	supervised := true
+	p := pool.New(resolved(t, bin, &config.Extras{
+		Sharing:    config.SharingShared,
+		Scope:      config.ScopeSession,
+		Max:        2,
+		Supervised: &supervised,
+	}))
+	p.StateDir = stateDir
+	defer func() {
+		p.Close()
+		_ = held.Close()
+		if pid := held.PID(); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) && syscall.Kill(pid, 0) == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}()
+
+	// Oracle: acquisition succeeds after the predecessor releases its attach slot,
+	// rather than recording a transient refusal as a pool-wide start failure.
+	// A predecessor can still hold the supervisor's single attach slot
+	// briefly after the pool has retired its instance. Releasing it while
+	// this acquire retries must let the same scope start without earning a
+	// pool-wide restart cooldown.
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = held.Close()
+	}()
+	if _, err := p.Call(context.Background(), config.ResolvedScope{Key: "session:same"}, "echo", map[string]any{"message": "ready"}); err != nil {
+		t.Fatalf("acquire after the predecessor detaches: %v", err)
+	}
+}
+
 func TestToolErrorsPropagate(t *testing.T) {
 	bin := testsupport.FakeMCPBinary(t)
 	p := pool.New(resolved(t, bin, &config.Extras{Sharing: config.SharingShared, Scope: config.ScopeGlobal}))
@@ -741,5 +790,63 @@ func TestReleaseKeyStopsOnlyThatKey(t *testing.T) {
 	}
 	if st := p.Status(); st.Live != 1 {
 		t.Fatalf("releasing one key must not touch the other: %d live", st.Live)
+	}
+}
+
+func TestAcquireDoesNotLeakInstanceWhenClosedDuringStart(t *testing.T) {
+	// Regression for #26579: if Close/CloseDrainedWithin runs while an acquire
+	// is inside startLane (e.g. background WarmAsync during daemon shutdown),
+	// the newly started instance must be closed and rejected rather than
+	// appended to the closed pool.
+	bin := testsupport.FakeMCPBinary(t)
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	release := filepath.Join(dir, "release")
+	wrapper := filepath.Join(dir, "slow-fake.sh")
+	script := fmt.Sprintf("#!/bin/sh\ntouch %q\nwhile [ ! -f %q ]; do sleep 0.02; done\nexec %q \"$@\"\n",
+		started, release, bin)
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := pool.New(resolved(t, wrapper, &config.Extras{
+		Sharing: config.SharingShared,
+		Scope:   config.ScopeGlobal,
+		Max:     1,
+	}))
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p.Call(context.Background(), config.ResolvedScope{Key: ""}, "echo", map[string]any{"message": "hi"})
+		errCh <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatal("wrapper never started")
+	}
+
+	// Close the pool while startLane is still in flight, then let the child proceed.
+	p.CloseDrainedWithin(time.Second)
+	p.WaitDrained()
+	if err := os.WriteFile(release, []byte("go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("expected acquire on closed pool to fail")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("acquire did not return after pool closed")
+	}
+	if st := p.Status(); st.Live != 0 {
+		t.Fatalf("closed pool leaked %d live instance(s)", st.Live)
 	}
 }

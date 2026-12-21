@@ -73,11 +73,7 @@ describe("shared_comments backfill", () => {
       },
     };
 
-    const report = await backfillCommentsToRemote(
-      [comment("already", "same"), comment("new", "source")],
-      remote,
-      true,
-    );
+    const report = await backfillCommentsToRemote([comment("already", "same"), comment("new", "source")], remote, true);
 
     expect(report).toMatchObject({ mode: "apply", sourceCount: 2, alreadyPresent: 1, imported: 1, verified: true });
     expect(writes).toBe(1);

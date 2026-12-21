@@ -30,7 +30,8 @@ import core_app  # noqa: E402  (puts the D5 fixtures on sys.path)
 import terminal  # noqa: E402
 
 RENDERER = (
-    _HERE.parents[1] / "pkgs/id/crates/id-web/src/default_home_routes/d5_graph_renderer.js"
+    _HERE.parents[1]
+    / "pkgs/id/crates/id-web/src/default_home_routes/d5_graph_renderer.js"
 )
 MAX_FRAMES = 32  # refocus targets the page carries
 WIDTH, HEIGHT = 640, 480

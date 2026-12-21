@@ -42,6 +42,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::contracts::WorkRef;
 use super::priority::{CandidateKey, PriorityError, PriorityProfile, compare_candidates};
 
+/// SEL-03: the versioned exploration profile and fixed-mass sampler.
+pub mod exploration;
+
 /// One eligible candidate, in the order the normal selection
 /// comparator produced (effective urgency ascending, then exact
 /// peer rank, creation time, canonical identity — #9204). The

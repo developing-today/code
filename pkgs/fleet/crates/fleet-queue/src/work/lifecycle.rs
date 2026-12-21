@@ -1050,10 +1050,7 @@ pub trait ClaimPort {
 /// `work inspect` uses.
 pub trait InspectPort {
     /// Resolve one ref to its inspection, or the lookup's refusal.
-    fn inspect(
-        &mut self,
-        work_ref: &WorkRef,
-    ) -> Result<InspectedWork, WorkInspectionLookupError>;
+    fn inspect(&mut self, work_ref: &WorkRef) -> Result<InspectedWork, WorkInspectionLookupError>;
 }
 
 /// An inspection plus the work version read with it.
@@ -1231,10 +1228,14 @@ fn finish_claim(
                 let result = hydrate_port.hydrate(&work, mode);
                 match result.status {
                     HydrationStatus::Complete => {
-                        receipt.steps.push(step(ReceiptStepKind::Hydrate, "complete"));
+                        receipt
+                            .steps
+                            .push(step(ReceiptStepKind::Hydrate, "complete"));
                     }
                     HydrationStatus::Partial => {
-                        receipt.steps.push(step(ReceiptStepKind::Hydrate, "partial"));
+                        receipt
+                            .steps
+                            .push(step(ReceiptStepKind::Hydrate, "partial"));
                         receipt.outcome = Outcome::Partial;
                         receipt.code = Some("hydration_partial".to_string());
                         receipt.hydration_generation = Some(result.current_generation);
@@ -1311,7 +1312,9 @@ pub fn work_next(
     if !options.claim {
         match claim_port.preview(&request) {
             Some(preview) => {
-                receipt.steps.push(step(ReceiptStepKind::Preview, "previewed"));
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::Preview, "previewed"));
                 receipt.preview = Some(preview);
                 receipt.outcome = Outcome::Accepted;
             }
@@ -1335,9 +1338,7 @@ pub fn work_next(
         match claim_port.claim_intent(&intent) {
             // A stale exploration result returns to normal selection
             // once, and never claims a second sampled candidate.
-            ClaimOutcome::Refused { code } if code == "stale_item" => {
-                claim_port.pick(&request)
-            }
+            ClaimOutcome::Refused { code } if code == "stale_item" => claim_port.pick(&request),
             other => other,
         }
     } else {
@@ -1422,10 +1423,14 @@ pub fn work_open(
         let result = hydrate_port.hydrate(work_ref, mode);
         match result.status {
             HydrationStatus::Complete => {
-                receipt.steps.push(step(ReceiptStepKind::Hydrate, "complete"));
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::Hydrate, "complete"));
             }
             HydrationStatus::Partial => {
-                receipt.steps.push(step(ReceiptStepKind::Hydrate, "partial"));
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::Hydrate, "partial"));
                 receipt.outcome = Outcome::Partial;
                 receipt.code = Some("hydration_partial".to_string());
                 receipt.hydration_generation = Some(result.current_generation);
@@ -1678,15 +1683,18 @@ pub fn work_lifecycle(
     // Gates that precede every effect: authorization, the fence the
     // caller read, and the transition table itself.
     if !options.actor_authorized {
-        refuse(&mut receipt, ReceiptStepKind::Transition, "unauthorized_actor");
+        refuse(
+            &mut receipt,
+            ReceiptStepKind::Transition,
+            "unauthorized_actor",
+        );
         return finish(port, receipt);
     }
     if let Some(expected) = options.expected_lease_generation {
         if Some(expected) != record.lease_generation {
-            receipt.steps.push(step(
-                ReceiptStepKind::Transition,
-                "stale_lease_generation",
-            ));
+            receipt
+                .steps
+                .push(step(ReceiptStepKind::Transition, "stale_lease_generation"));
             receipt.outcome = Outcome::Conflict;
             receipt.code = Some("stale_lease_generation".to_string());
             return finish(port, receipt);
@@ -1695,7 +1703,11 @@ pub fn work_lifecycle(
     let target = options.verb.target(record.state, record.owner.is_some());
     if let Some(to) = target {
         if to != record.state && !is_valid_transition(record.state, to) {
-            refuse(&mut receipt, ReceiptStepKind::Transition, "invalid_transition");
+            refuse(
+                &mut receipt,
+                ReceiptStepKind::Transition,
+                "invalid_transition",
+            );
             return finish(port, receipt);
         }
     }
@@ -1718,7 +1730,11 @@ pub fn work_lifecycle(
         }
         LifecycleVerb::Handoff => {
             if options.to_worker.as_deref().unwrap_or("").trim().is_empty() {
-                refuse(&mut receipt, ReceiptStepKind::TransferLease, "handoff_target_required");
+                refuse(
+                    &mut receipt,
+                    ReceiptStepKind::TransferLease,
+                    "handoff_target_required",
+                );
                 return finish(port, receipt);
             }
         }
@@ -1810,25 +1826,31 @@ pub fn work_lifecycle(
                     receipt.state_after = to;
                 }
                 TransitionAck::DeliveredUnacknowledged => {
-                    receipt
-                        .steps
-                        .push(step(ReceiptStepKind::Transition, "delivered_unacknowledged"));
+                    receipt.steps.push(step(
+                        ReceiptStepKind::Transition,
+                        "delivered_unacknowledged",
+                    ));
                     receipt.outcome = Outcome::Uncertain;
                     receipt.code = Some("transition_unacknowledged".to_string());
                     return finish(port, receipt);
                 }
                 TransitionAck::AcknowledgedNotStarted => {
                     receipt.execution.acknowledged = true;
-                    receipt
-                        .steps
-                        .push(step(ReceiptStepKind::Transition, "acknowledged_not_started"));
+                    receipt.steps.push(step(
+                        ReceiptStepKind::Transition,
+                        "acknowledged_not_started",
+                    ));
                     receipt.outcome = Outcome::Partial;
                     receipt.code = Some("transition_not_started".to_string());
                     receipt.state_after = to;
                     return finish(port, receipt);
                 }
                 TransitionAck::Refused => {
-                    refuse(&mut receipt, ReceiptStepKind::Transition, "transition_refused");
+                    refuse(
+                        &mut receipt,
+                        ReceiptStepKind::Transition,
+                        "transition_refused",
+                    );
                     return finish(port, receipt);
                 }
             }
@@ -1878,7 +1900,9 @@ pub fn work_lifecycle(
         LifecycleVerb::Handoff => {
             let to_worker = options.to_worker.as_deref().expect("checked above");
             match port.transfer_lease(&record.work, to_worker) {
-                Some(new_generation) if record.lease_generation.is_none_or(|g| new_generation > g) => {
+                Some(new_generation)
+                    if record.lease_generation.is_none_or(|g| new_generation > g) =>
+                {
                     receipt
                         .steps
                         .push(step(ReceiptStepKind::TransferLease, "transferred"));
@@ -3067,10 +3091,7 @@ mod cli04_tests {
             &options,
         );
         assert_eq!(receipt.outcome, Outcome::Conflict);
-        assert_eq!(
-            receipt.code.as_deref(),
-            Some("expected_version_mismatch")
-        );
+        assert_eq!(receipt.code.as_deref(), Some("expected_version_mismatch"));
         assert!(claim.intent_calls.is_empty());
     }
 
@@ -3202,7 +3223,7 @@ mod cli04_tests {
 #[cfg(test)]
 mod cli05_tests {
     use super::super::journal::{
-        CommitRef, JournalVisibility, TestState, CHECKPOINT_SCHEMA_VERSION,
+        CHECKPOINT_SCHEMA_VERSION, CommitRef, JournalVisibility, TestState,
     };
     use super::*;
 

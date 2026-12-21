@@ -17,7 +17,11 @@ use id_core::boundary::EnforcementPoint;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_directory::directory::BoundaryGate;
 
+pub(crate) mod admission_locks;
+pub(crate) mod charter;
 mod checkpoint_parts;
+mod governance_grants;
+mod governance_replay;
 mod operations;
 
 use checkpoint_parts::{
@@ -139,6 +143,9 @@ pub struct WorldCore {
     /// policy. Re-emitted by checkpoints so durable template metadata survives
     /// journal compaction.
     pub(crate) template_roles: Vec<crate::world_template::RoleDefinition>,
+    /// Accounts expelled from the world (#18842): no capability acting for
+    /// one may be minted until an admission lifts the expulsion.
+    pub(crate) expelled: BTreeMap<String, Expulsion>,
     /// The world's blob set (#1062): content address (the blob's
     /// iroh-blobs hash as lowercase hex) to content bytes. Bounded
     /// by the `MAX_BLOB_*` caps; every mutation is journaled before
@@ -196,6 +203,17 @@ pub struct WorldCore {
     /// Events committed since the journal last started from a checkpoint.
     pub(crate) since_checkpoint: u64,
     pub(crate) capabilities: HashMap<u64, CapabilityRecord>,
+    /// Explicit immutable governance assignments; absence grants nothing.
+    pub(crate) governance_grants: BTreeMap<u64, governance_grants::GovernanceGrant>,
+    /// The world domain's admission locks, by verb (#21488). A verb with no
+    /// lock admits whoever the scope check admits.
+    pub(crate) admission_locks:
+        BTreeMap<id_caps::admission_lock::Verb, admission_locks::StoredLock>,
+    /// Tags the world has put on accounts (#21488), by account. Tags carry
+    /// no authority; locks read them.
+    pub(crate) tags: BTreeMap<String, BTreeSet<String>>,
+    /// The world charter's adoptions that can still be in force (#21495).
+    pub(crate) charters: charter::Charters,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -504,6 +522,7 @@ impl WorldCore {
             schedules: BTreeMap::new(),
             kv: BTreeMap::new(),
             template_roles: Vec::new(),
+            expelled: BTreeMap::new(),
             blobs: BTreeMap::new(),
             http_fetch_sources: None,
             http_fetch_captures: Vec::new(),
@@ -520,6 +539,10 @@ impl WorldCore {
             file_write_override: false,
             since_checkpoint: 0,
             capabilities: HashMap::new(),
+            governance_grants: BTreeMap::new(),
+            admission_locks: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            charters: charter::Charters::default(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
             chat_refusal_journaled: HashMap::new(),
@@ -571,7 +594,9 @@ impl WorldCore {
     /// Fails if the journal belongs to another world, uses an unknown
     /// version, or is internally inconsistent (out-of-order sequences,
     /// unknown participants, malformed digests). A bad journal is refused,
-    /// never partially applied.
+    /// never partially applied. Writer restore reports synthesized
+    /// process-restart leaves separately in `RestoredWorld::recovery_events`
+    /// so the durable opener can append them before serving replication.
     pub fn restore(
         world_id: impl Into<String>,
         limits: WorldLimits,
@@ -653,6 +678,7 @@ impl WorldCore {
         let mut core = Self::new(world_id, limits)?;
         let mut program = None;
         let mut replay = Vec::new();
+        let mut recovery_events = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
         // The install a `ProgramStateCarried` entry may still attach to
         // (#8546): its sequence and the module it replaced. Only the
@@ -729,6 +755,7 @@ impl WorldCore {
                     core,
                     program,
                     replay,
+                    recovery_events,
                     presence: BTreeMap::new(),
                 });
             }
@@ -978,9 +1005,13 @@ impl WorldCore {
                 } => {
                     if inherited_revocations.remove(&participant_id) {
                         // Revoked with an ancestor before this checkpointed
-                        // entry was read: keep the time the entry carries.
+                        // entry was read: keep the time and the revoker the
+                        // entry carries. A capability revoked directly
+                        // before its ancestor names its own revoker (#21336);
+                        // one revoked only with its ancestor carries `None`.
                         if let Some(record) = core.capabilities.get_mut(&participant_id) {
                             record.revoked_at = revoked_at;
+                            record.revoked_by = by;
                         }
                     } else {
                         ensure!(
@@ -1154,6 +1185,14 @@ impl WorldCore {
                         capture_lifetime_ms,
                     });
                 }
+                entry @ (JournalEntry::Expelled { .. }
+                | JournalEntry::Admitted { .. }
+                | JournalEntry::LockSet { .. }
+                | JournalEntry::LockCleared { .. }
+                | JournalEntry::TagAdded { .. }
+                | JournalEntry::TagRemoved { .. }
+                | JournalEntry::GovernanceGranted { .. }
+                | JournalEntry::CharterAdopted { .. }) => core.restore_governance_entry(entry)?,
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -1627,6 +1666,26 @@ impl WorldCore {
                     installed.snapshot = Some(snapshot);
                     replay.clear();
                 }
+                // The owner's policy change (#8546) applies to the install
+                // record of the active bundle install it names.
+                JournalEntry::InstallPolicySet {
+                    module_hash,
+                    policy,
+                } => {
+                    ensure!(
+                        core.active_module_hash.as_deref() == Some(module_hash.as_str()),
+                        "install policy names a module that is not the active install"
+                    );
+                    let Some(ModuleProvenance::Bundle(record)) =
+                        core.active_module_provenance.as_mut()
+                    else {
+                        anyhow::bail!("install policy follows an install with no bundle record");
+                    };
+                    record.policy = policy;
+                    if let Some(installed) = program.as_mut() {
+                        installed.provenance = core.active_module_provenance.clone();
+                    }
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
                 // Audit-only (#18853): the refusal record changes no
@@ -2008,16 +2067,16 @@ impl WorldCore {
                 let name = core
                     .participant(participant)
                     .map_or_else(|| participant.to_string(), |p| p.display_name);
-                replay.push(WorldEvent {
+                let event = WorldEvent {
                     sequence: 0,
                     participant_id: 0,
                     kind: WorldEventKind::System {
                         event: presence_event(participant, &name, false),
                     },
-                });
-                if let Some(event) = replay.last() {
-                    core.record_admin_history(event.clone());
-                }
+                };
+                replay.push(event.clone());
+                recovery_events.push(event.clone());
+                core.record_admin_history(event);
             }
         }
         let presence = if preserve_presence {
@@ -2031,6 +2090,7 @@ impl WorldCore {
             core,
             program,
             replay,
+            recovery_events,
             presence,
         })
     }
@@ -2203,6 +2263,10 @@ impl WorldCore {
                 roles: self.template_roles.clone(),
             });
         }
+        entries.extend(self.expulsion_entries());
+        entries.extend(self.governance_grant_entries());
+        entries.extend(self.admission_entries());
+        entries.extend(self.charter_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {

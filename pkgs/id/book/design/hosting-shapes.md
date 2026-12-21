@@ -10,12 +10,12 @@ The filing of #18848 named three shapes — solo self-host, small-group host, ho
 
 One world package runs in every shape. What changes between shapes is who operates the host, what the backstop is, and which platform obligations matter most — never the world's identity, journal or capability rules.
 
-| # | Shape | Who runs it |
-| - | ----- | ----------- |
-| 1 | **Solo server** — a simple server on the user's own machine | the world's owner |
-| 2 | **Friend by ticket** — a friend connects by iroh ticket to a home-hosted world | the owner, plus guests |
-| 3 | **Community hub** — a hub hosts many worlds for a community | a community operator |
-| 4 | **Hosted backstop / central** — the Cloudflare Worker + per-tenant Durable Object plane, up to a big central deployment | the platform operator |
+| #   | Shape                                                                                                                   | Who runs it            |
+| --- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| 1   | **Solo server** — a simple server on the user's own machine                                                             | the world's owner      |
+| 2   | **Friend by ticket** — a friend connects by iroh ticket to a home-hosted world                                          | the owner, plus guests |
+| 3   | **Community hub** — a hub hosts many worlds for a community                                                             | a community operator   |
+| 4   | **Hosted backstop / central** — the Cloudflare Worker + per-tenant Durable Object plane, up to a big central deployment | the platform operator  |
 
 ## What the platform owes each shape
 

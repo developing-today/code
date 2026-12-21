@@ -24,9 +24,9 @@ use fleet_secrets::reconcile::contract::{
 };
 use fleet_secrets::reconcile::journal::SecrecyScan;
 use fleet_secrets::reconcile::report::{
+    FakeSummaryStore, LayoutError, MirrorFailure, MirrorOutcome, StoreFailure, SummaryStore,
     diff_runs, fold_runs, is_summary_item, item_history, layout, mirror_run_summary,
-    mirror_summary, report, sidecar_name, summaries_due, summary_name, FakeSummaryStore,
-    LayoutError, MirrorFailure, MirrorOutcome, StoreFailure, SummaryStore,
+    mirror_summary, report, sidecar_name, summaries_due, summary_name,
 };
 
 const JOURNAL: &str = "journal-alpha";

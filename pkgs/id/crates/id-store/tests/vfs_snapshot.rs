@@ -17,6 +17,11 @@
 //!   rejected; a manifest without `offline` linkage is rejected; an
 //!   export whose rows do not digest to the manifest's `projection`
 //!   is refused.
+//! - **Required columns.** A snapshot whose `observed_at` or
+//!   `asserted_generation` holds a NULL (the column written as
+//!   nullable, as a foreign or buggy writer could) is rejected naming
+//!   the column, never read as a fabricated value (#20420); the same
+//!   nullable rewrite without a NULL reads back unchanged.
 //! - **No serving dependency.** No serving source (`vfs_rows`,
 //!   `vfs_rebuild`, `vfs_projector`, `location_index`) names this
 //!   module or Parquet: the serving/cold boundary is a dependency
@@ -27,6 +32,12 @@
 mod vfs_fixture;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use arrow_array::{Array, Int64Array, RecordBatch};
+use arrow_schema::{Field, Schema};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_writer::ArrowWriter;
 
 use id_core::hash_profile::ProfileDispatch;
 use proptest::prelude::*;
@@ -66,15 +77,7 @@ impl Harness {
         for record in records {
             publish(&mut self.bucket, &self.layout, record).unwrap();
         }
-        run(
-            &mut self.store,
-            NAMESPACE,
-            TENANT,
-            records,
-            1,
-            &dispatch(),
-        )
-        .unwrap();
+        run(&mut self.store, NAMESPACE, TENANT, records, 1, &dispatch()).unwrap();
     }
 
     fn seal(&mut self) -> EpochKey {
@@ -156,7 +159,10 @@ fn golden_m0_snapshot_matches_manifest_and_scans_empty() {
     // Verification passes once the linkage is on the manifest.
     let mut linked = manifest.clone();
     linked.offline = Some(export.offline.clone());
-    assert_eq!(verify_snapshot(&export.bytes, &linked).unwrap(), rebuilt.rows);
+    assert_eq!(
+        verify_snapshot(&export.bytes, &linked).unwrap(),
+        rebuilt.rows
+    );
     // The orphan scan is empty at M0.
     let read = read_snapshot(&export.bytes).unwrap();
     assert_eq!(
@@ -176,7 +182,10 @@ fn golden_m1_snapshot_matches_manifest_and_scans_empty() {
     assert_eq!(export.rows, 7);
     let mut linked = manifest.clone();
     linked.offline = Some(export.offline.clone());
-    assert_eq!(verify_snapshot(&export.bytes, &linked).unwrap(), rebuilt.rows);
+    assert_eq!(
+        verify_snapshot(&export.bytes, &linked).unwrap(),
+        rebuilt.rows
+    );
     let read = read_snapshot(&export.bytes).unwrap();
     assert_eq!(orphan_scan(&read, NAMESPACE, TENANT, &m1), Vec::new());
 }
@@ -223,7 +232,10 @@ fn golden_extension_all_deleted_yields_one_candidate() {
     let candidates = orphan_scan(&read, NAMESPACE, TENANT, &m2);
     assert_eq!(candidates.len(), 1, "{candidates:?}");
     let candidate = &candidates[0];
-    assert_eq!(candidate.content_id, vector("laptop-photos").content.to_string());
+    assert_eq!(
+        candidate.content_id,
+        vector("laptop-photos").content.to_string()
+    );
     assert_eq!(candidate.tenant_scope, TENANT);
     assert_eq!(candidate.location_rows, 6);
     assert_eq!(candidate.class, OrphanClass::AllDeleted);
@@ -277,6 +289,77 @@ fn export_refuses_rows_that_do_not_match_the_manifest() {
         export_snapshot(&harness.layout, manifest, &at_m0.rows),
         Err(SnapshotError::ProjectionMismatch { .. })
     ));
+}
+
+/// Rewrites an exported snapshot with `column` marked nullable, as a
+/// foreign or buggy writer could, putting NULL in its first row when
+/// `null_first` is set. Every other column and value is unchanged.
+fn rewrite_nullable(bytes: &[u8], column: &str, null_first: bool) -> Vec<u8> {
+    let mut batches: Vec<RecordBatch> =
+        ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(bytes))
+            .unwrap()
+            .build()
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+    assert_eq!(batches.len(), 1);
+    let batch = batches.remove(0);
+    let schema = batch.schema();
+    let index = schema.index_of(column).unwrap();
+    let fields: Vec<Field> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(at, field)| {
+            field
+                .as_ref()
+                .clone()
+                .with_nullable(at == index || field.is_nullable())
+        })
+        .collect();
+    let original = batch
+        .column(index)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .unwrap();
+    let mut values: Vec<Option<i64>> = original.iter().collect();
+    if null_first {
+        values[0] = None;
+    }
+    let mut columns = batch.columns().to_vec();
+    columns[index] = Arc::new(Int64Array::from(values));
+    let rewritten = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).unwrap();
+    let mut out = Vec::new();
+    let mut writer = ArrowWriter::try_new(&mut out, rewritten.schema(), None).unwrap();
+    writer.write(&rewritten).unwrap();
+    writer.close().unwrap();
+    out
+}
+
+#[test]
+fn a_null_in_a_required_i64_column_is_rejected() {
+    let rows = vec![
+        synthetic_row("content-a", "locator-a", LocationState::Fresh),
+        synthetic_row("content-b", "locator-b", LocationState::Stale),
+    ];
+    let layout = Layout::new(NAMESPACE, TENANT);
+    let export = export_snapshot(&layout, &synthetic_manifest(&rows), &rows).unwrap();
+    let accepted = read_snapshot(&export.bytes).unwrap();
+    for column in ["observed_at", "asserted_generation"] {
+        // The NULL is refused, naming the column.
+        let with_null = rewrite_nullable(&export.bytes, column, true);
+        match read_snapshot(&with_null) {
+            Err(SnapshotError::Column { column: named, .. }) => assert_eq!(named, column),
+            other => panic!("{column}: a NULL read as {other:?}"),
+        }
+        // The nullable column alone is not the defect: with every value
+        // present, the rows read back exactly as written.
+        let without_null = rewrite_nullable(&export.bytes, column, false);
+        let read = read_snapshot(&without_null).unwrap();
+        let back: Vec<&VfsRow> = read.iter().map(|row| &row.row).collect();
+        let expected: Vec<&VfsRow> = accepted.iter().map(|row| &row.row).collect();
+        assert_eq!(back, expected, "{column}");
+    }
 }
 
 /// A synthetic row for the equivalence property.
@@ -379,7 +462,12 @@ fn serving_sources_do_not_depend_on_the_offline_tier() {
     // serving sources are read as text; the offline module's name
     // and Parquet must not appear in them.
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for serving in ["vfs_rows.rs", "vfs_rebuild.rs", "vfs_projector.rs", "location_index.rs"] {
+    for serving in [
+        "vfs_rows.rs",
+        "vfs_rebuild.rs",
+        "vfs_projector.rs",
+        "location_index.rs",
+    ] {
         let text = std::fs::read_to_string(src.join(serving)).unwrap();
         assert!(
             !text.contains("vfs_snapshot") && !text.to_lowercase().contains("parquet"),

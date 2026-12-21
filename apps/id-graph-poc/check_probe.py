@@ -136,12 +136,7 @@ def check_profiles():
         if not facts.get("tty"):
             continue
         if facts.get("conflicted"):
-            data = (
-                graphics(b"31")
-                + decrpm(2026, 1)
-                + decrpm(2026, 0)
-                + DA1
-            )
+            data = graphics(b"31") + decrpm(2026, 1) + decrpm(2026, 0) + DA1
         else:
             data = transcript_for(facts)
         profile, replay, term = run([(0.01, data)])
@@ -166,16 +161,26 @@ def check_real_shapes():
         + b"[?62;52;4c"
     )
     profile, replay, _ = run([(0.005, kitty_like)])
-    expect("kitty-like: picture with hover", surface(profile), ("picture", None, "hover"))
+    expect(
+        "kitty-like: picture with hover", surface(profile), ("picture", None, "hover")
+    )
     expect("kitty-like: cell size", profile.get("cell_pixels"), (10, 21))
     # tmux without passthrough: no graphics replies, its own DA1.
     tmux = decrpm(2026, 2) + decrpm(1006, 2) + decrpm(1003, 2) + decrpm(1016, 0)
     tmux += ESC + b"[?1;2c"
     profile, _, _ = run([(0.005, tmux)])
-    expect("tmux: floor, no graphics", surface(profile), ("floor", "no_kitty_graphics", "hover"))
+    expect(
+        "tmux: floor, no graphics",
+        surface(profile),
+        ("floor", "no_kitty_graphics", "hover"),
+    )
     # A terminal that never answers: lines are not chosen, the floor is.
     profile, replay, term = run([])
-    expect("silent: floor, no graphics", surface(profile), ("floor", "no_kitty_graphics", "keyboard"))
+    expect(
+        "silent: floor, no graphics",
+        surface(profile),
+        ("floor", "no_kitty_graphics", "keyboard"),
+    )
     expect("silent: waited exactly the deadline", term.now, probe.DEADLINE)
     expect("silent: nothing replayed", replay, b"")
     # Permanently set/reset (3, 4) and "not recognised" (0) are not usable.
@@ -223,7 +228,9 @@ def check_bad_replies():
     expect("partial: no claim", profile, {"tty": True})
     expect("partial: held bytes replayed at the deadline", replay, partial)
     # Late: an answer after the deadline cannot enable anything.
-    profile, replay, _ = run([(probe.DEADLINE + 0.05, transcript_for(kitty.PROFILES["kitty"][0]))])
+    profile, replay, _ = run(
+        [(probe.DEADLINE + 0.05, transcript_for(kitty.PROFILES["kitty"][0]))]
+    )
     expect("late: floor", surface(profile), ("floor", "no_kitty_graphics", "keyboard"))
     # Conflict: two complete, different answers void every claim.
     for name, data in (
@@ -231,8 +238,14 @@ def check_bad_replies():
         ("cell size", cell(10, 20) + cell(9, 18)),
         ("mouse", decrpm(1006, 1) + decrpm(1006, 0)),
     ):
-        profile, _, _ = run([(0, transcript_for(kitty.PROFILES["kitty"][0])[:-len(DA1)] + data + DA1)])
-        expect(f"conflict ({name})", surface(profile), ("floor", "probe_conflicted", "keyboard"))
+        profile, _, _ = run(
+            [(0, transcript_for(kitty.PROFILES["kitty"][0])[: -len(DA1)] + data + DA1)]
+        )
+        expect(
+            f"conflict ({name})",
+            surface(profile),
+            ("floor", "probe_conflicted", "keyboard"),
+        )
     # The same answer twice is not a conflict.
     same = graphics(b"31") + graphics(b"31") + DA1
     profile, _, _ = run([(0, same)])
@@ -341,7 +354,11 @@ def on_pty(name, answer, keys=b"\n"):
     after = termios.tcgetattr(slave)
     err = proc.stderr.read().decode(errors="replace")
     expect(f"{name}: exit 0 ({err.strip()[-200:]})", proc.returncode, 0)
-    expect(f"{name}: terminal mode restored", after[3] & (termios.ICANON | termios.ECHO), before[3] & (termios.ICANON | termios.ECHO))
+    expect(
+        f"{name}: terminal mode restored",
+        after[3] & (termios.ICANON | termios.ECHO),
+        before[3] & (termios.ICANON | termios.ECHO),
+    )
     os.close(master)
     os.close(slave)
     return seen
@@ -354,7 +371,11 @@ def check_pty():
     expect("kitty pty: synchronized redraw", b"\x1b[?2026h" in out, True)
     expect("kitty pty: hover mouse turned on", b"\x1b[?1003h" in out, True)
     expect("kitty pty: picture deleted on exit", b"\x1b_Ga=d,d=I" in out, True)
-    expect("kitty pty: every mode turned off", out.rstrip(b"\r\n").endswith(b"\x1b[?1049l"), True)
+    expect(
+        "kitty pty: every mode turned off",
+        out.rstrip(b"\r\n").endswith(b"\x1b[?1049l"),
+        True,
+    )
 
     out = on_pty("silent pty", b"")
     expect("silent pty: no picture", b"\x1b_Ga=T" in out, False)

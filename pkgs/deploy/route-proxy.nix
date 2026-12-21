@@ -27,6 +27,7 @@ runCommand "opencode-route-proxy-0.1.0"
   ''
     mkdir -p $out/bin $out/libexec/opencode-route-proxy
     cp ${../../bin/opencode-route-proxy.mjs} $out/libexec/opencode-route-proxy/opencode-route-proxy.mjs
+    cp ${../../bin/opencode-route-wav.mjs} $out/libexec/opencode-route-proxy/opencode-route-wav.mjs
     cp ${../../bin/proxy-port.mjs} $out/libexec/opencode-route-proxy/proxy-port.mjs
     cp ${../../bin/home-dir.mjs} $out/libexec/opencode-route-proxy/home-dir.mjs
     cp ${../../bin/request-body.mjs} $out/libexec/opencode-route-proxy/request-body.mjs

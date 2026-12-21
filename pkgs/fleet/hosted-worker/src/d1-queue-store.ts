@@ -841,7 +841,6 @@ export class D1QueueStore implements QueueStore {
     };
   }
 
-
   async stackIntents(stackId: string): Promise<StackRow[]> {
     const { rows } = await this.exec(
       `SELECT ${STACK_COLS} FROM merge_intents WHERE stack_id = ? ORDER BY position ASC`,
@@ -873,7 +872,13 @@ export class D1QueueStore implements QueueStore {
     const res = await this.exec(
       "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND state = ?",
-      set.state, set.pr_number, set.conflict_detail, set.updated_at, stackId, position, expectedState,
+      set.state,
+      set.pr_number,
+      set.conflict_detail,
+      set.updated_at,
+      stackId,
+      position,
+      expectedState,
     );
     return res.affectedRowCount === 1;
   }
@@ -888,7 +893,14 @@ export class D1QueueStore implements QueueStore {
     const res = await this.exec(
       "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
-      set.base_branch, set.head_sha, set.base_head_sha, set.updated_at, stackId, position, expectedBase, expectedState,
+      set.base_branch,
+      set.head_sha,
+      set.base_head_sha,
+      set.updated_at,
+      stackId,
+      position,
+      expectedBase,
+      expectedState,
     );
     return res.affectedRowCount === 1;
   }

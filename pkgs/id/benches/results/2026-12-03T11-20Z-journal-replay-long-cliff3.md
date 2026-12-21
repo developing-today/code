@@ -1,7 +1,6 @@
 # Journal replay, long history (#18847 cliff 3)
 
-- attempted: 2026-12-03 (fleet dispatch runs 47089281638 and
-  47092214996)
+- attempted: 2026-12-03 (fleet dispatch runs 47089281638 and 47092214996)
 - target: c5bbb95bf11a9c597716c874dc2d856d805023a1 (PR #19101 head)
 - run: https://github.com/developing-today-forks/fleet/actions/runs/47092214996
   (curve) and
@@ -44,23 +43,23 @@ Measured with an explicitly sized server ceiling
 (`restore_with_runtime`, 256 B/entry headroom, recorded as
 `memory_budget_bytes` on every line), debug build:
 
-| entries | restore µs/entry | replay µs/entry | hash_equal |
-| ------: | ---------------: | --------------: | ---------- |
-|   2,000 |             9.55 |            2.16 | true       |
-| 100,000 |             8.82 |            2.14 | true       |
-| 1,000,000 |           8.73 |            2.05 | true       |
+|   entries | restore µs/entry | replay µs/entry | hash_equal |
+| --------: | ---------------: | --------------: | ---------- |
+|     2,000 |             9.55 |            2.16 | true       |
+|   100,000 |             8.82 |            2.14 | true       |
+| 1,000,000 |             8.73 |            2.05 | true       |
 
 Tail-length sweep (restore of a journal prefix of the stated
 tail, same runs):
 
-| history | tail | restore µs/entry |
-| ------: | ---: | ---------------: |
-|   2,000 |   20 |            24.60 |
-|   2,000 |  200 |            10.25 |
-| 100,000 | 1,000 |            9.53 |
-| 100,000 | 10,000 |           8.91 |
-| 1,000,000 | 10,000 |          8.79 |
-| 1,000,000 | 100,000 |          8.65 |
+|   history |    tail | restore µs/entry |
+| --------: | ------: | ---------------: |
+|     2,000 |      20 |            24.60 |
+|     2,000 |     200 |            10.25 |
+|   100,000 |   1,000 |             9.53 |
+|   100,000 |  10,000 |             8.91 |
+| 1,000,000 |  10,000 |             8.79 |
+| 1,000,000 | 100,000 |             8.65 |
 
 ## Qualification
 

@@ -231,8 +231,12 @@ impl Session {
             "sh '{}'",
             script.display().to_string().replace('\'', "'\\''")
         );
+        Session::start_endpoint(dir, &endpoint, extra)
+    }
+
+    fn start_endpoint(dir: &Path, endpoint: &str, extra: &[&str]) -> Session {
         let mut child = fleet(dir)
-            .args(["mcp", "serve", "--standalone", "--attach-mcpx", &endpoint])
+            .args(["mcp", "serve", "--standalone", "--attach-mcpx", endpoint])
             .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -374,6 +378,206 @@ fn upstream_list_changed_relays_once() {
     session.drain(Duration::from_millis(500));
     assert_eq!(session.notifications, 1);
     session.finish();
+}
+
+/// What the fake HTTP upstream saw.
+#[cfg(feature = "mcp-http")]
+#[derive(Default)]
+struct HttpSeen {
+    /// Messages after `initialize` that came without the session id.
+    without_session: usize,
+    /// The session was ended with DELETE.
+    deleted: bool,
+}
+
+/// The same fake upstream as [`FAKE_UPSTREAM`], over MCP Streamable
+/// HTTP on a loopback port: `initialize` hands out session `s-1`,
+/// `tools/list` answers as an SSE stream that carries the
+/// `list_changed` notification before the response, and `tools/call`
+/// answers as plain JSON. Each connection serves one request.
+#[cfg(feature = "mcp-http")]
+fn fake_http_upstream() -> (String, std::sync::Arc<std::sync::Mutex<HttpSeen>>) {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(HttpSeen::default()));
+    let record = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        let mut lists = 0;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                continue;
+            }
+            let mut length = 0;
+            let mut session = None;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                let header = header.trim_end();
+                if header.is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':').unwrap();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap(),
+                    "mcp-session-id" => session = Some(value.trim().to_string()),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let respond = |stream: &mut std::net::TcpStream,
+                           status: &str,
+                           kind: &str,
+                           extra: &str,
+                           body: &str| {
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            };
+            if request_line.starts_with("DELETE") {
+                record.lock().unwrap().deleted = session.as_deref() == Some("s-1");
+                respond(&mut stream, "200 OK", "text/plain", "", "");
+                continue;
+            }
+            let message: Value = serde_json::from_slice(&body).unwrap();
+            let method = message["method"].as_str().unwrap_or_default().to_string();
+            if method != "initialize" && session.as_deref() != Some("s-1") {
+                record.lock().unwrap().without_session += 1;
+                respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    "",
+                    "no session",
+                );
+                continue;
+            }
+            let id = message["id"].clone();
+            match method.as_str() {
+                "initialize" => respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "Mcp-Session-Id: s-1\r\n",
+                    &serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fake-http","version":"0"}}}).to_string(),
+                ),
+                "notifications/initialized" => respond(&mut stream, "202 Accepted", "text/plain", "", ""),
+                "tools/list" => {
+                    lists += 1;
+                    let mut tools = vec![serde_json::json!({"name":"a","inputSchema":{"type":"object"}})];
+                    if lists > 1 {
+                        tools.push(serde_json::json!({"name":"b","inputSchema":{"type":"object"}}));
+                    }
+                    let mut events = String::new();
+                    if lists <= 2 {
+                        events.push_str("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n");
+                    }
+                    events.push_str(&format!(
+                        "event: message\ndata: {}\n\n",
+                        serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"tools":tools}})
+                    ));
+                    respond(&mut stream, "200 OK", "text/event-stream", "", &events);
+                }
+                "tools/call" => respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "",
+                    &serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"fake ran over http"}]}}).to_string(),
+                ),
+                _ => respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "",
+                    &serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"no"}}).to_string(),
+                ),
+            }
+        }
+    });
+    (url, seen)
+}
+
+#[cfg(feature = "mcp-http")]
+#[test]
+fn http_upstream_attaches_relays_once_and_ends_its_session() {
+    let dir = scratch("http");
+    let (url, seen) = fake_http_upstream();
+    let mut session = Session::start_endpoint(&dir, &url, &[]);
+    session.handshake();
+    // Two list_changed notifications arrive inside tools/list replies;
+    // only the first changes the merged list.
+    session.drain(Duration::from_secs(3));
+    assert_eq!(
+        session.notifications, 1,
+        "one real change, one notification"
+    );
+
+    let names = session.tool_names(2);
+    assert!(names.contains("mcpx_a"), "{names:?}");
+    assert!(names.contains("mcpx_b"), "{names:?}");
+
+    session.send(
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mcpx_b","arguments":{}}}"#,
+    );
+    let call = session.reply();
+    assert_eq!(call["id"], 3);
+    assert_eq!(
+        call["result"]["content"][0]["text"], "fake ran over http",
+        "{call}"
+    );
+    session.finish();
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.without_session, 0,
+        "every message after initialize carried the session"
+    );
+    assert!(seen.deleted, "the session was ended with DELETE");
+}
+
+#[cfg(feature = "mcp-http")]
+#[test]
+fn http_upstream_that_refuses_initialize_fails_the_attach() {
+    let dir = scratch("http-refused");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if line == "\r\n" {
+                    break;
+                }
+                line.clear();
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    let output = fleet(&dir)
+        .args(["mcp", "serve", "--standalone", "--attach-id", &url])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(69));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot attach id"), "{stderr}");
+    assert!(stderr.contains("HTTP 503"), "{stderr}");
 }
 
 #[test]

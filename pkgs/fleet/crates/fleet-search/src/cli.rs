@@ -75,7 +75,7 @@ pub const SEARCH_USAGE: &str = "\
 usage: fleet search <query> [options]
        fleet search search <query> [options]   (atlas-search's own shape)
        fleet search get-chunk <chunk-id> [--neighbors N] [--text]
-       fleet search backup [--date YYYY-MM-DD] [--skip-dedupe]
+       fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]
 
 Hybrid FTS+vector search over the Atlas corpus, with classification
 filters — the atlas-search client surface (step 5, #5433).
@@ -84,6 +84,9 @@ Search options (the subset of `atlas-search search` that
 translates to the wire request or to routing):
   --k N                 final results (default 10)
   --pool N              per-branch candidates, 1..=400 (default 100)
+  --shard_top_k N       per-shard vector limit, 1..=400 (default 100)
+  --global_top_k N      global vector limit, 1..=400 (default 100)
+  --rrf_k N             reciprocal-rank fusion constant, 1..=10000 (default 10)
   --mode MODE           hybrid | fts | vector (default hybrid)
   --kind CSV            classification kind filter
   --topic CSV           topic filter
@@ -91,10 +94,11 @@ translates to the wire request or to routing):
   --client CSV          client filter
   --since YYYY-MM-DD    sessions created on/after (inclusive)
   --until YYYY-MM-DD    sessions created on/before (inclusive)
-  --max-sensitivity LV  shareable | personal | local-only | secret-bearing
-                        (default personal; the server clamps it to this
-                        client's ceiling — drew-cli secret-bearing,
-                        sandbox-scripts personal)
+  --max-sensitivity LV  public | internal | private | sensitive
+                        (legacy aliases: shareable | personal | local-only |
+                         secret-bearing; default internal)
+                        (the server clamps it to this client's ceiling —
+                         drew-cli sensitive, sandbox-scripts internal)
   --group-by-session    roll chunk hits up to sessions
   --expand N            include N neighboring chunks around each hit
                         (0..=100, atlas-search's cap)
@@ -108,7 +112,7 @@ translates to the wire request or to routing):
                         fleet-internal (default) | hosted-per-user |
                         public-surface | local-owner. Use
                         public-surface for anything bound for GitHub:
-                        it returns only shareable results
+                        it returns only public results
   --no-wait             do not block: print the service job handle
                         and return (the one-shot default waits)
   --hydrate N           hydrate the top N results to full content
@@ -206,6 +210,9 @@ struct SearchArgs {
     query: String,
     k: i64,
     pool: i64,
+    shard_top_k: i64,
+    global_top_k: i64,
+    rrf_k: i64,
     mode: String,
     kind: Option<String>,
     topic: Option<String>,
@@ -235,10 +242,14 @@ struct SearchArgs {
 
 impl Default for SearchArgs {
     fn default() -> Self {
+        let request = SearchRequest::default();
         SearchArgs {
             query: String::new(),
             k: 10,
             pool: 100,
+            shard_top_k: request.shard_top_k as i64,
+            global_top_k: request.global_top_k as i64,
+            rrf_k: request.rrf_k as i64,
             mode: "hybrid".to_string(),
             kind: None,
             topic: None,
@@ -246,7 +257,7 @@ impl Default for SearchArgs {
             client_filter: None,
             since: None,
             until: None,
-            max_sensitivity: "personal".to_string(),
+            max_sensitivity: "internal".to_string(),
             group_by_session: false,
             expand: 0,
             with_message: false,
@@ -381,6 +392,15 @@ fn parse_search_args(args: &[String]) -> Result<SearchArgs, CliError> {
                 let v = flag_value(args, &mut i, "--pool", inline)?;
                 out.pool = parse_i64("--pool", &v)?;
             }
+            "--shard_top_k" | "--global_top_k" | "--rrf_k" => {
+                let v = flag_value(args, &mut i, arg, inline)?;
+                let value = parse_i64(arg, &v)?;
+                match arg {
+                    "--shard_top_k" => out.shard_top_k = value,
+                    "--global_top_k" => out.global_top_k = value,
+                    _ => out.rrf_k = value,
+                }
+            }
             "--mode" => out.mode = flag_value(args, &mut i, "--mode", inline)?,
             "--kind" => out.kind = Some(flag_value(args, &mut i, "--kind", inline)?),
             "--topic" => out.topic = Some(flag_value(args, &mut i, "--topic", inline)?),
@@ -510,6 +530,10 @@ fn resolve_route(parsed: &SearchArgs, config: &Config) -> Route {
 fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
     let k = count("--k", parsed.k, 1, None)?;
     let pool = count("--pool", parsed.pool, 1, Some(400))?;
+    // Mirror SearchParametersV1::validate; parity tests use that type as oracle.
+    let shard_top_k = count("--shard_top_k", parsed.shard_top_k, 1, Some(400))?;
+    let global_top_k = count("--global_top_k", parsed.global_top_k, 1, Some(400))?;
+    let rrf_k = count("--rrf_k", parsed.rrf_k, 1, Some(10_000))?;
     let expand = count("--expand", parsed.expand, 0, Some(100))?;
     let hydrate = count("--hydrate", parsed.hydrate, 0, Some(1000))?;
     let raw_mode = match parsed.raw_rows.as_deref() {
@@ -531,6 +555,12 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
             parsed.vector_backend
         ))
     })?;
+    let ceiling = Sensitivity::from_cli_name(&parsed.max_sensitivity).ok_or_else(|| {
+        usage_err(format!(
+            "--max-sensitivity: unknown sensitivity {:?}",
+            parsed.max_sensitivity
+        ))
+    })?;
     match parsed.embedder.as_str() {
         "auto" | "fastembed" | "st" => {}
         other => {
@@ -549,14 +579,16 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
             until: parsed.until.clone(),
             dimensions: Default::default(),
         },
-        // An unrecognized ceiling name is NOT silently clamped
-        // here: atlas-search declines the via-service attempt and
-        // lets the standalone path produce its exact validation
-        // fatal. The caller checks this case before submitting.
-        ceiling: Sensitivity::from_name(&parsed.max_sensitivity).unwrap_or(Sensitivity::Personal),
+        // Unknown ceiling names reject here before a via-service
+        // request is submitted. Standalone routing delegates the same
+        // names to atlas-search's validator.
+        ceiling,
         corpora: Vec::new(),
         k,
         pool,
+        shard_top_k,
+        global_top_k,
+        rrf_k,
         group_by_session: parsed.group_by_session,
         expand,
         with_message: parsed.with_message,
@@ -672,11 +704,6 @@ fn cmd_search(config: &Config, raw: &[String]) -> i32 {
                     return code;
                 }
             };
-            if Sensitivity::from_name(&parsed.max_sensitivity).is_none() {
-                // Let the standalone path produce atlas-search's
-                // exact validation fatal rather than clamping here.
-                return delegate(&standalone_search_argv(body));
-            }
             let base = parsed
                 .service_url
                 .clone()
@@ -846,6 +873,109 @@ mod tests {
     }
 
     #[test]
+    fn retrieval_knobs_reach_the_wire_with_atlas_names() {
+        // Oracle: atlas-proto's flattened SearchParametersV1 wire contract.
+        for flags in [
+            args(&[
+                "q",
+                "--shard_top_k",
+                "17",
+                "--global_top_k",
+                "23",
+                "--rrf_k",
+                "61",
+            ]),
+            args(&["q", "--shard_top_k=17", "--global_top_k=23", "--rrf_k=61"]),
+        ] {
+            let parsed = parse_search_args(&flags).unwrap();
+            let wire = serde_json::to_value(proto_request(&parsed).unwrap()).unwrap();
+            let atlas: atlas_proto::SearchRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(wire["shard_top_k"], 17);
+            assert_eq!(wire["global_top_k"], 23);
+            assert_eq!(wire["rrf_k"], 61);
+            assert_eq!(atlas.parameters.shard_top_k, 17);
+            assert_eq!(atlas.parameters.global_top_k, 23);
+            assert_eq!(atlas.parameters.rrf_k, 61);
+            assert_eq!(standalone_search_argv(&flags)[1..], flags);
+        }
+    }
+
+    #[test]
+    fn retrieval_knob_defaults_match_old_requests_and_atlas() {
+        // Oracle: omitted fields in old clients retain Atlas's versioned defaults.
+        let old: SearchRequest = serde_json::from_value(serde_json::json!({"query": "q"})).unwrap();
+        let cli = proto_request(&parse_search_args(&args(&["q"])).unwrap()).unwrap();
+        let atlas = atlas_proto::SearchParametersV1::default();
+        for request in [old, cli] {
+            let wire = serde_json::to_value(request).unwrap();
+            assert_eq!(wire["shard_top_k"], atlas.shard_top_k);
+            assert_eq!(wire["global_top_k"], atlas.global_top_k);
+            assert_eq!(wire["rrf_k"], atlas.rrf_k);
+        }
+    }
+
+    #[test]
+    fn retrieval_knobs_refuse_invalid_values_before_network() {
+        // Oracle: the shared Atlas bounds; cmd_search must return usage before
+        // touching even a deliberately invalid service URL or spawning fallback.
+        for (flag, values) in [
+            ("--shard_top_k", vec!["0", "-1", "401", "abc"]),
+            ("--global_top_k", vec!["0", "-1", "401", "abc"]),
+            ("--rrf_k", vec!["0", "-1", "10001", "abc"]),
+        ] {
+            for value in values {
+                let argv = args(&[
+                    "q",
+                    flag,
+                    value,
+                    "--via-service",
+                    "--service-url",
+                    "not-a-url",
+                ]);
+                let err = parse_search_args(&argv)
+                    .and_then(|p| proto_request(&p))
+                    .unwrap_err();
+                assert_eq!(err.0, EXIT_USAGE, "{flag} {value}");
+                assert_eq!(cmd_search(&Config::default(), &argv), EXIT_USAGE);
+            }
+            assert!(parse_search_args(&args(&["q", flag])).is_err());
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn retrieval_knob_validation_matches_atlas(
+            shard_top_k in 0usize..=450,
+            global_top_k in 0usize..=450,
+            rrf_k in 0usize..=10_050,
+        ) {
+            // Oracle: the contract-of-record's validation and flattened wire shape.
+            let oracle = atlas_proto::SearchParametersV1 {
+                shard_top_k,
+                global_top_k,
+                rrf_k,
+                ..Default::default()
+            };
+            let parsed = parse_search_args(&args(&[
+                "q",
+                &format!("--shard_top_k={shard_top_k}"),
+                &format!("--global_top_k={global_top_k}"),
+                &format!("--rrf_k={rrf_k}"),
+            ])).unwrap();
+            let actual = proto_request(&parsed);
+            proptest::prop_assert_eq!(actual.is_ok(), oracle.validate(0).is_ok());
+            if let Ok(request) = actual {
+                let atlas: atlas_proto::SearchRequest = serde_json::from_value(
+                    serde_json::to_value(request).unwrap()
+                ).unwrap();
+                proptest::prop_assert_eq!(atlas.parameters.shard_top_k, shard_top_k);
+                proptest::prop_assert_eq!(atlas.parameters.global_top_k, global_top_k);
+                proptest::prop_assert_eq!(atlas.parameters.rrf_k, rrf_k);
+            }
+        }
+    }
+
+    #[test]
     fn realtime_and_context_reach_the_request() {
         // #18936: both flags parse and land on the wire request.
         let p = parse_search_args(&args(&["q"])).unwrap();
@@ -880,17 +1010,69 @@ mod tests {
     }
 
     #[test]
+    fn fleet_search_cli_sensitivity_names_are_canonical_and_legacy_inputs_match() {
+        // Oracle: #13506's four-rung golden map. Each canonical name and
+        // retired CLI alias must produce the same effective enum rung.
+        let golden = [
+            ("public", "shareable", Sensitivity::Public),
+            ("internal", "personal", Sensitivity::Internal),
+            ("private", "local-only", Sensitivity::Private),
+            ("sensitive", "secret-bearing", Sensitivity::Sensitive),
+        ];
+
+        let help = SEARCH_USAGE
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(help.contains("public | internal | private | sensitive"));
+        assert!(
+            help.contains("legacy aliases: shareable | personal | local-only | secret-bearing")
+        );
+        assert!(help.contains("default internal"));
+
+        let defaults = parse_search_args(&args(&["q"])).unwrap();
+        assert_eq!(defaults.max_sensitivity, "internal");
+        assert_eq!(
+            proto_request(&defaults).unwrap().ceiling,
+            Sensitivity::Internal
+        );
+
+        for (canonical, legacy, expected) in golden {
+            let canonical_args = args(&["q", "--max-sensitivity", canonical]);
+            let legacy_args = args(&["q", "--max-sensitivity", legacy]);
+            let canonical_request =
+                proto_request(&parse_search_args(&canonical_args).unwrap()).unwrap();
+            let legacy_request = proto_request(&parse_search_args(&legacy_args).unwrap()).unwrap();
+            assert_eq!(canonical_request.ceiling, expected, "canonical {canonical}");
+            assert_eq!(legacy_request.ceiling, expected, "legacy {legacy}");
+        }
+
+        let unknown = parse_search_args(&args(&["q", "--max-sensitivity", "bogus"])).unwrap();
+        assert!(
+            proto_request(&unknown).is_err(),
+            "unknown CLI ceilings reject before service use"
+        );
+
+        // Stored-label interpretation remains on its historical spellings.
+        assert_eq!(
+            Sensitivity::from_name("personal"),
+            Some(Sensitivity::Internal)
+        );
+        assert_eq!(Sensitivity::from_name("internal"), None);
+    }
+
+    #[test]
     fn parse_defaults_match_atlas_search() {
         let p = parse_search_args(&args(&["rust error handling"])).unwrap();
         assert_eq!(p.query, "rust error handling");
         assert_eq!(p.k, 10);
         assert_eq!(p.pool, 100);
         assert_eq!(p.mode, "hybrid");
-        assert_eq!(p.max_sensitivity, "personal");
+        assert_eq!(p.max_sensitivity, "internal");
         let req = proto_request(&p).unwrap();
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
-        assert_eq!(req.ceiling, Sensitivity::Personal);
+        assert_eq!(req.ceiling, Sensitivity::Internal);
         assert_eq!(req.mode, proto::SearchMode::Hybrid);
         assert_eq!(req.vector_backend, proto::VectorBackend::Scan);
     }
@@ -918,7 +1100,7 @@ mod tests {
             vec!["note".to_string(), "decision".to_string()]
         );
         assert_eq!(req.filters.since.as_deref(), Some("2026-01-01"));
-        assert_eq!(req.ceiling, Sensitivity::SecretBearing);
+        assert_eq!(req.ceiling, Sensitivity::Sensitive);
         assert!(req.group_by_session);
         assert_eq!(req.mode, proto::SearchMode::Fts);
         assert_eq!(req.k, 25);

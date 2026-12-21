@@ -41,15 +41,17 @@ const makeLeaf = (name, expectedKey) => {
     port: 0,
   };
   leaf.server = createServer((req, res) => {
-    let raw = "";
-    req.on("data", (d) => (raw += d));
+    const chunks = [];
+    req.on("data", (d) => chunks.push(d));
     req.on("end", () => {
+      const rawBytes = Buffer.concat(chunks);
+      const raw = rawBytes.toString("utf8");
       leaf.hits++;
       let body = {};
       try {
         body = JSON.parse(raw || "{}");
       } catch {}
-      leaf.last = { headers: req.headers, body, url: req.url };
+      leaf.last = { headers: req.headers, body, raw: rawBytes, url: req.url };
       if (leaf.mode === "slow") return;
       const bearerOk = req.headers.authorization === `Bearer ${expectedKey}`;
       const googOk = req.headers["x-goog-api-key"] === expectedKey;
@@ -275,6 +277,13 @@ const makeLeaf = (name, expectedKey) => {
         res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length });
         return res.end(audio);
       }
+      if (req.url.includes("/accounts/test/ai/run/")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        if (typeof body.audio === "string")
+          return res.end(JSON.stringify({ result: { text: `transcribed-by-${name}` } }));
+        if (typeof body.prompt === "string")
+          return res.end(JSON.stringify({ result: { audio: Buffer.from(`audio-by-${name}`).toString("base64") } }));
+      }
       if (body.stream) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const chunk = (delta, usage) =>
@@ -472,6 +481,15 @@ const startProxy = async (arg = {}) => {
   db.prepare(
     "INSERT INTO credential (integration_id, label, value, active) VALUES (?,?,?,1)",
   ).run("leafB", "test", JSON.stringify({ key: "key-b", type: "api_key" }));
+  for (const integrationId of arg.credentials || []) {
+    db.prepare(
+      "INSERT INTO credential (integration_id, label, value, active) VALUES (?,?,?,1)",
+    ).run(
+      integrationId,
+      "test-fake",
+      JSON.stringify({ key: "fake-test-key", type: "api_key" }),
+    );
+  }
   // leafNoCred's only credential row is INACTIVE (active = 0), so its
   // credential lookup comes back empty (#3228 fixture).
   db.prepare(
@@ -687,11 +705,49 @@ const startProxy = async (arg = {}) => {
   } else {
     port = await freePort();
   }
+  const fetchLogPath = path.join(tmp, "fetch-calls.jsonl");
+  const fetchStubPath = path.join(tmp, "fetch-stub.mjs");
+  if (arg.stubFetch) {
+    fs.writeFileSync(
+      fetchStubPath,
+      `import fs from "node:fs";
+let calls = 0;
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === "string" ? input : input.url;
+  const body = JSON.parse(init.body || "{}");
+  calls++;
+  fs.appendFileSync(
+    process.env.OPENCODE_ROUTE_PROXY_TEST_FETCH_LOG,
+    JSON.stringify({ url, model: body.model }) + "\\n",
+  );
+  const status = calls % 2 === 1 ? 503 : 200;
+  const result = {
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 1,
+    model: body.model,
+    choices: [
+      {
+        index: 0,
+        finish_reason: "stop",
+        message: { role: "assistant", content: "stubbed" },
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+  return new Response(JSON.stringify(result), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+};\n`,
+    );
+  }
   const env = {
     ...process.env,
     HOME: tmp,
     OPENCODE_ROUTE_PROXY_PORT: String(port),
-    OPENCODE_ROUTE_PROXY_CONFIG: configPath,
+    OPENCODE_ROUTE_PROXY_CONFIG: arg.configPath || configPath,
+    OPENCODE_ROUTE_PROXY_TEST_FETCH_LOG: fetchLogPath,
     OPENCODE_ROUTE_PROXY_DB: dbPath,
     OPENCODE_ROUTE_PROXY_TIMEOUT_MS: timeout,
     ...(leafTimeout !== undefined
@@ -713,7 +769,9 @@ const startProxy = async (arg = {}) => {
         "-e",
         `process.env.LISTEN_PID = String(process.pid); await import(${JSON.stringify(pathToFileURL(proxyPath).href)});`,
       ]
-    : [proxyPath];
+    : arg.stubFetch
+      ? ["--import", fetchStubPath, proxyPath]
+      : [proxyPath];
   if (systemdActivation) env.LISTEN_FDS = "1";
   const child = spawn(
     process.execPath,
@@ -765,7 +823,65 @@ const startProxy = async (arg = {}) => {
     leafA.server.close();
     leafB.server.close();
   };
-  return { base, post, attempts, leafA, leafB, cleanup, dbPath, log: () => log };
+  const fetchCalls = () =>
+    fs.existsSync(fetchLogPath)
+      ? fs
+          .readFileSync(fetchLogPath, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+  return {
+    base,
+    post,
+    attempts,
+    leafA,
+    leafB,
+    cleanup,
+    dbPath,
+    log: () => log,
+    fetchCalls,
+  };
+};
+
+// Isolated Cloudflare Workers AI fixture. The descriptors and native model
+// IDs exist only in this temp config; the live model/pool policy is untouched.
+const configureCloudflareAudio = (p) => {
+  const configPath = path.join(path.dirname(p.dbPath), "opencode.jsonc");
+  let config = fs.readFileSync(configPath, "utf8");
+  const providerEnd = '  },\n  "model_designations": {';
+  assert.ok(config.includes(providerEnd), "fixture provider insertion point exists");
+  config = config.replace(providerEnd, `    "cloudflareA": {
+      "instanceOf": "leafA",
+      "options": { "endpoints": {
+        "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
+        "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
+      } },
+      "models": {
+        "whisper": { "id": "@cf/openai/whisper-large-v3-turbo" },
+        "melotts": { "id": "@cf/myshell-ai/melotts" }
+      }
+    },
+    "cloudflareB": {
+      "instanceOf": "leafB",
+      "options": { "apiKey": "key-b", "endpoints": {
+        "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
+        "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
+      } },
+      "models": {
+        "whisper": { "id": "@cf/openai/whisper-large-v3-turbo" },
+        "melotts": { "id": "@cf/myshell-ai/melotts" }
+      }
+    },
+  },
+  "model_designations": {`);
+  const routeMarker = '      "t-transcribe": { "purpose": "transcribe"';
+  assert.ok(config.includes(routeMarker), "fixture route insertion point exists");
+  config = config.replace(routeMarker, `      "t-cf-transcribe": { "purpose": "transcribe", "selection": "ordered", "targets": ["cloudflareA/whisper", "cloudflareB/whisper"] },
+      "t-cf-speak": { "purpose": "speak", "selection": "ordered", "targets": ["cloudflareA/melotts", "cloudflareB/melotts"] },
+${routeMarker}`);
+  fs.writeFileSync(configPath, config);
 };
 
 const MSGS = [
@@ -808,6 +924,46 @@ test("configured deadline aborts a slow leaf", async () => {
     assert.ok(Date.now() - start < 3000, "deadline did not abort the slow leaf promptly");
     assert.equal(p.leafA.hits, 1);
     assert.equal(p.attempts()[0].outcome, "timeout");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("a held ledger costs a request at most the ledger busy timeout, then recording resumes (#20507)", async () => {
+  // Oracle: the attempt ledger is best-effort. Another writer holding the
+  // store may cost a completion the ledger's short busy timeout (250 ms by
+  // default), never the readers' 5 s, and the proxy keeps serving; once the
+  // writer lets go, attempts are recorded again on the same process.
+  const p = await startProxy();
+  try {
+    const call = async () => {
+      const res = await p.post({ model: "opencode-route/t-variant", messages: MSGS });
+      assert.equal(res.status, 200);
+      await res.text();
+    };
+    await call();
+    assert.equal((await waitForAttempts(p, 1)).length, 1);
+
+    const holder = new DatabaseSync(p.dbPath);
+    holder.exec("PRAGMA busy_timeout = 0");
+    holder.exec("BEGIN IMMEDIATE");
+    let elapsed;
+    try {
+      const start = Date.now();
+      await call();
+      const health = await fetch(`${p.base}/health`);
+      assert.equal(health.status, 200);
+      elapsed = Date.now() - start;
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    assert.ok(elapsed < 2500, `a held ledger stalled the proxy for ${elapsed} ms`);
+    // The held write was dropped, not queued behind the lock.
+    assert.equal(p.attempts().length, 1);
+
+    await call();
+    assert.equal((await waitForAttempts(p, 2)).length, 2);
   } finally {
     await p.cleanup();
   }
@@ -1597,6 +1753,85 @@ test("empty-shell openai block resolves the built-in endpoint default", async ()
     await p.cleanup();
   }
 });
+
+test(
+  "canonical config resolves GPT plan groups to concrete providers and endpoints offline",
+  async () => {
+    const configPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      for (const [routeId, modelId] of [
+        ["luna-plan", "gpt-6-luna"],
+        ["sol-plan", "gpt-6.1-sol"],
+        ["terra-plan", "gpt-6.1-terra"],
+      ]) {
+        const res = await p.post({
+          model: `opencode-route/${routeId}`,
+          messages: MSGS,
+        });
+        assert.equal(res.status, 200, await res.text());
+        const rows = p.attempts().filter((row) => row.route_id === routeId);
+        assert.deepEqual(
+          rows.map(({ provider_id, model_id }) => [provider_id, model_id]),
+          [["_openai.alt", modelId], ["_openai.main", modelId]],
+        );
+        assert.deepEqual(
+          p.fetchCalls()
+            .filter((call) => call.model === modelId)
+            .map((call) => call.url),
+          [
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions",
+          ],
+        );
+      }
+    } finally {
+      await p.cleanup();
+    }
+  },
+);
+
+test(
+  "canonical-config validation rejects a broken OpenAI plan group offline",
+  async () => {
+    const canonicalPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const canonical = fs.readFileSync(canonicalPath, "utf8");
+    const groupMembers = '"providers": ["_openai.alt", "_openai.main"]';
+    assert.equal(canonical.split(groupMembers).length - 1, 1);
+    const broken = canonical.replace(
+      groupMembers,
+      '"providers": ["missing-provider"]',
+    );
+    const tmp = fs.mkdtempSync(
+      path.join(os.tmpdir(), "route-proxy-broken-canonical-"),
+    );
+    const configPath = path.join(tmp, "opencode.jsonc");
+    fs.writeFileSync(configPath, broken);
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      const res = await p.post({
+        model: "opencode-route/luna-plan",
+        messages: MSGS,
+      });
+      assert.equal(res.status, 502);
+      const json = await res.json();
+      assert.match(json.error.message, /no credentialed members/);
+      assert.deepEqual(p.attempts(), []);
+      assert.deepEqual(p.fetchCalls(), []);
+    } finally {
+      await p.cleanup();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
 
 test("credential-less leaves are skipped in a walk (#3228)", async () => {
   const p = await startProxy();
@@ -3054,6 +3289,337 @@ test("speech relays leaf audio bytes with the leaf content-type (#13675 P2)", as
   } finally {
     await p.cleanup();
   }
+});
+
+// Oracle: only the model changes at the provider boundary; failover uses
+// each leaf's own identity, never the caller's pool or the prior leaf.
+test("audio leaf model: speech preserves JSON fields across failover", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const payload = {
+      model: "opencode-route/t-speak", input: "say opencode-route/t-speak",
+      voice: "alloy", speed: 0.75, response_format: "wav",
+      extra: { model: "leave this nested model alone", values: [0, false, "音"] },
+    };
+    const res = await postPurpose(p, "/v1/audio/speech", payload);
+    assert.equal(res.status, 200);
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), "audio-by-LEAF-B");
+    assert.deepEqual(p.leafA.last.body, { ...payload, model: "m-a" });
+    assert.deepEqual(p.leafB.last.body, { ...payload, model: "m-b" });
+    assert.equal(payload.model, "opencode-route/t-speak");
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.model_id, r.outcome]), [["m-a", "failure"], ["m-b", "success"]]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI transcription maps native request and normalizes response", async () => {
+  // Oracle: a synthetic Cloudflare REST endpoint must receive the exact uploaded
+  // file bytes as Workers AI base64 input and return the OpenAI route text shape.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    const audio = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    const boundary = "cloudflare-whisper";
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-cf-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-A" });
+    assert.deepEqual(p.leafA.last.body, {
+      audio: audio.toString("base64"),
+      language: "en",
+    });
+    assert.match(p.leafA.last.url, /@cf\/openai\/whisper-large-v3-turbo$/);
+    assert.equal(p.leafA.last.headers["content-type"], "application/json");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI MeloTTS maps prompt and returns MP3 bytes", async () => {
+  // Oracle: the route returns the binary audio represented by the synthetic
+  // Workers AI result, with the MP3 content type expected by speech clients.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    const res = await postPurpose(p, "/v1/audio/speech", {
+      model: "opencode-route/t-cf-speak",
+      input: "hello from the route",
+      voice: "alloy",
+      response_format: "mp3",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "audio/mpeg");
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), "audio-by-LEAF-A");
+    assert.deepEqual(p.leafA.last.body, { prompt: "hello from the route" });
+    assert.match(p.leafA.last.url, /@cf\/myshell-ai\/melotts$/);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI retryable failure advances with audio preserved", async () => {
+  // Oracle: route_attempt records the failed Cloudflare door followed by the
+  // successful next door, and both receive identical audio bytes.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    p.leafA.mode = "rate";
+    const audio = Buffer.from(Array.from({ length: 512 }, (_, i) => (i * 29) % 256));
+    const boundary = "cloudflare-failover";
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-cf-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-B" });
+    assert.equal(p.leafA.last.body.audio, audio.toString("base64"));
+    assert.equal(p.leafB.last.body.audio, audio.toString("base64"));
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.provider_id, r.outcome]), [
+      ["cloudflareA", "failure"],
+      ["cloudflareB", "success"],
+    ]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: multipart preserves binary bytes across failover", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const boundary = "audio.boundary+test";
+    const model = "opencode-route/t-transcribe";
+    // Generated byte corpus includes every octet, invalid UTF-8, and fake
+    // model headers within the file. None are form fields or may be rewritten.
+    const audio = Buffer.concat([
+      Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
+      Buffer.from(`\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`),
+    ]);
+    const before = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n${model}\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`),
+    ]);
+    const after = Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--${boundary}--\r\n`);
+    const original = Buffer.concat([before, Buffer.from(model), after]);
+    const snapshot = Buffer.from(original);
+    const contentType = `multipart/form-data; boundary="${boundary}"`;
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST", headers: { "content-type": contentType }, body: original,
+    });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).text, "transcribed-by-LEAF-B");
+    for (const [leaf, id] of [[p.leafA, "m-a"], [p.leafB, "m-b"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([before, Buffer.from(id), after]));
+      assert.equal(leaf.last.headers["content-type"], contentType);
+    }
+    assert.deepEqual(original, snapshot);
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.model_id, r.outcome]), [["m-a", "failure"], ["m-b", "success"]]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: model-first multipart uses native ids and ignores delimiter prefixes", async () => {
+  const p = await startProxy();
+  try {
+    // The HTTP seam's config is a fixture; exercise catalog alias -> native id.
+    const configPath = path.join(path.dirname(p.dbPath), "opencode.jsonc");
+    const config = fs.readFileSync(configPath, "utf8")
+      .replace('"m-a": { "variants":', '"m-a": { "id": "native-whisper-A", "variants":')
+      .replace('"m-b": {}, "m-g": {}', '"m-b": { "id": "native-whisper-B" }, "m-g": {}');
+    fs.writeFileSync(configPath, config);
+    p.leafA.mode = "rate";
+    const boundary = "model-first";
+    const suffix = Buffer.concat([
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model"\r\nContent-Type: audio/wav\r\n\r\n`),
+      Buffer.from(Array.from({ length: 1024 }, (_, i) => (i * 73 + 19) % 256)),
+      Buffer.from(`\r\n--${boundary}NOT-A-BOUNDARY\r\nname="model"\r\n\r\nopencode-route/t-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const prefix = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`);
+    const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST", headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, body: original,
+    });
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+    for (const [leaf, id] of [[p.leafA, "native-whisper-A"], [p.leafB, "native-whisper-B"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([prefix, Buffer.from(id), suffix]));
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: query-only routing inserts a native model field on each attempt", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const original = Buffer.from('--b\r\nContent-Disposition: form-data; name="file"; filename="model"\r\n\r\n\u0000\u00ffaudio\r\n--b--\r\n');
+    const prefix = original.subarray(0, original.length - Buffer.byteLength("--b--\r\n"));
+    const res = await fetch(`${p.base}/v1/audio/transcriptions?model=opencode-route/t-transcribe`, {
+      method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body: original,
+    });
+    assert.equal(res.status, 200, await res.text());
+    for (const [leaf, id] of [[p.leafA, "m-a"], [p.leafB, "m-b"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([
+        prefix, Buffer.from(`--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n${id}\r\n--b--\r\n`),
+      ]));
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: generated multipart invariant changes only the model span", async () => {
+  const p = await startProxy();
+  try {
+    // Deterministic generated corpus. Oracle: concatenate the original byte
+    // spans around the known model span with the fixture leaf id, independent
+    // of the production multipart parser. Every case includes all octet values.
+    let seed = 9801;
+    const boundaries = ["simple", "audio.+(test)_?=:x", "long-boundary-0123456789"];
+    for (let n = 0; n < 24; n++) {
+      const boundary = boundaries[n % boundaries.length];
+      const bytes = Buffer.alloc(256 + n * 7);
+      for (let i = 0; i < bytes.length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        bytes[i] = i < 256 ? (i + n * 17) % 256 : seed >>> 24;
+      }
+      const file = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model"; note="escaped\\\"; name=model;"\r\nContent-Type: audio/wav\r\n\r\n`),
+        bytes,
+        Buffer.from(`\r\n--${boundary}fake\r\n--${boundary}--fake\r\nname="model"\r\n\r\nopencode-route/t-transcribe\r\n`),
+      ]);
+      const prompt = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n音 opencode-route/t-transcribe\r\n`);
+      const others = [file, prompt];
+      const position = Math.floor(n / boundaries.length) % 3;
+      const prefix = Buffer.concat([
+        ...others.slice(0, position),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`),
+      ]);
+      const suffix = Buffer.concat([
+        Buffer.from("\r\n"), ...others.slice(position), Buffer.from(`--${boundary}--\r\n`),
+      ]);
+      const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
+      const snapshot = Buffer.from(original);
+      const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+        method: "POST", headers: { "content-type": `multipart/form-data; note="; boundary=bogus;"; boundary="${boundary}"` }, body: original,
+      });
+      assert.equal(res.status, 200, `case ${n}: ${await res.text()}`);
+      assert.deepEqual(p.leafA.last.raw, Buffer.concat([prefix, Buffer.from("m-a"), suffix]), `case ${n}`);
+      assert.deepEqual(original, snapshot, `input mutation, case ${n}`);
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: malformed or ambiguous multipart never reaches providers", async () => {
+  const p = await startProxy();
+  try {
+    const modelPart = 'Content-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-transcribe';
+    const bodies = [
+      '--b\r\nContent-Disposition: form-data; name="file"; filename="model"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      `--b\r\n${modelPart}\r\n--b\r\n${modelPart}\r\n--b--\r\n`,
+      `--b\r\n${modelPart}\r\n--bNOT-CLOSED`,
+      '--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="prompt"; note="; name=model;"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="model"; name="prompt"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="model"\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+    ];
+    for (const body of bodies) {
+      const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+        method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body,
+      });
+      assert.equal(res.status, 400, await res.text());
+    }
+    for (const contentType of [
+      "multipart/form-data; boundary=b; boundary=different",
+      'multipart/form-data; boundary="unterminated',
+      "multipart/form-data",
+    ]) {
+      const res = await fetch(`${p.base}/v1/audio/transcriptions?model=opencode-route/t-transcribe`, {
+        method: "POST", headers: { "content-type": contentType }, body: `--b\r\n${modelPart}\r\n--b--\r\n`,
+      });
+      assert.equal(res.status, 400, await res.text());
+    }
+    assert.equal(p.leafA.hits, 0);
+    assert.equal(p.leafB.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+// Oracle: exact synthetic PCM frames and multipart wire bytes, not the VAD implementation.
+function vadWav(pcm) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28);
+  h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+function vadFrames(n, value = 0) {
+  const b = Buffer.alloc(n * 640);
+  for (let i = 0; i < b.length; i += 2) b.writeInt16LE(value, i);
+  return b;
+}
+function vadForm(audio, model) {
+  return Buffer.concat([
+    Buffer.from('--vad\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
+    audio,
+    Buffer.from(`\r\n--vad\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n--vad\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--vad--\r\n`),
+  ]);
+}
+test('WAV preprocessing: trims once before failover, preserves voiced samples and form fields', async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = 'rate';
+    const voice = vadFrames(8, 8000);
+    const original = vadWav(Buffer.concat([vadFrames(20), voice, vadFrames(20)]));
+    const expected = vadWav(Buffer.concat([vadFrames(5), voice, vadFrames(5)]));
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=vad' },
+      body: vadForm(original, 'opencode-route/t-transcribe'),
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(p.leafA.last.raw, vadForm(expected, 'm-a'));
+    assert.deepEqual(p.leafB.last.raw, vadForm(expected, 'm-b'));
+    assert.equal((await waitForAttempts(p, 2)).length, 2);
+  } finally { await p.cleanup(); }
+});
+test('WAV preprocessing: all silence makes zero provider calls', async () => {
+  const p = await startProxy();
+  try {
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=vad' },
+      body: vadForm(vadWav(vadFrames(20)), 'opencode-route/t-transcribe'),
+    });
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /no speech detected/);
+    assert.equal(p.leafA.hits, 0); assert.equal(p.leafB.hits, 0);
+  } finally { await p.cleanup(); }
 });
 
 test("guard serves chat-shaped calls through the guard pool only (#13675 P2)", async () => {

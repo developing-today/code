@@ -101,8 +101,8 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::contract::{
-    ArtifactCipher, DataClass, EventDirection, EventKind, EventMeta, EventOutcome, EventRecord,
-    JournalPort, LogicalId, OutboxPort, PortError, EVENT_SCHEMA_VERSION, EVENT_SENSITIVITY,
+    ArtifactCipher, DataClass, EVENT_SCHEMA_VERSION, EVENT_SENSITIVITY, EventDirection, EventKind,
+    EventMeta, EventOutcome, EventRecord, JournalPort, LogicalId, OutboxPort, PortError,
 };
 
 /// The plan step that owns this module.

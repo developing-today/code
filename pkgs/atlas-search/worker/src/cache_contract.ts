@@ -49,9 +49,7 @@ export const DEFAULT_CACHE_CONTRACT_CONFIG: CacheContractConfig = {
 export const MAX_WATERMARK_LAG_CAP = 64;
 
 /** Clamp a partial config to the safe range. */
-export function resolveCacheContractConfig(
-  partial: Partial<CacheContractConfig> = {},
-): CacheContractConfig {
+export function resolveCacheContractConfig(partial: Partial<CacheContractConfig> = {}): CacheContractConfig {
   const lag = partial.maxWatermarkLag ?? DEFAULT_CACHE_CONTRACT_CONFIG.maxWatermarkLag;
   const safe = Number.isInteger(lag) && lag >= 0 ? Math.min(lag, MAX_WATERMARK_LAG_CAP) : 0;
   return { maxWatermarkLag: safe };

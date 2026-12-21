@@ -164,9 +164,7 @@ describe("ask: refusal, clarification, unavailability", () => {
   });
 
   test("an empty read is explicit missing, not an answer", async () => {
-    const svc = new AskService([
-      projectsSource({ read: async () => ({ observedAt: FRESH, rows: [] }) }),
-    ]);
+    const svc = new AskService([projectsSource({ read: async () => ({ observedAt: FRESH, rows: [] }) })]);
     const res = await svc.answer("developing-today/code#12819", "projects", { now: NOW });
     expect(res.kind).toBe("unavailable");
     if (res.kind !== "unavailable") throw new Error("unreachable");

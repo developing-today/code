@@ -27,7 +27,18 @@ async function leaseDb(): Promise<{ sql: SqlDb; db: AsyncSqlDb }> {
   sql.run(
     `INSERT INTO pm_boards (board_id, org, number, node_id, url, role, parent_board_id, sibling_order, title, recorded_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ["devtoday-main", "developing-today", 4, "PVT_test", "https://example.invalid/board", "overall", null, 0, "Test board", T0],
+    [
+      "devtoday-main",
+      "developing-today",
+      4,
+      "PVT_test",
+      "https://example.invalid/board",
+      "overall",
+      null,
+      0,
+      "Test board",
+      T0,
+    ],
   );
   const db: AsyncSqlDb = {
     all: async <T>(statement: string, params: readonly (string | number | null)[] = []) =>

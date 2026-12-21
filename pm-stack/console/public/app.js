@@ -7,8 +7,17 @@
 import { askChoices, askForm, askMoreSet, askWhere, IMPORTANCES, URGENCIES } from "./ask-options.js";
 import { h } from "./ui.js";
 import { PAGES } from "./pages/index.js";
+import { readWithTailnetFallback } from "./tailnet-fallback.js";
 
 const API = "/console/api/";
+const tailnetMeta =
+  typeof document !== "undefined" && typeof document.querySelector === "function"
+    ? document.querySelector('meta[name="pm-tailnet-origin"]')
+    : null;
+const TAILNET_ORIGIN = tailnetMeta?.getAttribute("content") || "";
+const PRIMARY_ORIGIN = typeof location === "undefined" ? "https://pm.security.cab" : location.origin;
+const read = (url, init = {}) =>
+  readWithTailnetFallback(url, init, { primaryOrigin: PRIMARY_ORIGIN, tailnetOrigin: TAILNET_ORIGIN });
 // Without a page (the tests import the small functions) nothing is found.
 const $ = (id) => (typeof document === "undefined" ? null : document.getElementById(id));
 const view = $("view");
@@ -77,10 +86,10 @@ export const capital = (word) => (word ? word[0].toUpperCase() + word.slice(1) :
 export function band(priority) {
   const p = Number(priority);
   if (!priority && priority !== 0) return "Normal";
-  if (p <= 10) return "Top";
-  if (p <= 20) return "High";
-  if (p <= 30) return "Normal";
-  if (p <= 50) return "Low";
+  if (p <= 1) return "Top";
+  if (p <= 2) return "High";
+  if (p <= 3) return "Normal";
+  if (p <= 5) return "Low";
   return "Later";
 }
 
@@ -170,7 +179,7 @@ let kept = [];
  * two are told apart. */
 async function probe() {
   try {
-    const res = await fetch(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
+    const res = await read(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
     signedOut = res.type === "opaqueredirect" || res.status === 401 || res.status === 403;
     return true;
   } catch {
@@ -195,7 +204,10 @@ function noteAnswer(res) {
 const NO_ANSWER = "There is no connection, and this device has no copy of this yet.";
 const NO_SIGNIN = "Your sign-in has run out. Reload to sign in again.";
 
-async function api(path, body) {
+/** Ask the platform: a read (GET) when there is no body, an action
+ * (POST) when there is. Exported for the tests, which run it against a
+ * stand-in network. */
+export async function api(path, body) {
   const init =
     body === undefined
       ? {}
@@ -206,7 +218,7 @@ async function api(path, body) {
         };
   let res;
   try {
-    res = await fetch(API + path, init);
+    res = body === undefined ? await read(API + path, init) : await fetch(API + path, init);
   } catch {
     // No answer and no copy. A sign-in that has run out answers with a
     // redirect to another site, which a fetch may not follow.
@@ -215,18 +227,42 @@ async function api(path, body) {
   }
   if (body === undefined) noteAnswer(res);
   let data = null;
-  let read = true;
+  // (Not named `read`: that is the shared read this function calls.)
+  let parsed = true;
   try {
     data = await res.json();
   } catch {
-    read = false;
+    parsed = false;
     if (res.status === 401 || res.status === 403) signedOut = true;
   }
   if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
   // Every read answers with JSON. Something else (an empty answer, a
   // page from something in between) is no answer, and saying so here
   // keeps each screen from tripping over it in its own way.
-  if (body === undefined && (!read || data === null)) throw new Error("the answer could not be read");
+  if (body === undefined && (!parsed || data === null)) throw new Error("the answer could not be read");
+  return data;
+}
+
+/** The shared push routes are served by the aggregator through the
+ * console's same-origin dashboard relay, outside the edge-local API. */
+async function sharedPushApi(path, body) {
+  const init =
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-PM-Console": "1" },
+          body: JSON.stringify(body),
+        };
+  const res = await fetch(`/api/push/${path}`, init);
+  if (body === undefined) noteAnswer(res);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error("the shared push service returned an unreadable answer");
+  }
+  if (!res.ok) throw new Error(data?.error || `shared push service answered ${res.status}`);
   return data;
 }
 
@@ -234,7 +270,7 @@ async function api(path, body) {
 async function loadDoc(name) {
   let res;
   try {
-    res = await fetch(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
+    res = await read(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
   } catch {
     await probe();
     throw new Error(signedOut ? NO_SIGNIN : NO_ANSWER);
@@ -1141,8 +1177,34 @@ const pending = new Map();
 /** Choices ticked on a many-answer question, kept across redraws. */
 const picks = new Map();
 /** Exact submitted words, until the platform or durable outbox accepts
- * the answer. A refused send must not turn reopening into retyping. */
-const answerDrafts = new Map();
+ * the answer. A refused send must not turn reopening or a same-tab
+ * reload into retyping. Storage is recovery only, never a send queue. */
+const ANSWER_DRAFTS_KEY = "pm-console.answer-drafts.v1";
+const answerDrafts = readAnswerDrafts();
+
+function readAnswerDrafts() {
+  const drafts = new Map();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(ANSWER_DRAFTS_KEY));
+    if (saved?.version !== 1 || !Array.isArray(saved.drafts)) return drafts;
+    for (const entry of saved.drafts) {
+      if (Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string")
+        drafts.set(entry[0], { text: entry[1] });
+    }
+  } catch {
+    // Storage may be unavailable, full or left over from a broken page.
+    // The in-page map still protects the person's submitted words.
+  }
+  return drafts;
+}
+
+function saveAnswerDrafts() {
+  try {
+    sessionStorage.setItem(ANSWER_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [...answerDrafts].map(([key, draft]) => [key, draft.text]) }));
+  } catch {
+    // Do not turn a storage failure into an answer failure.
+  }
+}
 
 /** Answer after a short pause, so a slip of the thumb can be undone. */
 function later(key, label, send) {
@@ -1196,7 +1258,10 @@ async function sendAnswer(kind, args, key, said) {
     picks.delete(key);
     // An older send must not erase words submitted while it was away,
     // even if the person submitted the same words twice.
-    if (answerDrafts.get(key) === draft) answerDrafts.delete(key);
+    if (answerDrafts.get(key) === draft) {
+      answerDrafts.delete(key);
+      saveAnswerDrafts();
+    }
     if (docs.questions?.questions) {
       const open = docs.questions.questions.open.filter((q) => `${q.set}|${q.ledger}|${q.qid}` !== key);
       docs.questions.questions.total = open.length;
@@ -1289,6 +1354,7 @@ function questionCard(q) {
             const text = await ask({ title: "Your own answer", text: q.q, label: "Answer", okLabel: "Send", required: true, value: answerDrafts.get(key)?.text, trim: false });
             if (text?.trim()) {
               answerDrafts.set(key, { text });
+              saveAnswerDrafts();
               sendAnswer("question.answer", { ...id, text }, key, "Answer sent");
             }
           },
@@ -1693,7 +1759,7 @@ export function askChoicesView(box) {
       h("span", { class: "choice-label", id: `ask-${key}` }, label),
       h(
         "div",
-        { class: "seg wrap", role: "group", "aria-labelledby": `ask-${key}` },
+        { class: "seg", role: "group", "aria-labelledby": `ask-${key}` },
         ...list.map((x) =>
           h(
             "button",
@@ -2060,11 +2126,11 @@ function viewLook(sub) {
     draw();
   };
   const tab = (name, label) => h("button", { "aria-pressed": String(which === name), onclick: () => go(`more/look/${name}`) }, label);
-  const out = [h("div", { class: "seg wrap", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
+  const out = [h("div", { class: "seg", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
   const steps = (label, list, name) =>
     h(
       "div",
-      { class: "seg wrap", role: "group", "aria-label": label },
+      { class: "seg", role: "group", "aria-label": label },
       ...list.map(([id, said]) => h("button", { "aria-pressed": String(s[name] === id), onclick: () => set({ [name]: id }) }, said)),
     );
   // Something of everything, to see a choice on: text, small print, the
@@ -2087,7 +2153,7 @@ function viewLook(sub) {
     out.push(
       h(
         "div",
-        { class: "seg wrap", role: "group", "aria-label": "Which theme is shown" },
+        { class: "seg", role: "group", "aria-label": "Which theme is shown" },
         h("button", { "aria-pressed": pressed(s.follow), onclick: () => set({ follow: true }) }, "Follow the system"),
         h("button", { "aria-pressed": pressed(!s.follow), onclick: () => set({ follow: false, theme: Look.themeFor(s, dark) }) }, "One theme"),
       ),
@@ -2107,7 +2173,7 @@ function viewLook(sub) {
           label,
         );
       out.push(
-        h("div", { class: "seg wrap", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
+        h("div", { class: "seg", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
       );
     }
     for (const [group, title, note] of Look.THEME_GROUPS) {
@@ -2182,6 +2248,39 @@ export function deviceLabel(agent = navigator.userAgent) {
   return (m ? m[1] : agent).trim().slice(0, 60);
 }
 
+const PUSH_DEVICE_ID_KEY = "pm-push-device-id";
+const PUSH_DEVICE_ID = /^[A-Za-z0-9_-]{8,32}$/;
+
+/** Remember the linked native app identity passed by LinkActivity. The
+ * id identifies this phone; it is not the phone's read-only bearer token. */
+export function rememberPushDeviceId(search, storage) {
+  const params = new URLSearchParams(search || "");
+  const handedOff = params.get("pm_device_id");
+  if (handedOff && PUSH_DEVICE_ID.test(handedOff)) storage.setItem(PUSH_DEVICE_ID_KEY, handedOff);
+  const saved = storage.getItem(PUSH_DEVICE_ID_KEY);
+  return saved && PUSH_DEVICE_ID.test(saved) ? saved : null;
+}
+
+function startupPushDeviceId() {
+  try {
+    const search = typeof location === "undefined" ? "" : location.search;
+    const id = rememberPushDeviceId(search, localStorage);
+    if (id && new URLSearchParams(search).has("pm_device_id") && typeof history !== "undefined") {
+      const params = new URLSearchParams(search);
+      params.delete("pm_device_id");
+      const query = params.toString();
+      history.replaceState(
+        history.state,
+        "",
+        `${location.pathname}${query ? `?${query}` : ""}${location.hash}`,
+      );
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 /** A short mark for a push address: how this device tells whether the
  * sender of notifications still has it, without the address going
  * anywhere. The same as endpointMark in src/push.ts. */
@@ -2245,13 +2344,14 @@ export function deliveryNote(last, now = Date.now()) {
 /** Notifications that are on for this device stay on: nothing is asked,
  * because the owner already said yes on this device. A device where
  * they are off is left alone. */
-async function keepSubscribed() {
+export async function keepSubscribed() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
+  const deviceId = startupPushDeviceId();
   const reg = await navigator.serviceWorker.getRegistration("/console/");
   let sub = reg ? await reg.pushManager.getSubscription() : null;
   if (!sub) return;
-  const status = await api("push");
+  const status = await sharedPushApi("status");
   const key = sub.options?.applicationServerKey;
   const state = subscriptionState(key ? b64url(new Uint8Array(key)) : "", await endpointMark(sub.endpoint), status);
   if (state === "keep") return;
@@ -2259,7 +2359,13 @@ async function keepSubscribed() {
     await sub.unsubscribe();
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(status.key) });
   }
-  await api("act", { kind: "push.on", args: { subscription: sub.toJSON(), label: deviceLabel() } });
+  await sharedPushApi("subscriptions", {
+    ...sub.toJSON(),
+    client: deviceId ? "android-app" : "browser",
+    ...(deviceId ? { deviceId } : {}),
+    label: deviceLabel(),
+    userAgent: navigator.userAgent,
+  });
 }
 
 function keyBytes(b64) {
@@ -2832,7 +2938,7 @@ export function servingSaid(health) {
 async function viewReleases() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -2975,7 +3081,7 @@ export function applySaid(apply, now = Date.now()) {
 async function viewAway() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -3361,7 +3467,7 @@ async function viewMachines() {
   // may read; without it (no connection) a machine's is said alone.
   const [m, health] = await Promise.all([
     api("machines"),
-    fetch("/console/health", { cache: "no-store" })
+    read("/console/health", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null),
   ]);
@@ -3823,7 +3929,7 @@ async function keepEveryScreen(step = () => {}) {
     if (offline) break;
     await new Promise((resolve) => setTimeout(resolve, path.startsWith("roadmap?") ? 1200 : 150));
   }
-  await fetch("/console/health", { cache: "no-store" }).catch(() => failed++);
+  await read("/console/health", { cache: "no-store" }).catch(() => failed++);
   return failed;
 }
 
@@ -5233,6 +5339,7 @@ const app = {
   act,
   go,
   toast,
+  copyButton,
   empty,
   ago,
   sheet,

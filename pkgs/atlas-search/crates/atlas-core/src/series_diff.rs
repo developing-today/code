@@ -98,10 +98,7 @@ fn versions_from_provenance(provenance: &Map<String, Json>) -> Map<String, Json>
 /// value is not an archived answer.
 pub fn parse_archived_answer(value: &Json) -> Option<ArchivedAnswer> {
     let obj = value.as_object()?;
-    let head = obj
-        .get("head")
-        .and_then(Json::as_object)
-        .unwrap_or(obj);
+    let head = obj.get("head").and_then(Json::as_object).unwrap_or(obj);
     let served_raw = obj
         .get("served")
         .or_else(|| head.get("served"))
@@ -145,10 +142,8 @@ pub fn parse_archived_answer(value: &Json) -> Option<ArchivedAnswer> {
 /// Each list is in rank order (entered/moved by new rank, left by
 /// old rank), so the diff is deterministic.
 fn rank_diff(before: &[(i64, i64)], after: &[(i64, i64)]) -> Json {
-    let before_ranks: BTreeMap<i64, i64> =
-        before.iter().map(|(rank, id)| (*id, *rank)).collect();
-    let after_ranks: BTreeMap<i64, i64> =
-        after.iter().map(|(rank, id)| (*id, *rank)).collect();
+    let before_ranks: BTreeMap<i64, i64> = before.iter().map(|(rank, id)| (*id, *rank)).collect();
+    let after_ranks: BTreeMap<i64, i64> = after.iter().map(|(rank, id)| (*id, *rank)).collect();
     let entered: Vec<Json> = after
         .iter()
         .filter(|(_, id)| !before_ranks.contains_key(id))
@@ -162,9 +157,7 @@ fn rank_diff(before: &[(i64, i64)], after: &[(i64, i64)]) -> Json {
     let moved: Vec<Json> = after
         .iter()
         .filter(|(rank, id)| before_ranks.get(id).is_some_and(|old| old != rank))
-        .map(|(rank, id)| {
-            json!({"chunk_id": id, "from_rank": before_ranks[id], "to_rank": rank})
-        })
+        .map(|(rank, id)| json!({"chunk_id": id, "from_rank": before_ranks[id], "to_rank": rank}))
         .collect();
     json!({"entered": entered, "left": left, "moved": moved})
 }
@@ -251,8 +244,7 @@ pub fn archive_report(answers: &[ArchivedAnswer]) -> Json {
 /// answers are skipped, never fatal: the archive files are
 /// append-only and may carry records from other classes.
 pub fn report_from_archive(values: &[Json]) -> Json {
-    let answers: Vec<ArchivedAnswer> =
-        values.iter().filter_map(parse_archived_answer).collect();
+    let answers: Vec<ArchivedAnswer> = values.iter().filter_map(parse_archived_answer).collect();
     archive_report(&answers)
 }
 
@@ -267,12 +259,7 @@ mod tests {
     use super::*;
 
     /// One archived answer in the section 4.1 shape.
-    fn answer(
-        query_id: &str,
-        ts: &str,
-        served: &[i64],
-        versions: Json,
-    ) -> Json {
+    fn answer(query_id: &str, ts: &str, served: &[i64], versions: Json) -> Json {
         let served_json: Vec<Json> = served
             .iter()
             .enumerate()
@@ -326,7 +313,12 @@ mod tests {
         let archive = vec![
             answer("q1", "2026-12-01T00:00:00Z", &[10, 20, 30], base_versions()),
             answer("q2", "2026-12-02T00:00:00Z", &[10, 40, 20], corpus_versions),
-            answer("q3", "2026-12-03T00:00:00Z", &[50, 10, 40], embedder_versions),
+            answer(
+                "q3",
+                "2026-12-03T00:00:00Z",
+                &[50, 10, 40],
+                embedder_versions,
+            ),
         ];
         let report = report_from_archive(&archive);
         let series = &report["series"][0];
@@ -346,7 +338,10 @@ mod tests {
             first["rank_diff"]["entered"],
             json!([{"chunk_id": 40, "rank": 2}])
         );
-        assert_eq!(first["rank_diff"]["left"], json!([{"chunk_id": 30, "rank": 3}]));
+        assert_eq!(
+            first["rank_diff"]["left"],
+            json!([{"chunk_id": 30, "rank": 3}])
+        );
         assert_eq!(
             first["rank_diff"]["moved"],
             json!([{"chunk_id": 20, "from_rank": 2, "to_rank": 3}])
@@ -362,7 +357,10 @@ mod tests {
             second["rank_diff"]["entered"],
             json!([{"chunk_id": 50, "rank": 1}])
         );
-        assert_eq!(second["rank_diff"]["left"], json!([{"chunk_id": 20, "rank": 3}]));
+        assert_eq!(
+            second["rank_diff"]["left"],
+            json!([{"chunk_id": 20, "rank": 3}])
+        );
     }
 
     /// Oracle: the report is a pure function of the archive —

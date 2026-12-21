@@ -185,7 +185,9 @@ def _atlas_sections(text: str) -> list[tuple[int, str]]:
     example opening does not pair with the real section's close
     either."""
     sections: list[tuple[int, str]] = []
-    openings = [(m.start(), int(m.group(1)), m.end()) for m in _ATLAS_OPEN_RE.finditer(text)]
+    openings = [
+        (m.start(), int(m.group(1)), m.end()) for m in _ATLAS_OPEN_RE.finditer(text)
+    ]
     pos = 0
     while True:
         close_match = _ATLAS_CLOSE_RE.search(text, pos)

@@ -26,8 +26,8 @@ Measured 2026-12-03 by lane 1811-B-R (xaltha) on the laptop
   reconstructed per record — the head (the record minus
   `results`) plus the served list (entries whose
   `stages.final.served` is set, as `{rank, chunk_id,
-  embed_content_hash, embedding_model, fused_score,
-  final_score}`) — serialised as compact JSON; the zstd figure
+embed_content_hash, embedding_model, fused_score,
+final_score}`) — serialised as compact JSON; the zstd figure
   is `zstd -q -c` per answer.
 - **Query-embed size:** no query-embed store exists yet (G2,
   #18608, is in flight), so the `atlas-query-embed/v1` record
@@ -42,13 +42,13 @@ Measured 2026-12-03 by lane 1811-B-R (xaltha) on the laptop
 
 ### Sizes (bytes per record)
 
-| Record | Mean | Median | p90 | Min | Max |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Raw trace (JSONL line) | 2,989 | 1,595 | 3,456 | 630 | 93,550 |
-| Served answer (§4.1 shape, JSON) | 958 | 937 | 1,285 | 638 | 3,128 |
-| Served answer, zstd | 506 | 511 | 538 | 425 | 742 |
-| Query embed (§3 record, JSON) | 4,421 | — | — | — | — |
-| Query embed, zstd | 3,305 | — | — | — | — |
+| Record                           |  Mean | Median |   p90 | Min |    Max |
+| -------------------------------- | ----: | -----: | ----: | --: | -----: |
+| Raw trace (JSONL line)           | 2,989 |  1,595 | 3,456 | 630 | 93,550 |
+| Served answer (§4.1 shape, JSON) |   958 |    937 | 1,285 | 638 |  3,128 |
+| Served answer, zstd              |   506 |    511 |   538 | 425 |    742 |
+| Query embed (§3 record, JSON)    | 4,421 |      — |     — |   — |      — |
+| Query embed, zstd                | 3,305 |      — |     — |   — |      — |
 
 The query-embed zstd figure is for a random vector: base64 of
 random f32 data compresses only by its alphabet redundancy, so

@@ -3,7 +3,7 @@
 //! checks plus the pre-flight batch writer. Extracted from
 //! `apps_knowledge` so that module stays under the production-line
 //! guard limit (#1411, #19013); every call site is an Interchange
-//! handler in `apps_knowledge`.
+//! handler in `apps_interchange`.
 
 use std::path::Path as FsPath;
 
@@ -29,9 +29,10 @@ pub(crate) fn sanitize_interchange_body(body: &str) -> String {
 pub(crate) fn is_safe_single_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.contains("..")
+        && name != "."
         && !name.contains('/')
         && !name.contains('\\')
-        && !name.contains('\0')
+        && !name.chars().any(char::is_control)
         && !FsPath::new(name).is_absolute()
 }
 
@@ -61,7 +62,10 @@ pub(crate) fn check_confined_write_target(
 }
 
 /// Read a single regular (non-symlink) file strictly confined inside `dir`.
-pub(crate) fn read_confined_regular_file(dir: &FsPath, filename: &str) -> Result<String, &'static str> {
+pub(crate) fn read_confined_regular_file(
+    dir: &FsPath,
+    filename: &str,
+) -> Result<String, &'static str> {
     if !is_safe_single_filename(filename) {
         return Err("invalid_entry_path");
     }
@@ -114,7 +118,8 @@ pub(crate) fn write_confined_batch(
 
     let mut verified_files = Vec::with_capacity(files.len());
     for (filename, bytes) in files {
-        let target = check_confined_write_target(&canon_out_dir, filename).map_err(map_write_err)?;
+        let target =
+            check_confined_write_target(&canon_out_dir, filename).map_err(map_write_err)?;
         verified_files.push((target, bytes.as_slice()));
     }
 

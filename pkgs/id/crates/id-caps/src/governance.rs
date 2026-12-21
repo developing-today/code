@@ -66,19 +66,12 @@ impl GovernanceScopes {
     /// `SUCCEED` are deliberately excluded: they are not part of the
     /// moderator role today and are issued separately.
     pub const MODERATION: Self = Self(
-        Self::FLAG.0
-            | Self::HIDE.0
-            | Self::CLOSE_REPORT.0
-            | Self::DECIDE_APPEAL.0
-            | Self::REVOKE.0,
+        Self::FLAG.0 | Self::HIDE.0 | Self::CLOSE_REPORT.0 | Self::DECIDE_APPEAL.0 | Self::REVOKE.0,
     );
 
     /// Every bit the type recognizes, including `DELEGATE`.
-    const ALL_BITS: u16 = Self::MODERATION.0
-        | Self::ADMIT.0
-        | Self::EXPEL.0
-        | Self::SUCCEED.0
-        | Self::DELEGATE.0;
+    const ALL_BITS: u16 =
+        Self::MODERATION.0 | Self::ADMIT.0 | Self::EXPEL.0 | Self::SUCCEED.0 | Self::DELEGATE.0;
 
     /// Every recognized bit. Used as the seed for authority-aware
     /// effective-scope computation, in the pattern of
@@ -223,7 +216,10 @@ mod tests {
 
     #[test]
     fn from_bits_rejects_unknown_bits() {
-        assert_eq!(GovernanceScopes::from_bits(0), Some(GovernanceScopes::EMPTY));
+        assert_eq!(
+            GovernanceScopes::from_bits(0),
+            Some(GovernanceScopes::EMPTY)
+        );
         assert_eq!(
             GovernanceScopes::from_bits(GovernanceScopes::all_recognized().bits()),
             Some(GovernanceScopes::all_recognized())
@@ -256,11 +252,13 @@ mod tests {
         )
         .expect("all bits but SUCCEED are recognized");
         assert!(!everything_but.implied().contains(GovernanceScopes::SUCCEED));
-        assert!(!GovernanceScopes::MODERATION
-            .union(GovernanceScopes::ADMIT)
-            .union(GovernanceScopes::EXPEL)
-            .implied()
-            .is_successor());
+        assert!(
+            !GovernanceScopes::MODERATION
+                .union(GovernanceScopes::ADMIT)
+                .union(GovernanceScopes::EXPEL)
+                .implied()
+                .is_successor()
+        );
     }
 
     #[test]
@@ -269,7 +267,10 @@ mod tests {
             GovernanceScopes::from_names(["flag", "close_report"]),
             Some(GovernanceScopes::FLAG.union(GovernanceScopes::CLOSE_REPORT))
         );
-        assert_eq!(GovernanceScopes::from_names(["succeed"]), Some(GovernanceScopes::SUCCEED));
+        assert_eq!(
+            GovernanceScopes::from_names(["succeed"]),
+            Some(GovernanceScopes::SUCCEED)
+        );
         assert_eq!(GovernanceScopes::from_names(["wizard"]), None);
         assert_eq!(
             GovernanceScopes::from_role("moderator"),

@@ -5,38 +5,49 @@
 //!
 //! ```text
 //! <root>/<did>/manifest.json            the last applied ingest's provenance manifest
-//! <root>/<did>/<collection>/<rkey>.cbor the record's exact verified DAG-CBOR block bytes
+//! <root>/<did>/inventory.json           current mirror CIDs, not verified provenance
+//! <root>/<did>/follow-progress.json     live-follow progress (rev + resume cursors), not verified provenance
+//! <root>/<did>/<collection>/<rkey>.cbor the record's exact CID-checked DAG-CBOR bytes
 //! <root>/<did>/blobs/<cid>              a fetched blob's exact bytes, named by its CID
 //! ```
 //!
-//! The manifest is the store's memory of what it holds: [`FileRecordStore::apply_car`]
-//! loads it as the previous manifest (supplying the `rev` the next
-//! commit must follow and the record set to diff against), applies the
-//! CAR through [`crate::apply::apply_ingest`], and only then persists
-//! the new manifest — written to a temporary file and renamed over the
-//! old one, so a crash mid-write never leaves a torn manifest claiming
-//! a `rev` the record files do not match. Record files are the verbatim
-//! blocks; their CID is recomputed on read, so a corrupted or swapped
-//! file is reported, never served as the record it names.
+//! `manifest.json` records the last verified snapshot. `inventory.json`
+//! records current mirror coordinates and expected CIDs, including CID-checked
+//! live mutations that are NOT commit-signature/MST verified. Legacy stores
+//! without inventory fall back to the snapshot manifest. Full CAR application
+//! verifies revision against the snapshot, but diffs against current inventory.
+//! JSON publication uses temporary write + rename; record and JSON changes
+//! are not a multi-file transaction. Interrupted/failed applies may need retry.
+//! Listings recompute record CIDs and report missing/corrupted files.
 //!
 //! Path components are sanitised (`:` and friends become `_`): DIDs,
 //! collections and rkeys are all drawn from alphabets where the
 //! sanitisation is injective for valid values (a DID's `:` separators
 //! are structural and identical for every DID of a method), and the
-//! manifest — not the directory listing — is the authoritative record
-//! set; listings are used only to read records back by the coordinates
-//! the manifest names.
+//! inventory — not the directory listing — is the authoritative current
+//! record set. The signed manifest is historical provenance, not a claim
+//! that live-derived records were part of that verified snapshot.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::apply::{ApplyOutcome, RecordStore, StoredRecord, apply_ingest};
+use serde::{Deserialize, Serialize};
+
+use crate::apply::{ApplyOutcome, RecordStore, StoredRecord, apply_ingest_with_inventory};
 use crate::blobs::BlobStore;
 use crate::cbor::Value;
 use crate::cid::Cid;
 use crate::error::{Error, Result};
-use crate::manifest::ProvenanceManifest;
+use crate::live::LiveFollowProgress;
+use crate::manifest::{ProvenanceManifest, ProvenanceRecord};
 use crate::resolve::ResolvedIdentity;
+
+/// Current CID-checked mirror coordinates, not signed snapshot provenance.
+#[derive(Debug, Serialize, Deserialize)]
+struct CurrentInventory {
+    did: String,
+    records: Vec<ProvenanceRecord>,
+}
 
 /// A [`RecordStore`] persisted as plain files under one root directory.
 #[derive(Debug, Clone)]
@@ -69,6 +80,53 @@ impl FileRecordStore {
 
     fn manifest_path(&self, did: &str) -> PathBuf {
         self.did_dir(did).join("manifest.json")
+    }
+
+    fn load_inventory(&self, did: &str) -> Result<CurrentInventory> {
+        let path = self.did_dir(did).join("inventory.json");
+        if !path.exists() {
+            // Backwards compatibility: untouched snapshot-only stores have no
+            // mutable inventory. Never derive expected CIDs from record files.
+            return Ok(CurrentInventory {
+                did: did.to_string(),
+                records: self.load_manifest(did)?.map_or_else(Vec::new, |m| {
+                    m.records.into_iter().filter(|r| !r.deleted).collect()
+                }),
+            });
+        }
+        let bytes = fs::read(&path)
+            .map_err(|e| Error::Store(format!("cannot read inventory {}: {e}", path.display())))?;
+        let inventory: CurrentInventory = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::Store(format!("invalid inventory {}: {e}", path.display())))?;
+        if inventory.did != did {
+            return Err(Error::Store(format!(
+                "inventory is for {}, not {did}",
+                inventory.did
+            )));
+        }
+        if inventory.records.iter().any(|r| r.deleted)
+            || inventory.records.windows(2).any(|pair| {
+                (&pair[0].collection, &pair[0].rkey) >= (&pair[1].collection, &pair[1].rkey)
+            })
+        {
+            return Err(Error::Store(
+                "inventory must contain sorted unique live records".into(),
+            ));
+        }
+        Ok(inventory)
+    }
+
+    fn save_inventory(&self, inventory: &CurrentInventory) -> Result<()> {
+        let dir = self.did_dir(&inventory.did);
+        fs::create_dir_all(&dir)
+            .map_err(|e| Error::Store(format!("cannot create {}: {e}", dir.display())))?;
+        let path = dir.join("inventory.json");
+        let tmp = dir.join("inventory.json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(inventory)?)
+            .map_err(|e| Error::Store(format!("cannot write {}: {e}", tmp.display())))?;
+        fs::rename(&tmp, &path)
+            .map_err(|e| Error::Store(format!("cannot publish {}: {e}", path.display())))?;
+        Ok(())
     }
 
     fn record_path(&self, did: &str, collection: &str, rkey: &str) -> PathBuf {
@@ -139,9 +197,74 @@ impl FileRecordStore {
         Ok(())
     }
 
+    fn follow_progress_path(&self, did: &str) -> PathBuf {
+        self.did_dir(did).join("follow-progress.json")
+    }
+
+    /// The live-follow progress persisted for `did`, if any: the
+    /// ordering boundary earlier `follow` invocations checkpointed,
+    /// kept separately from the verified snapshot manifest.
+    ///
+    /// # Errors
+    /// Returns [`Error::Store`] if a progress file exists but cannot
+    /// be read or parsed, or names another DID — a corrupt checkpoint
+    /// fails closed rather than silently reseeding the follow.
+    pub fn load_follow_progress(&self, did: &str) -> Result<Option<LiveFollowProgress>> {
+        let path = self.follow_progress_path(did);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&path)
+            .map_err(|e| Error::Store(format!("cannot read {}: {e}", path.display())))?;
+        let progress: LiveFollowProgress = serde_json::from_slice(&bytes).map_err(|e| {
+            Error::Store(format!(
+                "follow progress {} is not valid JSON: {e}",
+                path.display()
+            ))
+        })?;
+        if progress.did != did {
+            return Err(Error::Store(format!(
+                "follow progress {} is for {}, not {did}",
+                path.display(),
+                progress.did
+            )));
+        }
+        Ok(Some(progress))
+    }
+
+    /// Persist live-follow `progress`, atomically (temporary file +
+    /// rename in the same directory). Callers checkpoint only after
+    /// the event's store mutations have succeeded, so the persisted
+    /// boundary never runs ahead of applied data.
+    ///
+    /// # Errors
+    /// Returns [`Error::Store`] on any filesystem failure.
+    pub fn save_follow_progress(&self, progress: &LiveFollowProgress) -> Result<()> {
+        let dir = self.did_dir(&progress.did);
+        fs::create_dir_all(&dir).map_err(|e| {
+            Error::Store(format!(
+                "cannot create DID directory {}: {e}",
+                dir.display()
+            ))
+        })?;
+        let json = serde_json::to_string_pretty(progress)?;
+        let tmp = dir.join("follow-progress.json.tmp");
+        fs::write(&tmp, json)
+            .map_err(|e| Error::Store(format!("cannot write {}: {e}", tmp.display())))?;
+        let path = self.follow_progress_path(&progress.did);
+        fs::rename(&tmp, &path).map_err(|e| {
+            Error::Store(format!(
+                "cannot rename {} over {}: {e}",
+                tmp.display(),
+                path.display()
+            ))
+        })?;
+        Ok(())
+    }
+
     /// Verify and apply a repo CAR for `identity` into this store,
-    /// diffing against the stored manifest and persisting the new one
-    /// on success. This is the whole slice-2 pipeline in one call:
+    /// diffing against current inventory and persisting the inventory and
+    /// verified manifest on success. This is the slice-2 pipeline in one call:
     /// resolve (done by the caller) → verify → apply → persist.
     ///
     /// # Errors
@@ -155,14 +278,41 @@ impl FileRecordStore {
         car_bytes: &[u8],
     ) -> Result<ApplyOutcome> {
         let previous = self.load_manifest(&identity.did)?;
-        let outcome = apply_ingest(self, identity, car_bytes, previous.as_ref())?;
+        let inventory = self.load_inventory(&identity.did)?;
+        let mut repair = Vec::new();
+        // A failed earlier mutation may have changed a file without publishing
+        // inventory. Never skip a CAR put merely because metadata says its CID
+        // is unchanged: force restoration when bytes are missing or mismatched.
+        for record in &inventory.records {
+            let path = self.record_path(&identity.did, &record.collection, &record.rkey);
+            let actual = match fs::read(&path) {
+                Ok(bytes) => Some(Cid::for_bytes(&bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(Error::Store(format!("cannot read {}: {e}", path.display()))),
+            };
+            if actual != Some(record.cid) {
+                repair.push((record.collection.clone(), record.rkey.clone()));
+            }
+        }
+        // Full snapshots publish inventory once, not once per record. Live
+        // mutations still publish immediately through RecordStore below.
+        let outcome = apply_ingest_with_inventory(
+            &mut FileMutationBatch(self),
+            identity,
+            car_bytes,
+            previous.as_ref(),
+            Some(&inventory.records),
+            &repair,
+        )?;
+        self.save_inventory(&CurrentInventory {
+            did: identity.did.clone(),
+            records: outcome.manifest.records.clone(),
+        })?;
         self.save_manifest(&outcome.manifest)?;
         Ok(outcome)
     }
-}
 
-impl RecordStore for FileRecordStore {
-    fn put_record(&mut self, did: &str, record: &StoredRecord) -> Result<()> {
+    fn write_record_file(&self, did: &str, record: &StoredRecord) -> Result<()> {
         let path = self.record_path(did, &record.collection, &record.rkey);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| {
@@ -173,11 +323,10 @@ impl RecordStore for FileRecordStore {
             })?;
         }
         fs::write(&path, &record.bytes)
-            .map_err(|e| Error::Store(format!("cannot write record {}: {e}", path.display())))?;
-        Ok(())
+            .map_err(|e| Error::Store(format!("cannot write record {}: {e}", path.display())))
     }
 
-    fn delete_record(&mut self, did: &str, collection: &str, rkey: &str) -> Result<()> {
+    fn delete_record_file(&self, did: &str, collection: &str, rkey: &str) -> Result<()> {
         let path = self.record_path(did, collection, rkey);
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
@@ -187,6 +336,62 @@ impl RecordStore for FileRecordStore {
                 path.display()
             ))),
         }
+    }
+}
+
+/// A verified CAR batch writes files without repeatedly rewriting the whole
+/// inventory. The owner publishes the complete inventory once on success.
+struct FileMutationBatch<'a>(&'a mut FileRecordStore);
+
+impl RecordStore for FileMutationBatch<'_> {
+    fn put_record(&mut self, did: &str, record: &StoredRecord) -> Result<()> {
+        self.0.write_record_file(did, record)
+    }
+
+    fn delete_record(&mut self, did: &str, collection: &str, rkey: &str) -> Result<()> {
+        self.0.delete_record_file(did, collection, rkey)
+    }
+
+    fn get_record(&self, did: &str, collection: &str, rkey: &str) -> Result<Option<StoredRecord>> {
+        self.0.get_record(did, collection, rkey)
+    }
+
+    fn list_records(&self, did: &str) -> Result<Vec<StoredRecord>> {
+        self.0.list_records(did)
+    }
+}
+
+impl RecordStore for FileRecordStore {
+    fn put_record(&mut self, did: &str, record: &StoredRecord) -> Result<()> {
+        if Cid::for_bytes(&record.bytes) != record.cid {
+            return Err(Error::Store(
+                "record bytes do not match supplied CID".into(),
+            ));
+        }
+        let mut inventory = self.load_inventory(did)?;
+        inventory
+            .records
+            .retain(|r| r.collection != record.collection || r.rkey != record.rkey);
+        inventory.records.push(ProvenanceRecord {
+            collection: record.collection.clone(),
+            rkey: record.rkey.clone(),
+            cid: record.cid,
+            deleted: false,
+        });
+        inventory
+            .records
+            .sort_by(|a, b| (&a.collection, &a.rkey).cmp(&(&b.collection, &b.rkey)));
+        self.write_record_file(did, record)?;
+        self.save_inventory(&inventory)
+    }
+
+    fn delete_record(&mut self, did: &str, collection: &str, rkey: &str) -> Result<()> {
+        let mut inventory = self.load_inventory(did)?;
+        inventory
+            .records
+            .retain(|r| r.collection != collection || r.rkey != rkey);
+        self.delete_record_file(did, collection, rkey)?;
+        self.save_inventory(&inventory)
     }
 
     fn get_record(&self, did: &str, collection: &str, rkey: &str) -> Result<Option<StoredRecord>> {
@@ -209,13 +414,11 @@ impl RecordStore for FileRecordStore {
     }
 
     fn list_records(&self, did: &str) -> Result<Vec<StoredRecord>> {
-        // The manifest is the authoritative record set: list exactly
-        // what the last applied ingest vouches for, read back by name.
-        let Some(manifest) = self.load_manifest(did)? else {
-            return Ok(Vec::new());
-        };
+        // Current mirror CIDs are authoritative for listing; the signed
+        // manifest remains unchanged historical provenance after live ops.
+        let inventory = self.load_inventory(did)?;
         let mut records = Vec::new();
-        for record in &manifest.records {
+        for record in &inventory.records {
             if record.deleted {
                 continue;
             }
@@ -223,13 +426,13 @@ impl RecordStore for FileRecordStore {
                 .get_record(did, &record.collection, &record.rkey)?
                 .ok_or_else(|| {
                     Error::Store(format!(
-                        "manifest lists {}/{} but its record file is missing",
+                        "inventory lists {}/{} but its record file is missing",
                         record.collection, record.rkey
                     ))
                 })?;
             if stored.cid != record.cid {
                 return Err(Error::Store(format!(
-                    "record file for {}/{} hashes to {}, manifest says {}",
+                    "record file for {}/{} hashes to {}, inventory says {}",
                     record.collection, record.rkey, stored.cid, record.cid
                 )));
             }
@@ -242,10 +445,11 @@ impl RecordStore for FileRecordStore {
 impl BlobStore for FileRecordStore {
     fn put_blob(&mut self, did: &str, cid: &Cid, bytes: &[u8]) -> Result<()> {
         // The CID is the content address: refuse bytes that do not
-        // hash to it, so the blob directory can never hold a blob
-        // under a name its bytes do not earn.
-        let actual = Cid::for_bytes(bytes);
-        if actual != *cid {
+        // hash to it under its own codec (raw 0x55 for blob CIDs per
+        // the AT Protocol blob spec), so the blob directory can never
+        // hold a blob under a name its bytes do not earn.
+        if !cid.verify_bytes(bytes) {
+            let actual = Cid::for_bytes_as(cid.codec(), bytes);
             return Err(Error::Blob(format!(
                 "refusing to store bytes hashing to {actual} under blob {cid}"
             )));
@@ -271,7 +475,7 @@ impl BlobStore for FileRecordStore {
         }
         let bytes = fs::read(&path)
             .map_err(|e| Error::Blob(format!("cannot read blob {}: {e}", path.display())))?;
-        if Cid::for_bytes(&bytes) != *cid {
+        if !cid.verify_bytes(&bytes) {
             return Err(Error::Blob(format!(
                 "blob file {} does not hash to {cid}",
                 path.display()
@@ -375,6 +579,150 @@ mod tests {
         store
             .delete_record("did:plc:subject", "app.bsky.feed.post", "3jzfcijpj2z2a")
             .unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Oracle: expected CIDs come from persisted metadata, never from the
+    /// bytes being checked; malformed/wrong-DID inventories fail closed.
+    #[test]
+    fn inventory_rejects_tampering_and_foreign_metadata() {
+        let dir = tempfile_dir("inventory-tamper");
+        let did = "did:plc:subject";
+        let mut store = FileRecordStore::open(&dir).unwrap();
+        let value = Value::Text("original".into());
+        let bytes = value.encode_canonical().unwrap();
+        let mut record = StoredRecord {
+            collection: "app.bsky.feed.post".into(),
+            rkey: "a".into(),
+            cid: Cid::for_bytes(&bytes),
+            bytes,
+            value,
+        };
+        store.put_record(did, &record).unwrap();
+        let inventory_path = store.did_dir(did).join("inventory.json");
+        let good = fs::read(&inventory_path).unwrap();
+        record.cid = Cid::for_bytes(b"forged");
+        assert!(store.put_record(did, &record).is_err());
+        assert_eq!(fs::read(&inventory_path).unwrap(), good);
+        assert_eq!(store.list_records(did).unwrap().len(), 1);
+        let path = store.record_path(did, &record.collection, &record.rkey);
+        fs::write(
+            &path,
+            Value::Text("swapped".into()).encode_canonical().unwrap(),
+        )
+        .unwrap();
+        assert!(
+            store
+                .list_records(did)
+                .unwrap_err()
+                .to_string()
+                .contains("hashes to")
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(
+            store
+                .list_records(did)
+                .unwrap_err()
+                .to_string()
+                .contains("missing")
+        );
+        fs::write(&inventory_path, b"not JSON").unwrap();
+        assert!(store.list_records(did).is_err());
+        let mut foreign: CurrentInventory = serde_json::from_slice(&good).unwrap();
+        foreign.did = "did:plc:other".into();
+        fs::write(&inventory_path, serde_json::to_vec(&foreign).unwrap()).unwrap();
+        assert!(
+            store
+                .list_records(did)
+                .unwrap_err()
+                .to_string()
+                .contains("not did:plc:subject")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Oracle: the AT Protocol blob specification — blob CIDs are raw
+    /// (0x55), so the file blob store round-trips bytes under a raw CID
+    /// (verified under the raw codec, not dag-cbor), and still refuses
+    /// bytes that do not hash to the CID they are filed under.
+    #[test]
+    fn file_blob_store_roundtrips_raw_cid_blobs_and_rejects_wrong_bytes() {
+        let dir = tempfile_dir("blobs");
+        let mut store = FileRecordStore::open(&dir).unwrap();
+        let bytes = b"raw blob bytes".to_vec();
+        let cid = Cid::for_blob_bytes(&bytes);
+        store.put_blob("did:plc:subject", &cid, &bytes).unwrap();
+        assert_eq!(
+            store.get_blob("did:plc:subject", &cid).unwrap(),
+            Some(bytes.clone())
+        );
+        // Wrong bytes under the same CID are refused at write time.
+        assert!(
+            store
+                .put_blob("did:plc:subject", &cid, b"forged bytes")
+                .is_err()
+        );
+        // The dag-cbor CID over the same bytes is a different address:
+        // nothing is stored under it.
+        let repo_cid = Cid::for_bytes(&bytes);
+        assert_ne!(repo_cid, cid);
+        assert_eq!(store.get_blob("did:plc:subject", &repo_cid).unwrap(), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Oracle (#22077): follow progress save/load round-trips through
+    /// a fresh store handle (the restart case), a missing checkpoint
+    /// is `None`, and a corrupt or foreign-DID checkpoint fails closed
+    /// instead of silently reseeding the follow.
+    #[test]
+    fn follow_progress_roundtrips_and_fails_closed() {
+        let dir = tempfile_dir("follow-progress");
+        let store = FileRecordStore::open(&dir).unwrap();
+        assert!(
+            store
+                .load_follow_progress("did:plc:subject")
+                .unwrap()
+                .is_none()
+        );
+
+        let progress = LiveFollowProgress {
+            did: "did:plc:subject".to_string(),
+            last_rev: Some("3jzfcijpj2z2c".to_string()),
+            last_seq: None,
+            last_time_us: Some(2_001),
+        };
+        store.save_follow_progress(&progress).unwrap();
+
+        let reopened = FileRecordStore::open(&dir).unwrap();
+        assert_eq!(
+            reopened.load_follow_progress("did:plc:subject").unwrap(),
+            Some(progress)
+        );
+        assert!(
+            reopened
+                .load_follow_progress("did:plc:other")
+                .unwrap()
+                .is_none(),
+            "another DID has no checkpoint in this store"
+        );
+
+        let path = reopened.follow_progress_path("did:plc:subject");
+        fs::write(&path, b"not JSON").unwrap();
+        assert!(reopened.load_follow_progress("did:plc:subject").is_err());
+        let foreign = LiveFollowProgress {
+            did: "did:plc:other".to_string(),
+            last_rev: None,
+            last_seq: None,
+            last_time_us: None,
+        };
+        fs::write(&path, serde_json::to_vec(&foreign).unwrap()).unwrap();
+        assert!(
+            reopened
+                .load_follow_progress("did:plc:subject")
+                .unwrap_err()
+                .to_string()
+                .contains("not did:plc:subject")
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -29,11 +29,13 @@ type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
 function isAinventorySourceRow(value: unknown): value is AinventorySourceRow {
   if (typeof value !== "object" || value === null) return false;
   const row = value as Record<string, unknown>;
-  return Number.isSafeInteger(row.id) &&
+  return (
+    Number.isSafeInteger(row.id) &&
     isBatchUuid(row.importBatch) &&
     (row.name === null || typeof row.name === "string") &&
     (row.importedAt === null || typeof row.importedAt === "string") &&
-    (row.driveModifiedAt === null || typeof row.driveModifiedAt === "string");
+    (row.driveModifiedAt === null || typeof row.driveModifiedAt === "string")
+  );
 }
 
 export async function fetchAinventorySources(deps: {
@@ -50,11 +52,18 @@ export async function fetchAinventorySources(deps: {
   });
   if (!response.ok) throw new Error(`fleet-config source read failed (HTTP ${response.status})`);
   let body: unknown;
-  try { body = await response.json(); } catch { throw new Error("fleet-config source read returned malformed JSON"); }
-  if (typeof body !== "object" || body === null ||
-      (body as Record<string, unknown>).route !== "fleet-config-ainventory-sources" ||
-      !Array.isArray((body as Record<string, unknown>).batches) ||
-      !(body as { batches: unknown[] }).batches.every(isAinventorySourceRow)) {
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error("fleet-config source read returned malformed JSON");
+  }
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    (body as Record<string, unknown>).route !== "fleet-config-ainventory-sources" ||
+    !Array.isArray((body as Record<string, unknown>).batches) ||
+    !(body as { batches: unknown[] }).batches.every(isAinventorySourceRow)
+  ) {
     throw new Error("fleet-config source read returned a malformed batch list");
   }
   return (body as { batches: AinventorySourceRow[] }).batches;
@@ -71,25 +80,34 @@ export function mergeAinventoryBatchIndex(sources: unknown, ingestMetadata: unkn
     if (!isBatchUuid(id)) continue;
     let insertedCounts: unknown = row.insertedCounts;
     if (typeof insertedCounts === "string") {
-      try { insertedCounts = JSON.parse(insertedCounts); } catch { insertedCounts = null; }
+      try {
+        insertedCounts = JSON.parse(insertedCounts);
+      } catch {
+        insertedCounts = null;
+      }
     }
     metadataByBatch.set(id, { ranAt: row.ranAt, insertedCounts });
   }
-  return parseBatchIndex(sources.map((entry) => {
-    if (typeof entry !== "object" || entry === null) return entry;
-    const row = entry as Record<string, unknown>;
-    const id = typeof row.importBatch === "string" ? row.importBatch : "";
-    return { ranAt: null, insertedCounts: null, ...row, ...(metadataByBatch.get(id) ?? {}) };
-  }));
+  return parseBatchIndex(
+    sources.map((entry) => {
+      if (typeof entry !== "object" || entry === null) return entry;
+      const row = entry as Record<string, unknown>;
+      const id = typeof row.importBatch === "string" ? row.importBatch : "";
+      return { ranAt: null, insertedCounts: null, ...row, ...(metadataByBatch.get(id) ?? {}) };
+    }),
+  );
 }
 
 export function aaSourceRowsForBatch(sources: readonly AinventorySourceRow[], batch: string): unknown[] {
-  return sources.filter((row) => row.importBatch === batch).sort((left, right) => left.id - right.id).map((row) => ({
-    name: row.name,
-    kind: "drive-workbook",
-    importedAt: row.importedAt,
-    driveModifiedAt: row.driveModifiedAt,
-  }));
+  return sources
+    .filter((row) => row.importBatch === batch)
+    .sort((left, right) => left.id - right.id)
+    .map((row) => ({
+      name: row.name,
+      kind: "drive-workbook",
+      importedAt: row.importedAt,
+      driveModifiedAt: row.driveModifiedAt,
+    }));
 }
 
 export function isBatchUuid(value: unknown): value is string {
@@ -625,7 +643,12 @@ function sourceBatchList(batchIds: string[]): string {
   return valid.length ? valid.map((id) => `'${id}'`).join(", ") : "''";
 }
 
-const CONFIGS_SELECT = (events: string, batch: string | null, current = false, sourceBatches: string[] = batch === null ? [] : [batch]) => `
+const CONFIGS_SELECT = (
+  events: string,
+  batch: string | null,
+  current = false,
+  sourceBatches: string[] = batch === null ? [] : [batch],
+) => `
     select json_group_array(json_object(
       'modelName', model_name, 'benchmark', benchmark, 'effort', effort,
       'intelligence', value_num, 'costPerTaskUsd', cost_per_task_usd, 'speedTps', output_tps
@@ -643,7 +666,12 @@ const CONFIGS_SELECT = (events: string, batch: string | null, current = false, s
       and br.metric = 'intelligence_index'
       and br.benchmark_version is null`;
 
-const CAI_SELECT = (events: string, batch: string | null, current = false, sourceBatches: string[] = batch === null ? [] : [batch]) => `
+const CAI_SELECT = (
+  events: string,
+  batch: string | null,
+  current = false,
+  sourceBatches: string[] = batch === null ? [] : [batch],
+) => `
     select json_group_array(json_object(
       'modelName', model_name, 'effort', effort, 'version', raw->>'benchmark_version',
       'score', value_num, 'cost', cost_per_task_usd,
@@ -705,7 +733,11 @@ export const AA_MEASUREMENTS_SQL = `select
  * what a cached payload means. (#8817 AS-OF history; #10042 current latest.) */
 export const AA_PAYLOAD_SQL_REVISION = 4;
 
-export function aaPayloadSql(batch: string | null, currentMeasurements = false, sourceBatches: string[] = batch === null ? [] : [batch]): string {
+export function aaPayloadSql(
+  batch: string | null,
+  currentMeasurements = false,
+  sourceBatches: string[] = batch === null ? [] : [batch],
+): string {
   const b = batchExpression(batch);
   const rankings = RANKINGS_BODY.replace("{{BATCH}}", b);
   const thresholds = THRESHOLD_BODY.replace("{{BATCH}}", b);
@@ -792,7 +824,11 @@ export function assertAaNumericInputs(rows: readonly { cell: unknown }[]): void 
 /** Execute sections separately on Turso MVCC: one giant nested JSON query
  * can exceed its planner/runtime limits (HTTP502). Split ONLY this module's
  * generated SQL at top-level argument boundaries; never parse external SQL. */
-export function aaSectionQueries(batch: string, currentMeasurements = false, sourceBatches: string[] = [batch]): Record<string, string> {
+export function aaSectionQueries(
+  batch: string,
+  currentMeasurements = false,
+  sourceBatches: string[] = [batch],
+): Record<string, string> {
   const sql = aaPayloadSql(batch, currentMeasurements, sourceBatches);
   const start = sql.indexOf("json_object(") + "json_object(".length;
   const end = sql.lastIndexOf(") as aa");

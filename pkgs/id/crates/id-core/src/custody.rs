@@ -94,7 +94,10 @@ impl CustodyState {
     /// paraphrased word is never mapped onto a vaguer known state.
     #[must_use]
     pub fn from_wire(word: &str) -> Option<CustodyState> {
-        CUSTODY_STATES.iter().copied().find(|state| state.as_wire() == word)
+        CUSTODY_STATES
+            .iter()
+            .copied()
+            .find(|state| state.as_wire() == word)
     }
 
     /// The custody state a B19 receipt kind is evidence for, if any.

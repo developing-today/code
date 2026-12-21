@@ -2,6 +2,8 @@
 
 _Track G of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-03 against `main` at `feef64b0b8`. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
 
+> **Status update (2026-12-06, Phase 4):** After this snapshot, `app_level.rs` (#18744) landed upstream, and Phase 4 (`#18437`) landed the 6-level `PurityLevel` lattice (`L1Pure..L6GathererPipeline` plus fail-closed `UnscopedImpure`) with an exhaustive 58-provider bijection in `pkgs/id/crates/id-caps/src/world_caps/purity.rs`, plus the dual-vector embed/integrate evaluator (`WorldPurityVector`, `evaluate_dual_vector`, `EmbedBreach`) in `pkgs/id/crates/id-caps/src/composition_purity.rs` (`IDEA-0451` / `IDEA-0615`), verified in `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`. Wiring purity findings into `ceiling_audit.rs`, pinning Wasmtime determinism options (`IDEA-0616`), building `RuntimeMemoCache` (`IDEA-0617`), `ID-PCAP-v1` phase captures (`IDEA-0620`), and promoting declared levels into `BundleManifest` / runtime hosts remain follow-up work.
+
 ## The answer first
 
 ID already classifies purity, but only per capability, never per app. No world, library or bundle declares a level, so no client or operator can rely on one yet. The six-level sketch in the prompt is the right vocabulary, with three refinements.
@@ -82,7 +84,25 @@ The shared compiled-world cache ([`world_cache.rs`][cache], #6235) is a working 
 
 ### Where determinism is not yet pinned
 
-The sandbox engine ([`sandbox.rs`][sandbox]) turns on fuel metering and epoch interruption. The source notes that epoch checks spend no fuel, so results and fuel accounting are unchanged. It also caches compiled modules by hash on the stated ground that codegen is a pure function of module bytes under a fixed configuration. It sets neither NaN canonicalization nor deterministic relaxed SIMD, so Wasmtime's defaults apply. The [Roc chapter](roc.md) already records that Wasmtime's determinism guidance asks for both. Same-machine replay is consistent. Bit-identical replay of float-using guests on different hardware is not established. Roc output may not use relaxed SIMD at all, but that is an inference and has not been checked.
+The current [sandbox engine][sandbox] enables fuel, epoch interruption, NaN
+canonicalization and deterministic relaxed SIMD. Fuel limits deterministic guest
+work. The epoch callback offers the scheduler a turn and continues the call;
+it is not configured here as an automatic wall-clock abort. The
+runtime/plain-thread fixture compares equal output and fuel for one integer
+guest. This does not establish byte-identical floating-point replay across
+different hardware and engine versions. See [Wasmtime’s determinism
+guidance](https://docs.wasmtime.dev/examples-deterministic-wasm-execution.html)
+for other settings that can affect that proof.
+
+Today the guest loader accepts a bounded core Wasm module with declared exports
+and rejects all imports. A [WIT world](https://component-model.bytecodealliance.org/design/wit.html)
+can describe a component's typed imports and exports, but it does not grant
+an ID capability. Keep the proposed [component profile](https://github.com/developing-today/code/issues/22853)
+separate from this import-free default. Before adding a linker, test a granted
+and a denied typed import against the same declared permission, then compare
+the world state and journal after a host refusal or a fuel trap. A trap alone
+cannot roll back an already committed host effect. Keep that acceptance
+separate from the scheduler and floating-point replay checks.
 
 ## The levels, refined
 

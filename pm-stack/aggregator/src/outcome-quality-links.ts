@@ -106,10 +106,7 @@ export class FileOutcomeQualityLinkSource {
   }
 }
 
-export async function appendOutcomeQualityLink(
-  file: string,
-  value: unknown,
-): Promise<"appended" | "already_present"> {
+export async function appendOutcomeQualityLink(file: string, value: unknown): Promise<"appended" | "already_present"> {
   const link = parseOutcomeQualityLink(value);
   const source = new FileOutcomeQualityLinkSource(file);
   const current = await source.read();

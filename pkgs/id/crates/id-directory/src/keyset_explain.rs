@@ -443,9 +443,11 @@ mod tests {
             .filter(|actor| actor.role == Role::Guardian)
             .collect();
         assert_eq!(guardians.len(), 2);
-        assert!(guardians
-            .iter()
-            .all(|actor| actor.record_hash == chain[4].hash));
+        assert!(
+            guardians
+                .iter()
+                .all(|actor| actor.record_hash == chain[4].hash)
+        );
 
         let bindings: Vec<&Actor> = view
             .actors

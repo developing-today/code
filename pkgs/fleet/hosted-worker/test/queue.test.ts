@@ -128,10 +128,6 @@ test("validator accepts a well-formed packet and refuses malformed ones with the
     ),
   );
 
-  const offScale = fixPacket(4242, {}, { priority: 15 });
-  const priErrors = (await verb(store, nativeEnv(), "validate", { packet: offScale }))["errors"] as string[];
-  assert.ok(priErrors.includes("packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]"));
-
   const farFuture = fixPacket(4242, {}, { not_before: "2030-01-01T00:00:00Z" });
   const nbErrors = (await verb(store, nativeEnv(), "validate", { packet: farFuture }))["errors"] as string[];
   assert.ok(nbErrors.some((e) => e.includes("more than 366 days in the future")));
@@ -139,6 +135,22 @@ test("validator accepts a well-formed packet and refuses malformed ones with the
   const badDate = fixPacket(4242, {}, { not_before: "2026-02-30T00:00:00Z" });
   const dateErrors = (await verb(store, nativeEnv(), "validate", { packet: badDate }))["errors"] as string[];
   assert.ok(dateErrors.some((e) => e.includes("is not a valid RFC 3339 timestamp")));
+});
+
+test("validator accepts every priority integer from 1 through 999 and rejects the adjacent out-of-range values", () => {
+  // Oracle: the #19177 free-integer contract; every in-range value is
+  // accepted unchanged, while 0 and 1000 are outside the range.
+  for (let priority = 1; priority <= 999; priority += 1) {
+    const [errors] = validatePacket(fixPacket(4242, {}, { priority }), T0);
+    assert.deepEqual(errors, [], `priority ${priority}`);
+  }
+  for (const priority of [0, 1000]) {
+    const [errors] = validatePacket(fixPacket(4242, {}, { priority }), T0);
+    assert.ok(
+      errors.includes(`packet.priority: ${priority} is out of range (integer 1..=999)`),
+      `priority ${priority}: ${errors.join("; ")}`,
+    );
+  }
 });
 
 test("prompt validator accepts canonical IDs and rejects missing, malformed, or mismatched identities", () => {
@@ -353,6 +365,13 @@ test("label enrichment mirrors the issue's labels and the band re-prioritises", 
   assert.deepEqual((row["payload"] as JsonObject)["labels"], ["next-up", "area/fleet"]);
   // The next-up band (25) outranks the packet's stated 30.
   assert.equal(row["priority"], 25);
+});
+
+test("label enrichment preserves the expedite band at priority 15", async () => {
+  const { store } = setup();
+  store.seedMirrorLabels("developing-today/code", 4242, ["expedite"]);
+  const res = await enqueue(store, hostedEnv(), fixPacket(4242, {}, { priority: 40 }));
+  assert.equal((res["row"] as JsonObject)["priority"], 15);
 });
 
 // ---------------------------------------------------------------------------
@@ -801,6 +820,51 @@ test("block with a task dep rechecks through the store and unblocks when the dep
   assert.equal((await store.getTask(id))?.status, "queued");
 });
 
+test("dep-recheck rejects a negative limit before the store scan (#22827)", async () => {
+  const { store } = setup();
+  const depEnq = await enqueue(store, nativeEnv(), triagePacket(557));
+  const depId = (depEnq["row"] as JsonObject)["id"] as number;
+  await enqueue(store, nativeEnv(), fixPacket(558));
+  const claimed = await claim(store, nativeEnv(), { filter: "kind = small_fix" });
+  const id = (claimed["row"] as JsonObject)["id"] as number;
+  const blocked = await verb(store, nativeEnv(), "block", {
+    task_id: id,
+    worker: "worker-a",
+    blocker: "waiting on the triage",
+    reason_class: "dependency",
+    deps: [{ kind: "task", task_id: depId }],
+  });
+  assert.equal((blocked["row"] as JsonObject)["status"], "blocked");
+
+  // Count store scans: a negative limit must be refused before any
+  // listTasksPage call, so no unbounded D1/SQLite read can happen
+  // (a negative LIMIT means "no limit" there).
+  let scans = 0;
+  const listTasksPage = store.listTasksPage.bind(store);
+  store.listTasksPage = async (filter) => {
+    scans++;
+    return listTasksPage(filter);
+  };
+
+  const refused = await verb(store, nativeEnv(), "dep-recheck", { limit: -1 });
+  assert.equal(refused["exit"], 2);
+  assert.ok(String(refused["error"]).includes("limit"));
+  assert.equal(scans, 0);
+
+  // Default and positive limits keep their existing semantics.
+  const byDefault = await verb(store, nativeEnv(), "dep-recheck", {});
+  assert.equal(byDefault["ok"], true);
+  assert.equal((byDefault["row"] as JsonObject)["checked"] as number, 1);
+  assert.equal(scans, 1);
+  // The still-blocked recheck reschedules the row +900s; advance
+  // the clock so it is due again for the bounded scan.
+  clock += 901;
+  const bounded = await verb(store, nativeEnv(), "dep-recheck", { limit: 1 });
+  assert.equal(bounded["ok"], true);
+  assert.equal((bounded["row"] as JsonObject)["checked"] as number, 1);
+  assert.equal(scans, 2);
+});
+
 test("lane assignment, platform limits, and session binding follow the native rules", async () => {
   const { store } = setup();
   await enqueue(store, nativeEnv(), fixPacket());
@@ -1092,6 +1156,54 @@ test("triage completion enqueues the fix follow-on once and reuses it live", asy
   const secondId = (second["row"] as JsonObject)["id"] as number;
   const done2 = await verb(store, nativeEnv(), "complete", { task_id: secondId, worker: "worker-a", result: {} });
   assert.equal(done2["follow_on_task_id"], followOnId);
+});
+
+test("triage completion with a recorded follow_up successor does not clone a fix packet", async () => {
+  const { store } = setup();
+  await enqueue(store, nativeEnv(), triagePacket(777));
+  const claimed = await claim(store, nativeEnv(), {});
+  const triageId = (claimed["row"] as JsonObject)["id"] as number;
+  // The successor the triage filed: a live fix task for the same issue
+  // under its own dispatch-suffixed key (the 28470 shape: the triage
+  // filed #23275 and enqueued task 28469 for #23270).
+  await enqueue(
+    store,
+    nativeEnv(),
+    fixPacket(
+      777,
+      {},
+      {
+        dedupe_key: "repo-health:v1:fix:developing-today/code:issue:777:dispatch:abc12345",
+      },
+    ),
+  );
+  const successorId = (await store.allTasks()).sort((a, b) => b.id - a.id)[0].id;
+  assert.ok(successorId > triageId, "successor task exists");
+  const done = await verb(store, nativeEnv(), "complete", {
+    task_id: triageId,
+    worker: "worker-a",
+    result: {
+      triage_outcome: "follow_on",
+      disposition: {
+        checked_at: iso(clock),
+        source: "test",
+        issue: { number: 777, state: "open" },
+        pulls: [{ number: 999, state: "open" }],
+        verdict: "open_draft_with_followup",
+        follow_up: { task_id: successorId, reason: "the dispatch task owns the remaining fix" },
+      },
+    },
+  });
+  assert.equal(done["ok"], true, JSON.stringify(done));
+  assert.equal(done["follow_on_task_id"], undefined, "no fix clone is made when a follow_up is recorded");
+  const baseKey = "repo-health:v1:fix:developing-today/code:issue:777";
+  const baseRows = await store.tasksByDedupe("repo-health", baseKey);
+  assert.equal(baseRows.length, 0, "the triage key's base fix key holds no clone");
+  const events = await store.eventsForTask(triageId);
+  assert.ok(
+    events.some((e) => e.kind === "triage_follow_on_skipped"),
+    "skip is on the timeline",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1688,7 +1800,10 @@ test("resume-update: refusal is logged and changes nothing; operator without rea
   });
   assert.equal(refused["ok"], false, JSON.stringify(refused));
   assert.equal(refused["exit"], 2);
-  assert.ok(String(refused["error"]).includes("resume hint may only be changed by its creator"), String(refused["error"]));
+  assert.ok(
+    String(refused["error"]).includes("resume hint may only be changed by its creator"),
+    String(refused["error"]),
+  );
   const noReason = await verb(store, hostedEnv(), "resume-update", {
     task_id: id,
     worker: "op",
@@ -1861,7 +1976,27 @@ test("reprioritize: change lands with marks, sync intent and pending flag (#1827
   assert.equal(ev[0]!.detail["reason"], "expedite it");
 });
 
-test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (#18274)", async () => {
+test("reprioritize accepts every integer 1 through 999 unchanged and rejects 0 and 1000", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7800));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  // Keep this fixture queue-only so the full invariant loop tests the
+  // resolver without producing 999 unrelated GitHub sync intents.
+  await store.updateTask(id, { payload: { schema: "repo-task/v1" } });
+
+  for (let priority = 1; priority <= 999; priority += 1) {
+    const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
+    assert.equal(res["ok"], true, `priority ${priority}: ${JSON.stringify(res)}`);
+    assert.equal((res["row"] as JsonObject)["priority"], priority, `priority ${priority}`);
+  }
+  for (const priority of [0, 1000]) {
+    const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
+    assert.equal(res["ok"], false);
+    assert.equal(res["error"], `priority: ${priority} is out of range (priority must be an integer between 1 and 999)`);
+  }
+});
+
+test("reprioritize: no-op, queue-only sync note, invalid-type and terminal refusals (#18274)", async () => {
   const { store } = setup();
   const enq = await enqueue(store, nativeEnv(), fixPacket(7802));
   const id = (enq["row"] as JsonObject)["id"] as number;
@@ -1870,18 +2005,9 @@ test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (
   assert.equal((await store.eventsForTask(id)).filter((e) => e.kind === "reprioritized").length, 0);
   assert.equal(store.reprioritizeSyncRows().length, 0);
 
-  const offProfile = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 42 });
-  assert.equal(offProfile["ok"], false);
-  assert.ok(
-    String(offProfile["error"]).includes("42 is not on the fleet.queue v1 profile"),
-    String(offProfile["error"]),
-  );
   const notNumeric = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "high" });
   assert.equal(notNumeric["ok"], false);
-  assert.ok(
-    String(notNumeric["error"]).includes("must be an integer on the fleet.queue v1 profile"),
-    String(notNumeric["error"]),
-  );
+  assert.equal(String(notNumeric["error"]), "priority: must be an integer between 1 and 999");
   const asString = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "20" });
   assert.equal(asString["ok"], true, JSON.stringify(asString));
   assert.equal((asString["row"] as JsonObject)["priority"], 20);

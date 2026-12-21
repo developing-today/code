@@ -207,9 +207,10 @@ pub fn txt_packet_multi(key: &[u8; 32], records: &[(&str, &[u8])]) -> Result<Vec
     for (label, record) in records {
         ensure!(
             (1..=63).contains(&label.len())
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'),
+                && label.bytes().all(|b| b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || b == b'-'
+                    || b == b'_'),
             "pkarr record label {label:?} is not one lower-case DNS label"
         );
         ensure!(!record.is_empty(), "a pkarr TXT record cannot be empty");
@@ -678,7 +679,7 @@ mod tests {
             issued_at: 0,
             expires_at: 1,
             seq: 0,
-        facts_hash: None,
+            facts_hash: None,
         };
         (key, announcement)
     }

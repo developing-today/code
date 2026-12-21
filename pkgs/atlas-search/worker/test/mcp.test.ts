@@ -161,6 +161,24 @@ describe("atlas-search MCP endpoint", () => {
     expect(tools[0].annotations.readOnlyHint).toBe(true);
   });
 
+  it("describes the hosted ceiling with the canonical sensitivity rung (#13506)", async () => {
+    const init = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } },
+    });
+    const instructions = ((await init.json()) as RpcResponse).result?.instructions as string;
+    expect(instructions).toContain("under your agent ceiling (at most internal)");
+    expect(instructions).not.toMatch(/\bpersonal\b/);
+
+    const list = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    const tools = ((await list.json()) as RpcResponse).result?.tools as Array<Record<string, any>>;
+    const description = tools[0].description as string;
+    expect(description).toContain("Runs under your agent ceiling (at most internal)");
+    expect(description).not.toMatch(/\bpersonal\b/);
+  });
+
   it("advertises a schema for successful structured results on revision 2025-06-18", async () => {
     const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
     const latest = { ...GATE, "MCP-Protocol-Version": "2025-06-18" };

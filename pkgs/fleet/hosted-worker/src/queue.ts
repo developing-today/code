@@ -39,6 +39,8 @@ import {
   iso,
   labelBandPriority,
   parseRfc3339Epoch,
+  PRIORITY_MAX,
+  PRIORITY_MIN,
   taskFromPacket,
   validateNotBeforeAt,
   validatePacket,
@@ -1076,6 +1078,30 @@ async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts:
   return (await store.getTask(current.id)) ?? current;
 }
 
+/** #20770: claim-path rows without an allTasks() load. Pages the
+ *  bounded listTasksPage reader (queue+status in SQL, 100 rows per
+ *  D1 response) so no single D1 result can exceed the 50 MB cap,
+ *  however large the terminal history grows. Offset paging is safe
+ *  here: the pick re-scans after a race and the conditional update
+ *  decides the claim. */
+async function claimScanTasks(store: QueueStore, queue: string | null, statuses: string[]): Promise<TaskRow[]> {
+  const out: TaskRow[] = [];
+  for (const status of statuses) {
+    for (let offset = 0; ; offset += 100) {
+      const page = await store.listTasksPage({
+        ...(queue !== null ? { queue } : {}),
+        status,
+        order: "list",
+        limit: 100,
+        offset,
+      });
+      out.push(...page.rows);
+      if (page.rows.length < 100) break;
+    }
+  }
+  return out;
+}
+
 const MAX_CLAIM_RACE_LOSSES = 32;
 const MAX_CLAIM_QUARANTINES_PER_CALL = 512;
 
@@ -1096,7 +1122,11 @@ async function claimPickOnce(
       return null;
     }
     const candidates: TaskRow[] = [];
-    for (const t of await store.allTasks()) {
+    for (const t of await claimScanTasks(
+      store,
+      scope.queue,
+      pickMode === "handoff" ? ["handed_off"] : ["queued", "parked", "handed_off"],
+    )) {
       if (
         !t.manual_only &&
         payloadNonEmpty(t) &&
@@ -1432,7 +1462,7 @@ async function claimTransfer(
 async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
   const remaining = scope.claimer.remaining ?? -1;
   const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
+  for (const t of await claimScanTasks(store, scope.queue, ["queued", "parked"])) {
     if (!payloadNonEmpty(t)) continue;
     // The native budget query applies queue/filter/requirements
     // scope but not the platform-limit clause.
@@ -1455,7 +1485,7 @@ async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: stri
 
 async function noClaimCounts(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
   const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
+  for (const t of await claimScanTasks(store, scope.queue, ["queued", "parked"])) {
     if (payloadNonEmpty(t) && (await scopeMatch(store, t, scope, true))) rows.push(t);
   }
   return {
@@ -2664,6 +2694,7 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
     });
   }
   const limit = intOr(req["limit"], 200);
+  if (limit < 0) fail(2, `dep-recheck: limit must be non-negative, got ${JSON.stringify(req["limit"])}`);
   const now = nowIso(env);
   // Bounded due scan in the store (#17168), never an allTasks load.
   const { rows: due } = await store.listTasksPage({
@@ -3234,6 +3265,13 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
   const expectedIssue = taskIssue(payload, row.dedupe_key);
   const fixKey = followOnKey(row.dedupe_key);
   let outcome: "follow_on" | "invalid" | "already_solved" | null = null;
+  // A triage completion that records a verified follow_up already
+  // names the live successor for the issue, so the broker must not
+  // clone a fix-family packet from the triage key: that clone (seen
+  // as fleet failures 28147/28159/28470/28479) carries the triage
+  // packet's scope and can only fail "fix-class completion requires
+  // merged PR evidence".
+  let followUpRecorded = false;
   if (cls === "fix") {
     if (!evidenceRef(resultIn)) {
       fail(
@@ -3254,6 +3292,12 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
     const oc = typeof resultIn["triage_outcome"] === "string" ? resultIn["triage_outcome"] : "follow_on";
     if (oc === "follow_on") {
       if (fixKey !== null || expectedIssue === null) {
+        const disposition = resultIn["disposition"];
+        if (fixKey !== null && isObj(disposition) && isObj(disposition["follow_up"])) {
+          const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
+          if ("error" in v) fail(2, v.error);
+          followUpRecorded = v.record.followUp !== null;
+        }
         outcome = "follow_on";
       } else {
         const v = await requireVerified(store, resultIn, expectedIssue, nowEpoch, row.id);
@@ -3308,7 +3352,12 @@ async function verbComplete(store: QueueStore, env: QueueEnv, req: Req): Promise
 
   let followOnId: number | null = null;
   if (outcome === "follow_on" && cls === "triage") {
-    if (fixKey === null) {
+    if (followUpRecorded) {
+      await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
+        reason: "disposition records a follow_up successor",
+        dedupe_key: row.dedupe_key,
+      });
+    } else if (fixKey === null) {
       await emit(store, env, worker, row.id, "triage_follow_on_skipped", {
         reason: "dedupe key has no fix-family counterpart",
         dedupe_key: row.dedupe_key,
@@ -4964,13 +5013,9 @@ async function verbResolutionBackfill(store: QueueStore, _env: QueueEnv, _req: R
 // seam every other door verb writes through).
 // ---------------------------------------------------------------------------
 
-/** The fleet.queue v1 profile (validate.rs PRIORITY_PROFILE):
- *  the design scale plus Drew's ratified 15/25 bands. */
-const PRIORITY_PROFILE = [10, 15, 20, 25, 30, 40, 50, 70, 90];
-
-/** Mirror of validate.rs resolve_priority: an integer on the
- *  profile (numeric strings accepted and parsed); anything else
- *  fails with the native profile errors. */
+/** Mirror of validate.rs resolve_priority: any integer in the free
+ *  priority range (numeric strings accepted and parsed) is returned
+ *  unchanged; values outside the range fail at the boundary. */
 function resolvePriorityOrFail(raw: Json | undefined): number {
   let n: number | null = null;
   if (typeof raw === "number" && Number.isInteger(raw)) {
@@ -4979,13 +5024,10 @@ function resolvePriorityOrFail(raw: Json | undefined): number {
     n = Number.parseInt(raw.trim(), 10);
   }
   if (n !== null) {
-    if (PRIORITY_PROFILE.includes(n)) return n;
-    fail(2, `priority: ${n} is not on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90]`);
+    if (n >= PRIORITY_MIN && n <= PRIORITY_MAX) return n;
+    fail(2, `priority: ${n} is out of range (priority must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX})`);
   }
-  fail(
-    2,
-    "priority: must be an integer on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90] (10, 15, 20, 25, 30, 40, 50, 70, 90)",
-  );
+  fail(2, `priority: must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX}`);
 }
 
 /** Mirror of validate.rs category_for_priority: ≤10 critical ·
@@ -5570,10 +5612,7 @@ async function verbStackTransition(store: QueueStore, env: QueueEnv, req: Req): 
   const rawTo = str(req["to_state"]);
   const to = rawTo !== undefined ? parseIntentState(rawTo) : null;
   if (to === null) {
-    fail(
-      2,
-      `stack_transition: unknown to_state ${rawTo === undefined ? "None" : `Some(${JSON.stringify(rawTo)})`}`,
-    );
+    fail(2, `stack_transition: unknown to_state ${rawTo === undefined ? "None" : `Some(${JSON.stringify(rawTo)})`}`);
   }
   const rows = await store.stackIntents(stackId as string);
   const row = rows.find((r) => r.position === position);
@@ -5605,12 +5644,17 @@ async function verbStackTransition(store: QueueStore, env: QueueEnv, req: Req): 
   // state the core has already sealed. With the validated state
   // in the predicate, a lost race affects 0 rows and is refused
   // as a concurrent change.
-  const landed = await store.transitionStackIntent(stackId as string, position as number, (current as MergeIntent).state, {
-    state: to as string,
-    pr_number: prNumber,
-    conflict_detail: conflictDetail,
-    updated_at: nowIso(env),
-  });
+  const landed = await store.transitionStackIntent(
+    stackId as string,
+    position as number,
+    (current as MergeIntent).state,
+    {
+      state: to as string,
+      pr_number: prNumber,
+      conflict_detail: conflictDetail,
+      updated_at: nowIso(env),
+    },
+  );
   if (!landed) {
     fail(
       2,
@@ -5658,18 +5702,12 @@ async function verbStackRestack(store: QueueStore, env: QueueEnv, req: Req): Pro
   const currentIntent = core.find((i) => i.position === position);
   const currentBase = (currentIntent as MergeIntent).base_branch;
   const currentState = (currentIntent as MergeIntent).state;
-  const landed = await store.restackStackIntent(
-    stackId as string,
-    position as number,
-    currentBase,
-    currentState,
-    {
-      base_branch: (planned as MergeIntent).base_branch,
-      head_sha: (planned as MergeIntent).head_sha,
-      base_head_sha: (planned as MergeIntent).base_head_sha,
-      updated_at: nowIso(env),
-    },
-  );
+  const landed = await store.restackStackIntent(stackId as string, position as number, currentBase, currentState, {
+    base_branch: (planned as MergeIntent).base_branch,
+    head_sha: (planned as MergeIntent).head_sha,
+    base_head_sha: (planned as MergeIntent).base_head_sha,
+    updated_at: nowIso(env),
+  });
   if (!landed) {
     fail(
       2,

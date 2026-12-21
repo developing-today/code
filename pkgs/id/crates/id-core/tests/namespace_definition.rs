@@ -81,11 +81,16 @@ fn record_with_core(core: &str) -> Vec<u8> {
 
 /// A valid record with the given record version and handler schema.
 fn record_with(version: u64, schema: u64) -> Vec<u8> {
+    record_with_handler(version, schema, "blob")
+}
+
+/// A valid record with the given record version, schema and handler.
+fn record_with_handler(version: u64, schema: u64, handler: &str) -> Vec<u8> {
     let mut entries = vec![
         ("v", Value::UInt(version)),
         ("namespace", Value::Text("files".into())),
         ("core", Value::Text("content".into())),
-        ("handler", Value::Text("blob".into())),
+        ("handler", Value::Text(handler.into())),
         ("encoding", Value::Text("text".into())),
         ("read", Value::Text("anyone".into())),
         ("write", Value::Text("owner".into())),
@@ -98,6 +103,31 @@ fn record_with(version: u64, schema: u64) -> Vec<u8> {
     .collect::<Vec<_>>();
     entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
     encode_canonical(&Value::Map(entries)).unwrap()
+}
+
+proptest! {
+    #[test]
+    fn unavailable_handler_records_remain_unresolved_with_original_bytes(
+        handler in "[a-z][a-z0-9_-]{0,20}"
+    ) {
+        prop_assume!(handler != "blob");
+        let bytes = record_with_handler(2, 1, &handler);
+        let mut registry = LocalRegistry::new(RegistryId::handle("offline-reader").unwrap());
+        let read = registry.admit_record_with_handler_support(&bytes, 1, |_, _| false);
+        prop_assert!(read.is_ok());
+        let RecordRead::Unresolved(record) = read.unwrap() else {
+            prop_assert!(false, "an unavailable handler must remain unresolved");
+            return Ok(());
+        };
+        prop_assert_eq!(record.reason(), UnresolvedReason::UnknownHandler);
+        prop_assert_eq!(record.raw_bytes(), bytes.as_slice());
+        prop_assert_eq!(registry.unresolved_records()[0].raw_bytes(), bytes.as_slice());
+        prop_assert!(registry.retry_unresolved_with_handler_support(1, |_, _| false).is_empty());
+        prop_assert_eq!(registry.unresolved_records()[0].raw_bytes(), bytes.as_slice());
+        let resolved = registry.retry_unresolved_with_handler_support(1, |_, _| true);
+        prop_assert_eq!(resolved, vec![NamespaceId::new("files").unwrap()]);
+        prop_assert!(registry.unresolved_records().is_empty());
+    }
 }
 
 #[test]
@@ -123,7 +153,11 @@ fn future_schema_record_is_unresolved_preserved_and_resolves_after_upgrade() {
     let admitted = registry.admit_record(&bytes).unwrap();
     assert!(matches!(admitted, RecordRead::Unresolved(_)));
     assert_eq!(registry.unresolved_records().len(), 1);
-    assert!(registry.resolve(&NamespaceId::new("files").unwrap()).is_err());
+    assert!(
+        registry
+            .resolve(&NamespaceId::new("files").unwrap())
+            .is_err()
+    );
     let listings = registry.listings();
     assert_eq!(listings.len(), 1);
     assert!(matches!(listings[0], Listing::Unresolved(_)));
@@ -134,7 +168,9 @@ fn future_schema_record_is_unresolved_preserved_and_resolves_after_upgrade() {
     assert_eq!(resolved.len(), 1);
     assert_eq!(resolved[0].as_str(), "files");
     assert!(registry.unresolved_records().is_empty());
-    let definition = registry.resolve(&NamespaceId::new("files").unwrap()).unwrap();
+    let definition = registry
+        .resolve(&NamespaceId::new("files").unwrap())
+        .unwrap();
     assert_eq!(definition.schema_version, 2);
     assert!(matches!(registry.listings()[0], Listing::Resolved(_)));
 }
@@ -174,7 +210,10 @@ fn corruption_is_an_error_never_unresolved() {
         (Value::Text("write".into()), Value::Text("owner".into())),
         (Value::Text("shorthand".into()), Value::Text("none".into())),
         (Value::Text("schema".into()), Value::UInt(1)),
-        (Value::Text("store_profile".into()), Value::Text("redb".into())),
+        (
+            Value::Text("store_profile".into()),
+            Value::Text("redb".into()),
+        ),
         (Value::Text("surprise".into()), Value::UInt(0)),
     ];
     entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
@@ -455,11 +494,7 @@ fn any_definition() -> impl Strategy<Value = NamespaceDefinition> {
         token(),
         token(),
         any::<u64>(),
-        prop_oneof![
-            Just("redb"),
-            Just("turso-libsql-http"),
-            Just("indexeddb")
-        ],
+        prop_oneof![Just("redb"), Just("turso-libsql-http"), Just("indexeddb")],
     )
         .prop_map(
             |(name, core, handler, encoding, read, write, shorthand, schema, profile)| {

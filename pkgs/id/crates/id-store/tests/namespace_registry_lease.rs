@@ -14,11 +14,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::canonical_cbor::{Value, encode_canonical};
-use id_core::namespace_definition::{CoreKind, NamespaceDefinition, NamespaceId, RegistryId, Token};
+use id_core::namespace_definition::{
+    CoreKind, NamespaceDefinition, NamespaceId, RegistryId, Token,
+};
 use id_store::namespace_registry::{
     AdminScopeAuthorizer, LeaseRecord, MutationContext, MutationKind, RegistryState,
     RegistryStateError,
 };
+use proptest::prelude::*;
 
 const ADMIN_SCOPE: &str = "registry-admin";
 
@@ -71,9 +74,7 @@ fn granted_lease_bounds_directory_reads_to_its_term() {
     assert_eq!(generation, 2);
     assert_eq!(
         state.lease(&worlds()),
-        Some(LeaseRecord {
-            expires_at: 1_060
-        })
+        Some(LeaseRecord { expires_at: 1_060 })
     );
 
     // Live for the whole term, absent from directory reads at and
@@ -117,9 +118,7 @@ fn renewal_extends_from_the_current_expiry() {
         .unwrap();
     assert_eq!(
         state.lease(&worlds()),
-        Some(LeaseRecord {
-            expires_at: 1_120
-        })
+        Some(LeaseRecord { expires_at: 1_120 })
     );
     assert!(state.resolve_live(&worlds(), 1_100).is_ok());
     assert_eq!(state.audit_log().len(), 3);
@@ -148,9 +147,7 @@ fn expired_lease_cannot_renew_but_can_be_regranted() {
         .unwrap();
     assert_eq!(
         state.lease(&worlds()),
-        Some(LeaseRecord {
-            expires_at: 2_030
-        })
+        Some(LeaseRecord { expires_at: 2_030 })
     );
 }
 
@@ -231,9 +228,7 @@ fn revoke_clears_the_lease() {
     state
         .grant_lease(&authorizer(), &admin(), 1, &worlds(), 1_000, 60)
         .unwrap();
-    state
-        .revoke(&authorizer(), &admin(), 2, &worlds())
-        .unwrap();
+    state.revoke(&authorizer(), &admin(), 2, &worlds()).unwrap();
     assert_eq!(state.lease(&worlds()), None);
     // Re-created, the name starts permanent again.
     state
@@ -254,10 +249,35 @@ fn leases_survive_a_persistence_round_trip() {
     assert_eq!(decoded, state);
     assert_eq!(
         decoded.lease(&worlds()),
-        Some(LeaseRecord {
-            expires_at: 1_060
-        })
+        Some(LeaseRecord { expires_at: 1_060 })
     );
+}
+
+#[test]
+fn lease_remaining_ttl_is_relative_and_safe_at_expiry() {
+    let record = LeaseRecord { expires_at: 1_060 };
+    assert_eq!(record.remaining_ttl_ms(1_000), Some(60_000));
+    assert_eq!(record.remaining_ttl_ms(1_060), Some(0));
+    assert_eq!(record.remaining_ttl_ms(u64::MAX), Some(0));
+    assert_eq!(
+        LeaseRecord {
+            expires_at: u64::MAX
+        }
+        .remaining_ttl_ms(0),
+        None
+    );
+}
+
+proptest! {
+    /// Oracle: for every pair of caller-clock seconds, the adapter returns
+    /// exactly the nonnegative remaining duration in milliseconds, or None
+    /// when that duration cannot be represented; it never exports expiry.
+    #[test]
+    fn lease_remaining_ttl_matches_relative_duration(expiry in any::<u64>(), now in any::<u64>()) {
+        let remaining_seconds = expiry.saturating_sub(now);
+        let expected = remaining_seconds.checked_mul(1_000);
+        prop_assert_eq!(LeaseRecord { expires_at: expiry }.remaining_ttl_ms(now), expected);
+    }
 }
 
 #[test]

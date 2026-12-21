@@ -225,6 +225,80 @@ fn unmapped_nick_is_an_external_author_and_gets_a_derived_id() {
 }
 
 #[test]
+fn same_second_action_and_ordinary_message_get_distinct_derived_ids() {
+    // Regression (#22314): at the same second, an ordinary message and
+    // a CTCP ACTION with the same words hashed identically under v1,
+    // and the second import overwrote the first citation lookup.
+    // Oracle: distinct accepted source events retain distinct
+    // identities and their original citation associations.
+    let mut bridge = bridge();
+    let cap = cap();
+    let mut ledger = CreationLedger::new();
+    let (first, _) = filed(
+        bridge
+            .import(&cap, &mut ledger, ":alice!a@h PRIVMSG #id-dev :waves", 5)
+            .unwrap(),
+    );
+    let (second, _) = filed(
+        bridge
+            .import(
+                &cap,
+                &mut ledger,
+                ":alice!a@h PRIVMSG #id-dev :\u{1}ACTION waves\u{1}",
+                5,
+            )
+            .unwrap(),
+    );
+    assert!(first.message_id.starts_with("derived:"));
+    assert!(second.message_id.starts_with("derived:"));
+    assert_ne!(first.message_id, second.message_id);
+    assert_eq!(bridge.citation_of(&first.message_id), Some(first.citation));
+    assert_eq!(
+        bridge.citation_of(&second.message_id),
+        Some(second.citation)
+    );
+}
+
+#[test]
+fn same_second_privmsg_and_notice_get_distinct_derived_ids() {
+    let mut bridge = bridge();
+    let cap = cap();
+    let mut ledger = CreationLedger::new();
+    let (first, _) = filed(
+        bridge
+            .import(&cap, &mut ledger, ":alice!a@h PRIVMSG #id-dev :waves", 5)
+            .unwrap(),
+    );
+    let (second, _) = filed(
+        bridge
+            .import(&cap, &mut ledger, ":alice!a@h NOTICE #id-dev :waves", 5)
+            .unwrap(),
+    );
+    assert_ne!(first.message_id, second.message_id);
+    assert_eq!(bridge.citation_of(&first.message_id), Some(first.citation));
+    assert_eq!(
+        bridge.citation_of(&second.message_id),
+        Some(second.citation)
+    );
+}
+
+#[test]
+fn repeated_identical_messages_in_one_second_get_distinct_derived_ids() {
+    let mut bridge = bridge();
+    let cap = cap();
+    let mut ledger = CreationLedger::new();
+    let line = ":alice!a@h PRIVMSG #id-dev :waves";
+    let (first, _) = filed(bridge.import(&cap, &mut ledger, line, 5).unwrap());
+    let (second, _) = filed(bridge.import(&cap, &mut ledger, line, 5).unwrap());
+    assert_ne!(first.message_id, second.message_id);
+    assert_eq!(bridge.citation_of(&first.message_id), Some(first.citation));
+    assert_eq!(
+        bridge.citation_of(&second.message_id),
+        Some(second.citation)
+    );
+}
+
+#[test]
 fn a_msgid_tag_cannot_pose_as_a_derived_id() {
     let mut bridge = bridge();
     let mut ledger = CreationLedger::new();
@@ -535,4 +609,14 @@ fn line_parser_reads_tags_prefix_and_params() {
 
     assert_eq!(line::parse("@a=1 :x"), Err(LineError::NoCommand));
     assert_eq!(line::fold("Nick[]\\~"), "nick{}|^");
+}
+
+#[test]
+fn checked_in_irc_manifest_declares_a_valid_bridge() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/irc/app.toml");
+    let source = std::fs::read_to_string(path).unwrap();
+    let decl = BridgeDeclaration::from_app_toml(&source).unwrap().unwrap();
+    assert_eq!(decl.namespace.as_str(), "irc/messages");
+    assert!(decl.channels.contains(&Channel::new("#id").unwrap()));
+    assert!(decl.capture_ttl_seconds > 0);
 }

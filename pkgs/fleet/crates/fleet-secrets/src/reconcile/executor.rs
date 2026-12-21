@@ -53,9 +53,9 @@ use crate::reconcile::apply::{
     RetireInput, UpdateInput,
 };
 use crate::reconcile::contract::{
-    synthetic_plan_digest, CheckpointPort, EncryptedArtifactRef, EventKind, EventMeta, EventRecord,
-    JournalPort, LogicalId, MappingVersion, NativeBinding, OutboxPort, Plan, PolicyVersion,
-    PortError, ReadbackProof, ScopeEpoch, ScopeId, ScopeWatermark, VerifiedItemBase,
+    CheckpointPort, EncryptedArtifactRef, EventKind, EventMeta, EventRecord, JournalPort,
+    LogicalId, MappingVersion, NativeBinding, OutboxPort, Plan, PolicyVersion, PortError,
+    ReadbackProof, ScopeEpoch, ScopeId, ScopeWatermark, VerifiedItemBase, synthetic_plan_digest,
 };
 
 /// The plan step that owns this module.

@@ -6,13 +6,13 @@ _Track I of the ID research fan-out ([#18437](https://github.com/developing-toda
 
 Track I is the gap pass: the seven areas the other tracks assume but none owns. The pattern is the same in almost every area — **the mechanism exists at the bottom of the stack and the policy surface at the top is missing.**
 
-- **Versioning/migration is the strongest area.** The app-upgrade path already probes a migration on a copied snapshot and commits only after an exact round-trip ([lifecycle](lifecycle.md)). What is missing is a *journal-format* version policy: Track G found the capture format spans one world only, and no rule says which journal versions a new host must still replay.
+- **Versioning/migration is the strongest area.** The app-upgrade path already probes a migration on a copied snapshot and commits only after an exact round-trip ([lifecycle](lifecycle.md)). What is missing is a _journal-format_ version policy: Track G found the capture format spans one world only, and no rule says which journal versions a new host must still replay.
 - **Identity governance is decided, not yet surfaced.** Recovery codes, guardian quorums and device revocation are specified in the directory crate and the lifecycle record. No account surface shows a participant which recovery paths genuinely exist for their identity (the lifecycle record itself flags this).
 - **Abuse is the emptiest area.** There is a `deprecated` flag in capability declarations and grant/revocation machinery, but no rate, quota, report, or block concept anywhere in the ID crates surveyed for this chapter. Every prior federated system that skipped this (Usenet, early ActivityPub) paid for it later; the capability model gives ID a cheaper place to put it than any of them had — at the grant, not at the content.
 - **Accessibility has a real foundation and no conformance gate.** The native lowering builds a semantic tree with role/name from declared UI, and the clients record specifies focus-preservation fixtures. Nothing runs those fixtures as a release gate, and the web shell has no equivalent stated check.
 - **Discovery exists for readers, not for worlds.** The discovery-search chapter covers finding content in the graph; there is no world/app directory contract — how a participant finds a world they are not already a member of, and what a listing may disclose about a private world.
 - **Backup is specified for identity keys and unspecified for world state.** Backup v1 wraps the identity key with signed upload epochs and deletion replay protection. A world's journal is its capture format (Track G), but no backup cadence, retention, or restore-drill contract exists for worlds or apps.
-- **Deprecation has exactly one flag.** `id-caps` declarations carry `deprecated: bool` ("still invocable, shown as deprecated in discovery", D4). There is no deprecation *process*: no notice period, no usage telemetry gate, no removal version, for capabilities, schemas, transports, or app versions.
+- **Deprecation has exactly one flag.** `id-caps` declarations carry `deprecated: bool` ("still invocable, shown as deprecated in discovery", D4). There is no deprecation _process_: no notice period, no usage telemetry gate, no removal version, for capabilities, schemas, transports, or app versions.
 
 ## 1. Versioning and migration
 
@@ -49,10 +49,10 @@ Track I is the gap pass: the seven areas the other tracks assume but none owns. 
 **The gaps.**
 
 - **No admission cost.** Creating identities, worlds, or grant requests is free and unbounded as far as any surveyed contract states — the precondition for spam and Sybil pressure the moment a public world exists.
-- **No report/block path.** A participant who receives abuse through a portal or message has no in-protocol action; contesting a *result* is designed, contesting *conduct* is not.
+- **No report/block path.** A participant who receives abuse through a portal or message has no in-protocol action; contesting a _result_ is designed, contesting _conduct_ is not.
 - **No operator tooling contract.** World operators will moderate whether or not ID designs it (Track A's historical finding). Undesigned moderation becomes host-level file deletion — unaccountable and unreplayable.
 
-**Prior art.** ActivityPub's history is the cautionary tale: blocking and reporting were retrofitted per-implementation and interop suffered for years. Email's lesson is the opposite shape: put the cost at admission and transport (authentication, rate), not at content inspection. ID's capability model allows a third shape neither had: abuse controls as *capabilities and grant terms* — rate and audience as grant fields, revocation already exists.
+**Prior art.** ActivityPub's history is the cautionary tale: blocking and reporting were retrofitted per-implementation and interop suffered for years. Email's lesson is the opposite shape: put the cost at admission and transport (authentication, rate), not at content inspection. ID's capability model allows a third shape neither had: abuse controls as _capabilities and grant terms_ — rate and audience as grant fields, revocation already exists.
 
 **Steal:** report/block/admission-cost as grant-level and chain-level records, designed before the first public world. **Avoid:** content-scanning as the primary defence; it does not compose with encrypted or offline worlds.
 
@@ -64,7 +64,7 @@ Track I is the gap pass: the seven areas the other tracks assume but none owns. 
 
 - **No conformance gate.** The fixtures are specified; nothing in the surveyed release material runs them as a gate, and the releases chapter's per-platform oracles mention assistive navigation only for Android.
 - **Web shell parity is unstated.** The native lowering has a semantic tree; no equivalent statement exists for the web shell's DOM output.
-- **No accessibility statement per app.** The capability catalogue discloses what an app may do; nothing discloses what an app *requires* — input modality, timing pressure, colour dependence — before a participant joins.
+- **No accessibility statement per app.** The capability catalogue discloses what an app may do; nothing discloses what an app _requires_ — input modality, timing pressure, colour dependence — before a participant joins.
 
 **Prior art.** WCAG 2.2 is the floor, not the target; the clients record's fixture style (state-based, renderer-independent) is stronger than checklist conformance and should be kept. Game accessibility practice (e.g. remappable input, no timing-only interactions) maps directly onto world apps.
 
@@ -72,7 +72,7 @@ Track I is the gap pass: the seven areas the other tracks assume but none owns. 
 
 ## 5. Discovery
 
-**What exists.** Discovery of *content*: the discovery-search chapter covers what a reader can find in the ID graph, and the messaging chapter covers discovering a world you are then contacting. Capability declarations are "shown as deprecated in discovery" (D4), which implies a capability discovery surface exists in design.
+**What exists.** Discovery of _content_: the discovery-search chapter covers what a reader can find in the ID graph, and the messaging chapter covers discovering a world you are then contacting. Capability declarations are "shown as deprecated in discovery" (D4), which implies a capability discovery surface exists in design.
 
 **The gaps.**
 
@@ -80,7 +80,7 @@ Track I is the gap pass: the seven areas the other tracks assume but none owns. 
 - **No privacy rule for listings.** A listing that leaks a private world's membership, activity, or existence is a disclosure bug the graph model makes easy to commit by accident (inference from the provenance chapter's disclosure discussions).
 - **No ranking/manipulation stance.** Any directory that orders results will be gamed; the abuse section's admission-cost point applies to listings too.
 
-**Prior art.** App stores centralise this and become gatekeepers — ID's gallery design already rejects a central catalog for installation, so discovery should be *a capability over signed listings*, not a place. Early web directories and DNS both show the value of boring, signed, cacheable listing records.
+**Prior art.** App stores centralise this and become gatekeepers — ID's gallery design already rejects a central catalog for installation, so discovery should be _a capability over signed listings_, not a place. Early web directories and DNS both show the value of boring, signed, cacheable listing records.
 
 **Steal:** signed, content-addressed listing records that any host may mirror and any client may filter. **Avoid:** a single blessed directory; it recreates the catalog the gallery design refused.
 

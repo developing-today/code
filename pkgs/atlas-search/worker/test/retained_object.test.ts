@@ -161,7 +161,9 @@ describe("envelope", () => {
       for (const name of CLASS_NAMES) {
         const outcome = code(() => checkDraft({ ...draft("o", family), class: name }));
         const fits =
-          name === "snapshot-audit" || name === HOME[family] || (family === "search_history" && name === "query-archive");
+          name === "snapshot-audit" ||
+          name === HOME[family] ||
+          (family === "search_history" && name === "query-archive");
         expect(outcome, `${family} in ${name}`).toBe(fits ? undefined : "family_class_mismatch");
       }
     }

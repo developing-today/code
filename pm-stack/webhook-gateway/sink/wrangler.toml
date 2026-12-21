@@ -1,0 +1,8 @@
+name = "webhook-gateway-sink"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "SINK_LOG"
+id = "de71535ffc1a48dc98ffc70343c7b9c1"

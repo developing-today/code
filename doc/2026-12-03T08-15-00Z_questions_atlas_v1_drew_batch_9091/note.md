@@ -1,5 +1,15 @@
 # Atlas v1: the questions only Drew settles, in one batch (#9091 box 4)
 
+> **2026-12-04 reconciliation (#9091, task 15341):** the batch below is the
+> dated historical record, not a person-answer gate. Current mill decisions,
+> explicit alternatives, recommendations and reversible defaults are in the
+> [program questions register](../2026-11-13T00-20-00Z_design_atlas_v1_program/questions.md).
+> Per [FDR-0013](../decisions/FDR-0013-no-owner-decision-gates.md), routine
+> choices are made by the owning workstream. Box 4 accepts questions answered
+> **or** batched with options and a recommendation; neither #9091 nor its
+> queue task waits for a reply. This design-only reconciliation enables no
+> schedule, ingestion source, backfill or retention operation.
+
 ## 2026-12-03T08:15:00Z batch: two starred questions, six gated switches, one conditional
 
 This is box 4 of [#9091](https://github.com/developing-today/code/issues/9091): every open question in the Atlas v1 design set that needs Drew, in one place, each with its options and the owning design's recommendation. The [design-set ledger](../living/atlas-v1-design-set-ledger.md) links each design.

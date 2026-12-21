@@ -64,24 +64,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
+use crate::SecretValue;
 use crate::model::{
     FieldValue, GuardLevel, LogicalId, NativeBinding, NativeId, Observation, Revision, ScopeEpoch,
     ScopeId,
 };
 use crate::provider::{GenericPutPort, NativeUpdatePort, NativeUpdateRequest, ProviderError};
 use crate::reconcile::contract::{
-    synthetic_plan_digest, EventDirection, EventKind, EventMeta, EventOutcome, EventRecord,
-    JournalPort, Plan, PlanApproval, PlannedEffect,
+    EventDirection, EventKind, EventMeta, EventOutcome, EventRecord, JournalPort, Plan,
+    PlanApproval, PlannedEffect, synthetic_plan_digest,
 };
 use crate::reconcile::deletion::Disposition;
 use crate::reconcile::guards::{
-    apply_guarded_update, effective_guard, guard_check, BeginDecision, GuardDecision,
-    GuardEvidence, HoldReason, LedgerState, LookupCapabilities, LookupKind, LookupResult,
-    OperationKey, ReceiptLedger, RefreshedPeer, ResidualRiskReceipt, Resolution, ReviewReason,
-    WeakerModeApproval, WriteOutcome,
+    BeginDecision, GuardDecision, GuardEvidence, HoldReason, LedgerState, LookupCapabilities,
+    LookupKind, LookupResult, OperationKey, ReceiptLedger, RefreshedPeer, ResidualRiskReceipt,
+    Resolution, ReviewReason, WeakerModeApproval, WriteOutcome, apply_guarded_update,
+    effective_guard, guard_check,
 };
 use crate::reconcile::history::{HistoryReason, HistoryRecord, VerifiedHistory};
-use crate::SecretValue;
 
 /// The plan step that owns this module.
 pub const OWNING_STEP: u32 = 8;
@@ -112,7 +112,7 @@ pub struct ItemProjection {
 /// Reads one whole native item by its exact native ID.
 pub trait ItemReadPort {
     fn read_item(&self, native_id: &NativeId)
-        -> Result<Observation<ItemProjection>, ProviderError>;
+    -> Result<Observation<ItemProjection>, ProviderError>;
 }
 
 /// One keyed create of a brand-new native item. There is no native

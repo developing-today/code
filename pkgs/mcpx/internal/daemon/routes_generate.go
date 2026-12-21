@@ -18,14 +18,13 @@ import (
 // docs/script-generate.md. A script calls the generated client's
 // generate() global; the client POSTs the options here; this handler
 // resolves the daemon's model layer and makes one one-shot
-// generation. The plugin answerer is never installed for script
-// calls. The sampling answerer is installed only for an explicit
-// model.provider=sampling, scoped to the calling script's own
-// session under the capability, cancellation and loop contract of
-// generate_sampling.go (#1925 slice 2); auto, profile and direct
-// selection never install it as a fallback. Local and daemon
-// execution alike reach this handler; no launcher makes direct
-// provider calls.
+// generation. Sampling and plugin answerers are installed only for
+// their explicit model.provider selection, scoped to the calling
+// script's own session under the capability, cancellation and loop
+// contract of generate_sampling.go (#1925 slices 2 and 3); auto,
+// profile and direct selection never install an answerer as fallback.
+// Local and daemon execution alike reach this handler; no launcher
+// makes direct provider calls.
 //
 // A model-side outcome is a value, never an HTTP error (contract
 // section 6): the handler answers 200 with the discriminated result
@@ -124,14 +123,12 @@ func parseScriptGenerateOptions(body []byte) (scriptGenerateOptions, *generateRe
 	return opts, nil
 }
 
-// scriptModelProvider resolves the model layer for a script call. The
-// deliberate differences from modelLayer: PluginSampler is always
-// left nil (no plugin answerer path exists for script calls), and
-// Sampler is installed only when model.provider is sampling outright
-// -- the caller-scoped scriptSampler of generate_sampling.go -- so
-// sampling can answer an explicit selection but is never a fallback
-// for auto, profile or direct-provider selection (contract section
-// 3). A resolve failure means no configured backend could be
+// scriptModelProvider resolves the model layer for a script call.
+// Sampler and PluginSampler are installed only when model.provider is
+// explicitly sampling or plugin, through their caller-scoped answerers
+// in generate_sampling.go. They are never fallbacks for auto, none,
+// direct-provider or profile selection (contract section 3). A resolve
+// failure means no configured backend could be
 // attempted, which the contract classifies as unavailable; a nil
 // provider is model.provider=none -- also unavailable, with the reason
 // named so a misconfiguration is distinguishable from none configured.
@@ -148,6 +145,9 @@ func (s *Server) scriptModelProvider(ctx context.Context, session string) (model
 	}
 	if strings.EqualFold(strings.TrimSpace(pol.ModelProvider), "sampling") {
 		cfg.Sampler = s.scriptSampler(session)
+	}
+	if strings.EqualFold(strings.TrimSpace(pol.ModelProvider), "plugin") {
+		cfg.PluginSampler = s.scriptPluginSampler(session)
 	}
 	prov, err := model.Resolve(cfg)
 	if err != nil {

@@ -108,6 +108,19 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS leases (
     task_id INTEGER PRIMARY KEY, worker_id TEXT NOT NULL,
     lease_until TEXT NOT NULL, heartbeat_at TEXT NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS claim_lease_mirror
+    AFTER UPDATE OF status, worker_id, claimed_at, lease_until ON tasks
+    WHEN NEW.status = 'claimed' AND NEW.worker_id IS NOT NULL
+      AND NEW.lease_until IS NOT NULL
+      AND (OLD.status <> 'claimed'
+        OR NEW.worker_id IS NOT OLD.worker_id
+        OR NEW.claimed_at IS NOT OLD.claimed_at)
+    BEGIN
+      INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at)
+      VALUES (NEW.id, NEW.worker_id, NEW.lease_until, NEW.updated_at)
+      ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id,
+        lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at;
+    END`,
   `CREATE TABLE IF NOT EXISTS lanes (
     lane_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
     queue TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)`,
@@ -276,8 +289,7 @@ export const RESOLUTION_BACKFILL_UPDATES = [
            AND twin.id <> tasks.id AND twin.status IN ('queued','claimed','parked','blocked','done')) = 1`,
 ] as const;
 
-export const RESOLUTION_CENSUS_SQL =
-  "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
+export const RESOLUTION_CENSUS_SQL = "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
 export const RESOLUTION_RESOLVED_SQL =
   "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed') AND resolution IS NOT NULL";
 export const TASK_INSERT_COLS = TASK_COLS.split(", ").filter((c) => c !== "id");
@@ -1566,7 +1578,13 @@ export class LibSQLQueueStore implements QueueStore {
     this.db.exec(
       "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND state = ?",
-      set.state, set.pr_number, set.conflict_detail, set.updated_at, stackId, position, expectedState,
+      set.state,
+      set.pr_number,
+      set.conflict_detail,
+      set.updated_at,
+      stackId,
+      position,
+      expectedState,
     );
     return this.changes() === 1;
   }
@@ -1581,7 +1599,14 @@ export class LibSQLQueueStore implements QueueStore {
     this.db.exec(
       "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
-      set.base_branch, set.head_sha, set.base_head_sha, set.updated_at, stackId, position, expectedBase, expectedState,
+      set.base_branch,
+      set.head_sha,
+      set.base_head_sha,
+      set.updated_at,
+      stackId,
+      position,
+      expectedBase,
+      expectedState,
     );
     return this.changes() === 1;
   }

@@ -59,8 +59,8 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::filters::Filters;
-use crate::query_embed::QueryEmbedOutcome;
 use crate::fusion::FusedEntry;
+use crate::query_embed::QueryEmbedOutcome;
 use crate::search::SearchOptions;
 use crate::types::{BranchPools, ChunkDetail, round6};
 
@@ -400,17 +400,13 @@ impl Provenance {
         let corpus_hash = if corpora.is_empty() {
             None
         } else {
-            Some(sha256_hex(
-                canonical_json(&json!(corpora)).as_bytes(),
-            ))
+            Some(sha256_hex(canonical_json(&json!(corpora)).as_bytes()))
         };
         // query_parameters: the versioned contract as compiled in;
         // its serialised form is the contract's canonical content.
         let params_json = serde_json::to_value(&opts.parameters)
             .expect("SearchParametersV1 serializes to a JSON value");
-        let params_version = params_json
-            .get("parameters_version")
-            .map(|v| v.to_string());
+        let params_version = params_json.get("parameters_version").map(|v| v.to_string());
         let params_hash = sha256_hex(canonical_json(&params_json).as_bytes());
         Provenance {
             search_build: ToolProvenance::readable(
@@ -483,7 +479,10 @@ impl Provenance {
         }
         out.insert(
             "embedder".into(),
-            self.embedder.version.clone().map_or(Json::Null, Json::String),
+            self.embedder
+                .version
+                .clone()
+                .map_or(Json::Null, Json::String),
         );
         out.insert(
             "corpus_watermark".into(),

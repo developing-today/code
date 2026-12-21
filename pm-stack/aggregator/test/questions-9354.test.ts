@@ -136,7 +136,8 @@ function makeSet(setId: string, createdAt: string, open: number, settled: number
 }
 
 describe("questionsSectionHtml (#9354)", () => {
-  const urlFor = (s: { setId: string; token?: string }) => `https://pm.security.cab/decisions?set=${encodeURIComponent(s.setId)}`;
+  const urlFor = (s: { setId: string; token?: string }) =>
+    `https://pm.security.cab/decisions?set=${encodeURIComponent(s.setId)}`;
 
   test("open counts, canonical credential-free link for an open set, newest first — oracle: the rendered section HTML", () => {
     const older = makeSet("set-old", "2026-11-10T12:00:00.000Z", 2, 1);

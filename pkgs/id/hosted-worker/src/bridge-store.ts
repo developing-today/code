@@ -23,7 +23,27 @@
 // the Rust proof of concept pins.
 
 import { bytesToHex } from "./ed25519.ts";
-import { parseEvent, type SignedEvent } from "./event.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function encodeWireBatch(events: Uint8Array[]): Uint8Array {
+  const size = 4 + events.reduce((sum, event) => sum + 4 + event.length, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, events.length);
+  let at = 4;
+  for (const event of events) {
+    view.setUint32(at, event.length);
+    at += 4;
+    out.set(event, at);
+    at += event.length;
+  }
+  return out;
+}
 
 export interface SqlStorageLike {
   exec(
@@ -164,10 +184,28 @@ export class BridgeStore {
    * knows) — the HELLO announcement and the pull frontier source. */
   heads(authors?: string[]): { author: string; next_seq: number; head: string | null }[] {
     const list = authors ?? this.knownAuthors();
+    if (list.length === 0) return [];
+    if (list.length === 1) {
+      const chain = this.chainOf(list[0]);
+      return [{ author: list[0], next_seq: chain.next_seq, head: chain.head }];
+    }
+    const byAuthor = this.allChains();
     return list.map((author) => {
-      const chain = this.chainOf(author);
-      return { author, next_seq: chain.next_seq, head: chain.head };
+      const chain = byAuthor.get(author);
+      return { author, next_seq: chain?.next_seq ?? 0, head: chain?.head ?? null };
     });
+  }
+
+  private allChains(): Map<string, ChainState> {
+    const map = new Map<string, ChainState>();
+    for (const row of this.sql.exec("SELECT author, next_seq, head, frozen FROM bridge_chains").toArray()) {
+      map.set(row.author as string, {
+        next_seq: Number(row.next_seq),
+        head: (row.head as string | null) ?? null,
+        frozen: Number(row.frozen) !== 0,
+      });
+    }
+    return map;
   }
 
   /** Open fork reports, reconstructed from the tenant DB's fork proof rows.
@@ -231,8 +269,18 @@ export class BridgeStore {
   /** present(native): stored, or a fork proof header. A waiting
    * event is not present. */
   isPresent(id: string): boolean {
-    if (this.isStored(id)) return true;
-    return this.sql.exec("SELECT 1 AS x FROM bridge_proof_ids WHERE id = ?", id).toArray().length > 0;
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 AS x FROM bridge_events WHERE id = ?
+           UNION ALL
+           SELECT 1 AS x FROM bridge_proof_ids WHERE id = ?
+           LIMIT 1`,
+          id,
+          id,
+        )
+        .toArray().length > 0
+    );
   }
 
   storedAt(author: string, seq: number): { id: string; bytes: Uint8Array } | null {
@@ -331,15 +379,18 @@ export class BridgeStore {
   } {
     const chains: Record<string, ChainState> = {};
     const applied: Record<string, string[]> = {};
+    const chainMap = this.allChains();
     for (const author of this.knownAuthors()) {
-      const chain = this.chainOf(author);
+      const chain = chainMap.get(author) ?? { next_seq: 0, head: null, frozen: false };
       chains[author] = chain;
-      const ids: string[] = [];
-      for (let seq = 0; seq < chain.next_seq; seq++) {
-        const at = this.storedAt(author, seq);
-        if (at) ids.push(at.id);
+      if (chain.next_seq <= 0) {
+        applied[author] = [];
+        continue;
       }
-      applied[author] = ids;
+      applied[author] = this.sql
+        .exec("SELECT id FROM bridge_events WHERE author = ? AND seq < ? ORDER BY seq ASC", author, chain.next_seq)
+        .toArray()
+        .map((r) => r.id as string);
     }
     const waiting = this.sql
       .exec("SELECT id FROM bridge_waiting ORDER BY id")
@@ -367,6 +418,33 @@ export class BridgeStore {
       outcomes.push(this.ingestOne(entry, nowMs));
     }
     return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  async ingestVerifiedBatch(
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Promise<IngestOutcome[]> {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
+      throw new Error("Bridge events do not match the receipted batch");
+    }
+    const entries: SignedEvent[] = [];
+    for (const bytes of rawEvents) {
+      try {
+        entries.push(await decodeEvent(bytes));
+      } catch (error) {
+        throw new Error(
+          `the entire Bridge batch is refused before mutation: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return this.ingestBatch(entries, nowMs);
   }
 
   private ingestOne(event: SignedEvent, nowMs: number): IngestOutcome {
@@ -656,14 +734,17 @@ export class BridgeStore {
   /** The applied prefix is a pure function of stored events and the
    * lowest fork proof; recompute the author's chain row from them. */
   private refreshAuthor(author: string): ChainState {
+    const rows = this.sql
+      .exec("SELECT seq, id FROM bridge_events WHERE author = ? ORDER BY seq ASC", author)
+      .toArray();
     let run = 0;
-    for (;;) {
-      if (!this.storedAt(author, run)) break;
+    for (const row of rows) {
+      if (Number(row.seq) !== run) break;
       run += 1;
     }
     const proof = this.lowestProof(author);
     const next = proof ? Math.min(run, proof.seq) : run;
-    const head = next > 0 ? (this.storedAt(author, next - 1)?.id ?? null) : null;
+    const head = next > 0 ? (rows[next - 1].id as string) : null;
     const chain: ChainState = { next_seq: next, head, frozen: proof !== null };
     this.sql.exec(
       `INSERT OR REPLACE INTO bridge_chains (author, next_seq, head, frozen)
@@ -678,9 +759,15 @@ export class BridgeStore {
 
   private expire(nowMs: number): void {
     const rows = this.sql
-      .exec("SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs)
+      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at + ? <= ? LIMIT 1", this.limits.maxAgeMs, nowMs)
       .toArray();
-    for (const r of rows) this.deleteWaiting(r.id as string);
+    if (rows.length === 0) return;
+    this.sql.exec(
+      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?)",
+      this.limits.maxAgeMs,
+      nowMs,
+    );
+    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs);
   }
 
   // ----- helpers ---------------------------------------------------
@@ -788,5 +875,37 @@ export class BridgeStore {
 
   metaDelete(key: string): void {
     this.sql.exec("DELETE FROM bridge_meta WHERE key = ?", key);
+  }
+
+  /** Remove expired JSON records (carrying numeric `expiresAt`) under a
+   * prefix and cap remaining live rows to `maxKeep` (evicting earliest expiry). */
+  pruneMetaByPrefix(prefix: string, nowMs: number, maxKeep = 32): void {
+    const escaped = prefix.replace(/[\\%_]/g, "\\$&");
+    const rows = this.sql
+      .exec("SELECT key, value FROM bridge_meta WHERE key LIKE ? ESCAPE '\\'", `${escaped}%`)
+      .toArray();
+    const live: { key: string; expiresAt: number }[] = [];
+    for (const row of rows) {
+      const key = String(row.key);
+      let expiresAt = Number.NaN;
+      try {
+        const parsed = JSON.parse(String(row.value)) as { expiresAt?: unknown };
+        if (typeof parsed.expiresAt === "number" && Number.isFinite(parsed.expiresAt)) {
+          expiresAt = parsed.expiresAt;
+        }
+      } catch {
+        expiresAt = Number.NaN;
+      }
+      if (!Number.isFinite(expiresAt) || nowMs > expiresAt) {
+        this.metaDelete(key);
+      } else {
+        live.push({ key, expiresAt });
+      }
+    }
+    if (live.length > maxKeep) {
+      live.sort((a, b) => a.expiresAt - b.expiresAt);
+      const drop = live.length - maxKeep;
+      for (let i = 0; i < drop; i++) this.metaDelete(live[i].key);
+    }
   }
 }

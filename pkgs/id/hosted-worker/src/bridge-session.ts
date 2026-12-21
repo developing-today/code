@@ -43,9 +43,19 @@ import {
   checkResumeToken,
   issueNonce,
   issueResumeToken,
+  mintVerifiedBridgeBatch,
+  restoreVerifiedBridgePeer,
   verifyProof,
+  type VerifiedBridgePeer,
 } from "./bridge-auth.ts";
+import {
+  admitHostedBridgeBatch,
+  BridgeRevocationRegistry,
+  type BridgeOutboxHook,
+  type BridgePrepareHook,
+} from "./bridge-admission.ts";
 import type { BridgeStore, ConflictReport, HeldEvent, IngestOutcome } from "./bridge-store.ts";
+import { FailClosed } from "./routing.ts";
 import { bytesToHex, type IdKey } from "./ed25519.ts";
 import { decodeEvent, Malformed, type SignedEvent } from "./event.ts";
 import {
@@ -247,7 +257,7 @@ export async function decodeEntries(
   return entries;
 }
 
-export function summarizeOutcomes(outcomes: IngestOutcome[]): Record<string, number> {
+export function summarizeOutcomes(outcomes: readonly IngestOutcome[]): Record<string, number> {
   const summary: Record<string, number> = {
     received: outcomes.length,
     accepted: 0,
@@ -276,8 +286,27 @@ function frame(tag: number, payload: Uint8Array): Uint8Array {
   return out;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const HELD_EVENT_CONCURRENCY = 32;
+
+async function fetchHeldEventsInChunks(
+  events: SyncEventStore,
+  ids: readonly string[],
+): Promise<(HeldEvent | null)[]> {
+  const out: (HeldEvent | null)[] = new Array(ids.length);
+  for (let i = 0; i < ids.length; i += HELD_EVENT_CONCURRENCY) {
+    const slice = ids.slice(i, i + HELD_EVENT_CONCURRENCY);
+    const results = await Promise.all(slice.map((id) => events.heldEvent(id)));
+    for (let j = 0; j < results.length; j++) {
+      out[i + j] = results[j];
+    }
+  }
+  return out;
+}
+
 function jsonFrame(tag: number, value: unknown): Uint8Array {
-  return frame(tag, new TextEncoder().encode(JSON.stringify(value)));
+  return frame(tag, TEXT_ENCODER.encode(JSON.stringify(value)));
 }
 
 /**
@@ -288,7 +317,7 @@ function jsonFrame(tag: number, value: unknown): Uint8Array {
  * refusal names the repeated key, in the native gate's vocabulary.
  */
 export function parseJson(payload: Uint8Array): unknown {
-  const text = new TextDecoder().decode(payload);
+  const text = TEXT_DECODER.decode(payload);
   const value: unknown = JSON.parse(text);
   assertNoDuplicateKeys(text);
   return value;
@@ -388,6 +417,14 @@ export interface SyncEventStore {
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
+  ingestVerifiedBatch(
+    receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Awaitable<IngestOutcome[]>;
   conflictReports(): Awaitable<ConflictReport[]>;
 }
 
@@ -405,11 +442,16 @@ export interface ServerSessionOptions {
   params?: RangeParams;
   limits?: BridgeLimits;
   now?: () => number;
-  /** Write guard: given the bytes a batch is about to add, return true
-   * to commit it, false to refuse it as over the storage ceiling, or a
-   * named refusal (a migration fence, #3404) to end the session with
-   * that error. Nothing is written on a refusal. */
-  guardBatch?: (newBytes: number) => boolean | { code: string; message: string };
+  /** Pre-commit guard: given the bytes a valid batch would add, return
+   * true to continue, false to refuse it as over the storage ceiling,
+   * or a named migration refusal. This check never commits. */
+  guardBatch?: (newBytes: number) => Awaitable<boolean | { code: string; message: string }>;
+  /** Deterministically ordered hosted Bridge lifecycle hooks. */
+  prepareHooks?: readonly BridgePrepareHook[];
+  outboxHooks?: readonly BridgeOutboxHook[];
+  /** Durable-store watermark callbacks around the lifecycle commit edge. */
+  beforeBatchCommit?: () => Awaitable<void>;
+  afterBatchCommit?: (outcomes: readonly IngestOutcome[]) => Awaitable<void>;
   /** #15484: continue a session from a snapshot instead of starting
    * one. The CHALLENGE is not re-sent: the peer is mid-session. */
   resume?: BridgeSessionSnapshot;
@@ -425,6 +467,7 @@ export interface ServerSessionOptions {
 export interface BridgeSessionSnapshot {
   v: 1;
   authed: boolean;
+  peerReceiptId?: string | null;
   announced: Head[];
   learned: string[];
   /** The frames of a range flight still arriving, hex-encoded. */
@@ -441,6 +484,32 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+export const MAX_ANNOUNCED_HEADS = 256;
+
+function parseHeads(raw: unknown): Head[] {
+  if (!Array.isArray(raw) || raw.length > MAX_ANNOUNCED_HEADS) {
+    throw new Error(`announced heads must be an array of at most ${MAX_ANNOUNCED_HEADS} entries`);
+  }
+  return raw.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error("each head must be an object");
+    }
+    const h = item as Record<string, unknown>;
+    if (
+      typeof h.author !== "string" ||
+      h.author.length === 0 ||
+      h.author.length > 128 ||
+      typeof h.next_seq !== "number" ||
+      !Number.isSafeInteger(h.next_seq) ||
+      h.next_seq < 0 ||
+      (h.head !== null && (typeof h.head !== "string" || h.head.length > 128))
+    ) {
+      throw new Error("invalid head entry");
+    }
+    return { author: h.author, next_seq: h.next_seq, head: h.head as string | null };
+  });
+}
+
 /** Parse a stored snapshot; throws on anything that is not exactly
  * a version-1 snapshot, so a damaged row never half-restores. */
 export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
@@ -450,6 +519,7 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
     typeof s !== "object" ||
     s.v !== 1 ||
     typeof s.authed !== "boolean" ||
+    (s.peerReceiptId !== undefined && s.peerReceiptId !== null && typeof s.peerReceiptId !== "string") ||
     !Array.isArray(s.announced) ||
     !Array.isArray(s.learned) ||
     !s.learned.every((id) => typeof id === "string") ||
@@ -463,18 +533,21 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
   ) {
     throw new Error("not a bridge session snapshot");
   }
+  parseHeads(s.announced);
   for (const f of s.rangeFlight) hexToBytes(f);
   return s as BridgeSessionSnapshot;
 }
 
 export class BridgeSessionServer {
   private authed = false;
+  private verifiedPeer: VerifiedBridgePeer | null = null;
   private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
+  private resumePeerPending: Promise<VerifiedBridgePeer | null> | null = null;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(private opts: ServerSessionOptions) {
@@ -484,6 +557,13 @@ export class BridgeSessionServer {
     // settles once this message is handled and its snapshot taken.
     this.opts.transport.onMessage((data) => {
       this.queue = this.queue.then(async () => {
+        if (this.resumePeerPending) {
+          const peer = await this.resumePeerPending;
+          this.resumePeerPending = null;
+          if (!peer) return this.fail("auth_resume_failed", "the stored WebSocket peer proof is invalid");
+          this.verifiedPeer = peer;
+          this.authed = true;
+        }
         await this.onMessage(data);
         if (!this.opts.onSettled) return;
         try {
@@ -501,7 +581,15 @@ export class BridgeSessionServer {
     });
     const resume = this.opts.resume;
     if (resume) {
-      this.authed = resume.authed;
+      if (resume.authed) {
+        this.resumePeerPending = restoreVerifiedBridgePeer(
+          this.opts.store,
+          resume.peerReceiptId ?? "",
+          this.opts.bindingId,
+          this.opts.irohHex,
+          "ws",
+        );
+      }
       this.announced = resume.announced;
       this.learned = new Set(resume.learned);
       this.rangeFlight = resume.rangeFlight.map(hexToBytes);
@@ -511,7 +599,7 @@ export class BridgeSessionServer {
       return;
     }
     const { nonce } = issueNonce(this.opts.store, this.now());
-    this.send(frame(TAG.challenge, new TextEncoder().encode(nonce)));
+    this.send(frame(TAG.challenge, TEXT_ENCODER.encode(nonce)));
   }
 
   /** The session's state between messages (#15484). */
@@ -519,6 +607,7 @@ export class BridgeSessionServer {
     return {
       v: 1,
       authed: this.authed,
+      peerReceiptId: this.verifiedPeer?.receiptId ?? null,
       announced: this.announced,
       learned: [...this.learned],
       rangeFlight: this.rangeFlight.map((f) => bytesToHex(f)),
@@ -566,7 +655,7 @@ export class BridgeSessionServer {
       }
       switch (tag) {
         case TAG.hello:
-          this.announced = parseJson(payload) as Head[];
+          this.announced = parseHeads(parseJson(payload));
           this.send(jsonFrame(TAG.hello, await this.events.heads()));
           return;
         case TAG.resume:
@@ -591,13 +680,14 @@ export class BridgeSessionServer {
           return this.fail("unknown_tag", `unknown message tag ${tag}`);
       }
     } catch (e) {
+      if (e instanceof FailClosed) return this.fail(e.code, e.message);
       return this.fail("session_error", e instanceof Error ? e.message : "session failed");
     }
   }
 
   private async onAuth(payload: Uint8Array): Promise<void> {
     const body = parseJson(payload) as { nonce: string; signature: string };
-    const ok = await verifyProof(this.opts.store, {
+    const peer = await verifyProof(this.opts.store, {
       bindingId: this.opts.bindingId,
       irohHex: this.opts.irohHex,
       context: "ws",
@@ -605,23 +695,39 @@ export class BridgeSessionServer {
       nonce: body.nonce,
       signatureHex: body.signature,
       nowMs: this.now(),
+      persistPeer: true,
     });
-    if (!ok) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (this.opts.store.metaGet("bridge:b02:revocations:v1") !== null) {
+      try {
+        new BridgeRevocationRegistry(this.opts.store).check(
+          this.opts.irohHex,
+          [],
+          this.now(),
+          this.opts.bindingId,
+        );
+      } catch {
+        this.opts.store.metaDelete?.(`bridge:verified-peer:${peer.receiptId}`);
+        return this.fail("bridge_peer_revoked", "peer is revoked under the installed B02 snapshot");
+      }
+    }
+    this.verifiedPeer = peer;
     this.authed = true;
   }
 
   private async onResume(payload: Uint8Array): Promise<void> {
-    const body = parseJson(payload) as {
-      token: string;
-      positions: { author: string; next_seq: number; head: string | null }[];
-    };
+    const body = parseJson(payload) as { token?: unknown; positions?: unknown };
+    if (typeof body?.token !== "string" || body.token.length === 0 || body.token.length > 128) {
+      return this.fail("resume_rejected", "the resume token is unknown or expired");
+    }
+    const positions = parseHeads(body.positions);
     if (!checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())) {
       return this.fail("resume_rejected", "the resume token is unknown or expired");
     }
-    this.announced = body.positions;
+    this.announced = positions;
     this.send(
       jsonFrame(TAG.resumed, {
-        positions: await this.events.heads(body.positions.map((p) => p.author)),
+        positions: await this.events.heads(positions.map((p) => p.author)),
       }),
     );
   }
@@ -650,13 +756,17 @@ export class BridgeSessionServer {
   }
 
   private async onWant(payload: Uint8Array): Promise<void> {
-    const ids = parseJson(payload) as string[];
-    if (!Array.isArray(ids) || ids.length > this.limits.maxWantIds) {
+    const rawIds = parseJson(payload);
+    if (!Array.isArray(rawIds) || rawIds.length > this.limits.maxWantIds) {
       return this.fail("want_too_large", `a want may name at most ${this.limits.maxWantIds} ids`);
     }
+    if (!rawIds.every((id): id is string => typeof id === "string")) {
+      return this.fail("want_invalid", "every want entry must be a string event id");
+    }
+    const uniqueIds = [...new Set(rawIds)];
+    const lookedUp = await fetchHeldEventsInChunks(this.events, uniqueIds);
     const held: Uint8Array[] = [];
-    for (const id of ids) {
-      const event = await this.events.heldEvent(id);
+    for (const event of lookedUp) {
       if (event) held.push(event.bytes);
     }
     this.sendBatches(held);
@@ -664,11 +774,16 @@ export class BridgeSessionServer {
     // Answering done: now the store asks for what it learned it is
     // missing (bounded like any want). The client answers with
     // batches and its own WANT_END, then closes with DONE.
+    const learnedIds = [...this.learned];
     const missing: string[] = [];
-    for (const id of this.learned) {
-      if (!(await this.events.heldEvent(id))) missing.push(id);
+    for (let i = 0; i < learnedIds.length && missing.length < this.limits.maxWantIds; i += HELD_EVENT_CONCURRENCY) {
+      const chunk = learnedIds.slice(i, i + HELD_EVENT_CONCURRENCY);
+      const results = await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
+      for (let j = 0; j < results.length && missing.length < this.limits.maxWantIds; j++) {
+        if (!results[j]) missing.push(chunk[j]);
+      }
     }
-    this.send(jsonFrame(TAG.want, missing.slice(0, this.limits.maxWantIds)));
+    this.send(jsonFrame(TAG.want, missing));
   }
 
   private sendBatches(events: Uint8Array[]): void {
@@ -687,24 +802,50 @@ export class BridgeSessionServer {
   }
 
   private async onBatch(payload: Uint8Array): Promise<void> {
+    if (!this.verifiedPeer) return this.fail("auth_required", "the session has no verified peer receipt");
     const rawEvents = decodeBatch(payload, this.limits);
-    const entries = await decodeEntries(rawEvents);
-    if (this.opts.guardBatch) {
-      // The ceiling is checked before anything is written: the
-      // bytes this batch would add are the verified events the store
-      // does not already hold in any form.
-      let newBytes = 0;
-      for (const entry of entries) {
-        if ("malformed" in entry) continue;
-        if (!(await this.events.heldEvent(entry.id))) newBytes += entry.bytes.length;
-      }
-      const verdict = this.opts.guardBatch(newBytes);
-      if (verdict === false) {
-        return this.fail("storage_ceiling", "the batch would exceed the storage ceiling");
-      }
-      if (verdict !== true) return this.fail(verdict.code, verdict.message);
-    }
-    const outcomes = await this.events.ingestBatch(entries, this.now());
+    const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
+    const admission = await admitHostedBridgeBatch({
+      journal: this.opts.store,
+      eventStore: this.events,
+      receipt,
+      bindingId: this.opts.bindingId,
+      topic: "ws",
+      wireBatch: payload,
+      rawEvents,
+      nowMs: this.now(),
+      currentTimeMs: () => this.now(),
+      revocations: new BridgeRevocationRegistry(this.opts.store),
+      prepareHooks: this.opts.prepareHooks,
+      outboxHooks: this.opts.outboxHooks,
+      preflight: async (events) => {
+        if (!this.opts.guardBatch) return;
+        const uniqueEvents: SignedEvent[] = [];
+        const seenIds = new Set<string>();
+        for (const event of events) {
+          if (!seenIds.has(event.id)) {
+            seenIds.add(event.id);
+            uniqueEvents.push(event);
+          }
+        }
+        const existing = await fetchHeldEventsInChunks(
+          this.events,
+          uniqueEvents.map((event) => event.id),
+        );
+        let newBytes = 0;
+        for (let i = 0; i < uniqueEvents.length; i++) {
+          if (!existing[i]) newBytes += uniqueEvents[i].bytes.length;
+        }
+        const verdict = await this.opts.guardBatch(newBytes);
+        if (verdict === false) {
+          throw new FailClosed(413, "storage_ceiling", "the batch would exceed the storage ceiling");
+        }
+        if (verdict !== true) throw new FailClosed(409, verdict.code, verdict.message);
+      },
+      beforeCommit: this.opts.beforeBatchCommit,
+      afterCommit: this.opts.afterBatchCommit,
+    });
+    const outcomes = admission.outcomes;
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
@@ -810,7 +951,7 @@ export class BridgeClient {
     const store = this.opts.store;
     // AUTH: answer the server's challenge with the ID-key proof.
     const challenge = await this.nextTag(TAG.challenge);
-    const nonce = new TextDecoder().decode(challenge);
+    const nonce = TEXT_DECODER.decode(challenge);
     const transcriptBytes = authTranscript(this.opts.bindingId, nonce, "ws", bodyHashHex(new Uint8Array(0)));
     const signature = await this.opts.key.sign(transcriptBytes);
     this.transport.send(jsonFrame(TAG.auth, { nonce, signature: bytesToHex(signature) }));
@@ -831,7 +972,7 @@ export class BridgeClient {
     const learned = new Set<string>();
     const authored: { author: string; id: string }[] = [];
     let spent = 0;
-    let myParty = new RangeParty(store.syncEntries());
+    const myParty = new RangeParty(store.syncEntries());
     let msg: RangeEntry[] = [myParty.fullRange()];
     let sentSkip = false;
     let receivedSkip = false;
@@ -856,7 +997,6 @@ export class BridgeClient {
         msg = [{ upper: null, mode: { t: "skip" } }];
         continue;
       }
-      myParty = new RangeParty(store.syncEntries());
       msg = myParty.respond(flight, this.params, learned);
     }
 

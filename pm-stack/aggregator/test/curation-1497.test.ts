@@ -91,6 +91,10 @@ const DECISIONS: Record<string, "primary" | "dropdown"> = {
   // ask surface enters at dropdown tier — no curation ruling promotes
   // it, and new pages do not take primary slots without one.
   ask: "dropdown",
+  // Post-#1497 addition (#2072 slice 3, 2026-12-03): the outcomes
+  // rollup page enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  outcomes: "dropdown",
 };
 
 describe("the #1497 decision table is applied to the manifest", () => {

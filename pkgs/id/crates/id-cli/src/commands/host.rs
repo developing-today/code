@@ -125,6 +125,19 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             )
             .await
         }
+        HostCommand::Jurisdiction {
+            root,
+            world,
+            jurisdiction,
+            json,
+        } => settings_act(&root, Setting::Jurisdiction(jurisdiction), world, json).await,
+        HostCommand::Region {
+            root,
+            world,
+            region,
+            shard,
+            json,
+        } => settings_act(&root, Setting::Region { region, shard }, world, json).await,
         HostCommand::Key { root } => {
             let key = host_key(&root).await?;
             println!("{}", hex_of(key.verifying_key().as_bytes()));
@@ -143,6 +156,19 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             actor,
             json,
         } => import_act(&root, &file, &source, actor, json).await,
+        HostCommand::MigrateOut {
+            root,
+            world,
+            file,
+            actor,
+            json,
+        } => migrate_out_act(&root, world, &file, actor, json).await,
+        HostCommand::AbortMigration {
+            root,
+            world,
+            actor,
+            json,
+        } => operator_act(&root, ControlAct::AbortMigration, world, actor, json).await,
         HostCommand::Drill { root, world, json } => drill_act(&root, &world, json).await,
         HostCommand::DrillAll { root, json } => drill_all_act(&root, json).await,
         HostCommand::DrillStatus {
@@ -151,6 +177,9 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             max_age,
             json,
         } => drill_status_act(&root, world.as_deref(), &max_age, json),
+        HostCommand::DeleteWorld { root, world, json } => {
+            delete_world_act(&root, &world, json).await
+        }
         HostCommand::Snapshots {
             root,
             world,
@@ -211,6 +240,7 @@ enum ControlAct {
     Stop,
     Archive,
     Restore,
+    AbortMigration,
 }
 
 /// Send one operator act to the host running on `root` and print its
@@ -230,6 +260,7 @@ async fn operator_act(
         ControlAct::Stop => ControlRequest::Stop { world, actor },
         ControlAct::Archive => ControlRequest::Archive { world, actor },
         ControlAct::Restore => ControlRequest::Restore { world, actor },
+        ControlAct::AbortMigration => ControlRequest::AbortMigration { world, actor },
     };
     let answer = request(root, &message).await?;
     if !answer.ok {
@@ -329,6 +360,63 @@ async fn export_act(
     _json: bool,
 ) -> Result<()> {
     anyhow::bail!("reaching a running host needs its Unix control socket")
+}
+
+/// Migrate a world out of the host running on `root` (#20627).
+#[cfg(unix)]
+async fn migrate_out_act(
+    root: &std::path::Path,
+    world: String,
+    file: &std::path::Path,
+    actor: String,
+    json: bool,
+) -> Result<()> {
+    use id_worlds::host_control::{ControlRequest, request};
+    let path =
+        std::path::absolute(file).with_context(|| format!("resolving {}", file.display()))?;
+    let answer = request(root, &ControlRequest::MigrateOut { world, path, actor }).await?;
+    if !answer.ok {
+        anyhow::bail!(
+            "{}",
+            answer
+                .error
+                .unwrap_or_else(|| "the host refused without a reason".to_owned())
+        );
+    }
+    let body = answer.body.unwrap_or_default();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&body)?);
+    } else {
+        print!("{}", migration_line(&body));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn migrate_out_act(
+    _root: &std::path::Path,
+    _world: String,
+    _file: &std::path::Path,
+    _actor: String,
+    _json: bool,
+) -> Result<()> {
+    anyhow::bail!("reaching a running host needs its Unix control socket")
+}
+
+/// `migrated-out <world> entries=<n> source=<key> <file>`, then the
+/// import line to run on the target host.
+fn migration_line(body: &serde_json::Value) -> String {
+    let text = |key: &str| body[key].as_str().unwrap_or("?").to_owned();
+    format!(
+        "migrated-out {} entries={} source={} {}\n\
+         on the target: id host import <root> {} --source {}\n",
+        text("world"),
+        body["journal_entries"].as_u64().unwrap_or(0),
+        text("source"),
+        text("file"),
+        text("file"),
+        text("source"),
+    )
 }
 
 /// Restore an export through the host running on `root`, or into the data
@@ -446,6 +534,40 @@ async fn drill_act(root: &std::path::Path, world: &str, json: bool) -> Result<()
             .unwrap_or_else(|| format!("mismatches: {}", report.record.mismatches.join(",")));
         anyhow::bail!("restore drill for world {world:?} failed: {why}")
     }
+}
+
+/// Delete `world` everywhere the host holds it (#18856, contract §3)
+/// and print the report: `deleted <world> head=<n> sets-removed=<k>
+/// live-removed=<bool>` (or the report as JSON with `--json`). The
+/// deletion itself records the tombstone in `.drills.jsonl` before
+/// removing anything, so a printed report means the tombstone stands.
+async fn delete_world_act(root: &std::path::Path, world: &str, json: bool) -> Result<()> {
+    let key = host_key(root).await?;
+    let deletion =
+        id_worlds::host_drill::delete_world(root, world, &key, id_worlds::host_drill::now_secs())
+            .await?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "world": deletion.world,
+                "journal_head": deletion.tombstone.journal_head,
+                "journal_digest": deletion.tombstone.journal_digest,
+                "tombstone_at_secs": deletion.tombstone.at_secs,
+                "snapshot_sets_removed": deletion.snapshot_sets_removed,
+                "live_state_removed": deletion.live_state_removed,
+            }))?
+        );
+    } else {
+        println!(
+            "deleted {} head={} sets-removed={} live-removed={}",
+            deletion.world,
+            deletion.tombstone.journal_head,
+            deletion.snapshot_sets_removed,
+            deletion.live_state_removed
+        );
+    }
+    Ok(())
 }
 
 /// Run a restore drill for every world the host file records in `root`
@@ -575,7 +697,7 @@ fn drill_status_act(
     }
     let stale: Vec<&str> = statuses
         .iter()
-        .filter(|status| !status.fresh)
+        .filter(|status| !status.fresh && !status.deleted)
         .map(|status| status.world.as_str())
         .collect();
     if stale.is_empty() {
@@ -588,9 +710,10 @@ fn drill_status_act(
     }
 }
 
-/// `drill-status <world> <fresh|stale> last-pass=<age|never>
+/// `drill-status <world> <fresh|stale|deleted> last-pass=<age|never>
 /// last-attempt=<age|never>[ <pass|fail>]`, ages as whole seconds before
-/// `now` (`0s` for a record stamped after `now`).
+/// `now` (`0s` for a record stamped after `now`). A deleted world
+/// (#18856 contract §3.5) reads `deleted`, never `stale`.
 fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -> String {
     let age = |at: Option<u64>| {
         at.map_or_else(
@@ -598,7 +721,13 @@ fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -
             |at| format!("{}s", now.saturating_sub(at)),
         )
     };
-    let verdict = if status.fresh { "fresh" } else { "stale" };
+    let verdict = if status.deleted {
+        "deleted"
+    } else if status.fresh {
+        "fresh"
+    } else {
+        "stale"
+    };
     let outcome = match status.last_attempt_outcome {
         Some(id_worlds::host_drill::DrillOutcome::Pass) => " pass",
         Some(id_worlds::host_drill::DrillOutcome::Fail) => " fail",
@@ -613,11 +742,18 @@ fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -
 }
 
 /// A per-world setting an operator changes (#10694).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Setting {
     Pinned(bool),
     Wake(WakeMode),
     DiskLimit(Option<u64>),
+    /// A permanent jurisdiction binding (#3898).
+    Jurisdiction(String),
+    /// A permanent region-to-shard binding (#3898).
+    Region {
+        region: String,
+        shard: String,
+    },
 }
 
 /// The CPU and memory bounds the world runs under, marked as its own
@@ -704,18 +840,27 @@ async fn settings_act(
     #[cfg(unix)]
     let answered: Option<std::result::Result<serde_json::Value, String>> = {
         use id_worlds::host_control::{ControlRequest, try_request};
-        let message = match setting {
+        let message = match &setting {
             Setting::Pinned(pinned) => ControlRequest::SetPinned {
                 world: world.clone(),
-                pinned,
+                pinned: *pinned,
             },
             Setting::Wake(wake) => ControlRequest::SetWake {
                 world: world.clone(),
-                wake,
+                wake: *wake,
             },
             Setting::DiskLimit(bytes) => ControlRequest::SetDiskLimit {
                 world: world.clone(),
-                bytes,
+                bytes: *bytes,
+            },
+            Setting::Jurisdiction(jurisdiction) => ControlRequest::BindJurisdiction {
+                world: world.clone(),
+                jurisdiction: jurisdiction.clone(),
+            },
+            Setting::Region { region, shard } => ControlRequest::BindRegion {
+                world: world.clone(),
+                region: region.clone(),
+                shard: shard.clone(),
             },
         };
         try_request(root, &message).await?.map(|answer| {
@@ -736,10 +881,14 @@ async fn settings_act(
         None => {
             let mut file = HostFile::read_or_rebuild(root)
                 .with_context(|| format!("reading data root {}", root.display()))?;
-            match setting {
-                Setting::Pinned(pinned) => file.set_pinned(&world, pinned)?,
-                Setting::Wake(wake) => file.set_wake(&world, wake)?,
-                Setting::DiskLimit(limit) => file.set_disk_limit(&world, limit)?,
+            match &setting {
+                Setting::Pinned(pinned) => file.set_pinned(&world, *pinned)?,
+                Setting::Wake(wake) => file.set_wake(&world, *wake)?,
+                Setting::DiskLimit(limit) => file.set_disk_limit(&world, *limit)?,
+                Setting::Jurisdiction(jurisdiction) => {
+                    file.bind_jurisdiction(&world, jurisdiction)?;
+                }
+                Setting::Region { region, shard } => file.bind_region(&world, region, shard)?,
             }
             file.save(root)?;
             settings_body(&file, &world)?
@@ -888,6 +1037,14 @@ fn settings_line(body: &serde_json::Value) -> String {
     );
     if let Some(limit) = body["disk_limit_bytes"].as_u64() {
         let _ = write!(line, " disk-limit={limit}");
+    }
+    if let Some(jurisdiction) = body["jurisdiction"].as_str() {
+        let _ = write!(line, " jurisdiction={jurisdiction}");
+    }
+    if let Some(regions) = body["regions"].as_object() {
+        for (region, shard) in regions {
+            let _ = write!(line, " region={region}:{}", shard.as_str().unwrap_or("?"));
+        }
     }
     line.push('\n');
     line
@@ -1305,6 +1462,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn jurisdiction_and_region_bind_in_the_host_file_when_no_host_answers() {
+        let root = tempfile::TempDir::new().unwrap();
+        for name in ["arena", "shard-eu", "shard-us"] {
+            let dir = root.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+        }
+        let bind = |world: &str, label: &str| {
+            settings_act(
+                root.path(),
+                Setting::Jurisdiction(label.to_owned()),
+                world.to_owned(),
+                false,
+            )
+        };
+        let region = |region: &str, shard: &str| {
+            settings_act(
+                root.path(),
+                Setting::Region {
+                    region: region.to_owned(),
+                    shard: shard.to_owned(),
+                },
+                "arena".to_owned(),
+                false,
+            )
+        };
+        bind("arena", "eu").await.unwrap();
+        bind("arena", "eu").await.unwrap();
+        bind("shard-eu", "eu").await.unwrap();
+        bind("shard-us", "us").await.unwrap();
+        region("north", "shard-eu").await.unwrap();
+        region("north", "shard-eu").await.unwrap();
+
+        // Refusals leave the saved host file byte for byte as it was.
+        let before = std::fs::read(HostFile::path_for(root.path())).unwrap();
+        assert!(bind("arena", "us").await.is_err());
+        assert!(bind("nobody", "eu").await.is_err());
+        assert!(bind("shard-eu", "EU").await.is_err());
+        assert!(region("north", "shard-us").await.is_err());
+        assert!(region("south", "shard-us").await.is_err());
+        assert!(region("south", "nobody").await.is_err());
+        assert!(region("south", "arena").await.is_err());
+        assert_eq!(
+            std::fs::read(HostFile::path_for(root.path())).unwrap(),
+            before
+        );
+
+        let file = HostFile::load(root.path()).unwrap();
+        assert_eq!(file.owner_jurisdiction("arena", "north").unwrap(), "eu");
+        let body = settings_body(&file, "arena").unwrap();
+        assert_eq!(body["jurisdiction"], "eu");
+        assert_eq!(body["regions"]["north"], "shard-eu");
+        assert_eq!(
+            settings_line(&body),
+            "arena asleep pinned=false wake=connect jurisdiction=eu region=north:shard-eu\n"
+        );
+        // An unbound world's settings read as they did before #3898.
+        let unbound = settings_body(&file, "shard-us").unwrap();
+        assert!(unbound.get("regions").is_none());
+        assert_eq!(
+            settings_line(&unbound),
+            "shard-us asleep pinned=false wake=connect jurisdiction=us\n"
+        );
+    }
+
+    #[tokio::test]
     async fn adopt_records_a_copied_in_world_in_the_host_file() {
         let root = tempfile::TempDir::new().unwrap();
         // A resident world first, so the host file exists and does not
@@ -1555,6 +1778,21 @@ mod tests {
         assert_eq!(records[1].outcome, DrillOutcome::Fail);
         assert_eq!(records[2].world, "z");
         assert_eq!(records[2].outcome, DrillOutcome::Pass);
+    }
+
+    #[test]
+    fn migration_line_names_the_head_and_the_target_import() {
+        let body = serde_json::json!({
+            "world": "w",
+            "journal_entries": 4,
+            "source": "ab",
+            "file": "/t/w.idexport",
+        });
+        assert_eq!(
+            migration_line(&body),
+            "migrated-out w entries=4 source=ab /t/w.idexport\n\
+             on the target: id host import <root> /t/w.idexport --source ab\n"
+        );
     }
 
     #[test]

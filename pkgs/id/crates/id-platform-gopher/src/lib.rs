@@ -535,7 +535,8 @@ mod tests {
         assert_strict_gopher_menu(&empty_q);
         assert!(empty_q.contains("7Search Apps\t/search\t127.0.0.1\t7070\r\n"));
 
-        let sanitized_q = reg.dispatch_selector("/search\t\x1b[31mroc-pure\tbad", "127.0.0.1", 7070);
+        let sanitized_q =
+            reg.dispatch_selector("/search\t\x1b[31mroc-pure\tbad", "127.0.0.1", 7070);
         assert_strict_gopher_menu(&sanitized_q);
         assert!(sanitized_q.contains("roc-pure"));
 
@@ -551,7 +552,10 @@ mod tests {
             .strip_suffix("\r\n.\r\n")
             .unwrap()
             .split("\r\n")
-            .map(|l| l.strip_prefix("..").map_or_else(|| l.to_owned(), |r| format!(".{r}")))
+            .map(|l| {
+                l.strip_prefix("..")
+                    .map_or_else(|| l.to_owned(), |r| format!(".{r}"))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         assert!(unstuffed.contains("\n.leading-dot"));
@@ -576,7 +580,10 @@ mod tests {
         s.write_all(b"/search\tfoo\x9b2J\r\n").await.unwrap();
         let mut resp = Vec::new();
         s.read_to_end(&mut resp).await.unwrap();
-        assert!(!resp.is_empty(), "must return RFC 1436 error menu, not 0-byte EOF");
+        assert!(
+            !resp.is_empty(),
+            "must return RFC 1436 error menu, not 0-byte EOF"
+        );
         assert!(!resp.contains(&0x1b));
         assert!(!resp.contains(&0x9b));
         let text = String::from_utf8(resp).unwrap();

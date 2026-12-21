@@ -219,6 +219,7 @@ func (s *Server) ExecService() *execsvc.Service {
 		set.List("script.runtimeOrder"), set.String("script.profiles"))
 	lim.CaptureConsole = set.Bool("script.captureConsole")
 	lim.Typecheck = set.String("script.check")
+	lim.Compile = set.String("script.compile")
 	lim.TypeCheckOnError = set.String("script.checkOnError")
 	lim.TypeCheckOnUnsupported = set.String("script.checkOnUnsupported")
 	lim.CheckJs = set.Bool("script.checkJs")
@@ -232,6 +233,7 @@ func (s *Server) ExecService() *execsvc.Service {
 	lim.ChunkBytes = set.Bytes("artifacts.chunkBytes")
 	lim.InterceptImages = set.Bool("artifacts.interceptImages")
 	lim.StdoutLimit = set.Bytes("exec.maxOutputBytes")
+	lim.ResultBudget = set.Bytes("script.resultBudget")
 
 	// script.cwd=config resolves against the directory holding the
 	// configuration the exec policy was built from -- the file
@@ -353,7 +355,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	// via X-Mcpx-Settings) must govern this execution. ExecService builds
 	// from the daemon's cached startup settings and cannot see it; apply
 	// the request-resolved value to the service this request runs through.
-	svc.Limits.StdoutLimit = s.callSettings(r).Bytes("exec.maxOutputBytes")
+	callSet := s.callSettings(r)
+	svc.Limits.StdoutLimit = callSet.Bytes("exec.maxOutputBytes")
+	// script.resultBudget is call-scoped for the same reason (#21058).
+	svc.Limits.ResultBudget = callSet.Bytes("script.resultBudget")
 	// Prompt hooks (#5276) resolve through this request's model layer.
 	s.modelLayerForExec(r.Context(), svc, req.Options.Session)
 

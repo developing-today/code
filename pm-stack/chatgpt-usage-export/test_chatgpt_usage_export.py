@@ -1,4 +1,5 @@
 """Offline tests for R3 ChatGPT export identity import (#2072/#16909)."""
+
 from __future__ import annotations
 
 import datetime as dt
@@ -66,21 +67,28 @@ def args(export_root: Path, mapping: Path, out_dir: Path) -> Namespace:
 
 
 class ChatGptUsageExportTests(unittest.TestCase):
-    def test_zip_import_uses_explicit_assignment_and_drops_message_content(self) -> None:
+    def test_zip_import_uses_explicit_assignment_and_drops_message_content(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="chatgpt-r3-") as temp:
             root = Path(temp)
             archive_path = root / "weekly-export.zip"
             with zipfile.ZipFile(archive_path, "w") as archive:
-                archive.writestr("conversations.json", json.dumps([conversation("conv-a")]))
+                archive.writestr(
+                    "conversations.json", json.dumps([conversation("conv-a")])
+                )
                 archive.writestr("profile.json", json.dumps({"irrelevant": True}))
             os.utime(archive_path, (NOW.timestamp(), NOW.timestamp()))
             mapping_path = root / "mapping.jsonl"
             mapping_path.write_text(
-                json.dumps({
-                    "conversation_id": "conv-a",
-                    "assigned_session_id": assigned(1),
-                    "worker_id": "agent-next-27-local",
-                }) + "\n",
+                json.dumps(
+                    {
+                        "conversation_id": "conv-a",
+                        "assigned_session_id": assigned(1),
+                        "worker_id": "agent-next-27-local",
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
             out_dir = root / "out"
@@ -93,16 +101,23 @@ class ChatGptUsageExportTests(unittest.TestCase):
             _, document = result
             self.assertEqual(code, 0)
             self.assertEqual(document["status"], "ok")
-            self.assertEqual(document["identityKey"], "conversation_id-to-assigned_session_id")
-            self.assertEqual(document["sessions"], [{
-                "conversationId": "conv-a",
-                "createdAt": "2026-11-30T00:53:20Z",
-                "lastSeenAt": "2026-11-30T00:55:00Z",
-                "models": ["gpt-6"],
-                "messageCount": 2,
-                "assignedSessionId": assigned(1),
-                "workerId": "agent-next-27-local",
-            }])
+            self.assertEqual(
+                document["identityKey"], "conversation_id-to-assigned_session_id"
+            )
+            self.assertEqual(
+                document["sessions"],
+                [
+                    {
+                        "conversationId": "conv-a",
+                        "createdAt": "2026-11-30T00:53:20Z",
+                        "lastSeenAt": "2026-11-30T00:55:00Z",
+                        "models": ["gpt-6"],
+                        "messageCount": 2,
+                        "assignedSessionId": assigned(1),
+                        "workerId": "agent-next-27-local",
+                    }
+                ],
+            )
             self.assertEqual(document["totals"]["tokenUsage"], None)
             exporter.write_document(out_dir, document)
             persisted = (out_dir / "latest.json").read_text(encoding="utf-8")
@@ -148,7 +163,9 @@ class ChatGptUsageExportTests(unittest.TestCase):
             self.assertEqual(len(result), len(ids))
             for row in result:
                 expected = mapping[row["conversationId"]]
-                self.assertEqual(row["assignedSessionId"], expected["assignedSessionId"])
+                self.assertEqual(
+                    row["assignedSessionId"], expected["assignedSessionId"]
+                )
                 self.assertEqual(row["workerId"], expected["workerId"])
 
     def test_missing_export_is_not_a_successful_empty_reading(self) -> None:
@@ -169,7 +186,9 @@ class ChatGptUsageExportTests(unittest.TestCase):
             root = Path(temp)
             archive_path = root / "weekly-export.zip"
             with zipfile.ZipFile(archive_path, "w") as archive:
-                archive.writestr("conversations.json", json.dumps([conversation("conv-a")]))
+                archive.writestr(
+                    "conversations.json", json.dumps([conversation("conv-a")])
+                )
             os.utime(archive_path, (NOW.timestamp(), NOW.timestamp()))
             mapping_path = root / "mapping.jsonl"
             mapping_path.write_text("", encoding="utf-8")
@@ -186,11 +205,17 @@ class ChatGptUsageExportTests(unittest.TestCase):
     def test_mapping_validation_requires_the_r1_assigned_id_shape(self) -> None:
         with tempfile.TemporaryDirectory(prefix="chatgpt-r3-map-") as temp:
             mapping_path = Path(temp) / "mapping.jsonl"
-            mapping_path.write_text(json.dumps({
-                "conversation_id": "conv-a",
-                "assigned_session_id": "session-not-assigned",
-                "worker_id": "lane-a",
-            }) + "\n", encoding="utf-8")
+            mapping_path.write_text(
+                json.dumps(
+                    {
+                        "conversation_id": "conv-a",
+                        "assigned_session_id": "session-not-assigned",
+                        "worker_id": "lane-a",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
             with self.assertRaises(exporter.ImportFailure) as raised:
                 exporter.read_mapping(mapping_path)
             self.assertEqual(raised.exception.status, "mapping-invalid")
@@ -200,7 +225,13 @@ class ChatGptUsageExportTests(unittest.TestCase):
             out_dir = Path(temp) / "out"
             script = Path(exporter.__file__).resolve()
             result = subprocess.run(
-                [sys.executable, str(script), "--out-dir", str(out_dir), "--unexpected"],
+                [
+                    sys.executable,
+                    str(script),
+                    "--out-dir",
+                    str(out_dir),
+                    "--unexpected",
+                ],
                 env={**os.environ, "HOME": temp},
                 capture_output=True,
                 text=True,
@@ -208,7 +239,9 @@ class ChatGptUsageExportTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertFalse(out_dir.exists(), "invalid arguments must fail before output creation")
+            self.assertFalse(
+                out_dir.exists(), "invalid arguments must fail before output creation"
+            )
 
 
 if __name__ == "__main__":

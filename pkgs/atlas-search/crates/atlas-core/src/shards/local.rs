@@ -173,9 +173,7 @@ pub fn replica_home_targets(dir: &Path, org: &str) -> Result<Vec<ReplicaTarget>>
         let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        if p.extension().and_then(|e| e.to_str()) != Some("db")
-            || !stem.starts_with(SHARD_PREFIX)
-        {
+        if p.extension().and_then(|e| e.to_str()) != Some("db") || !stem.starts_with(SHARD_PREFIX) {
             continue;
         }
         let Some((tier, _, _)) = parse_shard_name(stem) else {

@@ -15,6 +15,7 @@ Run the done checks from the repo root:
     python3 -I apps/id-graph-poc/check_core_app.py
     python3 -I apps/id-graph-poc/check_terminal.py
     python3 -I apps/id-graph-poc/check_web_app.py   # needs node on PATH
+    python3 -I apps/id-graph-poc/check_organise_panel.py   # needs node on PATH
     python3 -I apps/id-graph-poc/check_probe.py
 
 ## What it shows
@@ -129,6 +130,37 @@ threshold), keyboard order and floor lines, on the demo thread and on D5's
 400-node synthetic graph. It also checks that hostile titles stay text, that
 the page carries nothing the viewer cannot read, the frame cap, and a gesture
 script. Live terminal probes and use from the ID apps surface remain.
+
+## The organising panel on the live page
+
+id-web's `/apps/graph` page now carries the Rummager half under the graph.
+`d5_graph_organise.js` follows the renderer's selection (falling back to the
+focus) and, as the page's viewer, shows what links to it
+(`/api/core-graph/backlinks`) and what changed (`/api/core-graph/changes`,
+paged from its cursor). Its controls add the selection to a collection,
+start a collection holding it, and hang a kept typed link off it. "Start
+collection" posts `create_only`, so it is refused with `id_taken` rather
+than replacing a collection or an object. A refusal is said in words and
+leaves the page as it was; a change redraws from a fresh frame and keeps
+the selection when the frame still holds it.
+
+Under "Composed view" the panel reads the selection composed live
+(`/api/core-graph/compose`): an object's own words with each inner embed
+drawn in one level deep, a live embed at its target's current body and a
+snapshot embed at its pin, or a collection's members. An embed the viewer
+may not read is one bare line that names nothing about it, and an
+unreadable object answers exactly as a missing one. "Check for changes"
+reads the composed view again, so an edit elsewhere shows up there.
+
+Under "Carry", "Export as bundle" asks `/api/d5/export` for a signed D4
+bundle of what the viewer sees around the selection and puts it in the
+text box to copy. "Import bundle" posts the box to `/api/d5/import` as the
+viewer, which takes it in as their own private copies, says what was
+imported and left as it was, and redraws.
+
+`check_organise_panel.py` mounts the renderer and the panel under Node on a
+fake DOM over a scripted API, and checks what each control posts, the
+refusals, the redraw and that API text reaches the page only as text.
 
 ## Slice 3d: probing the live terminal
 

@@ -627,9 +627,7 @@ impl PureCallMemo {
         match std::fs::read(&path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => {
-                Err(error).context(format!("read memo value blob {}", path.display()))
-            }
+            Err(error) => Err(error).context(format!("read memo value blob {}", path.display())),
         }
     }
 
@@ -641,7 +639,8 @@ impl PureCallMemo {
         let hash = content_hash(bytes);
         let values_dir = self.root.join("values");
         let path = values_dir.join(&hash);
-        let existing_ok = std::fs::read(&path).is_ok_and(|existing| content_hash(&existing) == hash);
+        let existing_ok =
+            std::fs::read(&path).is_ok_and(|existing| content_hash(&existing) == hash);
         if !existing_ok {
             let temp = values_dir.join(format!(".{hash}.tmp"));
             {
@@ -857,7 +856,7 @@ mod tests {
         // a certified scan reaching only pure names is eligible with
         // no grants; a scan reaching an impure name is not.
         use id_caps::used_caps::UsedCaps;
-        let pure = UsedCaps::new(
+        let pure = UsedCaps::new_for_test(
             ["Key".to_owned()].into_iter().collect(),
             true,
             ["main".to_owned()].into_iter().collect(),
@@ -866,7 +865,7 @@ mod tests {
         )
         .unwrap();
         assert!(MemoEligibility::from_used_caps(&pure, []).is_eligible());
-        let impure = UsedCaps::new(
+        let impure = UsedCaps::new_for_test(
             ["time.now".to_owned()].into_iter().collect(),
             true,
             ["main".to_owned()].into_iter().collect(),
@@ -891,10 +890,7 @@ mod tests {
             &stored_value(b"view-1", b"state-1"),
         )
         .unwrap();
-        let blob = dir
-            .path()
-            .join("values")
-            .join(content_hash(b"view-1"));
+        let blob = dir.path().join("values").join(content_hash(b"view-1"));
         std::fs::write(&blob, b"tampered-view").unwrap();
         assert!(matches!(
             memo.lookup(&key_input, "alice", &eligible()).unwrap(),
@@ -1027,8 +1023,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key_input = input(b"state-0", b"event-1");
         {
-            let memo = PureCallMemo::open(dir.path().to_path_buf(), DEFAULT_MEMO_LRU_BYTES)
-                .unwrap();
+            let memo =
+                PureCallMemo::open(dir.path().to_path_buf(), DEFAULT_MEMO_LRU_BYTES).unwrap();
             memo.store(
                 &key_input,
                 "alice",

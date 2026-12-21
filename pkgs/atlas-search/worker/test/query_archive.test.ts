@@ -119,9 +119,7 @@ describe("query-archive class", () => {
   });
 
   it("refuses a finite window: no window is the default and may not narrow", () => {
-    expect(() => checkClass({ ...DEFAULT_CLASSES["query-archive"], windowMs: 1000 })).toThrowError(
-      /no time window/,
-    );
+    expect(() => checkClass({ ...DEFAULT_CLASSES["query-archive"], windowMs: 1000 })).toThrowError(/no time window/);
     expect(() => checkClass(DEFAULT_CLASSES["query-archive"])).not.toThrow();
   });
 
@@ -129,9 +127,7 @@ describe("query-archive class", () => {
     await enable();
     const sink = new MemoryArchiveSink();
     await recordArchivedAnswer(db, sink, answered, () => Date.parse("2026-11-26T03:30:00Z"));
-    await db
-      .prepare("UPDATE atlas_retention_classes SET mode = 'live-cold' WHERE class = 'query-archive'")
-      .run();
+    await db.prepare("UPDATE atlas_retention_classes SET mode = 'live-cold' WHERE class = 'query-archive'").run();
     const old = new RetainedObjectStore(db, () => Date.parse("2036-11-26T03:30:00Z"));
     expect(await old.retireExpired(queryArchiveObjectId("q-test-1"))).toEqual([]);
     expect(await old.live(queryArchiveObjectId("q-test-1"))).toHaveLength(1);
@@ -141,7 +137,14 @@ describe("query-archive class", () => {
 describe("served-answer writer", () => {
   it("extracts served entries and hashes canonically", async () => {
     expect(servedEntries(answered.result)).toEqual([
-      { rank: 1, chunk_id: 42, embed_content_hash: "abc123", embedding_model: null, fused_score: null, final_score: 0.5 },
+      {
+        rank: 1,
+        chunk_id: 42,
+        embed_content_hash: "abc123",
+        embedding_model: null,
+        fused_score: null,
+        final_score: 0.5,
+      },
       { rank: 2, chunk_id: 7, embed_content_hash: null, embedding_model: null, fused_score: null, final_score: 0.25 },
     ]);
     expect(canonicalJson({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');

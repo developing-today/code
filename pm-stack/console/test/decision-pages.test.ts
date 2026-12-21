@@ -7,15 +7,19 @@ const stamp = "2026-11-25T09:00:00.000Z";
 const io = (body: unknown, seen: Request[] = []): DecisionPagesIo => ({
   secret: "server-only-secret",
   now: () => Date.parse(stamp) + 60_000,
-  read: async (r) => { seen.push(r); return Response.json(body); },
+  read: async (r) => {
+    seen.push(r);
+    return Response.json(body);
+  },
 });
 const req = (path: string) => new Request(`https://pm.security.cab${path}`);
 
 test("index serves activity with freshness and canonical credential-free links", async () => {
   const seen: Request[] = [];
-  const response = await decisionPage(req("/decisions?t=old-token"), io({ sets: [
-    { setId: "set/<script>", events: 4, lastTs: stamp, lastType: "submit" },
-  ] }, seen));
+  const response = await decisionPage(
+    req("/decisions?t=old-token"),
+    io({ sets: [{ setId: "set/<script>", events: 4, lastTs: stamp, lastType: "submit" }] }, seen),
+  );
   expect(response?.status).toBe(200);
   const html = await response!.text();
   expect(html).toContain("D1 decision-events");
@@ -32,9 +36,25 @@ test("index serves activity with freshness and canonical credential-free links",
 
 test("set page shows ordered event history, composite pagination, and missing definitions honestly", async () => {
   const seen: Request[] = [];
-  const response = await decisionPage(req("/decisions/set-1"), io({ setId: "set-1", events: [
-    { eventId: "event-1", ts: stamp, type: "submit", questionRef: "q<1", payload: { token: "never-render-payload" } },
-  ], nextAfter: `${stamp}|event-1` }, seen));
+  const response = await decisionPage(
+    req("/decisions/set-1"),
+    io(
+      {
+        setId: "set-1",
+        events: [
+          {
+            eventId: "event-1",
+            ts: stamp,
+            type: "submit",
+            questionRef: "q<1",
+            payload: { token: "never-render-payload" },
+          },
+        ],
+        nextAfter: `${stamp}|event-1`,
+      },
+      seen,
+    ),
+  );
   const html = await response!.text();
   expect(html).toContain("Question definitions are not in this event feed");
   expect(html).toContain("q&lt;1");
@@ -47,16 +67,20 @@ test("set page shows ordered event history, composite pagination, and missing de
 test("slash-containing set IDs remain one encoded upstream route segment", async () => {
   // Oracle: canonical hosted detail URLs preserve slash-containing IDs.
   const seen: Request[] = [];
-  const response = await decisionPage(req("/decisions?set=set%2Fone"), io({ setId: "set/one", events: [], nextAfter: null }, seen));
+  const response = await decisionPage(
+    req("/decisions?set=set%2Fone"),
+    io({ setId: "set/one", events: [], nextAfter: null }, seen),
+  );
   expect(response?.status).toBe(200);
   expect(seen[0].url).toBe("https://decision-events.internal/sets/set%2Fone/events?limit=200");
 });
 
 test("dot-only set IDs are disclosed but never sent through a normalized path", async () => {
   const seen: Request[] = [];
-  const index = await decisionPage(req("/decisions"), io({ sets: [
-    { setId: "..", events: 1, lastTs: stamp, lastType: "submit" },
-  ] }, seen));
+  const index = await decisionPage(
+    req("/decisions"),
+    io({ sets: [{ setId: "..", events: 1, lastTs: stamp, lastType: "submit" }] }, seen),
+  );
   expect(index?.status).toBe(200);
   expect(await index!.text()).toContain("not addressable by the upstream path contract");
   expect(await decisionPage(req("/decisions?set=.."), io(null, seen))).toMatchObject({ status: 400 });
@@ -65,9 +89,12 @@ test("dot-only set IDs are disclosed but never sent through a normalized path", 
 
 test("page cursor is forwarded but browser cookies and credentials are not", async () => {
   const seen: Request[] = [];
-  await decisionPage(new Request(`https://pm.security.cab/decisions/set-1?after=${encodeURIComponent(stamp + "|event-1")}`, {
-    headers: { cookie: "owner=private", authorization: "Bearer browser" },
-  }), io({ setId: "set-1", events: [], nextAfter: null }, seen));
+  await decisionPage(
+    new Request(`https://pm.security.cab/decisions/set-1?after=${encodeURIComponent(stamp + "|event-1")}`, {
+      headers: { cookie: "owner=private", authorization: "Bearer browser" },
+    }),
+    io({ setId: "set-1", events: [], nextAfter: null }, seen),
+  );
   expect(new URL(seen[0].url).searchParams.get("after")).toBe(stamp + "|event-1");
   expect(seen[0].headers.get("cookie")).toBeNull();
 });
@@ -76,29 +103,56 @@ test("missing configuration and upstream failures are visible, never successful 
   let calls = 0;
   for (const status of [401, 403, 429, 500]) {
     const response = await decisionPage(req("/decisions"), {
-      ...io(null), read: async () => { calls++; return new Response("secret failure detail", { status }); },
+      ...io(null),
+      read: async () => {
+        calls++;
+        return new Response("secret failure detail", { status });
+      },
     });
     expect(response?.status).toBe(503);
     expect(await response!.text()).not.toContain("secret failure detail");
   }
-  const response = await decisionPage(req("/decisions"), { ...io(null), secret: undefined,
-    read: async () => { throw Error("must not be called"); },
+  const response = await decisionPage(req("/decisions"), {
+    ...io(null),
+    secret: undefined,
+    read: async () => {
+      throw Error("must not be called");
+    },
   });
   expect(response?.status).toBe(503);
   expect(calls).toBe(4);
 });
 
 test("bad JSON shapes and transport exceptions fail visibly", async () => {
-  for (const body of [null, {}, { sets: [{}] }, { sets: [{setId: "x", events: 1, lastTs: "nonsense", lastType: "raise"}] }]) {
+  for (const body of [
+    null,
+    {},
+    { sets: [{}] },
+    { sets: [{ setId: "x", events: 1, lastTs: "nonsense", lastType: "raise" }] },
+  ]) {
     expect((await decisionPage(req("/decisions"), io(body)))?.status).toBe(503);
   }
-  expect((await decisionPage(req("/decisions"), { ...io(null), read: async () => { throw Error("down"); } }))?.status).toBe(503);
+  expect(
+    (
+      await decisionPage(req("/decisions"), {
+        ...io(null),
+        read: async () => {
+          throw Error("down");
+        },
+      })
+    )?.status,
+  ).toBe(503);
 });
 
 test("unrelated paths and writes are never handled", async () => {
-  const never = { ...io(null), read: async () => { throw Error("must not read"); } };
+  const never = {
+    ...io(null),
+    read: async () => {
+      throw Error("must not read");
+    },
+  };
   for (const path of ["/console/", "/decisions/a/submit", "/api/decisions/a/submit"]) {
     expect(await decisionPage(req(path), never)).toBeNull();
   }
-  expect(await decisionPage(new Request("https://pm.security.cab/decisions", {method: "POST"}), never)).toBeNull();
+  expect(await decisionPage(new Request("https://pm.security.cab/decisions", { method: "POST" }), never)).toBeNull();
 });

@@ -21,13 +21,7 @@
  * new migration changes it, re-recording an identical row does not.
  */
 
-export const VERSION_KINDS = [
-  "worker",
-  "d1-schema",
-  "turso-schema",
-  "query-parameters",
-  "trace-schema",
-] as const;
+export const VERSION_KINDS = ["worker", "d1-schema", "turso-schema", "query-parameters", "trace-schema"] as const;
 
 export type VersionKind = (typeof VERSION_KINDS)[number];
 
@@ -172,7 +166,10 @@ export async function workerDeployRow(deploy: WorkerDeploy): Promise<VersionRow>
     throw new VersionRegistryError("bad-event", `unknown worker deploy event: ${String(deploy.event)}`);
   }
   if (deploy.event === "rollback" && (typeof deploy.rollbackOf !== "string" || deploy.rollbackOf.length === 0)) {
-    throw new VersionRegistryError("bad-row", "a rollback deploy must name the version it rolls back from (rollbackOf)");
+    throw new VersionRegistryError(
+      "bad-row",
+      "a rollback deploy must name the version it rolls back from (rollbackOf)",
+    );
   }
   if (!Number.isInteger(deploy.atMs)) {
     throw new VersionRegistryError("bad-row", "worker deploy atMs must be an integer");
@@ -232,12 +229,7 @@ export class VersionRegistry {
   }
 
   /** Append the row for one D1 migration file this job applied. */
-  async recordD1Migration(
-    fileName: string,
-    sqlText: string,
-    appliedAtMs: number,
-    source: string,
-  ): Promise<VersionRow> {
+  async recordD1Migration(fileName: string, sqlText: string, appliedAtMs: number, source: string): Promise<VersionRow> {
     const row = await d1MigrationRow(fileName, sqlText, appliedAtMs, source);
     await this.record(row);
     return row;
@@ -251,12 +243,7 @@ export class VersionRegistry {
   }
 
   /** Append the row for one Turso `*_vN.sql` file this job applied. */
-  async recordTursoSchema(
-    fileName: string,
-    sqlText: string,
-    appliedAtMs: number,
-    source: string,
-  ): Promise<VersionRow> {
+  async recordTursoSchema(fileName: string, sqlText: string, appliedAtMs: number, source: string): Promise<VersionRow> {
     const row = await tursoSchemaRow(fileName, sqlText, appliedAtMs, source);
     await this.record(row);
     return row;

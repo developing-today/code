@@ -17,7 +17,7 @@ import {
   waiting,
 } from "./filing.ts";
 import { type Census, censusOf, type NeedsItem, readCensus } from "./needs.ts";
-import { OpError, type Ops, PRIORITY_SCALE, type Row, type RunResult } from "./ops.ts";
+import { OpError, type Ops, PRIORITY_MAX, PRIORITY_MIN, type Row, type RunResult } from "./ops.ts";
 import { timed } from "./timed.ts";
 
 const P = "CASE WHEN json_valid(payload) THEN payload ELSE '{}' END";
@@ -940,22 +940,22 @@ export class Work {
   async moveTask(args: Record<string, unknown>) {
     const task = Number(args.task);
     if (!Number.isSafeInteger(task) || task <= 0) throw new OpError(400, "task: a positive whole number");
-    if (args.to === "first") return this.ops.setTaskPriority(task, PRIORITY_SCALE[0]);
+    if (args.to === "first") return this.ops.setTaskPriority(task, PRIORITY_MIN);
     if (args.to !== "sooner" && args.to !== "later") throw new OpError(400, "to: first, sooner or later");
     const [row] = await this.ops.sql("SELECT priority FROM tasks WHERE id = ? AND queue = ? AND status = 'queued'", [
       task,
       this.ops.cfg.queue,
     ]);
     if (!row) throw new OpError(409, `task ${task} is not queued, so its place cannot change`);
-    const scale = PRIORITY_SCALE as readonly number[];
     const current = Number(row.priority ?? 30);
-    // The nearest step on the scale in the direction asked.
-    const target =
-      args.to === "sooner" ? [...scale].reverse().find((p) => p < current) : scale.find((p) => p > current);
-    if (target === undefined) {
+    if (!Number.isSafeInteger(current) || current < PRIORITY_MIN || current > PRIORITY_MAX) {
+      throw new OpError(409, `task ${task} has an invalid queue priority`);
+    }
+    const target = current + (args.to === "sooner" ? -1 : 1);
+    if (target < PRIORITY_MIN || target > PRIORITY_MAX) {
       throw new OpError(
         409,
-        `task ${task} is already ${args.to === "sooner" ? "in the top band" : "in the last band"}`,
+        `task ${task} is already ${args.to === "sooner" ? "at the highest priority" : "at the lowest priority"}`,
       );
     }
     return this.ops.setTaskPriority(task, target);

@@ -232,6 +232,10 @@ describe("who is the owner", () => {
     new Request("https://pm.security.cab/console/api/me", {
       headers: { host: "pm.security.cab", "cf-ray": "1", ...headers },
     });
+  const tailnet = (headers: Record<string, string> = {}) =>
+    new Request("https://amd-6.raptor-pumpkinseed.ts.net/console/api/me", {
+      headers: { host: "amd-6.raptor-pumpkinseed.ts.net:443", ...headers },
+    });
   // The tunnel connects from this machine, so an edge request's peer is loopback too.
   const at = (keys: { fetchImpl: ReturnType<typeof keyServer>["fetchImpl"] }) => ({
     fetchImpl: keys.fetchImpl,
@@ -290,6 +294,23 @@ describe("who is the owner", () => {
       sub: "",
     });
     expect(() => authorize({ common_name: "other.devices.central" }, "cloudflare-access", cfg)).toThrow(AuthError);
+  });
+
+  test("Tailscale Serve identifies only a configured owner on its loopback proxy", async () => {
+    expect(await identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).toEqual({
+      via: "tailscale-serve",
+      email: OWNER,
+    });
+    await expect(
+      identify(tailnet({ "Tailscale-User-Login": "guest@example.net" }), cfg, { peer: "127.0.0.1" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(identify(edge({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "100.99.113.103" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet(), cfg, { peer: "127.0.0.1" })).rejects.toThrow(/sign-in required/);
   });
 
   test("only a connection from this machine that crossed no proxy is local", async () => {
@@ -718,6 +739,67 @@ describe("operations", () => {
     await ops.queueCounts();
     expect(r.calls.length).toBe(1); // the token is fetched once
     await expect(ops.queueList("done", "", "")).rejects.toThrow(/status/);
+  });
+
+  test("the Queue screen's counts and page are one store request", async () => {
+    // Oracle: the store's own pipeline shape. The two reads one screen
+    // makes are two execute requests inside one pipeline, not two
+    // pipelines: one HTTP ask, one token fetch. The answer keeps the
+    // {counts, tasks} shape the screen has always been given.
+    const bodies: string[] = [];
+    const r = recorder(() => "secret-token\n");
+    const ops = new Ops(CFG, r.run, async (_url, init) => {
+      bodies.push(String(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: [
+            {
+              type: "ok",
+              response: {
+                result: {
+                  cols: [{ name: "status" }, { name: "n" }],
+                  rows: [
+                    [
+                      { type: "text", value: "queued" },
+                      { type: "integer", value: "3" },
+                    ],
+                  ],
+                },
+              },
+            },
+            {
+              type: "ok",
+              response: {
+                result: {
+                  cols: [{ name: "id" }, { name: "title" }],
+                  rows: [
+                    [
+                      { type: "text", value: "7" },
+                      { type: "text", value: "t" },
+                    ],
+                  ],
+                },
+              },
+            },
+          ],
+        }),
+      };
+    });
+    expect(await ops.queuePage("queued", "", "10")).toEqual({
+      counts: { queued: 3 },
+      tasks: [{ id: "7", title: "t" }],
+    });
+    expect(bodies.length).toBe(1);
+    const sent = JSON.parse(bodies[0]) as { requests: { type: string; stmt?: { sql: string } }[] };
+    const executes = sent.requests.filter((x) => x.type === "execute");
+    expect(executes.length).toBe(2);
+    expect(executes[0].stmt!.sql).toContain("count(*) AS n");
+    expect(executes[1].stmt!.sql).toContain("title LIKE ?");
+    expect(r.calls.length).toBe(1); // one token fetch serves both reads
+    await expect(ops.queuePage("done", "", "")).rejects.toThrow(/status/);
+    expect(bodies.length).toBe(1); // a bad status never reaches the store
   });
 
   // Oracle: the store's own wire format (Hrana over HTTP, as Turso

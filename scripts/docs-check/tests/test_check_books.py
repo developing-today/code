@@ -702,8 +702,7 @@ class CheckBooksTests(unittest.TestCase):
             note.write_text(
                 "# Design\n\nThe marker is:\n\n```\n<!-- atlas-search-section r1 -->\n```\n\n"
                 "- Every surface carries the text between the marker and `<!-- /atlas-search-section -->` **verbatim**.\n\n"
-                "The section itself:\n\n"
-                + _ATLAS_SECTION_FIXTURE,
+                "The section itself:\n\n" + _ATLAS_SECTION_FIXTURE,
                 encoding="utf-8",
             )
             rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
@@ -773,6 +772,33 @@ class CheckBooksTests(unittest.TestCase):
                 proc.returncode,
                 2,
                 msg=f"Expected exit 2 for {bad_args}, got {proc.returncode}: {proc.stderr}",
+            )
+
+    def test_cli_boundary_hardening_23838(self) -> None:
+        # Abbreviated/duplicate/empty options and --help junk are usage
+        # errors (exit 2), never a validation run against the wrong root.
+        script = _DOCS_CHECK_DIR / "check_books.py"
+        for bad_args in (
+            ["--repo-roo", "/tmp"],
+            ["--repo-root", "/tmp", "--repo-root", "/tmp"],
+            ["--repo-root", ""],
+            ["--repo-root", " /tmp "],
+            ["--repo-root", "/nonexistent-be810"],
+            ["--json", "--json"],
+            ["--book", "id", "--book", "id"],
+            ["--help", "--nope"],
+        ):
+            proc = subprocess.run(
+                [sys.executable, "-B", str(script), *bad_args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                2,
+                msg=f"Expected exit 2 for {bad_args}, got {proc.returncode}: "
+                f"{proc.stdout} {proc.stderr}",
             )
 
     def test_live_repository_passes_with_zero_errors(self) -> None:

@@ -7,6 +7,8 @@ license.workspace = true
 description = "The `fleet cert` domain: PKI/X.509 roots, issuers, leaves, chains and bundles over a library-first Rust API (developing-today/code#9157, spec doc/2026-11-13T01-34-11Z_design_fleet_ca_credentials_secrets)."
 
 [dependencies]
+age = { version = "=0.13.0", default-features = false }
+zeroize = "1"
 # rcgen is the certificate engine: key generation, TBS construction and
 # signing for every registered algorithm, ML-DSA-44 included (RFC 9881
 # identifiers, via the aws-lc-rs backend — the ring backend has no
@@ -29,6 +31,13 @@ x509-parser = "0.18"
 openssl = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
+# HTTP client for the live publication backends (publish_live.rs: R2
+# PUT/GET and live-host verification); the same ureq pin as the rest
+# of the fleet (rustls, no native-tls).
+ureq = { version = "3", default-features = false, features = [
+  "rustls",
+  "platform-verifier",
+] }
 sha2 = { workspace = true }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 # PKCS#8 key wrapper rcgen's loader takes (rustls-pki-types).

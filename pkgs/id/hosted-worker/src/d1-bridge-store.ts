@@ -28,7 +28,27 @@
 
 import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
 import { bytesToHex } from "./ed25519.ts";
-import { parseEvent, type SignedEvent } from "./event.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function encodeWireBatch(events: Uint8Array[]): Uint8Array {
+  const size = 4 + events.reduce((sum, event) => sum + 4 + event.length, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, events.length);
+  let at = 4;
+  for (const event of events) {
+    view.setUint32(at, event.length);
+    at += 4;
+    out.set(event, at);
+    at += event.length;
+  }
+  return out;
+}
 
 // The small async statement surface this adapter uses. It mirrors
 // the D1 binding API (`prepare`/`bind`/`run`/`all`/`first`), so a
@@ -130,6 +150,34 @@ export interface D1EventPage {
   more: boolean;
 }
 
+export type D1UnsupportedStoreTraitOperation =
+  | "prune_entries_tx"
+  | "associate_tx"
+  | "remove_tx"
+  | "resolve_topics"
+  | "topics";
+
+const UNSUPPORTED_STORE_TRAIT_REASONS: Record<D1UnsupportedStoreTraitOperation, string> = {
+  prune_entries_tx: "pruning is an open design question (task 10): headers or only bodies",
+  associate_tx: "a topic's membership is each event's group, written by ingest",
+  remove_tx: "a topic's membership is each event's group, written by ingest",
+  resolve_topics: "reverse topic lookup is not needed by `TopicLogSync`",
+  topics: "listing all topics is not needed by `TopicLogSync`",
+};
+
+/** A hosted adapter refusal that matches the native `TraitStoreError::Unsupported` contract. */
+export class UnsupportedStoreTraitOperationError extends Error {
+  readonly code = "STORE_OPERATION_UNSUPPORTED" as const;
+
+  constructor(
+    readonly operation: D1UnsupportedStoreTraitOperation,
+    readonly reason: string,
+  ) {
+    super(`not implemented: ${reason}`);
+    this.name = "UnsupportedStoreTraitOperationError";
+  }
+}
+
 function blobToBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -144,6 +192,10 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      checkpoint_header BLOB, checkpoint_seq TEXT,
      PRIMARY KEY (author, seq))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS bridge_events_by_id ON bridge_events(id)`,
+  `CREATE TABLE IF NOT EXISTS bridge_topic_members (
+     topic TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
+     PRIMARY KEY (author, seq))`,
+  `CREATE INDEX IF NOT EXISTS bridge_topic_members_by_topic ON bridge_topic_members(topic, author)`,
   `CREATE TABLE IF NOT EXISTS bridge_chains (
      author TEXT PRIMARY KEY, next_seq INTEGER NOT NULL,
      head TEXT)`,
@@ -197,15 +249,43 @@ export class D1BridgeStore {
   }
 
   async ensureSchema(): Promise<void> {
-    for (const statement of D1_BRIDGE_SCHEMA) {
-      await this.db.prepare(statement).run();
-    }
+    await this.db.batch(D1_BRIDGE_SCHEMA.map((statement) => this.db.prepare(statement)));
+  }
+
+  /** The hosted boundary uses the same explicit unsupported result as native traits. These
+   * methods let callers handle that result uniformly without checking whether storage is hosted. */
+  async pruneEntriesTx(_author: string, _until: number): Promise<never> {
+    return this.unsupportedTrait("prune_entries_tx");
+  }
+
+  async associateTx(_topic: Uint8Array, _author: string): Promise<never> {
+    return this.unsupportedTrait("associate_tx");
+  }
+
+  async removeTx(_topic: Uint8Array, _author: string): Promise<never> {
+    return this.unsupportedTrait("remove_tx");
+  }
+
+  async resolveTopics(_author: string): Promise<never> {
+    return this.unsupportedTrait("resolve_topics");
+  }
+
+  async topics(): Promise<never> {
+    return this.unsupportedTrait("topics");
+  }
+
+  private unsupportedTrait(operation: D1UnsupportedStoreTraitOperation): never {
+    throw new UnsupportedStoreTraitOperationError(operation, UNSUPPORTED_STORE_TRAIT_REASONS[operation]);
   }
 
   /** Append one signed event's exact bytes. The sequence must extend
    * the author's stored prefix; anything else is a verification
    * refusal, never a silent overwrite. */
-  async appendEvent(event: D1StoredEvent, checkpoint: D1Checkpoint | null = null): Promise<D1ChainHead> {
+  async appendEvent(
+    event: D1StoredEvent,
+    checkpoint: D1Checkpoint | null = null,
+    topic: Uint8Array | null = null,
+  ): Promise<D1ChainHead> {
     if (!event.author || !event.id || !Number.isSafeInteger(event.seq) || event.seq < 0) {
       throw new Error("malformed event: author, seq and id are required");
     }
@@ -230,6 +310,13 @@ export class D1BridgeStore {
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_chains (author, next_seq, head) VALUES (?, ?, ?)")
         .bind(event.author, next.next_seq, next.head),
+      ...(topic === null
+        ? []
+        : [
+            this.db
+              .prepare("INSERT INTO bridge_topic_members (topic, author, seq) VALUES (?, ?, ?)")
+              .bind(bytesToHex(topic), event.author, event.seq),
+          ]),
       // An applied event is no longer waiting, and is no longer
       // anyone's missing dependency.
       ...this.leaveWaiting(event.id),
@@ -247,6 +334,65 @@ export class D1BridgeStore {
     return { author, seq, id: String(row.id), bytes: blobToBytes(row.bytes) };
   }
 
+  /** Every stored chain event with its exact signed bytes, in
+   * (author, seq) order — `BridgeStore.appliedEvents`, the event
+   * source of a two-source export once the log is D1-resident. */
+  async appliedEvents(): Promise<D1StoredEvent[]> {
+    const { results } = await this.db
+      .prepare("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq")
+      .bind()
+      .all<{ author: unknown; seq: unknown; id: unknown; bytes: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobToBytes(r.bytes),
+    }));
+  }
+
+  /** Authors with an applied event in the topic, matching the native
+   * `TopicStore::resolve` contract. Stored events at or past the first
+   * fork are deliberately excluded by the applied chain head. */
+  async authorsIn(topic: Uint8Array): Promise<string[]> {
+    if (!(topic instanceof Uint8Array) || topic.length !== 32) {
+      throw new Error("topic must be a 32-byte hash");
+    }
+    const { results } = await this.db
+      .prepare(
+        `SELECT DISTINCT members.author
+           FROM bridge_topic_members AS members
+           JOIN bridge_chains AS chains ON chains.author = members.author
+          WHERE members.topic = ? AND members.seq < chains.next_seq
+          ORDER BY members.author`,
+      )
+      .bind(bytesToHex(topic))
+      .all<{ author: unknown }>();
+    return results.map((row) => String(row.author));
+  }
+
+  /** Bytes this store holds, for the tenant D1 plane of the budget
+   * ladder (#15538) — `BridgeStore.storedBytes`, measured the same
+   * way: the signed bytes of stored, waiting and proof-header events. */
+  async storedBytes(): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events) AS events,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting) AS waiting,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS proofs`,
+      )
+      .bind()
+      .first<{ events: unknown; waiting: unknown; proofs: unknown }>();
+    return row === null ? 0 : Number(row.events) + Number(row.waiting) + Number(row.proofs);
+  }
+
+  /** Events in the waiting pool (delivery pending), as
+   * `BridgeStore.waitingCount` counts them for the custody surface. */
+  async waitingCount(): Promise<number> {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM bridge_waiting").bind().first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
+  }
+
   /** Every author this store holds a chain or an event for, sorted. */
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db
@@ -260,12 +406,45 @@ export class D1BridgeStore {
 
   /** Chain heads for the given authors, or for every known author. */
   async heads(authors?: string[]): Promise<D1AuthorHead[]> {
-    const list = authors ?? (await this.knownAuthors());
-    const out: D1AuthorHead[] = [];
-    for (const author of list) {
-      out.push({ author, ...(await this.chainHead(author)) });
+    if (authors === undefined) {
+      const [list, { results }] = await Promise.all([
+        this.knownAuthors(),
+        this.db
+          .prepare("SELECT author, next_seq, head FROM bridge_chains")
+          .bind()
+          .all<{ author: unknown; next_seq: unknown; head: unknown }>(),
+      ]);
+      const byAuthor = new Map<string, D1ChainHead>();
+      for (const row of results) {
+        byAuthor.set(String(row.author), {
+          next_seq: Number(row.next_seq),
+          head: row.head === null ? null : String(row.head),
+        });
+      }
+      return list.map((author) => ({ author, ...(byAuthor.get(author) ?? { next_seq: 0, head: null }) }));
     }
-    return out;
+    if (authors.length === 0) return [];
+    if (authors.length === 1) {
+      return [{ author: authors[0], ...(await this.chainHead(authors[0])) }];
+    }
+    const unique = [...new Set(authors)];
+    const byAuthor = new Map<string, D1ChainHead>();
+    const CHUNK_SIZE = 90;
+    for (let offset = 0; offset < unique.length; offset += CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + CHUNK_SIZE);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(`SELECT author, next_seq, head FROM bridge_chains WHERE author IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ author: unknown; next_seq: unknown; head: unknown }>();
+      for (const row of results) {
+        byAuthor.set(String(row.author), {
+          next_seq: Number(row.next_seq),
+          head: row.head === null ? null : String(row.head),
+        });
+      }
+    }
+    return authors.map((author) => ({ author, ...(byAuthor.get(author) ?? { next_seq: 0, head: null }) }));
   }
 
   /** Stored events at or beyond each author's frontier (an author
@@ -375,14 +554,19 @@ export class D1BridgeStore {
   /** An event held in any form (stored, proof header, waiting), with
    * its exact signed bytes — `BridgeStore.heldEvent`. */
   async heldEvent(id: string): Promise<{ author: string; seq: number; id: string; bytes: Uint8Array } | null> {
-    for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
-      const row = await this.db
-        .prepare(`SELECT author, seq, bytes FROM ${table} WHERE id = ?`)
-        .bind(id)
-        .first<{ author: unknown; seq: unknown; bytes: unknown }>();
-      if (row !== null) return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
-    }
-    return null;
+    const row = await this.db
+      .prepare(
+        `SELECT 1 AS ord, author, seq, bytes FROM bridge_events WHERE id = ?
+         UNION ALL
+         SELECT 2 AS ord, author, seq, bytes FROM bridge_proof_headers WHERE id = ?
+         UNION ALL
+         SELECT 3 AS ord, author, seq, bytes FROM bridge_waiting WHERE id = ?
+         ORDER BY ord LIMIT 1`,
+      )
+      .bind(id, id, id)
+      .first<{ author: unknown; seq: unknown; bytes: unknown }>();
+    if (row === null) return null;
+    return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
   }
 
   /** Open fork reports, sorted by (author, seq). No branch is
@@ -491,19 +675,23 @@ export class D1BridgeStore {
   async releasable(): Promise<D1WaitingEvent[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT id FROM bridge_waiting w
+        `SELECT id, author, seq, bytes, arrived_at, arrival, parked FROM bridge_waiting w
           WHERE w.parked = 0
             AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
           ORDER BY w.arrival`,
       )
       .bind()
-      .all<{ id: unknown }>();
-    const out: D1WaitingEvent[] = [];
-    for (const row of results) {
-      const held = await this.waitingEvent(String(row.id));
-      if (held !== null) out.push(held);
-    }
-    return out;
+      .all<Record<string, unknown>>();
+    return results.map((row) => ({
+      author: String(row.author),
+      seq: Number(row.seq),
+      id: String(row.id),
+      bytes: blobToBytes(row.bytes),
+      deps: [],
+      parked: false,
+      arrivedAt: Number(row.arrived_at),
+      arrival: Number(row.arrival),
+    }));
   }
 
   /** Stop holding an event (released elsewhere, or refused). */
@@ -539,6 +727,33 @@ export class D1BridgeStore {
       outcomes.push(await this.ingestOne(entry, nowMs));
     }
     return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  async ingestVerifiedBatch(
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Promise<IngestOutcome[]> {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
+      throw new Error("Bridge events do not match the receipted batch");
+    }
+    const entries: SignedEvent[] = [];
+    for (const bytes of rawEvents) {
+      try {
+        entries.push(await decodeEvent(bytes));
+      } catch (error) {
+        throw new Error(
+          `the entire Bridge batch is refused before mutation: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return this.ingestBatch(entries, nowMs);
   }
 
   /** The canonical shape, comparable with `BridgeStore.canonical()`. */
@@ -746,6 +961,7 @@ export class D1BridgeStore {
       event.checkpoint
         ? { header: event.checkpoint.headerEncoding, seq: event.checkpoint.segmentSeq.toString() }
         : null,
+      event.group,
     );
   }
 

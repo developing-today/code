@@ -127,6 +127,8 @@
 
   // `load(id)`, when given, returns a promise of the frame focused on `id`
   // (or null); a focus on a node with no frame in `data.frames` waits for it.
+  // `data.onSelect(id)`, when set, hears every change of the selection, so a
+  // panel beside the graph can follow it.
   function mount(doc, data, load) {
     const svg = doc.getElementById("graph");
     const floor = doc.getElementById("floor");
@@ -178,16 +180,22 @@
       floor.textContent = treeLines(state.frame).join("\n");
     }
 
+    function selected() {
+      if (typeof data.onSelect === "function") data.onSelect(state.selected);
+    }
+
     function identify(id) {
       state.selected = id;
       draw();
       announce(describe(nodeById(id)));
+      selected();
     }
 
     function open(id) {
       state.selected = id;
       draw();
       announce(`open: ${describe(nodeById(id))}`);
+      selected();
     }
 
     function inspectLink(edgeId) {
@@ -222,6 +230,7 @@
       state.selected = id;
       draw();
       announce(`focus: ${describe(nodeById(id))}`);
+      selected();
     }
 
     function pointer(event) {

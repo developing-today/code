@@ -23,15 +23,15 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use fleet_secrets::reconcile::contract::{
-    synthetic_plan_digest, EventDirection, EventKind, EventMeta, EventOutcome, EventRecord,
-    JournalPort, LogicalId, OutboxPort, PortError,
+    EventDirection, EventKind, EventMeta, EventOutcome, EventRecord, JournalPort, LogicalId,
+    OutboxPort, PortError, synthetic_plan_digest,
 };
 use fleet_secrets::reconcile::journal::{
-    append_then, canonical_envelope, event_digest, parse_canonical_event, rebuild_projection,
-    recover_torn_tail, replay, seal_frame, AnchorPort, AnchorStatus, AppendOutcome, DeliveryReport,
-    EncryptedJournal, FileFrameStore, JournalConfig, JournalError, JournalKey, Keyring, MemAnchor,
-    MemFrameStore, MemOutbox, MemSink, MetadataRow, MetadataSink, NonceSource, OsNonceSource,
-    SecrecyScan, TailHead, GENESIS_DIGEST,
+    AnchorPort, AnchorStatus, AppendOutcome, DeliveryReport, EncryptedJournal, FileFrameStore,
+    GENESIS_DIGEST, JournalConfig, JournalError, JournalKey, Keyring, MemAnchor, MemFrameStore,
+    MemOutbox, MemSink, MetadataRow, MetadataSink, NonceSource, OsNonceSource, SecrecyScan,
+    TailHead, append_then, canonical_envelope, event_digest, parse_canonical_event,
+    rebuild_projection, recover_torn_tail, replay, seal_frame,
 };
 
 const JID: &str = "journal-a";
@@ -902,9 +902,11 @@ fn outbox_dedups_keeps_pending_and_never_replays() {
         .unwrap();
     assert_eq!(outbox.pending_count().unwrap(), 2);
     // The same ID with a different action is refused.
-    assert!(outbox
-        .enqueue(&rec("evt-1", EventKind::RunCompleted))
-        .is_err());
+    assert!(
+        outbox
+            .enqueue(&rec("evt-1", EventKind::RunCompleted))
+            .is_err()
+    );
 
     // Sink outage: rows stay pending; nothing else moves.
     let sink = MemSink::new();

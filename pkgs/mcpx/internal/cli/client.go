@@ -512,10 +512,11 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e struct {
-			Error     string `json:"error"`
-			Code      string `json:"code"`
-			Message   string `json:"message"`
-			RequestID string `json:"requestId"`
+			Error           string `json:"error"`
+			Code            string `json:"code"`
+			Message         string `json:"message"`
+			RequestID       string `json:"requestId"`
+			ClientFaultCode int    `json:"clientFaultCode"`
 		}
 		msg := fmt.Sprintf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 		if json.Unmarshal(b, &e) == nil {
@@ -528,7 +529,7 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 				msg = e.Message + " (request " + e.RequestID + ")"
 			}
 		}
-		return nil, resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: b, Msg: msg}
+		return nil, resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: b, Msg: msg, ClientFaultCode: e.ClientFaultCode}
 	}
 	return b, resp.StatusCode, nil
 }
@@ -539,9 +540,10 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 // recipe that could not be filled in is telling the caller what it needed,
 // and collapsing that to a string would throw the useful half away.
 type HTTPError struct {
-	Status int
-	Body   []byte
-	Msg    string
+	Status          int
+	Body            []byte
+	Msg             string
+	ClientFaultCode int
 }
 
 func (e *HTTPError) Error() string { return e.Msg }
@@ -549,6 +551,10 @@ func (e *HTTPError) Error() string { return e.Msg }
 // HTTPStatus lets a caller one hop further -- /v1/tools, relaying a tool
 // that made a daemon call -- answer with the status the daemon gave.
 func (e *HTTPError) HTTPStatus() int { return e.Status }
+
+// RPCCode lets protocol callers preserve a local validation failure that
+// crossed the daemon HTTP boundary. Zero means this was not such a failure.
+func (e *HTTPError) RPCCode() int { return e.ClientFaultCode }
 
 func isDialErr(err error) bool {
 	var oe *net.OpError
@@ -670,15 +676,36 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// The log is append-only across daemons in this state directory, so
+	// remember where this spawn's output begins: the fast-fail below may
+	// only act on lines this child wrote, never a predecessor's.
+	var logOffset int64
+	if st, err := logFile.Stat(); err == nil {
+		logOffset = st.Size()
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start daemon: %w", err)
 	}
+	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 
 	deadline := time.Now().Add(c.set.Duration("autostart.connectTimeout"))
 	for time.Now().Before(deadline) {
 		if c.Ping(ctx) {
 			return nil
+		}
+		// A daemon that has already exited can never become ready, and
+		// when it said why on its way out (an invalid config, a refused
+		// collision) the whole connect timeout is pure wait: the two
+		// e2e config-rejection tests each paid the full 20s for this
+		// (#10471). Fail fast on that evidence. A child that exited
+		// silently proves nothing — a wrapper may have handed the
+		// daemon to a grandchild that is still starting — so with no
+		// new log output the wait runs to the deadline as before.
+		if !daemon.ProcessAlive(pid) {
+			if tail := c.logTailSince(logPath, logOffset); tail != "" && !strings.Contains(tail, "a daemon is already listening on") {
+				return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, tail)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -693,11 +720,23 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tail, _ := os.ReadFile(logPath)
+	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
+}
+
+// logTailSince returns the daemon log's content from byte offset on,
+// trimmed and capped at the autostart.logTail setting. EnsureDaemon's
+// fast-fail passes the offset recorded at spawn so it only ever acts on
+// (or quotes) lines the child it started wrote.
+func (c *Client) logTailSince(logPath string, offset int64) string {
+	b, err := os.ReadFile(logPath)
+	if err != nil || int64(len(b)) <= offset {
+		return ""
+	}
+	tail := b[offset:]
 	if max := c.set.Bytes("autostart.logTail"); int64(len(tail)) > max {
 		tail = tail[int64(len(tail))-max:]
 	}
-	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, strings.TrimSpace(string(tail)))
+	return strings.TrimSpace(string(tail))
 }
 
 // Profile is the caller's profile selection, threaded onto every discovery

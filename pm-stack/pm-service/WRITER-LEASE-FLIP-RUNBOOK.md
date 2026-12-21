@@ -19,11 +19,11 @@ The lease is one row per board in the tenant DB table
 The only write surface is the lease store in
 `pm-stack/pm-service/src/tenant-store/d1.ts`:
 
-| Operation | Function | Semantics |
-| --- | --- | --- |
-| Read current lease | `currentWriterLease(db, boardId)` | The row, or `null` when no writer has ever acquired the board. This is the read a reconcile run performs before its first mutation. |
-| Acquire / flip | `acquireWriterLease(db, boardId, writer, heartbeatAt)` | One atomic statement. First acquire creates the row at epoch 1; every later acquire installs the new writer and increments the epoch in the same statement, returning the new lease. Two racing acquirers cannot both be handed the same epoch. |
-| Heartbeat | `heartbeatWriterLease(db, boardId, writer, epoch, heartbeatAt)` | Conditional on the caller still being the recorded writer at the epoch it acquired. Returns `false` when the caller has been fenced out (lease flipped or epoch moved); a fenced-out writer's heartbeat can never resurrect its claim. |
+| Operation          | Function                                                        | Semantics                                                                                                                                                                                                                                       |
+| ------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read current lease | `currentWriterLease(db, boardId)`                               | The row, or `null` when no writer has ever acquired the board. This is the read a reconcile run performs before its first mutation.                                                                                                             |
+| Acquire / flip     | `acquireWriterLease(db, boardId, writer, heartbeatAt)`          | One atomic statement. First acquire creates the row at epoch 1; every later acquire installs the new writer and increments the epoch in the same statement, returning the new lease. Two racing acquirers cannot both be handed the same epoch. |
+| Heartbeat          | `heartbeatWriterLease(db, boardId, writer, epoch, heartbeatAt)` | Conditional on the caller still being the recorded writer at the epoch it acquired. Returns `false` when the caller has been fenced out (lease flipped or epoch moved); a fenced-out writer's heartbeat can never resurrect its claim.          |
 
 Not yet landed (separate #12831 slices — this runbook does not depend on
 improvising them): the hosted `ReconcileDO` orchestration with per-batch

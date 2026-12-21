@@ -10,17 +10,20 @@ Contract settled by lane oc-code-07 for #14183. Implemented for
 TypeScript/JavaScript script calls (lane 1222-F, #1925): the `generate`
 global in the generated client, the daemon's `POST /v1/generate` route
 (`internal/daemon/routes_generate.go`), resolved through the existing
-model layer with no sampling or plugin answerer installed, per
-section 3. The Python client binding followed (lane 1222-F slice 2):
+model layer. Sampling and plugin answerers are installed only for an
+explicit `model.provider` selection, per section 3. The Python client
+binding followed (lane 1222-F slice 2):
 `generate()` in the generated Python client and the `mcpx_globals.pyi`
 stub, synchronous like the rest of that client. The Roc binding
 followed (lane 8, #1925): `generate!` in the generated Roc client
 (section 2). The sampling provider for script calls followed
 (#1925 slice 2): explicit `model.provider=sampling` now answers
 through the caller's sampling handler under the contract in
-section 3; the plugin path remains disabled for script calls. The
-existing `model.*` settings are reused; no new setting is proposed. This replaces the competing drafts in #14459 and #14472,
-not the existing model layer.
+section 3. Slice 3 adds the explicit plugin answerer for
+`model.provider=plugin`, using the same caller-scoped broker contract.
+The existing `model.*` settings are reused; no new setting is proposed.
+This replaces the competing drafts in #14459 and #14472, not the
+existing model layer.
 
 ## What it is not
 
@@ -168,10 +171,8 @@ the guard is satisfied once, at the surface, and each call is honoured.
 For the first slice the sampling and plugin paths were disabled for
 script calls: resolve without either answerer installed. Explicit
 selection of either returned `unavailable`; profile/auto selection did
-not install them as fallbacks. This avoids interactive sampling per row
-and recursive self-sampling. Enabling either later needs its own tested
-capability, cancellation and loop contract. Direct configured provider
-calls and existing direct-provider profile chains remain in scope.
+not install them as fallbacks. Direct configured provider calls and
+existing direct-provider profile chains remained in scope.
 
 Slice 2 (#1925) enables the sampling path under exactly that contract,
 for explicit selection only. When `model.provider` is `sampling`
@@ -185,8 +186,18 @@ script-side generate or repeat sampling after a completed answer.
 Caller cancellation (or the call deadline) settles the open question
 as a cancel on the caller's behalf, leaving no live request in the
 broker. `auto`, `none`, direct-provider and profile selection never
-install the answerer: sampling is not an automatic fallback. The
-plugin path remains disabled for script calls.
+route to the sampling answerer as a fallback.
+
+Slice 3 (#1925, task 27368) enables the plugin answerer under the same
+explicit-selection rule. When `model.provider` is `plugin` outright,
+resolution installs a caller-scoped answerer: the broker question is
+labelled `model.provider=plugin` and carries the calling script's
+session. Caller cancellation and the configured/call deadline settle
+the question so it does not remain pending. The per-caller
+single-flight and nested-answer guards prevent stacked or recursive
+script-side `generate` calls. `none`, `auto`, direct providers, and
+profiles routed to another provider do not fall back to the plugin
+answerer.
 
 ## 4. Request and response shape
 
@@ -279,12 +290,12 @@ schema, return `ok:false, errorKind:"rejected"` before contacting a provider.
 
 - `unavailable` — `model.ErrUnavailable`: none configured
   (`model.provider=none`, the default), the named backend has no path
-  installed (sampling with no broker, plugin with no answerer -- the
-  plugin path is never installed for script calls), a named provider is not
+  installed (sampling with no broker, or plugin with no broker
+  answerer), a named provider is not
   configured, a profile is empty, or no default exists and the call named
-  no model. Also a sampling call refused by the slice 2 loop guards
-  (a question already in flight for the caller, or a nested call from
-  inside a sampling answer). The `error`
+  no model. Also a script-side sampling or plugin answer refused by its
+  loop guards (an answer question already in flight for the caller, or
+  a nested call from inside a sampling or plugin answer). The `error`
   text names the reason, so a misconfigured provider is
   distinguishable from none configured.
 - `timeout` — the call, profile, or layer deadline expired; the provider

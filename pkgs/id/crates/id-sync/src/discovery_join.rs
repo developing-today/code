@@ -86,22 +86,19 @@ pub const DIRECT_DISCLOSURE: &str = "Direct connections are on: the world's host
 
 /// The UI disclosure for a join whose facts record verified against
 /// the announcement's bound hash (#18843 step 3a).
-pub const FACTS_VERIFIED_DISCLOSURE: &str =
-    "This world's pre-join facts record verified against its announcement: operator, ruleset, exercised capabilities and persistence policy are as stated in the record.";
+pub const FACTS_VERIFIED_DISCLOSURE: &str = "This world's pre-join facts record verified against its announcement: operator, ruleset, exercised capabilities and persistence policy are as stated in the record.";
 
 /// The UI disclosure for a join offered a facts record that does not
 /// verify against the announcement (#18843 step 3a): the digest does
 /// not equal the bound `facts_hash`, or the operator signature does
 /// not verify. The record must not be trusted as this world's facts.
-pub const FACTS_MISMATCH_DISCLOSURE: &str =
-    "Warning: the facts record supplied for this world does not verify against its announcement, so it cannot be trusted as this world's facts.";
+pub const FACTS_MISMATCH_DISCLOSURE: &str = "Warning: the facts record supplied for this world does not verify against its announcement, so it cannot be trusted as this world's facts.";
 
 /// The UI disclosure for a join with no verified facts record
 /// (#18843 step 3a): the explicit no-facts warning. The world has
 /// stated nothing checkable about its operator, ruleset, exercised
 /// capabilities or persistence policy before the join.
-pub const FACTS_ABSENT_DISCLOSURE: &str =
-    "Warning: this world publishes no verified pre-join facts. Nothing checkable is known about its operator, ruleset, exercised capabilities or persistence policy before you join.";
+pub const FACTS_ABSENT_DISCLOSURE: &str = "Warning: this world publishes no verified pre-join facts. Nothing checkable is known about its operator, ruleset, exercised capabilities or persistence policy before you join.";
 
 /// The pre-join facts outcome of a planned join (#18843 step 3a):
 /// what the client can state about the world before connecting,
@@ -308,7 +305,7 @@ mod tests {
                 issued_at: NOW - 60,
                 expires_at: NOW + 3_600,
                 seq,
-            facts_hash: None,
+                facts_hash: None,
             },
         )
         .unwrap()
@@ -387,7 +384,9 @@ mod tests {
     /// id-caps' own check, not the join plan's.
     fn facts_record(world: &str) -> SignedWorldFacts {
         use id_caps::declaration::ProviderIdentity;
-        use id_caps::world_facts::{FACTS_HASH_ALGORITHM, PersistencePolicy, WorldFacts, WORLD_FACTS_FORMAT_VERSION};
+        use id_caps::world_facts::{
+            FACTS_HASH_ALGORITHM, PersistencePolicy, WORLD_FACTS_FORMAT_VERSION, WorldFacts,
+        };
 
         let key = operator_key();
         SignedWorldFacts::sign(
@@ -604,7 +603,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(joined.facts, FactsState::Absent);
-        assert!(joined.facts.disclosure().contains("no verified pre-join facts"));
+        assert!(
+            joined
+                .facts
+                .disclosure()
+                .contains("no verified pre-join facts")
+        );
     }
 
     #[test]
@@ -619,9 +623,13 @@ mod tests {
 
         // Mismatched: refused too.
         let invite = announced_with_facts_hash(Some(facts_record("Harbor").facts.digest_bytes()));
-        let error =
-            plan_with_facts(&config, Vec::new(), Some(invite), Some(facts_record("Other")))
-                .unwrap_err();
+        let error = plan_with_facts(
+            &config,
+            Vec::new(),
+            Some(invite),
+            Some(facts_record("Other")),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("facts-required"), "{error:#}");
 
         // Verified: the join plans.

@@ -151,23 +151,21 @@ pub fn fill_fts_only_embeds(
                 report.already_stored += 1;
                 continue;
             }
-            let outcome = embedder
-                .embed_query(text, trunc)
-                .and_then(|vector| {
-                    store.record(&QueryEmbedInput {
-                        query: text,
-                        model,
-                        vector: &vector,
-                        first_query_id: query_id,
-                        ts,
-                        context,
-                        // The text is present in the trace, so
-                        // this record's surface retained it;
-                        // the gate's refusals carry no text
-                        // and were skipped above.
-                        retain_query_text: true,
-                    })
-                });
+            let outcome = embedder.embed_query(text, trunc).and_then(|vector| {
+                store.record(&QueryEmbedInput {
+                    query: text,
+                    model,
+                    vector: &vector,
+                    first_query_id: query_id,
+                    ts,
+                    context,
+                    // The text is present in the trace, so
+                    // this record's surface retained it;
+                    // the gate's refusals carry no text
+                    // and were skipped above.
+                    retain_query_text: true,
+                })
+            });
             match outcome {
                 Ok(outcome) if outcome.stored => report.filled += 1,
                 Ok(_) => report.skipped_no_text += 1,

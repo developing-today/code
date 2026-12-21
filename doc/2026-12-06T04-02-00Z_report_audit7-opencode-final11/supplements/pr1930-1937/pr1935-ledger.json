@@ -1,0 +1,22 @@
+{
+  "pr": 1935,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1935",
+  "verdict": "audit:complete",
+  "spawning_issue": 1901,
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1901",
+  "merge_sha": "5cd3c79fcf7ffdde6de8da8880f991c0d2ce61da",
+  "reason": "Guard now exempts enum, items and prefixItems before the existing OBJECT default; no change to plain-root default assignment. New adjacent test covers non-object enum, items and prefixItems roots for Gemini and Anthropic, plus object-enum pin explaining why no OBJECT default is required. Existing composition/plain-root tests remain untouched. This directly implements every acceptance criterion; historical completion comment reports targeted suite 25 pass.",
+  "files_read": 2,
+  "patches_complete": true,
+  "issue_comments_expected": 9,
+  "issue_comments_read": 9,
+  "pr_comments_read": 0,
+  "inline_comments_read": 0,
+  "reviews_read": 0,
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1935/files",
+    "https://github.com/developing-today-forks/opencode/issues/1901#issuecomment-6705109825"
+  ],
+  "remainder": [],
+  "later_work_search": "Not needed: no candidate omission/bug found."
+}

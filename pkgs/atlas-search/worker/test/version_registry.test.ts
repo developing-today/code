@@ -1,12 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  VersionRegistry,
-  d1MigrationRow,
-  sha256Hex,
-  tursoSchemaRow,
-  workerDeployRow,
-} from "../src/version_registry";
+import { VersionRegistry, d1MigrationRow, sha256Hex, tursoSchemaRow, workerDeployRow } from "../src/version_registry";
 import registrySql from "../migrations/0007_atlas_versions.sql?raw";
 import firstMigrationSql from "../migrations/0001_hot_cache.sql?raw";
 
@@ -102,7 +96,14 @@ describe("atlas_versions registry (#18611, design #9099 §6.2)", () => {
   // new deploy moves the registry digest; re-recording the identical
   // deploy does not (it is not a new deploy of anything).
   it("worker deploys append one row per event and move the digest once", async () => {
-    const upload = { worker: "atlas-search", versionId: "v-1", commit: "abc123", tag: "git-abc123", event: "upload" as const, atMs: T0 };
+    const upload = {
+      worker: "atlas-search",
+      versionId: "v-1",
+      commit: "abc123",
+      tag: "git-abc123",
+      event: "upload" as const,
+      atMs: T0,
+    };
     const row = await registry.recordWorkerDeploy(upload);
     expect(row.kind).toBe("worker");
     expect(row.name).toBe("atlas-search");
@@ -127,7 +128,12 @@ describe("atlas_versions registry (#18611, design #9099 §6.2)", () => {
     expect(count?.n).toBe(4);
     // The current worker row is the latest event: the rollback.
     expect(await registry.currentRows()).toEqual([
-      { kind: "worker", name: "atlas-search", version: "v-0", digest: await sha256Hex("worker\tatlas-search\tv-0\t999fff") },
+      {
+        kind: "worker",
+        name: "atlas-search",
+        version: "v-0",
+        digest: await sha256Hex("worker\tatlas-search\tv-0\t999fff"),
+      },
     ]);
   });
 

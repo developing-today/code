@@ -138,7 +138,7 @@ jobs:
       # #4867 note there). A local path needs no action-repository
       # download.
       - name: Check out the watcher scripts
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -156,16 +156,18 @@ jobs:
           # directive on each flagged line (actionlint prepends a `set` line to
           # the script, which defeats a single block-top directive).
           set -euo pipefail
+          # shellcheck source=.github/scripts/main-broken-gh-read.sh
+          source .github/scripts/main-broken-gh-read.sh
           if [ -z "${RUN_ID:-}" ]; then
             echo "::error::no run id (workflow_run id or inputs.run_id required)"; exit 1
           fi
-          run_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          run_json=$(main_broken_gh_read api "repos/$GH_REPO/actions/runs/$RUN_ID")
           wf=$(jq -r .name <<<"$run_json")
           run_url=$(jq -r .html_url <<<"$run_json")
           head_sha=$(jq -r .head_sha <<<"$run_json")
           short_sha=${head_sha:0:7}
           # Failing jobs of that run, sorted (part of the Breakage-ID).
-          failing=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+          failing=$(main_broken_gh_read api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select(.conclusion == "failure") | .name] | sort | .[]')
           if [ -z "$failing" ]; then
             echo "Run $RUN_ID ($wf) has no failed jobs; nothing to file."
@@ -255,7 +257,7 @@ jobs:
       # 41665798024). A local action path is resolved from the workspace
       # and needs no action-repository download.
       - name: Check out the watcher action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -344,13 +346,15 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
+          # shellcheck source=.github/scripts/main-broken-gh-read.sh
+          source .github/scripts/main-broken-gh-read.sh
           mkdir -p scout-logs
-          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+          main_broken_gh_read api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure") | [.id, .name] | @tsv' \
             > scout-logs/jobs.tsv || true
           while IFS=$'\t' read -r jid jname; do
             [ -n "$jid" ] || continue
-            gh api "repos/$GH_REPO/actions/jobs/$jid/logs" > "scout-logs/$jid.log" 2>/dev/null \
+            main_broken_gh_read api "repos/$GH_REPO/actions/jobs/$jid/logs" > "scout-logs/$jid.log" 2>/dev/null \
               || echo "log download failed for job $jid ($jname)" > "scout-logs/$jid.log"
           done < scout-logs/jobs.tsv
           python3 scripts/classify_failure.py --logs-dir scout-logs \
@@ -465,6 +469,8 @@ jobs:
           WF: ${{ steps.identify.outputs.wf }}
         run: |
           set -euo pipefail
+          # shellcheck source=.github/scripts/main-broken-gh-read.sh
+          source .github/scripts/main-broken-gh-read.sh
           ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           ev=$(sed 's/^/  /' scout-evidence.txt 2>/dev/null || true)
           [ -n "$ev" ] || ev="  (no evidence lines extracted)"
@@ -473,7 +479,7 @@ jobs:
           if [ "$ROUTE" = "escalate" ]; then
             action_line="escalating: quota/secret - zero fix attempts. Drew: $DETAIL"
           elif [ "$ROUTE" = "rerun" ]; then
-            attempt=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt // 1')
+            attempt=$(main_broken_gh_read api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt // 1')
             if [ "${attempt:-1}" -lt 2 ]; then
               do_rerun=true
               action_line="route: one automatic re-run of the failed jobs (this was attempt $attempt)."
@@ -484,7 +490,7 @@ jobs:
               # --paginate + count matching comment ids: counting only
               # the first page of comments misses strikes on long-lived
               # breakage issues (CodeRabbit finding, PR #7806).
-              strikes=$(gh api --paginate "repos/$GH_REPO/issues/$INUM/comments?per_page=100" \
+              strikes=$(main_broken_gh_read api --paginate "repos/$GH_REPO/issues/$INUM/comments?per_page=100" \
                 --jq '.[] | select(.body | test("scout: classification flake-suspect")) | .id' | wc -l | tr -d ' ')
               if [ "${strikes:-0}" -ge 2 ]; then
                 action_line="$action_line Third flake strike for Breakage-ID $BID - filing a flake-fix issue."
@@ -515,7 +521,7 @@ jobs:
             # comments -- unfiltered, the breakage issue matches its
             # own dedupe lookup and suppresses the flake-fix filing
             # (Codex finding, PR #7806).
-            existing_fix=$(gh issue list --repo "$GH_REPO" --state open \
+            existing_fix=$(main_broken_gh_read issue list --repo "$GH_REPO" --state open \
               --search "flake-fix in:title Breakage-ID: $BID" --json number \
               --jq '.[].number' | grep -vx "${INUM:-0}" | head -n1 || true)
             if [ -z "$existing_fix" ]; then
@@ -604,7 +610,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Check out the budget script
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Reconcile the remediation budget
@@ -632,20 +638,22 @@ jobs:
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
     steps:
       - name: Check out the budget script
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Release remediation holds older than 24h with no linked remediation PR
         run: |
           set -euo pipefail
+          # shellcheck source=.github/scripts/main-broken-gh-read.sh
+          source .github/scripts/main-broken-gh-read.sh
           now=$(date -u +%s)
           ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          nums=$(gh issue list --repo "$GH_REPO" --state open --label main-broken \
+          nums=$(main_broken_gh_read issue list --repo "$GH_REPO" --state open --label main-broken \
             --label dispatch/remediate --json number --jq '.[].number')
           for n in $nums; do
             # When was the `dispatch/remediate` label applied? Latest labeled event
             # for that label from the issue timeline.
-            labeled_at=$(gh api "repos/$GH_REPO/issues/$n/timeline?per_page=100" \
+            labeled_at=$(main_broken_gh_read api "repos/$GH_REPO/issues/$n/timeline?per_page=100" \
               --jq '[.[] | select(.event == "labeled" and .label.name == "dispatch/remediate") | .created_at] | last // empty')
             if [ -z "$labeled_at" ]; then
               echo "#$n: no dispatch/remediate labeled event found; skipping."
@@ -657,7 +665,7 @@ jobs:
               continue
             fi
             # A linked remediation PR says "Fixes #<n>" (pm-dispatch.yml prompt).
-            prs=$(gh pr list --repo "$GH_REPO" --state all --search "Fixes #$n" \
+            prs=$(main_broken_gh_read pr list --repo "$GH_REPO" --state all --search "Fixes #$n" \
               --json number --jq 'length')
             if [ "$prs" != "0" ]; then
               echo "#$n: $prs linked PR(s); holding."

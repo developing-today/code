@@ -10,6 +10,7 @@
 //! - `60` for client-certificate-required routes.
 
 pub mod curator;
+pub mod preflight;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -17,6 +18,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use id_caps::session_synth::WorldPreflightManifest;
+use id_caps::world_caps::PROVIDER_REGISTRY;
 use id_core::world_presentation::{WorldSurface, parse_surface};
 use id_platform_html::to_render_doc;
 use id_render::lower_semantic::{
@@ -35,7 +38,9 @@ use tokio_rustls::TlsConnector;
 const MAX_GEMINI_META_BYTES: usize = 1024;
 
 fn sanitize_gemini_text(raw: &str) -> String {
-    raw.chars().filter(|&c| !c.is_control()).collect()
+    raw.chars()
+        .filter(|&c| !c.is_control() && c != '\u{2028}' && c != '\u{2029}')
+        .collect()
 }
 
 fn sanitize_and_truncate_meta(raw: &str) -> String {
@@ -59,7 +64,7 @@ fn sanitize_gemtext_multiline(raw: &str) -> String {
             out.push('\n');
         }
         for ch in line.chars() {
-            if !ch.is_control() {
+            if !ch.is_control() && ch != '\u{2028}' && ch != '\u{2029}' {
                 out.push(ch);
             }
         }
@@ -109,17 +114,23 @@ pub trait GeminiAppDriver: Send + Sync {
     fn handle_path(&self, path: &str, query: Option<&str>) -> String;
 }
 
-/// Shared registry of Gemini apps.
+/// Shared registry of Gemini apps and optional verified pre-flight manifests.
 #[derive(Clone, Default)]
 pub struct GeminiRegistry {
     apps: Arc<Mutex<BTreeMap<String, Arc<dyn GeminiAppDriver>>>>,
+    preflight_manifests: Arc<Mutex<BTreeMap<String, WorldPreflightManifest>>>,
+    default_preflight: Arc<Mutex<Option<WorldPreflightManifest>>>,
 }
 
 impl std::fmt::Debug for GeminiRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let count = self.apps.lock().map_or(0, |g| g.len());
+        let preflight_count = self.preflight_manifests.lock().map_or(0, |g| g.len());
+        let has_default_preflight = self.default_preflight.lock().is_ok_and(|g| g.is_some());
         f.debug_struct("GeminiRegistry")
             .field("app_count", &count)
+            .field("preflight_count", &preflight_count)
+            .field("has_default_preflight", &has_default_preflight)
             .finish()
     }
 }
@@ -136,6 +147,64 @@ impl GeminiRegistry {
         if let Ok(mut guard) = self.apps.lock() {
             guard.insert(app_id.into(), driver);
         }
+    }
+
+    /// Validate and register a content-addressed [`WorldPreflightManifest`]
+    /// for `target_id` (failing closed on invalid ID or digest mismatch).
+    pub fn register_preflight(
+        &self,
+        target_id: impl Into<String>,
+        manifest: WorldPreflightManifest,
+    ) -> Result<()> {
+        let target_id = target_id.into();
+        anyhow::ensure!(
+            preflight::is_valid_preflight_target_id(&target_id),
+            "invalid preflight target id `{target_id}`"
+        );
+        manifest
+            .validate(&PROVIDER_REGISTRY)
+            .context("preflight manifest failed validation")?;
+        if let Ok(mut guard) = self.preflight_manifests.lock() {
+            guard.insert(target_id, manifest);
+        }
+        Ok(())
+    }
+
+    /// Validate and set the default capsule [`WorldPreflightManifest`] served
+    /// at `/.id-preflight` and `/.id-preflight.json`.
+    pub fn set_default_preflight(&self, manifest: WorldPreflightManifest) -> Result<()> {
+        manifest
+            .validate(&PROVIDER_REGISTRY)
+            .context("default preflight manifest failed validation")?;
+        if let Ok(mut guard) = self.default_preflight.lock() {
+            *guard = Some(manifest);
+        }
+        Ok(())
+    }
+
+    /// Atomically validate `manifest` and register both the app driver and its
+    /// pre-flight manifest under `app_id`.
+    pub fn register_with_preflight(
+        &self,
+        app_id: impl Into<String>,
+        driver: Arc<dyn GeminiAppDriver>,
+        manifest: WorldPreflightManifest,
+    ) -> Result<()> {
+        let app_id = app_id.into();
+        self.register_preflight(app_id.clone(), manifest)?;
+        self.register(app_id, driver);
+        Ok(())
+    }
+
+    pub(crate) fn get_preflight(&self, target_id: &str) -> Option<WorldPreflightManifest> {
+        self.preflight_manifests
+            .lock()
+            .ok()
+            .and_then(|g| g.get(target_id).cloned())
+    }
+
+    pub(crate) fn get_default_preflight(&self) -> Option<WorldPreflightManifest> {
+        self.default_preflight.lock().ok().and_then(|g| g.clone())
     }
 
     /// Parse and dispatch one Gemini request line (`gemini://host/path[?query]\r\n`).
@@ -183,6 +252,10 @@ impl GeminiRegistry {
             None => (path_and_query.as_str(), None),
         };
 
+        if let Some(resp) = preflight::try_dispatch_preflight(self, path, query) {
+            return resp;
+        }
+
         let trimmed_path = path.trim_start_matches('/');
         if trimmed_path.is_empty() {
             let mut body = String::from(concat!(
@@ -200,6 +273,9 @@ impl GeminiRegistry {
                 "=> /secret Sensitive Input Prompt\n",
                 "=> /redirect Redirect to Root\n",
             ));
+            if self.get_default_preflight().is_some() {
+                body.push_str("=> /.id-preflight Platform behavior & capabilities\n");
+            }
             let names: Vec<String> = self
                 .apps
                 .lock()
@@ -388,7 +464,11 @@ pub fn gemtext_to_compat_html(app_id: &str, gemtext: &str) -> String {
         } else if let Some(rest) = line.strip_prefix("=> ") {
             let mut parts = rest.trim().splitn(2, char::is_whitespace);
             let url = parts.next().unwrap_or("/");
-            let label = parts.next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(url);
+            let label = parts
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(url);
             let target = if url.starts_with("http://") || url.starts_with("https://") {
                 url.to_owned()
             } else {
@@ -577,8 +657,7 @@ pub async fn fetch_gemini_tofu(
     let mut response = Vec::new();
     match tls.read_to_end(&mut response).await {
         Ok(_) => {}
-        Err(err)
-            if err.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {}
+        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {}
         Err(err) => return Err(err).context("read Gemini response"),
     }
 
@@ -676,7 +755,10 @@ mod tests {
             "root gemtext must declare the non-world surface: {}",
             root.body
         );
-        assert!(root.body.contains("no world authority, history, or journal"));
+        assert!(
+            root.body
+                .contains("no world authority, history, or journal")
+        );
     }
 
     #[test]
@@ -728,7 +810,10 @@ mod tests {
         for (url, expected_status, expected_meta) in cases {
             let resp = reg.dispatch_request(url);
             assert_eq!(resp.status, expected_status, "url={url:?}");
-            assert!(resp.body.is_empty(), "non-2x body must be empty for {url:?}");
+            assert!(
+                resp.body.is_empty(),
+                "non-2x body must be empty for {url:?}"
+            );
             if let Some(meta) = expected_meta {
                 assert_eq!(resp.meta, meta, "url={url:?}");
             }
@@ -760,7 +845,8 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let tls_id = generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        let tls_id =
+            generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
         let expected_fp = tls_id.sha256_fingerprint.clone();
         let acceptor = build_tls_acceptor(&tls_id).unwrap();
         let handle = tokio::spawn(serve_gemini(listener, acceptor, reg));
@@ -861,7 +947,11 @@ mod tests {
             header.len()
         );
         let (_, meta) = header.split_once(' ').unwrap();
-        assert!(meta.len() <= 1024, "META exceeded 1024 bytes: {}", meta.len());
+        assert!(
+            meta.len() <= 1024,
+            "META exceeded 1024 bytes: {}",
+            meta.len()
+        );
 
         // Also test exact 1024-byte short-host URL (`gemini://a/` + 1013 'x's -> "Not Found: " + 1013 = 1024).
         let short_host_url = format!("gemini://a/{}\r\n", "x".repeat(1013));

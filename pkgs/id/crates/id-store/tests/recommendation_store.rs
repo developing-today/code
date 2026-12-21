@@ -18,6 +18,7 @@ use id_store::recommendation_object::{
 };
 use id_store::recommendation_store::{
     IdempotencyKey, MemoryBackend, Principal, RecommendationStore, RecordBackend, StoreError,
+    Versioned,
 };
 
 fn candidate(id: &str, score_micros: u64, arrival_sequence: u64) -> Candidate {
@@ -131,6 +132,293 @@ fn snapshot_record_key(backend: &MemoryBackend) -> String {
 
 fn bytes_at(backend: &MemoryBackend, key: &str) -> Vec<u8> {
     backend.get(key).unwrap().unwrap().bytes
+}
+
+/// Oracle: a rejected release leaves retention protection and the CAS generation intact.
+#[test]
+fn failed_legal_hold_release_preserves_protection_across_reopen() {
+    let mut store = RecommendationStore::open(MemoryBackend::with_max_records(3), policy());
+    let principal = admin("tenant-a");
+    let parent = sign(spec("tenant-a", 100, RetentionClass::HotIntermediate));
+    store
+        .admit_parent(&principal, parent.envelope.clone())
+        .unwrap();
+    let generation = store
+        .set_legal_hold(&principal, &idem("hold"), &parent.id, true, None)
+        .unwrap();
+    let held = store.legal_hold(&principal, &parent.id).unwrap();
+    assert_eq!(
+        store.set_legal_hold(
+            &principal,
+            &idem("release"),
+            &parent.id,
+            false,
+            Some(generation)
+        ),
+        Err(StoreError::QuotaExceeded)
+    );
+    let mut store = RecommendationStore::open(store.into_backend(), policy());
+    assert_eq!(store.legal_hold(&principal, &parent.id).unwrap(), held);
+    assert_eq!(
+        store.set_legal_hold(
+            &principal,
+            &idem("release"),
+            &parent.id,
+            false,
+            Some(generation)
+        ),
+        Err(StoreError::QuotaExceeded)
+    );
+    store.sweep(161).unwrap();
+    assert!(store.snapshot(&principal, &parent.id).is_ok());
+}
+
+/// Oracle: neither the hold nor its receipt is published when either insert
+/// exceeds the shipped MemoryBackend capacity.
+#[test]
+fn failed_hold_placement_capacity_has_no_partial_state() {
+    for capacity in [1, 2] {
+        let principal = admin("tenant-a");
+        let parent = sign(spec("tenant-a", 100, RetentionClass::HotIntermediate));
+        let mut store =
+            RecommendationStore::open(MemoryBackend::with_max_records(capacity), policy());
+        store
+            .admit_parent(&principal, parent.envelope.clone())
+            .unwrap();
+        let baseline = store.backend().scan("").unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                store.set_legal_hold(&principal, &idem("hold"), &parent.id, true, None),
+                Err(StoreError::QuotaExceeded)
+            );
+            assert_eq!(store.backend().scan("").unwrap(), baseline);
+            store = RecommendationStore::open(store.into_backend(), policy());
+        }
+        assert_eq!(
+            store.legal_hold(&principal, &parent.id).unwrap().generation,
+            None
+        );
+    }
+}
+
+/// Deterministic fault at a selected put/delete boundary, with the same
+/// publish-on-success transaction oracle as MemoryBackend.
+#[derive(Clone)]
+struct FaultBackend {
+    inner: MemoryBackend,
+    fail_at: Option<usize>,
+    writes: usize,
+}
+
+impl FaultBackend {
+    fn arm(&mut self, fail_at: Option<usize>) {
+        self.fail_at = fail_at;
+        self.writes = 0;
+    }
+
+    fn before_write(&mut self) -> Result<(), StoreError> {
+        self.writes += 1;
+        if self.fail_at == Some(self.writes) {
+            Err(StoreError::Unavailable)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl RecordBackend for FaultBackend {
+    fn transaction<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        let mut candidate = self.clone();
+        let result = operation(&mut candidate)?;
+        *self = candidate;
+        Ok(result)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
+        self.inner.get(key)
+    }
+
+    fn put(&mut self, key: &str, expected: Option<u64>, bytes: Vec<u8>) -> Result<u64, StoreError> {
+        self.before_write()?;
+        self.inner.put(key, expected, bytes)
+    }
+
+    fn delete(&mut self, key: &str, expected: u64) -> Result<(), StoreError> {
+        self.before_write()?;
+        self.inner.delete(key, expected)
+    }
+
+    fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
+        self.inner.scan(prefix)
+    }
+}
+
+fn fault_store(backend: MemoryBackend) -> RecommendationStore<FaultBackend> {
+    RecommendationStore::open(
+        FaultBackend {
+            inner: backend,
+            fail_at: None,
+            writes: 0,
+        },
+        policy(),
+    )
+}
+
+/// Oracle: every failed write leaves the complete committed state unchanged;
+/// clearing the fault converges to one receipt/generation across retries/reopen.
+#[test]
+fn hold_fault_boundaries_preserve_state_and_recover() {
+    for release in [false, true] {
+        for fail_at in 1..=2 {
+            let principal = admin("tenant-a");
+            let parent = sign(spec("tenant-a", 100, RetentionClass::HotIntermediate));
+            let mut original = store();
+            original
+                .admit_parent(&principal, parent.envelope.clone())
+                .unwrap();
+            let expected = if release {
+                Some(
+                    original
+                        .set_legal_hold(&principal, &idem("initial"), &parent.id, true, None)
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            let mut store = fault_store(original.into_backend());
+            let baseline = store.backend().scan("").unwrap();
+            store.backend_mut().arm(Some(fail_at));
+            assert_eq!(
+                store.set_legal_hold(&principal, &idem("change"), &parent.id, !release, expected),
+                Err(StoreError::Unavailable)
+            );
+            assert_eq!(store.backend().scan("").unwrap(), baseline);
+            let mut store = RecommendationStore::open(store.into_backend(), policy());
+            assert_eq!(
+                store.legal_hold(&principal, &parent.id).unwrap().generation,
+                expected
+            );
+            // The failed operation created neither a receipt nor an advanced CAS.
+            store.backend_mut().arm(None);
+            let generation = store
+                .set_legal_hold(&principal, &idem("change"), &parent.id, !release, expected)
+                .unwrap();
+            let mut store = RecommendationStore::open(store.into_backend(), policy());
+            assert_eq!(
+                store.set_legal_hold(&principal, &idem("change"), &parent.id, !release, expected),
+                Ok(generation)
+            );
+            assert_eq!(
+                store.set_legal_hold(
+                    &principal,
+                    &idem("change"),
+                    &parent.id,
+                    release,
+                    Some(generation)
+                ),
+                Err(StoreError::Conflict)
+            );
+            assert_eq!(
+                store.legal_hold(&principal, &parent.id).unwrap().held,
+                !release
+            );
+        }
+    }
+}
+
+/// Oracle: comparison creation/release and all page/parent/hold deletions are
+/// atomic with their receipt; a failed operation must be byte-for-byte absent.
+#[test]
+fn sibling_mutation_fault_boundaries_are_atomic() {
+    for operation in 0..3 {
+        let boundaries = if operation == 2 { 5 } else { 2 };
+        for fail_at in 1..=boundaries {
+            let principal = admin("tenant-a");
+            let before = sign(spec("tenant-a", 100, RetentionClass::HotIntermediate));
+            let after = sign(later_spec("tenant-a", 200));
+            let mut original = store();
+            admit_all(&mut original, &principal, &before);
+            original
+                .admit_parent(&principal, after.envelope.clone())
+                .unwrap();
+            let comparison = if operation == 1 {
+                Some(
+                    original
+                        .compare(&principal, &idem("initial"), &before.id, &after.id)
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            if operation == 2 {
+                // Keep an unheld hold record so deletion covers every key kind.
+                original
+                    .set_legal_hold(&principal, &idem("unheld"), &before.id, false, None)
+                    .unwrap();
+            }
+            let mut store = fault_store(original.into_backend());
+            let baseline = store.backend().scan("").unwrap();
+            store.backend_mut().arm(Some(fail_at));
+            let mutate =
+                |store: &mut RecommendationStore<FaultBackend>| -> Result<u64, StoreError> {
+                    match operation {
+                        0 => store
+                            .compare(&principal, &idem("change"), &before.id, &after.id)
+                            .map(|_| 1),
+                        1 => store
+                            .release_comparison(
+                                &principal,
+                                &idem("change"),
+                                comparison.as_ref().unwrap(),
+                            )
+                            .map(u64::from),
+                        _ => store
+                            .delete(&principal, &idem("change"), &before.id)
+                            .map(|n| n as u64),
+                    }
+                };
+            assert_eq!(
+                mutate(&mut store),
+                Err(StoreError::Unavailable),
+                "operation {operation}, boundary {fail_at}"
+            );
+            assert_eq!(store.backend().scan("").unwrap(), baseline);
+            let mut store = RecommendationStore::open(store.into_backend(), policy());
+            store.backend_mut().arm(None);
+            let result = mutate(&mut store).unwrap();
+            let mut store = RecommendationStore::open(store.into_backend(), policy());
+            assert_eq!(mutate(&mut store), Ok(result));
+            // One shared namespace: the successful key cannot be used for a hold.
+            assert_eq!(
+                store.set_legal_hold(&principal, &idem("change"), &after.id, true, None),
+                Err(StoreError::Conflict)
+            );
+        }
+    }
+}
+
+proptest::proptest! {
+    /// Oracle: the transaction model publishes the whole batch or its exact
+    /// pre-state, including the generation counter, regardless of failure index.
+    #[test]
+    fn memory_transaction_matches_atomic_batch_model(count in 1usize..20, fail_at in 0usize..21) {
+        let mut backend = MemoryBackend::new();
+        let result = backend.transaction(|backend| {
+            for index in 0..count {
+                if index == fail_at { return Err(StoreError::Unavailable); }
+                backend.put(&index.to_string(), None, vec![42])?;
+            }
+            Ok(())
+        });
+        let committed = fail_at >= count;
+        proptest::prop_assert_eq!(result.is_ok(), committed);
+        proptest::prop_assert_eq!(backend.len(), if committed { count } else { 0 });
+        let next = backend.put("next", None, vec![]).unwrap();
+        proptest::prop_assert_eq!(next, if committed { count as u64 + 1 } else { 1 });
+    }
 }
 
 #[test]

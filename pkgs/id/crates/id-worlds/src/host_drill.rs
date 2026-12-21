@@ -26,9 +26,10 @@
 //! [`DrillRecordKind::Tombstone`] line is appended — never a rewrite —
 //! recording the world's identity and journal head at deletion, so a
 //! later restore can refuse to resurrect it. This module provides the
-//! record, its append/read path and the §3.4 head comparison; the
-//! delete operation and the restore refusal itself are the follow-on
-//! slices of #18856.
+//! record, its append/read path, the §3.4 head comparison and the
+//! delete operation itself ([`delete_world`], §3.1–§3.3 plus the §3.5
+//! deleted report in [`drill_status`]); the restore refusal is the
+//! remaining follow-on slice of #18856.
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +38,7 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
 use crate::host::{HostFile, open_in_root};
+use crate::host_snapshots::{list_sets, remove_sets, world_snapshot_dir};
 use crate::world::WorldLimits;
 use crate::world_export::{ExportManifest, export_world_to_file, import_world_from_file};
 use crate::world_limits::RuntimeLimits;
@@ -327,6 +329,30 @@ pub fn append_world_tombstone(root: &Path, tombstone: &WorldTombstone) -> Result
     append_drill_record(root, &DrillRecord::deletion_tombstone(tombstone))
 }
 
+/// The §3.4 restore-refusal test for the data root `root`: the
+/// tombstone that refuses an export of `world` covering
+/// `export_head`, if one stands. An export whose head is at or below
+/// the tombstone's head is an export of the deleted world at or
+/// before its deletion, and restoring it would undo the deletion; an
+/// export from beyond the tombstone's head provably continued past
+/// the deletion point and is not this tombstone's to refuse
+/// ([`WorldTombstone::covers_export_head`]).
+///
+/// # Errors
+///
+/// Fails when the record file exists but cannot be read or parsed.
+pub fn tombstone_refusal(
+    root: &Path,
+    world: &str,
+    export_head: u64,
+) -> Result<Option<WorldTombstone>> {
+    let records = read_drill_records(root)?;
+    Ok(
+        tombstone_for(&records, world)
+            .filter(|tombstone| tombstone.covers_export_head(export_head)),
+    )
+}
+
 /// Every deletion tombstone in the data root's drill record, oldest
 /// first.
 ///
@@ -386,6 +412,14 @@ pub struct DrillFreshness {
     /// Whether a pass falls inside `max_age_secs` of the check time.
     /// False is the alarm: never passed, or the last pass is too old.
     pub fresh: bool,
+    /// The world was deleted everywhere and a tombstone records it
+    /// (#18856 contract §3.5): it is reported as deleted, never as
+    /// stale, whatever its drill history says.
+    #[serde(default)]
+    pub deleted: bool,
+    /// When the deletion tombstone was recorded, for a deleted world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tombstone_at_secs: Option<u64>,
 }
 
 /// Judge `world` against the missing-success alarm at `now_secs`.
@@ -393,7 +427,9 @@ pub struct DrillFreshness {
 /// Only passes in `records` count toward freshness; a newer failure does
 /// not hide an older pass that is still inside the window, and it is
 /// reported as the last attempt so the operator still sees it. Records
-/// are judged by their timestamps, not their order in the file.
+/// are judged by their timestamps, not their order in the file. Attempts
+/// after `now_secs` are ignored until the report clock reaches them;
+/// deletion tombstones remain authoritative.
 #[must_use]
 pub fn drill_freshness(
     records: &[DrillRecord],
@@ -401,16 +437,20 @@ pub fn drill_freshness(
     now_secs: u64,
     max_age_secs: u64,
 ) -> DrillFreshness {
-    let mine = records
-        .iter()
-        .filter(|record| record.world == world && record.kind == DrillRecordKind::Drill);
+    // A remote receipt with a future clock cannot prove freshness yet,
+    // nor can it defer a legitimate retry. Deletion records below use
+    // the separate tombstone rule and remain authoritative.
+    let mine = records.iter().filter(|record| {
+        record.world == world && record.kind == DrillRecordKind::Drill && record.at_secs <= now_secs
+    });
     let last_pass_at_secs = mine
         .clone()
         .filter(|record| record.outcome == DrillOutcome::Pass)
         .map(|record| record.at_secs)
         .max();
     let last_attempt = mine.max_by_key(|record| record.at_secs);
-    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs - at <= max_age_secs);
+    let tombstone = tombstone_for(records, world);
     DrillFreshness {
         world: world.to_owned(),
         last_pass_at_secs,
@@ -418,6 +458,8 @@ pub fn drill_freshness(
         last_attempt_outcome: last_attempt.map(|record| record.outcome),
         max_age_secs,
         fresh,
+        deleted: tombstone.is_some(),
+        tombstone_at_secs: tombstone.map(|tombstone| tombstone.at_secs),
     }
 }
 
@@ -426,12 +468,15 @@ pub fn drill_freshness(
 /// One [`DrillFreshness`] per world, sorted by name. With `world`, only that
 /// world; without, every world the host file records, whatever its
 /// lifecycle state, since an archived world's backup matters as much as
-/// a live one's. Reads only the host file and [`DRILL_RECORD_FILE_NAME`].
+/// a live one's — plus every world a deletion tombstone names, which the
+/// host file no longer records: a tombstoned world is reported as
+/// deleted (#18856 contract §3.5), never as stale and never as missing.
+/// Reads only the host file and [`DRILL_RECORD_FILE_NAME`].
 ///
 /// # Errors
 ///
 /// Fails when the host file or the drill record cannot be read, and for a
-/// `world` the host file does not record.
+/// `world` the host file does not record and no tombstone names.
 pub fn drill_status(
     root: &Path,
     world: Option<&str>,
@@ -440,18 +485,28 @@ pub fn drill_status(
 ) -> Result<Vec<DrillFreshness>> {
     let file = HostFile::read_or_rebuild(root)
         .with_context(|| format!("reading data root {}", root.display()))?;
-    let worlds: Vec<&str> = match world {
+    let records = read_drill_records(root)?;
+    let worlds: Vec<String> = match world {
         Some(name) => {
-            if !file.worlds.contains_key(name) {
+            if file.worlds.contains_key(name) || tombstone_for(&records, name).is_some() {
+                vec![name.to_owned()]
+            } else {
                 bail!("no world {name:?} in data root {}", root.display());
             }
-            vec![name]
         }
-        None => file.worlds.keys().map(String::as_str).collect(),
+        None => {
+            let mut names: std::collections::BTreeSet<String> =
+                file.worlds.keys().cloned().collect();
+            for record in &records {
+                if record.kind == DrillRecordKind::Tombstone {
+                    names.insert(record.world.clone());
+                }
+            }
+            names.into_iter().collect()
+        }
     };
-    let records = read_drill_records(root)?;
     Ok(worlds
-        .into_iter()
+        .iter()
         .map(|name| drill_freshness(&records, name, now_secs, max_age_secs))
         .collect())
 }
@@ -584,6 +639,105 @@ pub async fn run_restore_drill(
             })
         }
     }
+}
+
+/// What [`delete_world`] did: the tombstone it recorded and how much
+/// state it removed (#18856, world-archive contract §3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldDeletion {
+    /// The deleted world's name (its directory and host-file key).
+    pub world: String,
+    /// The deletion tombstone now standing in the drill record.
+    pub tombstone: WorldTombstone,
+    /// Snapshot sets removed from the host's snapshot root (§3.2).
+    pub snapshot_sets_removed: usize,
+    /// The live state directory existed and was removed (§3.1).
+    pub live_state_removed: bool,
+}
+
+/// Delete a world everywhere the host holds it (#18856, world-archive
+/// contract §3.1–§3.3): the contract's one operation that reaches
+/// further than pruning.
+///
+/// The tombstone is bound and recorded **first**: a fresh signed
+/// export of the live journal supplies the manifest
+/// [`WorldTombstone::from_manifest`] binds (identity, head, journal
+/// digest), and [`append_world_tombstone`] must succeed before
+/// anything is removed — a deletion that cannot record its tombstone
+/// does not proceed, and once the tombstone stands, a later restore
+/// can be refused against it (§3.4, a separate slice). Then §3.2's
+/// archives go (every snapshot set under the host's snapshot root;
+/// exports an owner copied elsewhere are outside the host's reach,
+/// and the tombstone is the contract's answer for those copies), then
+/// §3.1's live state (the world's directory) and its host-file
+/// record. The drill record itself is only ever appended to (§3.5).
+///
+/// Acts on the data root directly, with no host running; the caller
+/// stops the host first, as for a drill. A failure part-way leaves
+/// the tombstone standing and the world partially deleted, and is
+/// reported as an error, never as a completed deletion.
+///
+/// # Errors
+///
+/// Fails for a world the host file does not record, when the world
+/// cannot be opened or exported, when the tombstone cannot be
+/// appended, and on any filesystem failure while removing state.
+pub async fn delete_world(
+    root: &Path,
+    world: &str,
+    signing_key: &SigningKey,
+    at_secs: u64,
+) -> Result<WorldDeletion> {
+    let mut file = HostFile::read_or_rebuild(root)
+        .with_context(|| format!("reading data root {}", root.display()))?;
+    if !file.worlds.contains_key(world) {
+        bail!("no world {world:?} in data root {}", root.display());
+    }
+    // Bind the tombstone to the live journal exactly as an export
+    // binds it: open the world, export it signed, shut it down. The
+    // export file itself is scratch; only its manifest is kept.
+    let scratch = tempfile::TempDir::new().context("creating scratch for the deletion export")?;
+    let export_path = scratch.path().join("deletion.idexport");
+    let (service, _report) = open_in_root(root, world)
+        .await
+        .with_context(|| format!("opening world {world:?} for deletion"))?;
+    let manifest = export_world_to_file(&service, signing_key, &export_path)
+        .await
+        .with_context(|| format!("exporting world {world:?} for its deletion tombstone"))?;
+    service
+        .world()
+        .shutdown()
+        .await
+        .context("shutting the world down for deletion")?;
+    if manifest.world != world {
+        bail!(
+            "the export of {world:?} names world {:?}; refusing to delete",
+            manifest.world
+        );
+    }
+    let tombstone = WorldTombstone::from_manifest(&manifest, at_secs);
+    append_world_tombstone(root, &tombstone)?;
+    // §3.2: every snapshot set the host holds for the world.
+    let snapshot_root = file.snapshot_root(root);
+    let sets = list_sets(&snapshot_root, world)?;
+    let snapshot_sets_removed = sets.len();
+    remove_sets(&sets)?;
+    let _ = std::fs::remove_dir(world_snapshot_dir(&snapshot_root, world));
+    // §3.1: the live state, then the host file's record of it.
+    let live_dir = root.join(world);
+    let live_state_removed = live_dir.is_dir();
+    if live_state_removed {
+        std::fs::remove_dir_all(&live_dir)
+            .with_context(|| format!("removing live state {}", live_dir.display()))?;
+    }
+    file.worlds.remove(world);
+    file.save(root)?;
+    Ok(WorldDeletion {
+        world: world.to_owned(),
+        tombstone,
+        snapshot_sets_removed,
+        live_state_removed,
+    })
 }
 
 /// A completed export→restore→reopen round trip, before the verdict.
@@ -841,8 +995,12 @@ mod tests {
         let records = [record_for("w", 900, DrillOutcome::Pass)];
         assert!(drill_freshness(&records, "w", 1_000, 100).fresh);
         assert!(!drill_freshness(&records, "w", 1_001, 100).fresh);
-        // A record from the future (clock skew) is not stale.
-        assert!(drill_freshness(&records, "w", 800, 100).fresh);
+        // A report cannot count an attempt until its timestamp is reached.
+        let before = drill_freshness(&records, "w", 899, 100);
+        assert!(!before.fresh);
+        assert_eq!(before.last_attempt_at_secs, None);
+        assert_eq!(before.last_pass_at_secs, None);
+        assert!(drill_freshness(&records, "w", 900, 100).fresh);
     }
 
     // Oracle (#13744 slice 2): only passes keep a world fresh; a newer
@@ -944,6 +1102,384 @@ mod tests {
 
         assert_eq!(tree(&dir), world_before);
     }
+    // Oracle (#18856 contract §3.4): the refusal test stands exactly
+    // on the tombstone whose head covers the export's head — at or
+    // below it refused, beyond it not, and never for another world
+    // or an empty record.
+    #[test]
+    fn tombstone_refusal_covers_at_or_below_the_tombstone_head_only() {
+        let root = tempfile::TempDir::new().unwrap();
+        assert_eq!(tombstone_refusal(root.path(), "w", 3).unwrap(), None);
+        append_world_tombstone(root.path(), &tombstone("w", 1_700_000_000, 5)).unwrap();
+        assert_eq!(
+            tombstone_refusal(root.path(), "w", 5).unwrap(),
+            Some(tombstone("w", 1_700_000_000, 5)),
+            "an export at the deletion head is refused"
+        );
+        assert!(
+            tombstone_refusal(root.path(), "w", 3).unwrap().is_some(),
+            "an older export is refused: deletion is not undone by restoring an earlier state"
+        );
+        assert_eq!(
+            tombstone_refusal(root.path(), "w", 6).unwrap(),
+            None,
+            "an export beyond the tombstone's head continued past the deletion point"
+        );
+        assert_eq!(tombstone_refusal(root.path(), "other", 3).unwrap(), None);
+    }
+
+    // Oracle (#20627 cross-host import semantics): a world ID the
+    // target root already records is refused — reject is the only
+    // collision outcome (no fork, no overwrite) — and the refusal
+    // changes nothing: the resident world's journal is byte-identical
+    // afterwards and the host file still records exactly one world.
+    #[tokio::test]
+    async fn import_into_root_refuses_a_world_id_collision() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // First import into a fresh root lands, as migration expects.
+        let target = tempfile::TempDir::new().unwrap();
+        import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        let journal_before = std::fs::read(target.path().join("w").join(JOURNAL_FILE)).unwrap();
+
+        // The same export again — the migration collision — is refused.
+        let error = import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("already in this data root"),
+            "{error:#}"
+        );
+        assert_eq!(
+            std::fs::read(target.path().join("w").join(JOURNAL_FILE)).unwrap(),
+            journal_before,
+            "the resident world's journal is untouched by the refused import"
+        );
+        let file = HostFile::read_or_rebuild(target.path()).unwrap();
+        assert_eq!(
+            file.worlds.len(),
+            1,
+            "the host file still records one world"
+        );
+    }
+
+    // Oracle (#20627 membership/ACL transport): member grants travel
+    // INSIDE the signed export set — the imported world serves the
+    // source world's grant with no separate artefact — while operator
+    // lifecycle settings do not travel at all: the export manifest
+    // carries no pin, and the target host adopts the world under a
+    // fresh unpinned record of its own.
+    #[tokio::test]
+    async fn import_carries_membership_inside_the_set_and_no_operator_pin() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann.clone(), "hello").await.unwrap();
+
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        let target = tempfile::TempDir::new().unwrap();
+        let manifest = import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+
+        // No operator lifecycle settings ride the manifest.
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        assert!(!manifest_json.contains("pinned"), "{manifest_json}");
+        // The target record is the target operator's own: fresh and
+        // unpinned, whatever the source host's record said.
+        let file = HostFile::read_or_rebuild(target.path()).unwrap();
+        assert!(!file.worlds["w"].pinned, "an import never inherits a pin");
+
+        // Membership rode inside the set: the imported world, reopened
+        // in the target root, serves ann's source-world grant.
+        let (restored, _) = open_world(
+            &target.path().join("w"),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        restored.world().chat(ann, "back again").await.unwrap();
+        restored.world().shutdown().await.unwrap();
+    }
+
+    // Oracle (#18856 contract §3.4, end to end): an export of a world
+    // imports into a fresh root, but the same export is refused
+    // loudly — and restores nothing — in a root whose drill record
+    // carries that world's deletion tombstone at its head.
+    #[tokio::test]
+    async fn import_into_root_refuses_a_tombstoned_export() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let source = tempfile::TempDir::new().unwrap();
+        let dir = source.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let export_path = source.path().join("w.idexport");
+        let manifest = export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // Control: no tombstone, the export restores.
+        let clean = tempfile::TempDir::new().unwrap();
+        import_into_root(clean.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        assert!(clean.path().join("w").is_dir());
+
+        // The same export, in a root that deleted the world at the
+        // export's own head: refused, and nothing is restored.
+        let deleted = tempfile::TempDir::new().unwrap();
+        append_world_tombstone(
+            deleted.path(),
+            &WorldTombstone::from_manifest(&manifest, 1_700_000_000),
+        )
+        .unwrap();
+        let error = import_into_root(deleted.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("was deleted from this data root"),
+            "{error:#}"
+        );
+        assert!(!deleted.path().join("w").exists(), "nothing is restored");
+        let file = HostFile::read_or_rebuild(deleted.path()).unwrap();
+        assert!(!file.worlds.contains_key("w"), "the host file stays clean");
+    }
+
+    // Oracle (#18856 contract §3, proof obligation — slice (iv), the
+    // fixture): the full cycle in one test. Archive a world (a signed
+    // export the owner holds outside the data root), show the same
+    // restore succeeding before deletion, delete the world everywhere
+    // with `delete_world`, and show the restore of that very archive
+    // now failing loudly against the tombstone the deletion recorded —
+    // nothing restored, the host file clean, drill-status reporting
+    // the world as deleted. Slices (ii) and (iii) are covered alone by
+    // `delete_world_removes_everything_and_reports_deleted` and
+    // `import_into_root_refuses_a_tombstoned_export` (the latter with a
+    // hand-built tombstone); this fixture is the end-to-end proof the
+    // contract's §3 proof obligation names.
+    #[tokio::test]
+    async fn archive_delete_restore_refused_full_cycle() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        // The world, live in its data root.
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+
+        // Archive: a signed export, held outside the data root (the
+        // owner's copy §3.2 puts beyond the host's reach).
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let manifest = export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // Before deletion, the same restore succeeds.
+        let clean = tempfile::TempDir::new().unwrap();
+        import_into_root(clean.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        assert!(clean.path().join("w").is_dir(), "the archive restores");
+
+        // Delete the world everywhere.
+        let deletion = delete_world(root.path(), "w", &key, 1_700_000_100)
+            .await
+            .unwrap();
+        assert!(deletion.live_state_removed);
+        assert!(deletion.tombstone.covers_export_head(manifest.entries));
+        assert!(!dir.exists(), "live state is gone");
+
+        // After deletion, restoring that very archive fails loudly.
+        let error = import_into_root(root.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("was deleted from this data root"),
+            "{error:#}"
+        );
+        assert!(!dir.exists(), "nothing is restored");
+        let file = HostFile::read_or_rebuild(root.path()).unwrap();
+        assert!(!file.worlds.contains_key("w"), "the host file stays clean");
+
+        // And the deletion is the standing report (§3.5).
+        let named = drill_status(root.path(), Some("w"), 1_700_000_200, 3_600).unwrap();
+        assert_eq!(named.len(), 1);
+        assert!(named[0].deleted);
+        assert_eq!(named[0].tombstone_at_secs, Some(1_700_000_100));
+    }
+
+    // Oracle (#18856 contract §3.1–§3.3, §3.5): deleting a world
+    // removes its live state, its host-file record and its snapshot
+    // sets; the tombstone recorded first binds the live journal's
+    // head and digest; and drill-status afterwards reports the world
+    // as deleted — by name and in the all-worlds listing — instead of
+    // bailing or calling it stale.
+    #[tokio::test]
+    async fn delete_world_removes_everything_and_reports_deleted() {
+        use crate::host_snapshots::set_file_name;
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+        service.world().shutdown().await.unwrap();
+        // One host-held archive: a snapshot set file for the world.
+        let sets_dir = root.path().join(".snapshots").join("w");
+        std::fs::create_dir_all(&sets_dir).unwrap();
+        let set_path = sets_dir.join(set_file_name(1_700_000_000, 2));
+        std::fs::write(&set_path, b"signed set bytes").unwrap();
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let deletion = delete_world(root.path(), "w", &key, 1_700_000_100)
+            .await
+            .unwrap();
+        assert_eq!(deletion.world, "w");
+        assert!(deletion.live_state_removed);
+        assert_eq!(deletion.snapshot_sets_removed, 1);
+        assert!(deletion.tombstone.journal_head >= 2);
+        assert!(!deletion.tombstone.journal_digest.is_empty());
+        assert!(
+            deletion
+                .tombstone
+                .covers_export_head(deletion.tombstone.journal_head)
+        );
+        assert!(!dir.exists(), "live state is gone");
+        assert!(!set_path.exists(), "the snapshot set is gone");
+        let file = HostFile::read_or_rebuild(root.path()).unwrap();
+        assert!(!file.worlds.contains_key("w"), "the host file forgets it");
+        assert_eq!(
+            read_world_tombstones(root.path()).unwrap(),
+            vec![deletion.tombstone.clone()],
+            "the tombstone stands in the drill record"
+        );
+
+        // §3.5: reported as deleted, by name and in the listing.
+        let named = drill_status(root.path(), Some("w"), 1_700_000_200, 3_600).unwrap();
+        assert_eq!(named.len(), 1);
+        assert!(named[0].deleted);
+        assert_eq!(named[0].tombstone_at_secs, Some(1_700_000_100));
+        let all = drill_status(root.path(), None, 1_700_000_200, 3_600).unwrap();
+        assert!(
+            all.iter()
+                .any(|status| status.world == "w" && status.deleted),
+            "{all:?}"
+        );
+
+        // A second deletion is refused: the world is gone.
+        assert!(
+            delete_world(root.path(), "w", &key, 1_700_000_300)
+                .await
+                .is_err()
+        );
+    }
+
     fn tombstone(world: &str, at_secs: u64, journal_head: u64) -> WorldTombstone {
         WorldTombstone {
             world: world.to_owned(),

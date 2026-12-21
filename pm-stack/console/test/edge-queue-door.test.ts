@@ -380,11 +380,13 @@ const NATIVE_ONLY_TASK_FIELDS = new Set([
 const normalize = (rows: Row[]) =>
   rows.map((row) =>
     Object.fromEntries(
-      Object.entries(row).filter(([name]) => !NATIVE_ONLY_TASK_FIELDS.has(name)).map(([name, value]) => {
-        if (name === "manual_only") return [name, value === 1 || value === true];
-        if (JSON_FIELDS.has(name) && typeof value === "string") return [name, JSON.parse(value)];
-        return [name, value];
-      }),
+      Object.entries(row)
+        .filter(([name]) => !NATIVE_ONLY_TASK_FIELDS.has(name))
+        .map(([name, value]) => {
+          if (name === "manual_only") return [name, value === 1 || value === true];
+          if (JSON_FIELDS.has(name) && typeof value === "string") return [name, JSON.parse(value)];
+          return [name, value];
+        }),
     ),
   );
 

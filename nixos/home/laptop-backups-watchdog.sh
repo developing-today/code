@@ -66,7 +66,7 @@
 #                   module option services.laptop-backups.watchdog
 #                   .maxAgeHours feeds this argument).
 #   jobs            comma-separated subset of
-#                   dashboard,repo-archive,state,opencode-db,cold-store,mesh,fleet-queue
+#                   dashboard,repo-archive,state,opencode-db,cold-store,mesh,mesh-class-b,fleet-queue
 #                   (default dashboard,repo-archive). The module passes only the jobs
 #                   whose enable flag is on: a disabled job has no
 #                   record and no timer, so requiring them would fail
@@ -74,15 +74,18 @@
 # Test hooks: LAPTOP_BACKUPS_RECORD overrides the record path and
 # `systemctl` is resolved via PATH, so the suite can stub both.
 #
-# mesh (code#13463): restore verification, not just backup freshness.
-# The mesh rotation writes one JSON record per leg x store pair to
+# mesh (code#13463): inspect the latest class-B cohort run and restore
+# verification, not just timer triggers. The class-B runner persists its
+# per-database result at $HOME/backups/mesh/class-b-last-run.json and carries
+# last-success timestamps in class-b-last-success.json; the watchdog reports
+# the oldest snapshot age and names any database beyond its freshness bound.
+# A failed service or failed/retrying database is named by the watchdog.
+# The restore rotation writes one JSON record per leg x store pair to
 # $HOME/backups/mesh/restore-verification/<leg>.<store>.json:
 #   {"leg":"class-a","store":"r2","verified_at":"2026-11-20T12:00:00Z",
 #    "result":"ok","detail":"restored 12 dbs to /var/tmp/scratch; row counts match manifest"}
-# Every declared leg x store pair must have a record whose result is
-# ok and whose verification is no older than a quarter (the rotation's
-# coverage promise, design §9: every combination at least quarterly),
-# so a stalled rotation or a failed restore is named by leg and store.
+# Every declared leg x store pair must have a successful record no older
+# than a quarter, naming any stalled rotation or failed restore.
 MAX_AGE_HOURS="${1:-26}"
 JOBS="${2:-dashboard,repo-archive}"
 want_job() { case ",$JOBS," in *",$1,"*) return 0 ;; *) return 1 ;; esac }
@@ -94,6 +97,10 @@ MANIFEST="${COLD_STORE_MANIFEST:-$HOME/.config/cold-store/manifest.sqlite}"
 # rotation. A quarter is 91 days ~= 2184h; 2200h is a little over,
 # matching the daily threshold's slack.
 MESH_RECORDS="${LAPTOP_BACKUPS_MESH_RECORDS:-$HOME/backups/mesh/restore-verification}"
+MESH_CLASS_B_RECORD="${LAPTOP_BACKUPS_MESH_CLASS_B_RECORD:-$HOME/backups/mesh/class-b-last-run.json}"
+MESH_CLASS_B_MAX_AGE_HOURS="${LAPTOP_BACKUPS_MESH_CLASS_B_MAX_AGE_HOURS:-$MAX_AGE_HOURS}"
+MESH_CLASS_B_LAST_SUCCESS_RECORD="${LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD:-$HOME/backups/mesh/class-b-last-success.json}"
+MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS="${LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS:-384}"
 MESH_MAX_AGE_HOURS="${LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS:-2200}"
 MESH_LEGS="${LAPTOP_BACKUPS_MESH_LEGS:-class-a,class-b,replicate,class-d,class-e,embeds}"
 MESH_STORES="${LAPTOP_BACKUPS_MESH_STORES:-r2,laptop,drive}"
@@ -432,12 +439,153 @@ PYEOF
   fi
 fi
 
-# --- (g) mesh restore-verification records (code#13463) ----------------------
-# Backup-verified is not restore-verified (design §9). The rotation
-# records each leg x store restore on its own schedule; this check
-# reads those records only. A record that is missing, unreadable,
-# failed, or older than a quarter names the leg and the store, so a
-# stalled rotation cannot pass as a healthy mesh.
+# --- (g) class-B backup result + mesh restore-verification records -----------
+# Backup-verified is not restore-verified (design §9). The daily class-B
+# result is checked independently from the quarterly leg x store restore
+# receipts below; either failed backups or failed restores name their scope.
+if want_job mesh-class-b; then
+  # The daily class-B backup service persists its complete per-database
+  # outcome record before returning, including failed/retrying cohort
+  # members. The service result catches failures before a record can be
+  # written; the record names the databases whose exports or Restic
+  # snapshots failed. This is backup/failure visibility, separate from
+  # the quarterly restore-verification records below.
+  class_b_result="$(systemctl --user show -p Result --value turso-mesh-restic-class-b.service 2>/dev/null || true)"
+  if [ "$class_b_result" != "success" ]; then
+    complain "turso-mesh-restic-class-b: last run result '${class_b_result:-unknown}' is not success"
+  fi
+  if [ ! -f "$MESH_CLASS_B_RECORD" ]; then
+    complain "turso-mesh-restic-class-b: no run record at $MESH_CLASS_B_RECORD"
+  else
+    class_b_verdict="$(
+      RECORD="$MESH_CLASS_B_RECORD" NOW_EPOCH="$NOW_EPOCH" \
+        MAX_AGE_SEC=$((MESH_CLASS_B_MAX_AGE_HOURS * 3600)) SKEW_TOLERANCE_SEC="$SKEW_TOLERANCE_SEC" \
+        python3 - <<'PYEOF' 2>/dev/null
+import json, os
+from datetime import datetime, timezone
+try:
+    with open(os.environ["RECORD"], encoding="utf-8") as handle:
+        rec = json.load(handle)
+    generated = datetime.strptime(rec["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    outcomes = rec["outcomes"]
+    names = rec["databases"]
+    if (
+        rec.get("class") != "B"
+        or not isinstance(outcomes, dict)
+        or not isinstance(names, list)
+        or not all(isinstance(name, str) for name in names)
+        or len(names) != len(set(names))
+        or not set(names).issubset(outcomes)
+        or not all(isinstance(value, str) for value in outcomes.values())
+        or not isinstance(rec.get("ok"), bool)
+        or rec["ok"] != all(value == "ok" for value in outcomes.values())
+    ):
+        raise ValueError("invalid class-B run-record fields")
+except Exception:
+    print("unreadable")
+    raise SystemExit
+failed = [(name, outcomes[name]) for name in names if outcomes[name] != "ok"]
+if "__retention__" in outcomes and outcomes["__retention__"] != "ok":
+    failed.append(("__retention__", outcomes["__retention__"]))
+if not rec["ok"]:
+    if failed:
+        details = "; ".join(
+            "database=%s outcome=%s" % (json.dumps(name), json.dumps(reason))
+            for name, reason in failed
+        )
+        print("failed " + details)
+    else:
+        print("failed record is not ok but contains no failed outcome")
+    raise SystemExit
+age = int(os.environ["NOW_EPOCH"]) - int(generated.timestamp())
+if age < -int(os.environ["SKEW_TOLERANCE_SEC"]):
+    print(f"future generated_at={rec['generated_at']} is {-age}s ahead of now")
+elif age > int(os.environ["MAX_AGE_SEC"]):
+    print(f"stale generated_at={rec['generated_at']} age_hours={age // 3600}")
+else:
+    print("ok")
+PYEOF
+    )"
+    case "$class_b_verdict" in
+    ok) ;;
+    unreadable | "") complain "turso-mesh-restic-class-b: run record at $MESH_CLASS_B_RECORD is unreadable" ;;
+    *) complain "turso-mesh-restic-class-b: run record $class_b_verdict (threshold ${MESH_CLASS_B_MAX_AGE_HOURS}h)" ;;
+    esac
+  fi
+  if [ ! -f "$MESH_CLASS_B_LAST_SUCCESS_RECORD" ]; then
+    complain "turso-mesh-restic-class-b: no per-database freshness record at $MESH_CLASS_B_LAST_SUCCESS_RECORD"
+  else
+    class_b_freshness_verdict="$(
+      RECORD="$MESH_CLASS_B_LAST_SUCCESS_RECORD" NOW_EPOCH="$NOW_EPOCH" \
+        MAX_AGE_SEC=$((MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS * 3600)) SKEW_TOLERANCE_SEC="$SKEW_TOLERANCE_SEC" \
+        python3 - <<'PYEOF' 2>/dev/null
+import json, os
+from datetime import datetime, timezone
+try:
+    with open(os.environ["RECORD"], encoding="utf-8") as handle:
+        record = json.load(handle)
+    entries = record["databases"]
+    updated = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
+    if (
+        record.get("class") != "B"
+        or not isinstance(entries, dict)
+        or not entries
+        or updated.utcoffset() is None
+    ):
+        raise ValueError("invalid class-B freshness fields")
+    updated.timestamp()
+    parsed = []
+    for name, entry in entries.items():
+        if (
+            not isinstance(name, str)
+            or not name
+            or name in {"atlas", "fleet-platform", "fleet-queue"}
+            or not isinstance(entry, dict)
+            or set(entry) != {"last_success_at"}
+        ):
+            raise ValueError("invalid per-database freshness entry")
+        stamp = entry["last_success_at"]
+        if stamp is None:
+            parsed.append((name, None))
+            continue
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if when.utcoffset() is None:
+            raise ValueError("snapshot time has no timezone")
+        parsed.append((name, when.astimezone(timezone.utc).timestamp()))
+except Exception:
+    print("unreadable")
+    raise SystemExit
+
+now = int(os.environ["NOW_EPOCH"])
+never = sorted(name for name, timestamp in parsed if timestamp is None)
+if never:
+    oldest_name, oldest_time = never[0], None
+else:
+    oldest_name, oldest_time = max(parsed, key=lambda item: now - item[1])
+if oldest_time is None:
+    print("never_snapshot database=%s" % json.dumps(oldest_name))
+    raise SystemExit(1)
+age = now - int(oldest_time)
+if age < -int(os.environ["SKEW_TOLERANCE_SEC"]):
+    print("future_snapshot database=%s" % json.dumps(oldest_name))
+elif age > int(os.environ["MAX_AGE_SEC"]):
+    print("stale_snapshot database=%s age_hours=%d" % (json.dumps(oldest_name), age // 3600))
+else:
+    print("oldest_snapshot database=%s age_hours=%d" % (json.dumps(oldest_name), max(0, age) // 3600))
+PYEOF
+    )"
+    case "$class_b_freshness_verdict" in
+    unreadable | "") complain "turso-mesh-restic-class-b: per-database freshness record is unreadable" ;;
+    never_snapshot* | future_snapshot* | stale_snapshot*) complain "turso-mesh-restic-class-b: $class_b_freshness_verdict (threshold ${MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS}h)" ;;
+    oldest_snapshot*) printf 'OK turso-mesh-restic-class-b: %s\n' "$class_b_freshness_verdict" ;;
+    *) complain "turso-mesh-restic-class-b: per-database freshness record is invalid" ;;
+    esac
+  fi
+fi
+
+# The full leg x store matrix is intentionally independent from the daily
+# class-B run/failure check above. It remains disabled until its own receipts
+# are produced for every configured pair.
 if want_job mesh; then
   if [ ! -d "$MESH_RECORDS" ]; then
     complain "mesh restore verification: no records directory at $MESH_RECORDS"

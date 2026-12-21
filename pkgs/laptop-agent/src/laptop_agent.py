@@ -150,6 +150,165 @@ BIND_PORT = _parse_startup_int(
 )
 
 
+CLIENT_TRUST_STORE_VAR = "LAPTOP_AGENT_TLS_CLIENT_TRUST_STORE"
+_TRUST_STORE_SCHEMA = "fleet-cert-trust-store/v1"
+_BUNDLE_MANIFEST_SCHEMA = "fleet-cert-manifest/v1"
+_CLASSICAL_ANCHORS = "public/bundles/roots-classical.pem"
+
+
+def _active_client_anchors(store):
+    """The active classical anchors of a BT-2 trust store, as PEM text.
+
+    Mirrors `fleet_cert::trust::active_anchors` (the Rust brokers'
+    reader): the store's `store.json` must name an active version,
+    every file that version's bundle manifest lists must match its
+    recorded SHA-256 and size, and the manifest's content hash (over
+    the sorted `path:sha256` index) must equal the one the store
+    recorded at activation, so a drifted bundle fails closed. Raises
+    ValueError naming what is wrong.
+    """
+    root = Path(store)
+    try:
+        state = json.loads((root / "store.json").read_text())
+    except FileNotFoundError:
+        raise ValueError("no store.json; not a BT-2 trust store")
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read store.json: {e}")
+    if not isinstance(state, dict) or state.get("schema") != _TRUST_STORE_SCHEMA:
+        raise ValueError(f"store.json is not a {_TRUST_STORE_SCHEMA} state file")
+    active = state.get("active")
+    if not isinstance(active, dict):
+        raise ValueError(
+            "no active trust bundle in this store; "
+            "stage, acknowledge and activate one first"
+        )
+    version = active.get("version")
+    recorded = active.get("content_sha256")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < 1
+        or not isinstance(recorded, str)
+    ):
+        raise ValueError("store.json names an unusable active version")
+    bundle = root / "versions" / str(version)
+    try:
+        manifest = json.loads((bundle / "manifest.json").read_text())
+    except (OSError, ValueError) as e:
+        raise ValueError(f"active version {version} has no readable manifest.json: {e}")
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema") != _BUNDLE_MANIFEST_SCHEMA
+        or not isinstance(manifest.get("files"), list)
+    ):
+        raise ValueError(
+            f"active version {version} manifest is not {_BUNDLE_MANIFEST_SCHEMA}"
+        )
+    index = []
+    for entry in manifest["files"]:
+        rel = entry.get("path") if isinstance(entry, dict) else None
+        digest = entry.get("sha256") if isinstance(entry, dict) else None
+        size = entry.get("bytes") if isinstance(entry, dict) else None
+        if (
+            not isinstance(rel, str)
+            or not rel
+            or rel.startswith("/")
+            or ".." in rel.split("/")
+            or not isinstance(digest, str)
+            or not isinstance(size, int)
+        ):
+            raise ValueError(
+                f"active version {version} manifest has a malformed file entry"
+            )
+        try:
+            data = (bundle / rel).read_bytes()
+        except OSError as e:
+            raise ValueError(f"active version {version}: {rel} is unreadable ({e})")
+        if hashlib.sha256(data).hexdigest() != digest or len(data) != size:
+            raise ValueError(
+                f"active version {version}: {rel} does not match its manifest"
+            )
+        index.append((rel, digest))
+    content = hashlib.sha256(
+        "".join(f"{rel}:{digest}\n" for rel, digest in sorted(index)).encode()
+    ).hexdigest()
+    if content != recorded:
+        raise ValueError(
+            f"active trust bundle version {version} does not match its recorded "
+            "content (bundle drift); failing closed"
+        )
+    try:
+        pem = (bundle / _CLASSICAL_ANCHORS).read_text()
+    except OSError:
+        raise ValueError(
+            f"active trust bundle version {version} has no classical anchors"
+        )
+    if "-----BEGIN CERTIFICATE-----" not in pem:
+        raise ValueError(
+            f"active trust bundle version {version} classical anchors hold no certificate"
+        )
+    return pem
+
+
+def _is_internal_dns(name):
+    """The broker SAN rule for a DNS name (fleet_cert::profile)."""
+    host = name.removesuffix(".")
+    if "*" in name or host != host.lower() or len(host) > 253:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    if not host.endswith(".internal"):
+        return False
+    labels = host[: -len(".internal")]
+    if not labels:
+        return False
+    for label in labels.split("."):
+        if (
+            not label
+            or len(label) > 63
+            or label.startswith("-")
+            or label.endswith("-")
+            or any(
+                not (c.isascii() and (c.islower() or c.isdigit() or c == "-"))
+                for c in label
+            )
+        ):
+            return False
+    return True
+
+
+_TAILNET_NETS = (
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("fd7a:115c:a1e0::/48"),
+)
+
+
+def is_broker_client_leaf(peercert):
+    """Whether a verified peer certificate (ssl getpeercert() dict)
+    meets the `broker-client` SAN profile: at least one internal DNS
+    name, at least one tailnet IP, and nothing else of either kind.
+    The chain and the clientAuth purpose are checked by the handshake;
+    this is the profile rule the Rust brokers apply after it."""
+    dns, ips = [], []
+    for kind, value in (peercert or {}).get("subjectAltName", ()):
+        if kind == "DNS":
+            dns.append(value)
+        elif kind == "IP Address":
+            try:
+                ips.append(ipaddress.ip_address(value.strip()))
+            except ValueError:
+                return False
+    return (
+        bool(dns)
+        and bool(ips)
+        and all(_is_internal_dns(name) for name in dns)
+        and all(any(ip in net for net in _TAILNET_NETS) for ip in ips)
+    )
+
+
 def _tls_context_from_env():
     """Broker TLS Phase 1 for the daemon endpoint (BT-4, #14402).
 
@@ -163,11 +322,33 @@ def _tls_context_from_env():
     never starts and silently serves plaintext. Token auth is
     unchanged: the certificate is identity, the token is still the
     authorisation.
+
+    Phase 2 (BT-6, #14404): with LAPTOP_AGENT_TLS_CLIENT_TRUST_STORE
+    naming an active BT-2 trust store as well, the endpoint requests
+    an optional `broker-client` leaf on TLS connections, verified
+    against the store's active classical anchors, and logs its
+    fingerprint beside the token's hash on every request. A client
+    without a leaf is served as before; the token is still required
+    and a cert/token pairing is never denied in this phase. The store
+    without the endpoint's own leaf, or a store that cannot be read,
+    exits 3 like any other unusable TLS config.
+
+    Returns (context or None, whether Phase 2 client identity is on).
     """
     cert = (os.environ.get("LAPTOP_AGENT_TLS_CERT_FILE") or "").strip()
     key = (os.environ.get("LAPTOP_AGENT_TLS_KEY_FILE") or "").strip()
+    client_store = (os.environ.get(CLIENT_TRUST_STORE_VAR) or "").strip()
     if not cert and not key:
-        return None
+        if client_store:
+            print(
+                f"laptop-agent: {CLIENT_TRUST_STORE_VAR} is set without "
+                "LAPTOP_AGENT_TLS_CERT_FILE and LAPTOP_AGENT_TLS_KEY_FILE; "
+                "client identity needs the endpoint's TLS leaf",
+                file=sys.stderr,
+                flush=True,
+            )
+            sys.exit(3)
+        return None, False
     if not cert or not key:
         have, missing = (
             ("LAPTOP_AGENT_TLS_CERT_FILE", "LAPTOP_AGENT_TLS_KEY_FILE")
@@ -194,10 +375,26 @@ def _tls_context_from_env():
             flush=True,
         )
         sys.exit(3)
-    return ctx
+    if not client_store:
+        return ctx, False
+    try:
+        anchors = _active_client_anchors(client_store)
+        ctx.load_verify_locations(cadata=anchors)
+    except (ValueError, ssl.SSLError) as e:
+        print(
+            f"laptop-agent: {CLIENT_TRUST_STORE_VAR}={client_store!r} is unusable: {e}",
+            file=sys.stderr,
+            flush=True,
+        )
+        sys.exit(3)
+    # Request a client leaf, never require one (Phase 2). A presented
+    # leaf must still verify: OpenSSL checks the chain and, on the
+    # server side, the clientAuth purpose.
+    ctx.verify_mode = ssl.CERT_OPTIONAL
+    return ctx, True
 
 
-TLS_CONTEXT = _tls_context_from_env()
+TLS_CONTEXT, CLIENT_IDENTITY = _tls_context_from_env()
 # A TLS handshake must finish within this many seconds of the first
 # byte, so a stalled peer cannot hold a handler thread.
 TLS_HANDSHAKE_TIMEOUT = 10.0
@@ -300,10 +497,14 @@ TRIPS_FILE = STATE_DIR / "trips.jsonl"
 FLEET_CTX_PREFIX = "FLEET_CTX_"
 EXEC_PROCS = {}  # trip -> set[Popen] currently running for /exec
 EXEC_PROCS_LOCK = threading.Lock()
-# #5759: pending chmod modes for in-flight transfers, keyed by temp path.
-# A mode rides from /files/begin to /files/commit so it is applied to
-# the temp immediately before the atomic rename publishes it.
+# #5759: pending chmod modes and declared sizes for in-flight transfers,
+# keyed by temp path. Mode rides from /files/begin to /files/commit so
+# it is applied immediately before the atomic rename; size bounds every
+# write and must exactly match the verified temp at commit. On client
+# resume, /files/begin re-registers the same size after checking the
+# durable temp prefix.
 FILES_PENDING_MODES = {}
+FILES_PENDING_SIZES = {}
 FILES_PENDING_MODES_LOCK = threading.Lock()
 FILES_DELEGATION_USED_LOCK = threading.Lock()
 FILES_DELEGATION_USED_PATH = STATE_DIR / "files-delegation-used.json"
@@ -603,7 +804,10 @@ def _files_direct_endpoint(value):
         or parsed.query
         or parsed.fragment
     ):
-        return None, "destination_url must be a plain http(s) base URL without credentials or path"
+        return (
+            None,
+            "destination_url must be a plain http(s) base URL without credentials or path",
+        )
     tailnet = (
         isinstance(address, ipaddress.IPv4Address)
         and address in ipaddress.ip_network("100.64.0.0/10")
@@ -611,9 +815,11 @@ def _files_direct_endpoint(value):
         isinstance(address, ipaddress.IPv6Address)
         and address in ipaddress.ip_network("fd7a:115c:a1e0::/48")
     )
-    test_loopback = address is not None and address.is_loopback and os.environ.get(
-        "LAPTOP_AGENT_TEST_ALLOW_DIRECT_LOOPBACK"
-    ) == "1"
+    test_loopback = (
+        address is not None
+        and address.is_loopback
+        and os.environ.get("LAPTOP_AGENT_TEST_ALLOW_DIRECT_LOOPBACK") == "1"
+    )
     if not tailnet and not test_loopback:
         return None, "destination_url must be a tailnet address"
     default_port = 443 if parsed.scheme == "https" else 80
@@ -638,7 +844,9 @@ def _files_direct_post(destination_url, route, body):
     )
     try:
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        conn.request("POST", route, body=encoded, headers={"Content-Type": "application/json"})
+        conn.request(
+            "POST", route, body=encoded, headers={"Content-Type": "application/json"}
+        )
         response = conn.getresponse()
         raw = response.read(1 << 20)
         try:
@@ -648,7 +856,9 @@ def _files_direct_post(destination_url, route, body):
         if response.status != 200:
             return None, f"destination {route} returned HTTP {response.status}"
         if not isinstance(reply, dict) or reply.get("error"):
-            reason = reply.get("error") if isinstance(reply, dict) else "invalid response"
+            reason = (
+                reply.get("error") if isinstance(reply, dict) else "invalid response"
+            )
             return None, f"destination {route}: {reason}"
         return reply, None
     except (OSError, http.client.HTTPException) as e:
@@ -1780,6 +1990,33 @@ class Handler(BaseHTTPRequestHandler):
             pass
         return any(hmac.compare_digest(c, expected) for c in candidates)
 
+    def _log_pairing(self, precheck):
+        """BT-6 Phase 2: log the TLS client's certified identity beside
+        its token identity, as hashes only (never the raw token).
+        Only on TLS connections of an endpoint with client identity on;
+        it never changes the request's outcome."""
+        if not CLIENT_IDENTITY or not isinstance(self.connection, ssl.SSLSocket):
+            return
+        try:
+            der = self.connection.getpeercert(binary_form=True)
+        except (ValueError, OSError):
+            der = None
+        cert_id = hashlib.sha256(der).hexdigest() if der else "none"
+        given = self.headers.get("X-Agent-Token")
+        if given:
+            try:
+                raw = given.encode("latin-1")
+            except UnicodeEncodeError:
+                raw = given.encode("utf-8", "surrogateescape")
+            token_id = hashlib.sha256(raw).hexdigest()
+        else:
+            token_id = "missing"
+        print(
+            "laptop-agent: BT-6 client identity pairing "
+            f"cert_sha256={cert_id} token_sha256={token_id} precheck={precheck}",
+            flush=True,
+        )
+
     def _client_gone(self):
         """True once the client connection has died (EOF/error).
 
@@ -1842,7 +2079,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _do_GET(self):
-        if not self._authed():
+        authed = self._authed()
+        self._log_pairing("passed" if authed else "unauthorized")
+        if not authed:
             return self._send(401, {"error": "bad token"})
         path = urlparse(self.path)
         if path.path == "/health":
@@ -2046,7 +2285,13 @@ class Handler(BaseHTTPRequestHandler):
             "/files/delegated/write",
             "/files/delegated/commit",
         }
-        if not self._authed() and path not in delegated_routes:
+        authed = self._authed()
+        if authed:
+            self._log_pairing("passed")
+        elif path in delegated_routes:
+            self._log_pairing("delegated")
+        else:
+            self._log_pairing("unauthorized")
             return self._send(401, {"error": "bad token"})
         if path == "/exec":
             body = self._body()
@@ -2410,10 +2655,20 @@ class Handler(BaseHTTPRequestHandler):
         sha = body.get("sha256")
         if not isinstance(sha, str) or not sha:
             return {"error": "sha256 required"}
+        size = body.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            return {"error": "size must be a non-negative integer"}
         mode = body.get("mode")
         if not _files_mode_ok(mode):
             return {"error": "mode must be an integer in 0..0o7777"}
         temp = Path(files_temp_path(path, sha))
+        temp_key = str(temp)
+        with FILES_PENDING_MODES_LOCK:
+            previous_size = FILES_PENDING_SIZES.get(temp_key)
+            if previous_size is not None and previous_size != size:
+                return {
+                    "error": "declared size conflicts with the in-progress transfer"
+                }
         parent = temp.parent
         try:
             if not parent.exists():
@@ -2421,15 +2676,27 @@ class Handler(BaseHTTPRequestHandler):
             if not parent.is_dir():
                 return {"error": f"not a directory: {parent}"}
             # Resume: an existing temp for the same (path, sha) is kept
-            # and never truncated -- the client re-derives the name and
-            # stat()s it to learn where to resume.
+            # and never truncated. Its durable prefix must fit the new
+            # declaration; then this begin re-registers that declaration
+            # for the resumed writes and commit.
+            existing_size = temp.stat().st_size if temp.exists() else 0
+            if existing_size > size:
+                return {
+                    "error": f"existing transfer size {existing_size} exceeds declared size {size}"
+                }
             fd = os.open(temp, os.O_WRONLY | os.O_CREAT, 0o600)
             os.close(fd)
         except OSError as e:
             return {"error": f"begin {temp}: {e}"}
-        if mode is not None:
-            with FILES_PENDING_MODES_LOCK:
-                FILES_PENDING_MODES[str(temp)] = int(mode)
+        with FILES_PENDING_MODES_LOCK:
+            previous_size = FILES_PENDING_SIZES.get(temp_key)
+            if previous_size is not None and previous_size != size:
+                return {
+                    "error": "declared size conflicts with the in-progress transfer"
+                }
+            FILES_PENDING_SIZES[temp_key] = size
+            if mode is not None:
+                FILES_PENDING_MODES[temp_key] = int(mode)
         return {"ok": True}
 
     def _files_write(self, body):
@@ -2456,12 +2723,22 @@ class Handler(BaseHTTPRequestHandler):
         if len(data) > FILES_CHUNK_SIZE:
             return {"error": f"chunk exceeds {FILES_CHUNK_SIZE} bytes"}
         temp = Path(files_temp_path(path, sha))
+        with FILES_PENDING_MODES_LOCK:
+            declared_size = FILES_PENDING_SIZES.get(str(temp))
+        if declared_size is None:
+            return {"error": "begin required before write"}
         try:
             with open(temp, "r+b" if temp.exists() else "w+b") as f:
                 f.seek(0, os.SEEK_END)
                 have = f.tell()
                 if offset > have:
                     return {"error": "offset beyond end of temp"}
+                if have > declared_size:
+                    return {
+                        "error": f"existing transfer exceeds declared size {declared_size}"
+                    }
+                if offset + len(data) > declared_size:
+                    return {"error": f"write exceeds declared size {declared_size}"}
                 # Offset-idempotent: bytes already present must match a
                 # re-sent chunk (a resumed write replays the boundary
                 # chunk), and a genuine conflict is refused rather than
@@ -2480,8 +2757,8 @@ class Handler(BaseHTTPRequestHandler):
                 # write: a chunk fully interior to the temp (an
                 # identical replay of already-durable bytes) leaves the
                 # longer tail intact, so `have` wins (#14601).
-                size = max(have, offset + len(data))
-            return {"size": size}
+                durable_size = max(have, offset + len(data))
+            return {"size": durable_size}
         except OSError as e:
             return {"error": f"write {temp}: {e}"}
 
@@ -2494,6 +2771,10 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(sha, str) or not sha:
             return {"error": "sha256 required"}
         temp = Path(files_temp_path(path, sha))
+        with FILES_PENDING_MODES_LOCK:
+            declared_size = FILES_PENDING_SIZES.get(str(temp))
+        if declared_size is None:
+            return {"error": "begin required before commit"}
         if not temp.exists():
             return {"error": "no transfer in progress for this path and sha256"}
         try:
@@ -2504,9 +2785,18 @@ class Handler(BaseHTTPRequestHandler):
             # Keep the temp: the client surfaces the daemon's words and
             # a later attempt can resume or abort it.
             return {"error": "sha256 mismatch", "actual": actual}
-        size = temp.stat().st_size
+        try:
+            size = temp.stat().st_size
+        except OSError as e:
+            return {"error": f"stat {temp}: {e}"}
+        if size != declared_size:
+            # Keep the temp for a retry or /files/abort; never replace
+            # the destination with a payload of the wrong declared size.
+            return {
+                "error": f"transfer size {size} does not match declared size {declared_size}"
+            }
         with FILES_PENDING_MODES_LOCK:
-            mode = FILES_PENDING_MODES.pop(str(temp), None)
+            mode = FILES_PENDING_MODES.get(str(temp))
         try:
             if mode is not None:
                 os.chmod(temp, mode)
@@ -2516,6 +2806,9 @@ class Handler(BaseHTTPRequestHandler):
             _fsync_dir(Path(path).parent)
         except OSError as e:
             return {"error": f"commit {temp} -> {path}: {e}"}
+        with FILES_PENDING_MODES_LOCK:
+            FILES_PENDING_MODES.pop(str(temp), None)
+            FILES_PENDING_SIZES.pop(str(temp), None)
         return {"size": size, "sha256": actual}
 
     def _files_abort(self, body):
@@ -2529,6 +2822,7 @@ class Handler(BaseHTTPRequestHandler):
         temp = Path(files_temp_path(path, sha))
         with FILES_PENDING_MODES_LOCK:
             FILES_PENDING_MODES.pop(str(temp), None)
+            FILES_PENDING_SIZES.pop(str(temp), None)
         try:
             temp.unlink()
         except FileNotFoundError:
@@ -2581,13 +2875,17 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isfile(source):
             return {"error": f"source is not a regular file: {source}"}
         if st.st_size != size:
-            return {"error": f"source size changed: expected {size}, found {st.st_size}"}
+            return {
+                "error": f"source size changed: expected {size}, found {st.st_size}"
+            }
         try:
             actual_sha = _files_sha_file(Path(source))
         except OSError as e:
             return {"error": f"hash {source}: {e}"}
         if actual_sha != sha256:
-            return {"error": f"source hash changed: expected {sha256}, found {actual_sha}"}
+            return {
+                "error": f"source hash changed: expected {sha256}, found {actual_sha}"
+            }
 
         scope = {
             "capability": capability,
@@ -2619,13 +2917,17 @@ class Handler(BaseHTTPRequestHandler):
                         return {"error": error}
                     accepted = reply.get("size")
                     if not isinstance(accepted, int) or accepted < sent + len(chunk):
-                        return {"error": "destination did not durably accept the delegated chunk"}
+                        return {
+                            "error": "destination did not durably accept the delegated chunk"
+                        }
                     streamed_sha.update(chunk)
                     sent += len(chunk)
         except OSError as e:
             return {"error": f"read {source}: {e}"}
         if sent != size or streamed_sha.hexdigest() != sha256:
-            return {"error": "source changed during delegated transfer; destination was not committed"}
+            return {
+                "error": "source changed during delegated transfer; destination was not committed"
+            }
 
         committed, error = _files_direct_post(
             destination_url, "/files/delegated/commit", scope
@@ -2633,7 +2935,9 @@ class Handler(BaseHTTPRequestHandler):
         if error:
             return {"error": error}
         if committed.get("size") != size or committed.get("sha256") != sha256:
-            return {"error": "destination commit did not match the requested size and sha256"}
+            return {
+                "error": "destination commit did not match the requested size and sha256"
+            }
         return {"size": size, "sha256": sha256}
 
     def _files_copy(self, body):
@@ -2819,7 +3123,10 @@ class AgentServer(ThreadingHTTPServer):
     path, anything else is served as plaintext Phase 0 on the same
     port (rule M2) and logged, so adoption is visible before a later
     phase makes TLS mandatory. A failed handshake is logged and the
-    connection dropped; it never falls back to plaintext."""
+    connection dropped; it never falls back to plaintext. With client
+    identity on (BT-6 Phase 2), a verified client leaf that fails the
+    broker-client SAN profile is logged and dropped too, as the Rust
+    brokers do; a connection with no client leaf is served as before."""
 
     def __init__(self, address, handler, tls_context=None):
         self.tls_context = tls_context
@@ -2855,6 +3162,19 @@ class AgentServer(ThreadingHTTPServer):
                 flush=True,
             )
             return None
+        if CLIENT_IDENTITY:
+            try:
+                presented = tls.getpeercert()
+            except (ValueError, OSError):
+                presented = None
+            if presented and not is_broker_client_leaf(presented):
+                print(
+                    f"laptop-agent: TLS accept from {client_address[0]}: verified client "
+                    "certificate does not satisfy the broker-client profile",
+                    flush=True,
+                )
+                tls.close()
+                return None
         try:
             tls.settimeout(None)
             return super().finish_request(tls, client_address)
@@ -2922,7 +3242,12 @@ def main():
     srv = bind_with_retry(
         lambda: AgentServer((BIND_HOST, BIND_PORT), Handler, tls_context=TLS_CONTEXT)
     )
-    mode = "TLS (dual-accept, Phase 1)" if TLS_CONTEXT is not None else "plaintext"
+    if TLS_CONTEXT is None:
+        mode = "plaintext"
+    elif CLIENT_IDENTITY:
+        mode = "TLS (dual-accept, Phase 2 optional client identity)"
+    else:
+        mode = "TLS (dual-accept, Phase 1)"
     print(f"laptop-agent listening on {BIND_HOST}:{BIND_PORT} ({mode})", flush=True)
     srv.serve_forever()
 

@@ -1,6 +1,7 @@
 // render.ts split (#13051): shared primitives: escaping/formatting, page layout and nav, comment and action forms, session helpers, coverage strip, item briefs.
 // render.ts re-exports every public name from here; callers keep importing "./render.ts".
 
+import { esc } from "./esc.ts";
 import { executionStrip } from "./derive.ts";
 import { latestInFamily, newClientToken, type DashAction } from "./actions.ts";
 import { cardState, pendingVerb, type CardState } from "./card-state.ts";
@@ -38,14 +39,204 @@ import type { ItemBrief } from "./brief.ts";
 import type { AuthorIdentity } from "./registry.ts";
 import type { SearchResult } from "./search-view.ts";
 
-export function esc(s: unknown): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+export { esc };
+
+export interface UiCardOptions {
+  href: string;
+  title: string;
+  bodyHtml: string;
+  className?: string;
 }
+
+export interface UiFilterOption {
+  value: string;
+  label: string;
+}
+
+export interface UiFilterOptions {
+  action: string;
+  id: string;
+  name: string;
+  label: string;
+  value: string;
+  options: UiFilterOption[];
+  submitLabel: string;
+}
+
+export interface UiButtonOptions {
+  label: string;
+  type?: "button" | "submit";
+  primary?: boolean;
+  icon?: string;
+  iconOnly?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+  name?: string;
+  value?: string;
+  onceSubmit?: boolean;
+}
+
+export interface UiOperationFormOptions {
+  action: string;
+  operationKey: string;
+  buttonLabel: string;
+  primary?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+  className?: string;
+}
+
+export interface UiConfirmDialogOptions {
+  id: string;
+  triggerLabel: string;
+  confirmHref: string;
+  action: string;
+  operationKey: string;
+  target: string;
+  effect: string;
+  confirmLabel: string;
+}
+
+export interface UiResultStage {
+  label: string;
+  status: "delivered" | "pending" | "rejected" | "partial" | "unknown";
+}
+
+export interface UiResultOptions {
+  stages: UiResultStage[];
+}
+
+const uiButtonHtml = (options: UiButtonOptions): string => {
+  const label = options.label.trim();
+  if (!label) throw new Error("uiButton requires a non-empty accessible label");
+  const disabled = options.disabled || !!options.disabledReason;
+  const classes = ["ui-button", options.primary ? "ui-button-primary" : "", disabled ? "is-disabled" : ""]
+    .filter(Boolean)
+    .join(" ");
+  const reasonKey = (options.name ?? label)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const disabledReasonId = options.disabledReason ? `ui-disabled-reason-${reasonKey || "control"}` : "";
+  const icon = options.icon ? `<span aria-hidden="true">${esc(options.icon)}</span>` : "";
+  const text = options.iconOnly ? icon : `${icon}${icon ? " " : ""}${esc(label)}`;
+  return `<button type="${options.type ?? "submit"}" class="${classes}"${options.name ? ` name="${esc(options.name)}"` : ""}${options.value ? ` value="${esc(options.value)}"` : ""}${options.iconOnly ? ` aria-label="${esc(label)}"` : ""}${options.disabledReason ? ` aria-describedby="${disabledReasonId}"` : ""}${options.onceSubmit ? " data-once-submit" : ""}${disabled ? " disabled" : ""}>${text}</button>${options.disabledReason ? `<span class="ui-disabled-reason" id="${disabledReasonId}">${esc(options.disabledReason)}</span>` : ""}`;
+};
+
+/** Shared, native HTML components used by compact mobile work views. */
+export function uiCard(options: UiCardOptions): string {
+  const className = options.className ? ` ${esc(options.className)}` : "";
+  return `<article class="ui-card${className}"><h2><a class="ui-card-title" href="${esc(options.href)}">${esc(options.title)}</a></h2><div class="ui-card-body">${options.bodyHtml}</div></article>`;
+}
+
+export function uiFilter(options: UiFilterOptions): string {
+  const choices = options.options
+    .map(
+      (option) =>
+        `<option value="${esc(option.value)}"${option.value === options.value ? " selected" : ""}>${esc(option.label)}</option>`,
+    )
+    .join("");
+  return `<form class="ui-filter" method="get" action="${esc(options.action)}"><label for="${esc(options.id)}">${esc(options.label)}</label><select id="${esc(options.id)}" name="${esc(options.name)}">${choices}</select>${uiButtonHtml({ label: options.submitLabel, primary: true })}</form>`;
+}
+
+export function uiButton(options: UiButtonOptions): string {
+  return uiButtonHtml(options);
+}
+
+export function uiOperationForm(options: UiOperationFormOptions): string {
+  const className = options.className ? ` ${esc(options.className)}` : "";
+  return `<form class="ui-operation-form${className}" method="post" action="${esc(options.action)}" data-once><input type="hidden" name="operation_key" value="${esc(options.operationKey)}">${uiButtonHtml({ label: options.buttonLabel, primary: options.primary, disabled: options.disabled || !!options.disabledReason, disabledReason: options.disabledReason, onceSubmit: true })}</form>`;
+}
+
+export function uiConfirmDialog(options: UiConfirmDialogOptions): string {
+  const id = esc(options.id);
+  return `<a class="ui-confirm-trigger" href="${esc(options.confirmHref)}" data-ui-dialog-open="${id}" aria-haspopup="dialog" aria-controls="${id}">${esc(options.triggerLabel)}</a><dialog class="ui-confirm-dialog" id="${id}" aria-labelledby="${id}-title" aria-describedby="${id}-effect"><h2 id="${id}-title" data-ui-dialog-heading tabindex="-1">Confirm: ${esc(options.target)} — ${esc(options.effect)}</h2><p id="${id}-effect">${esc(options.effect)}</p><div class="ui-confirm-actions"><button type="button" class="ui-button" data-ui-dialog-cancel>Cancel</button><form method="post" action="${esc(options.action)}" data-once><input type="hidden" name="operation_key" value="${esc(options.operationKey)}">${uiButtonHtml({ label: options.confirmLabel, primary: true, onceSubmit: true })}</form></div></dialog>`;
+}
+
+export function uiStatusRegion(): string {
+  return `<div class="ui-status" role="status" aria-live="polite" aria-atomic="true"></div>`;
+}
+
+export function uiAlertRegion(message = ""): string {
+  return `<div class="ui-alert" role="alert" aria-live="assertive">${esc(message)}</div>`;
+}
+
+const UI_RESULT_WORDS: Record<UiResultStage["status"], string> = {
+  delivered: "Delivered",
+  pending: "Pending",
+  rejected: "Rejected",
+  partial: "Partial",
+  unknown: "Unknown",
+};
+
+export function uiResult(options: UiResultOptions): string {
+  const stages = options.stages
+    .map((stage) => {
+      const status = Object.hasOwn(UI_RESULT_WORDS, stage.status) ? stage.status : "unknown";
+      return `<li class="ui-result-stage ui-result-${status}"><span>${esc(stage.label)}</span><strong>${UI_RESULT_WORDS[status]}</strong></li>`;
+    })
+    .join("");
+  const partial = options.stages.some((stage) => stage.status === "partial") ? ' data-result-state="partial"' : "";
+  return `<ol class="ui-result" aria-label="Operation result"${partial}>${stages}</ol>`;
+}
+
+export function uiSkipLink(): string {
+  return `<a class="ui-skip-link" href="#main">Skip to main content</a>`;
+}
+
+/** Delegated behaviors keep the helpers script-free and work on fragments too. */
+export const UI_INTERACTION_SCRIPT = `<script>
+(() => {
+  if (window.__pmMobileUi) return;
+  window.__pmMobileUi = true;
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-once")) return;
+    if (form.dataset.submitting === "true") { event.preventDefault(); return; }
+    form.dataset.submitting = "true";
+    form.setAttribute("aria-busy", "true");
+    const submit = form.querySelector("[data-once-submit]");
+    if (submit instanceof HTMLButtonElement) submit.disabled = true;
+  }, true);
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const trigger = target.closest("[data-ui-dialog-open]");
+    if (trigger) {
+      const dialog = document.getElementById(trigger.getAttribute("data-ui-dialog-open") || "");
+      if (!(dialog instanceof HTMLDialogElement) || dialog.open) return;
+      event.preventDefault();
+      if (dialog.dataset.uiFocusLoop !== "true") {
+        dialog.dataset.uiFocusLoop = "true";
+        dialog.addEventListener("keydown", (keyEvent) => {
+          if (keyEvent.key !== "Tab") return;
+          const focusables = Array.from(dialog.querySelectorAll("a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"))
+            .filter((item) => item instanceof HTMLElement && item.getClientRects().length > 0);
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (!first || !last) return;
+          if (keyEvent.shiftKey && document.activeElement === first) {
+            keyEvent.preventDefault();
+            last.focus();
+          } else if (!keyEvent.shiftKey && document.activeElement === last) {
+            keyEvent.preventDefault();
+            first.focus();
+          }
+        });
+      }
+      dialog.addEventListener("close", () => trigger.focus(), { once: true });
+      dialog.showModal();
+      dialog.querySelector("[data-ui-dialog-heading]")?.focus();
+      return;
+    }
+    const cancel = target.closest("[data-ui-dialog-cancel]");
+    if (cancel) {
+      event.preventDefault();
+      cancel.closest("dialog")?.close();
+    }
+  });
+})();
+</script>`;
 
 export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -307,7 +498,7 @@ document.addEventListener("submit", async (ev) => {
   }
   const standingAuto = data.get("standingAuto");
   if (standingAuto) payload.standingAuto = standingAuto === "true";
-  const answersByQuestion = {};
+  const answersByQuestion = Object.create(null);
   for (const el of form.querySelectorAll("[name^='answers:']")) {
     if (el.disabled) continue;
     const qid = el.name.slice("answers:".length);
@@ -495,10 +686,10 @@ export function layout(
   return `<!doctype html>
 <html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · aggregator</title><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#161b22"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="PM Stack"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><script>try{var __pmTheme=localStorage.getItem('pm-theme');if(__pmTheme==='light'||__pmTheme==='dark')document.documentElement.setAttribute('data-theme',__pmTheme);}catch(e){}</script><link rel="stylesheet" href="/assets/app.css"><script type="module" src="/assets/datastar.js"></script></head>
-<body><nav class="navbar bg-base-200 shadow-md flex-wrap items-center gap-x-3 px-4">${links}${dropdown}<a class="badge prompt-unread" href="/chat" data-prompt-unread hidden>✉ <span data-prompt-unread-count>0</span> unread</a>${globalSearch()}${themeToggle()}</nav><main class="w-full">${chipsHtml}${body}
+<body>${uiSkipLink()}<nav class="navbar bg-base-200 shadow-md flex-wrap items-center gap-x-3 px-4">${links}${dropdown}<a class="badge prompt-unread" href="/chat" data-prompt-unread hidden>✉ <span data-prompt-unread-count>0</span> unread</a>${globalSearch()}${themeToggle()}</nav><main id="main" tabindex="-1" class="w-full">${chipsHtml}${body}
 ${promptDock}
 <div class="foot"><details class="srcdetail"><summary>source detail</summary>board: ${esc(provenance.board)} · roadmap: ${esc(provenance.roadmap)} · items: ${esc(provenance.items)} · comments: ${esc(provenance.comments)} · quota: ${esc(provenance.quota)} · usage: ${esc(provenance.usage)} · attention: ${esc(provenance.attention)} · orchestration: ${esc(provenance.orchestration)} · dns: ${esc(provenance.dns)} · registry: ${esc(provenance.registry)} · aa: ${esc(provenance.aa)}</details><span class="kbd-hint">${KEY_HINT}</span> · tailnet: <a href="${TAILNET_URL}">${TAILNET_URL.replace("http://", "")}</a></div>
-</main><script src="/assets/push-client.js?v=push-ux-2026-11-01" defer></script><script src="/assets/freshness-client.js?v=freshness-3976" defer></script><script src="/assets/prompt-badge.js?v=prompt-badge-2026-11-23" defer></script>${extra}${paletteHtml()}${KEYBOARD_SCRIPT}</body></html>`;
+</main><script src="/assets/push-client.js?v=push-ux-2026-11-01" defer></script><script src="/assets/freshness-client.js?v=freshness-3976" defer></script><script src="/assets/prompt-badge.js?v=prompt-badge-2026-11-23" defer></script>${extra}${paletteHtml()}${UI_INTERACTION_SCRIPT}${KEYBOARD_SCRIPT}</body></html>`;
 }
 
 /** Global search over board/roadmap subjects, linked refs, and the slice-2 sources (#1212): registry sessions, the DNS register, services, and tier items. */
@@ -645,6 +836,12 @@ export function authorOptionsHtml(identities: AuthorIdentity[]): string {
     .join("");
 }
 
+/** The first-visit token entry shared by standalone and per-card comment forms. */
+function operatorTokenControlHtml(): string {
+  return `<label>Operator token <span class="muted">(needed for verified Drew/Muse posts after setup; saved only in this browser)</span></label><input type="password" name="operatorToken" autocomplete="off" placeholder="Paste operator token when issued">
+<button type="button" data-forget-operator-token>Forget saved token</button>`;
+}
+
 export function commentFormHtml(objectRef: string, opts: CommentFormOpts): string {
   const ghRefs = opts.githubRefs ?? [];
   const authorOptions = authorOptionsHtml(opts.identities);
@@ -656,8 +853,7 @@ export function commentFormHtml(objectRef: string, opts: CommentFormOpts): strin
     : "";
   return `<form class="cform" data-object="${esc(objectRef)}">
 <label>Comment as</label><select name="author" data-author-picker>${authorOptions}</select>
-<label>Operator token <span class="muted">(needed for verified Drew/Muse posts after setup; saved only in this browser)</span></label><input type="password" name="operatorToken" autocomplete="off" placeholder="Paste operator token when issued">
-<button type="button" data-forget-operator-token>Forget saved token</button>
+${operatorTokenControlHtml()}
 <label>Kind</label><div class="kinds">
 <label><input type="radio" name="kind" value="note" checked> Note — read when this is next picked up</label>
 <label><input type="radio" name="kind" value="message"> ✉ Message to Muse — the orchestrator triages it on its next pass</label>
@@ -793,10 +989,17 @@ export interface ActionFormOpts {
   disabledReason?: string;
 }
 
-/** Stable DOM id for one card, from its object ref (#1444 fragments
- *  patch sections; #1443's in-place feedback finds cards by ref). */
-export function cardDomId(objectRef: string): string {
-  return `card-${objectRef.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+/** DOM identity belongs to a semantic render occurrence, not the action
+ * object. Section + ancestor refs stay stable across sorting, while the
+ * same object in another section/path must not be stolen by a morph.
+ * Fixed-width UTF-16 encoding is injective (including punctuation and
+ * lone surrogates) and uses only selector-safe characters. Never use
+ * this ID as an action/comment objectRef. */
+export function cardDomId(objectRef: string, occurrence: readonly string[]): string {
+  return `card-${JSON.stringify([occurrence, objectRef])
+    .split("")
+    .map((unit) => unit.charCodeAt(0).toString(16).padStart(4, "0"))
+    .join("")}`;
 }
 
 /** The card's action history (#1445): every recorded action with its
@@ -849,6 +1052,7 @@ export function cardCommentHtml(
   return `<div class="cbox"><details><summary>💬 Comments for the orchestrator${comments?.length ? ` (${comments.length})` : ""}</summary>${list}<form class="cform" data-object="${esc(objectRef)}"${ghRef ? ` data-ghref="${esc(ghRef)}"` : ""}>
 <input type="hidden" name="kind" value="message">
 <label>Comment as</label><select name="author" data-author-picker>${authorOptions}</select>
+${operatorTokenControlHtml()}
 <label>Comment</label><textarea name="body" rows="2" required placeholder="Note for the orchestrator…"></textarea>
 <div class="kinds">${ghBox}</div>
 <button type="submit">Send comment</button><div class="err"></div></form></details></div>`;
@@ -1249,15 +1453,26 @@ export function needsUserFormsHtml(
   if (d) {
     const autoBlocked = item.whyUser === "access" || item.whyUser === "policy";
     const expired = proposalExpired(d, now);
+    // A pending request supersedes the published mode for duplicate-control
+    // purposes, but leaves the published mode available as a correction.
+    const pendingDelegation = cs.pending.filter((action) => action.verb === "delegate").at(-1);
+    const rawPendingMode = pendingDelegation?.payload.mode;
+    const pendingMode: DelegationMode | undefined =
+      rawPendingMode === "user" || rawPendingMode === "first-pass" || rawPendingMode === "auto"
+        ? rawPendingMode
+        : undefined;
     const modeButton = (mode: DelegationMode, label: string) => {
       if (mode === "auto" && autoBlocked)
         return `<span class="aform"><button type="button" disabled>Delegate: Auto</button><span class="why">${esc(WHY_USER_LABELS[item.whyUser!])} items can never be auto-delegated — they stay with you.</span></span>`;
-      const current = d.mode === mode && !(expired && mode === "first-pass");
+      const publishedCurrent = d.mode === mode && !(expired && mode === "first-pass");
+      const pending = pendingMode === mode;
+      const disabled = pending || (!pendingMode && publishedCurrent);
+      const suffix = pending ? " (pending)" : publishedCurrent ? " (current)" : "";
       return aformHtml({
         kind: "triage",
         verb: "delegate",
         objectRef,
-        inner: `<input type="hidden" name="mode" value="${esc(mode)}"><button type="submit"${current ? " disabled" : ""}>${esc(label)}${current ? " (current)" : ""}</button>`,
+        inner: `<input type="hidden" name="mode" value="${esc(mode)}"><button type="submit"${disabled ? " disabled" : ""}>${esc(label)}${suffix}</button>`,
       });
     };
     forms.push(

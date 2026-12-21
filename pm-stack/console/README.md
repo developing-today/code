@@ -326,7 +326,8 @@ How it is made, for adding to it:
 - Each choice is **one attribute on the root element** (`data-theme`,
   `data-font`, `data-size`, `data-space`, `data-corners`, `data-motion`),
   put there by `public/look.js`. Nothing writes a style, so the page's
-  content policy stays `default-src 'self'`.
+  content policy stays `default-src 'self'` (with one more origin for
+  reads only: the laptop's tailnet name, for the read fallback).
 - **A new theme** is a block of thirteen colours in `public/themes.css`
   and a line in `THEMES` in `public/look.js`. The tests hold every theme
   to the contrast rules written at the top of `themes.css`, so one that
@@ -339,6 +340,16 @@ How it is made, for adding to it:
   and gaps through `--space`, corners through `--round`, edges through
   `--edge`. A rule that writes its own colour or a bare pixel padding
   fails a test.
+- **The look sweep** (`scripts/look-sweep.mjs`) draws every route at 412
+  and 1280 wide in Black, High contrast dark, Paper and Slate, at the
+  smallest text with the tightest spacing and the largest with the
+  airiest, and measures each render: the page wider than the window,
+  anything past the edge, text cut off, text below WCAG AA, a row that
+  scrolls sideways with things out of sight, a control something covers,
+  and console errors. Run it against `bun run scripts/demo.ts 4950`; it
+  writes `look-sweep.json`. `PLANT=1` and `OLDSEG=1` plant defects so you
+  can see the checks fail. Rows of choices (`.seg`) wrap and never
+  scroll, because a scrolling row hid its last choices.
 
 ### Trends
 
@@ -635,23 +646,23 @@ the route if the console does not come up with its sign-in settings.
 
 ## Configuration
 
-| Variable                                                  | Default                                            | Meaning                                               |
-| --------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------- |
-| `PM_CONSOLE_PORT`, `PM_CONSOLE_BIND`                      | `4872`, `127.0.0.1`                                | Listener; the address must be loopback                |
-| `PM_CONSOLE_OWNER_EMAILS`                                 | none (nobody)                                      | Comma-separated owner addresses                       |
-| `PM_CONSOLE_ACCESS_TEAM_DOMAIN`, `PM_CONSOLE_ACCESS_AUD`  | unset                                              | The Access issuer; set together                       |
-| `PM_CONSOLE_ISSUERS_FILE`                                 | unset                                              | JSON list of further issuers                          |
-| `PM_CONSOLE_CERT_NAMES`                                   | none                                               | Certificate common names that are the owner           |
-| `PM_CONSOLE_DASHBOARD_URL`                                | `http://127.0.0.1:4870`                            | The dashboard behind the gate; loopback, or empty     |
-| `PM_CONSOLE_UNITS`, `PM_CONSOLE_PROTECTED_UNITS`          | the stack's units                                  | Units the console manages; units it will not stop     |
-| `PM_CONSOLE_ANDROID_PACKAGE`, `PM_CONSOLE_ANDROID_SHA256` | `today.developing.pmconsole`, none                 | The Android app's identity in the asset-links file    |
-| `PM_CONSOLE_ANDROID_APK`                                  | `~/.local/state/pm-console/android/pm-console.apk` | The signed build the console hands to the owner       |
-| `PM_CONSOLE_DEVICES_FILE`                                 | `~/.local/state/pm-console/devices.json`           | Linked phones (hashes of their tokens)                |
-| `PM_CONSOLE_EDGE_URL`                                     | unset (reports to nobody)                          | The public address the edge answers on, `https://`    |
-| `PM_CONSOLE_EDGE_KEY_FILE`, `PM_CONSOLE_EDGE_DONE_FILE`   | `edge-key.json`, `edge-done.json` in the state dir | This host's signing key; what it ran for the edge     |
+| Variable                                                  | Default                                            | Meaning                                                 |
+| --------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
+| `PM_CONSOLE_PORT`, `PM_CONSOLE_BIND`                      | `4872`, `127.0.0.1`                                | Listener; the address must be loopback                  |
+| `PM_CONSOLE_OWNER_EMAILS`                                 | none (nobody)                                      | Comma-separated owner addresses                         |
+| `PM_CONSOLE_ACCESS_TEAM_DOMAIN`, `PM_CONSOLE_ACCESS_AUD`  | unset                                              | The Access issuer; set together                         |
+| `PM_CONSOLE_ISSUERS_FILE`                                 | unset                                              | JSON list of further issuers                            |
+| `PM_CONSOLE_CERT_NAMES`                                   | none                                               | Certificate common names that are the owner             |
+| `PM_CONSOLE_DASHBOARD_URL`                                | `http://127.0.0.1:4870`                            | The dashboard behind the gate; loopback, or empty       |
+| `PM_CONSOLE_UNITS`, `PM_CONSOLE_PROTECTED_UNITS`          | the stack's units                                  | Units the console manages; units it will not stop       |
+| `PM_CONSOLE_ANDROID_PACKAGE`, `PM_CONSOLE_ANDROID_SHA256` | `today.developing.pmconsole`, none                 | The Android app's identity in the asset-links file      |
+| `PM_CONSOLE_ANDROID_APK`                                  | `~/.local/state/pm-console/android/pm-console.apk` | The signed build the console hands to the owner         |
+| `PM_CONSOLE_DEVICES_FILE`                                 | `~/.local/state/pm-console/devices.json`           | Linked phones (hashes of their tokens)                  |
+| `PM_CONSOLE_EDGE_URL`                                     | unset (reports to nobody)                          | The public address the edge answers on, `https://`      |
+| `PM_CONSOLE_EDGE_KEY_FILE`, `PM_CONSOLE_EDGE_DONE_FILE`   | `edge-key.json`, `edge-done.json` in the state dir | This host's signing key; what it ran for the edge       |
 | `PM_CONSOLE_ENROLL_CODE`                                  | unset                                              | A code from Machines, to enroll this machine's key once |
-| `PM_CONSOLE_MACHINE`                                      | the host's own name                                | What this machine is called where machines are listed |
-| `PM_CONSOLE_REPO`, `PM_CONSOLE_QUEUE`                     | `developing-today/code`, `repo-health-code-pilot`  | What it operates on                                   |
+| `PM_CONSOLE_MACHINE`                                      | the host's own name                                | What this machine is called where machines are listed   |
+| `PM_CONSOLE_REPO`, `PM_CONSOLE_QUEUE`                     | `developing-today/code`, `repo-health-code-pilot`  | What it operates on                                     |
 
 A malformed port, a listen address or dashboard address that is not
 loopback, an edge address that is not plain `https://host`, or a

@@ -64,9 +64,7 @@ export class WatermarkCoordinator {
       const { value, outcome } = applyWatermark(this.current(), incoming);
       if (outcome === "ignored-lower") {
         // §5.1: a lower value reaching the Worker is ignored and logged.
-        console.log(
-          `atlas watermark: ignoring lower corpus_watermark ${String(incoming)} (keeping ${String(value)})`,
-        );
+        console.log(`atlas watermark: ignoring lower corpus_watermark ${String(incoming)} (keeping ${String(value)})`);
       }
       if (outcome === "advanced") {
         this.state.storage.sql.exec(

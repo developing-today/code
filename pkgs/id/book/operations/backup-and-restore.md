@@ -78,7 +78,7 @@ Keys have their own export path, separate from file copying: `id key export <OUT
 
 1. Install an `id` binary of a build that reads the backed-up formats. Format versions are real constraints here: an event store at `id.events.store.v9` is read by a binary that knows v9 (v8 is also accepted by the current code); a world journal written in a newer format than the binary reads fails `journal check`. An old store binary is a known failure shape in the other direction too; see [Troubleshooting](troubleshooting.md).
 2. Place the copied data directory where the restored node will run, with the hidden files intact and the key files access-controlled.
-3. Do not restore `.iroh-serve.lock` as a live lock. If a copied lock file is present and no serve is running, the surveys record no code path that clears or ignores a stale lock; that gap is listed in [Troubleshooting](troubleshooting.md) as unverified. **Unverified:** whether a leftover lock blocks the next serve or the REPL's mode detection only.
+3. Do not restore `.iroh-serve.lock` as a live lock. A valid copied lock is reclaimed only when the local liveness probe identifies its recorded owner as dead. A copied PID may name an unrelated live local process, an old lock may lack a start time, a malformed lock cannot be parsed, and non-Unix platforms do not reclaim automatically. Before starting the restored node, stop or prevent concurrent starts, confirm no process owns the restored data directory, then remove the copied `.iroh-serve.lock` only; leave `.iroh-serve.lock.guard` intact. See [Troubleshooting](troubleshooting.md) for the stale-lock path and its manual-removal fallback.
 4. Start the node pointed at the restored directory:
 
 ```text
@@ -97,7 +97,7 @@ A world host (`id host`) can write one world to a single signed file and restore
 2. With the host running (`id host run <ROOT>`, or a node serving the root with `id serve --world-host`, whose root is `.id-worlds` under its data directory), start the world, because only a world the host holds live can be exported: `id host start <ROOT> <WORLD>`.
 3. Write the export: `id host export <ROOT> <WORLD> <FILE>`. The command refuses a `<FILE>` that already exists, writes to a hidden partial file first and renames it into place only when the whole export is on disk.
 4. Copy `<FILE>` to the machine that will host the world.
-5. Restore it: `id host import <NEW_ROOT> <FILE> --source <KEY_HEX>`, with the hex from step 1. The import refuses a file signed by another key, a file with a changed or missing byte, a cut file, and a world name already recorded in `<NEW_ROOT>`. Nothing is written into the root unless every check passes; a failed import leaves no world directory behind.
+5. Restore it: `id host import <NEW_ROOT> <FILE> --source <KEY_HEX>`, with the hex from step 1. The import refuses a file signed by another key, a file with a changed or missing byte, a cut file, a world name already recorded in `<NEW_ROOT>`, and — under the [world-archive contract](../design/world-archive-contract.md) §3.4 — an export of a world that was deleted from `<NEW_ROOT>`, when the root's deletion tombstone stands at or beyond the export's journal head: deletion is not undone by restoring the deleted world, or an earlier state of it, into the root that deleted it. Nothing is written into the root unless every check passes; a failed import leaves no world directory behind.
 6. Run a host on the new root (`id host run <NEW_ROOT>`), start the restored world with `id host start <NEW_ROOT> <WORLD>` and run `id host inspect <NEW_ROOT> <WORLD>` to confirm it opens.
 
 ```text
@@ -111,6 +111,16 @@ id host start hosts/b alpha
 ```
 
 `export` talks to the running host through its control socket. `import` uses the socket when a host is running on the target root and writes the root directly when none is. The restored world carries its journal, its directory and its module files, and its journal bytes are identical to the source's.
+
+### Moving a world for good: migrate-out
+
+`export` copies a world while it keeps serving, so the copy goes stale as soon as the source takes another write. To move a world from one host to another for good (#20627), use `id host migrate-out <ROOT> <WORLD> <FILE>` on the source host instead of steps 2 and 3. It stops the world, records it archived so nothing wakes or writes it, and exports it, so the file holds every write the source ever accepted. The source records the handoff and refuses to `restore` the world afterwards. Then copy the file and import it on the target as in steps 4 to 6.
+
+- **A transfer failed:** run `migrate-out` again with a new file name. It exports the same journal head again.
+- **The move is called off:** run `id host abort-migration <ROOT> <WORLD>` on the source, and only if the target never imported the world. The source then serves it again.
+- **The move is done:** keep the archived world on the source as a cold copy, or delete it with `id host delete-world`.
+
+People and apps that reach the world by the old host's address need the new address; nothing in the world records which host serves it.
 
 ## Scheduled snapshots of hosted worlds
 
@@ -138,8 +148,70 @@ Every attempt, pass or fail, is appended as one JSON line to `<ROOT>/.drills.jso
 
 Drills run when the operator runs them; a built-in schedule is not built yet (#13744), so run them from your own timer. `id host drill-all <ROOT>` is the entrypoint a timer should invoke: it drills every world the host file records, records every attempt, keeps going past a failed world, and exits non-zero naming the worlds whose drills failed.
 
-`id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>]` is the alarm for when no recent drill has passed. It reads `.drills.jsonl` and prints one line per world (every world the host file records, or just `<WORLD>`): `fresh` or `stale`, how long ago the newest passing drill finished, and how long ago the newest attempt finished and how it ended. A world is fresh when a drill passed within `--max-age` (default `7d`); a later failed drill is shown but does not cancel a pass still inside the window. It exits non-zero and names the stale worlds when any world has no recent pass, including one that has never been drilled, so a monitor can run it on its own schedule. It only reads the record and never runs a drill.
+`id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>]` is the alarm for when no recent drill has passed. It reads `.drills.jsonl` and prints one line per world (every world the host file records, plus every world a deletion tombstone names, or just `<WORLD>`): `fresh` or `stale`, how long ago the newest passing drill finished, and how long ago the newest attempt finished and how it ended. A world is fresh when a drill passed within `--max-age` (default `7d`); a later failed drill is shown but does not cancel a pass still inside the window. It exits non-zero and names the stale worlds when any world has no recent pass, including one that has never been drilled, so a monitor can run it on its own schedule. It only reads the record and never runs a drill. A deleted world reads `deleted`, not `stale`, and never fails the alarm.
+
+### Preview a drill plan without running anything
+
+The [offline drill-plan example](../../crates/id-worlds/examples/drill_plan_preview.rs)
+lets you check the cadence and per-run cap using a synthetic JSON fixture. It
+does not open a host data root, read keys, install a timer, or run a drill.
+For example, save the following as `pkgs/id/drill-preview.json` in a
+disposable checkout or scratch branch you will dispatch:
+
+```json
+{"now_secs":1000000,"worlds":["alpha","beta"],"records":[],"max_per_run":1}
+```
+
+Run the example with Fleet on the ref containing that synthetic file:
+
+```sh
+ref=YOUR_PUSHED_SHA
+fleet queue dispatch --repo developing-today/code --ref "$ref" \
+  --command 'nix develop --accept-flake-config ./pkgs/id --command bash -c "cd pkgs/id && CARGO_INCREMENTAL=0 cargo run --locked -p id-worlds --example drill_plan_preview -- drill-preview.json"' \
+  --dispatch --json
+```
+
+This fixture recommends `alpha` under `run_now` and puts `beta` under
+`deferred` because the cap is one. `next_run_at_secs` is `1000000`: the
+planner has work due at the fixture clock. With no work due it reports the
+soonest upcoming timestamp, or `null` when nothing remains to schedule.
+`drills_started` is always zero. A preview is not evidence that any backup
+is restorable.
+
+## What a recovery check proves
+
+Use the check that matches the failure you are preparing for. A passing
+in-place reopen, a simulated storage fault, and a restore from another host
+answer different questions.
+
+| Failure to cover | Evidence to collect | What a pass does not establish |
+| --- | --- | --- |
+| Local redb process or storage failure | Replay the [redb fault corpus](../../tests/crash/main.rs) or reopen a stopped fixture. Compare the last acknowledged operations with the recovered prefix. The fault harness varies which unsynced writes survive, rather than merely restarting cleanly. | Recovery of files that disappeared with the machine, or safety on every physical device. |
+| Portable world recovery | Use the [host drill](#checking-that-a-hosted-world-restores-restore-drills) for a local replay comparison. For loss of a machine, restore the retained signed export on a fresh permitted host and compare its journal fingerprint and expected objects with a saved inventory. | A different backend's physical WAL or the contents of worlds outside the export. |
+| A genuine SQLite WAL database used by an adapter | Use a consistent SQLite-aware backup and run a separate restore drill at a recorded recovery point. SQLite documents that [the WAL is part of the database state](https://www.sqlite.org/wal.html); copying the main file alone is not proof of a consistent recovery. | An equivalent off-box recovery point for redb or a reason to change the hosted backend choice. |
+
+Prioritize an isolated off-box restore over changing engines. Record the
+export's revision or frontier, last acknowledged operation, restored
+fingerprint and the location tested. If the artifact is missing or only the
+source reopened, mark off-box recovery as unverified. The
+[ID operations research plan](../research/research-operations.md) tracks the
+broader cross-backend comparison.
+
+## Deleting one hosted world
+
+`id host delete-world <ROOT> <WORLD>` deletes a world everywhere the host holds it, under the [world-archive contract](../design/world-archive-contract.md) §3. It first exports the live journal, signed by the host key, and appends the deletion tombstone — the world's identity, journal head and journal digest from that export's manifest — to `.drills.jsonl`; a deletion that cannot record its tombstone does not proceed. Then it removes every snapshot set the host holds for the world, the world's live directory, and the host file's record of it. The drill record is only ever appended to, so the audit trail shows the world was drilled, then deleted, in that order. Exports the owner copied off the host are outside its reach; the tombstone is the contract's answer for those copies. Like the drills, it acts on the data root directly: stop the host first.
 
 ## The hosted edition
 
 There is nothing for an operator to back up in the hosted edition today, because there is no deployed hosted service: the Worker package is a local-only scaffold (see [Running a node: serve, worlds and the hosted edition](services.md)). Inside that scaffold, a user's data would live in one `UserDO` Durable Object (SQLite tables at schema version `3`) with blob bytes in the per-jurisdiction R2 bindings (`BLOBS_US`, `BLOBS_EU`, `BLOBS_FEDRAMP` — `src/routing.ts` chooses the bucket from the authoritative jurisdiction), and the `UserDO` exposes a `GET /v1/export` route that returns the full key-value and blob index export. **Unverified as a restore path:** the surveys record the export route and no corresponding import or restore route in the Worker. Do not describe hosted export as hosted backup and restore.
+
+## Packaging one permitted snapshot for preservation
+
+For a snapshot already authorized for export, the repository's Python 3 wrapper writes a new BagIt 1.0 directory. It streams only the selected file. ID signatures, BLAKE3 identities, and the original encoding remain inside the unchanged payload. From the repository root:
+
+```sh
+python3 pkgs/id/scripts/bagit_snapshot.py permitted-snapshot.idbundle export.bag
+(cd export.bag && sha256sum -c manifest-sha256.txt && sha512sum -c manifest-sha512.txt)
+```
+
+A recipient can also validate the directory with an independent BagIt reader. Read `data/snapshot` with the original ID importer and apply its usual authorization, signing-key and deletion-tombstone checks. BagIt checks transport fixity. It adds no encryption or sender authentication. For an archive leaving the host's custody, wrap it for the recipient first as described in the [world archive contract](../design/world-archive-contract.md). [BagIt format, RFC 8493](https://www.rfc-editor.org/rfc/rfc8493)

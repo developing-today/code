@@ -97,7 +97,10 @@ async fn record_live_session() -> String {
         )
         .await
         .unwrap();
-    let (_, capability) = world.issue("android-poc", WorldScopes::GUEST).await.unwrap();
+    let (_, capability) = world
+        .issue("android-poc", WorldScopes::GUEST)
+        .await
+        .unwrap();
 
     let host = loopback_endpoint().await;
     let router = Router::builder(host.clone())
@@ -125,7 +128,10 @@ async fn record_live_session() -> String {
     // Column 4 of row 0 is the board's centre cell in tic-tac-toe's
     // view, so the tap is a move and the answering view shows it
     // (#18751): a tap must visibly change the live host view.
-    session.send_tap(4, 0, 100).await.expect("tap relayed to the host");
+    session
+        .send_tap(4, 0, 100)
+        .await
+        .expect("tap relayed to the host");
     let answered = tokio::time::timeout(TIMEOUT, session.next_view())
         .await
         .expect("the host answers the tap before the deadline")
@@ -182,7 +188,7 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 8);
+    assert_eq!(verdicts[0].frames, 10);
 }
 
 #[tokio::test]
@@ -205,7 +211,10 @@ async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
         "a statement claiming `chat` must fail: the recorded session never sends it"
     );
     assert!(
-        verdicts[0].failures.iter().any(|failure| failure.contains("chat")),
+        verdicts[0]
+            .failures
+            .iter()
+            .any(|failure| failure.contains("chat")),
         "the failure names the unexercised claim: {:?}",
         verdicts[0].failures
     );

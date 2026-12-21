@@ -159,10 +159,10 @@ Per-query sizes, measured:
 Volume and repeats, measured: **240 queries/day** mean over the 11 active days; **29 distinct queries in 2,640 records — a 98.9% repeat rate** (the top query alone is 54% of the stream). Repeats cost nothing for embeds, so the all-distinct bound overstates embed cost by ~90× at the measured rate.
 
 | Queries per day | Archived answers per year (zstd, measured 506 B each) | Query embeds per year (measured 1.1% distinct, 3.3 KB each) | Index rows per year (D1, estimate) | Raw traces per year, uncompressed (measured mean 2,989 B) |
-| --------------- | ----------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------- | ---------------------------------------------------------- |
-| 100             | about 18 MB                                           | about 1.3 MB                                                 | about 11 MB                        | about 109 MB                                               |
-| 1,000           | about 185 MB                                          | about 13 MB                                                  | about 110 MB                       | about 1.1 GB                                               |
-| 10,000          | about 1.85 GB                                         | about 133 MB                                                 | about 1.1 GB                       | about 10.9 GB                                              |
+| --------------- | ----------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------- |
+| 100             | about 18 MB                                           | about 1.3 MB                                                | about 11 MB                        | about 109 MB                                              |
+| 1,000           | about 185 MB                                          | about 13 MB                                                 | about 110 MB                       | about 1.1 GB                                              |
+| 10,000          | about 1.85 GB                                         | about 133 MB                                                | about 1.1 GB                       | about 10.9 GB                                             |
 
 Reading the measured table: the §4.4 conclusion stands, strengthened — archived answers forever is cheaper than estimated at every volume, query embeds are two orders of magnitude under their all-distinct bound at the measured repeat rate, and the raw trace layer is still the expensive layer, though ~30× cheaper than the worst-case estimate.
 

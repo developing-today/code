@@ -260,7 +260,9 @@ fn batch_for(rows: &[VfsRow], generation: &str) -> Result<RecordBatch, SnapshotE
         text(&|row| &row.sidecar_ref),
         Arc::new(Int64Array::from(asserted_generation)),
         opt_text(&|row| &row.tombstone_ref),
-        Arc::new(StringArray::from_iter_values(rows.iter().map(|_| generation))),
+        Arc::new(StringArray::from_iter_values(
+            rows.iter().map(|_| generation),
+        )),
     ];
     Ok(RecordBatch::try_new(Arc::new(snapshot_schema()), columns)?)
 }
@@ -336,7 +338,10 @@ pub struct SnapshotRow {
     pub generation: String,
 }
 
-fn column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a StringArray, SnapshotError> {
+fn column<'a>(
+    batch: &'a RecordBatch,
+    name: &'static str,
+) -> Result<&'a StringArray, SnapshotError> {
     let index = COLUMNS
         .iter()
         .position(|column| *column == name)
@@ -354,7 +359,10 @@ fn column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a StringAr
         })
 }
 
-fn int_column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a Int64Array, SnapshotError> {
+fn int_column<'a>(
+    batch: &'a RecordBatch,
+    name: &'static str,
+) -> Result<&'a Int64Array, SnapshotError> {
     let index = COLUMNS
         .iter()
         .position(|column| *column == name)
@@ -372,7 +380,11 @@ fn int_column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a Int6
         })
 }
 
-fn required(array: &StringArray, index: usize, name: &'static str) -> Result<String, SnapshotError> {
+fn required(
+    array: &StringArray,
+    index: usize,
+    name: &'static str,
+) -> Result<String, SnapshotError> {
     if array.is_null(index) {
         return Err(SnapshotError::Column {
             column: name,
@@ -380,6 +392,23 @@ fn required(array: &StringArray, index: usize, name: &'static str) -> Result<Str
         });
     }
     Ok(array.value(index).to_owned())
+}
+
+/// Reads a non-nullable `i64` column's value as `u64`. `value()` does
+/// not consult the null bitmap, so a NULL slot would otherwise come
+/// back as whatever the values buffer holds (#20420).
+fn required_u64(
+    array: &Int64Array,
+    index: usize,
+    name: &'static str,
+) -> Result<u64, SnapshotError> {
+    if array.is_null(index) {
+        return Err(SnapshotError::Column {
+            column: name,
+            problem: "is NULL in a non-nullable column".to_owned(),
+        });
+    }
+    to_u64(name, array.value(index))
 }
 
 fn optional(array: &StringArray, index: usize) -> Option<String> {
@@ -402,7 +431,11 @@ fn optional(array: &StringArray, index: usize) -> Option<String> {
 pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
     let builder = ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(bytes))?;
     let schema = builder.schema();
-    let names: Vec<&str> = schema.fields().iter().map(|field| field.name().as_str()).collect();
+    let names: Vec<&str> = schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect();
     if names != COLUMNS {
         return Err(SnapshotError::Column {
             column: "generation",
@@ -449,7 +482,7 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
                     host: required(host, index, "host")?,
                     produced_by: optional(produced_by, index),
                     archive_member: optional(archive_member, index),
-                    observed_at: to_u64("observed_at", observed_at.value(index))?,
+                    observed_at: required_u64(observed_at, index, "observed_at")?,
                     access_class: AccessClass::from_token(&access_token).map_err(|_| {
                         SnapshotError::Column {
                             column: "access_class",
@@ -467,9 +500,10 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
                     signer: required(signer, index, "signer")?,
                     metadata_artifact_id: optional(metadata_artifact_id, index),
                     sidecar_ref: required(sidecar_ref, index, "sidecar_ref")?,
-                    asserted_generation: to_u64(
+                    asserted_generation: required_u64(
+                        asserted_generation,
+                        index,
                         "asserted_generation",
-                        asserted_generation.value(index),
                     )?,
                     tombstone_ref: optional(tombstone_ref, index),
                 },
@@ -490,8 +524,14 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
 /// # Errors
 ///
 /// The first failed check, as a [`SnapshotError`].
-pub fn verify_snapshot(bytes: &[u8], manifest: &ManifestBody) -> Result<Vec<VfsRow>, SnapshotError> {
-    let offline = manifest.offline.as_ref().ok_or(SnapshotError::OfflineMissing)?;
+pub fn verify_snapshot(
+    bytes: &[u8],
+    manifest: &ManifestBody,
+) -> Result<Vec<VfsRow>, SnapshotError> {
+    let offline = manifest
+        .offline
+        .as_ref()
+        .ok_or(SnapshotError::OfflineMissing)?;
     let object = offline["object"]
         .as_str()
         .ok_or(SnapshotError::OfflineField { field: "object" })?;
@@ -624,10 +664,16 @@ pub fn orphan_scan(
     }
     let mut out = Vec::new();
     for (content_id, locations) in by_content {
-        if locations.iter().any(|row| row.state == LocationState::Fresh) {
+        if locations
+            .iter()
+            .any(|row| row.state == LocationState::Fresh)
+        {
             continue;
         }
-        let class = if locations.iter().all(|row| row.state == LocationState::Deleted) {
+        let class = if locations
+            .iter()
+            .all(|row| row.state == LocationState::Deleted)
+        {
             OrphanClass::AllDeleted
         } else {
             OrphanClass::NoFresh
@@ -635,7 +681,11 @@ pub fn orphan_scan(
         out.push(OrphanCandidate {
             content_id: content_id.to_owned(),
             tenant_scope: tenant_scope.to_owned(),
-            last_seen: locations.iter().map(|row| row.observed_at).max().unwrap_or(0),
+            last_seen: locations
+                .iter()
+                .map(|row| row.observed_at)
+                .max()
+                .unwrap_or(0),
             location_rows: locations.len(),
             class,
         });

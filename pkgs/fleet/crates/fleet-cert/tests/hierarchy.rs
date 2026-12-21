@@ -56,6 +56,8 @@ const AT: &str = "2026-06-01T00:00:00Z";
 
 fn root_request(algorithms: Vec<AlgorithmId>) -> RootCreateRequest {
     RootCreateRequest {
+        set_name: None,
+        base_domain: None,
         organization: "Test Org LLC".into(),
         country: "US".into(),
         algorithms,
@@ -215,6 +217,90 @@ fn full_synthetic_hierarchy_validates() {
             report.checks.iter().filter(|c| !c.ok).collect::<Vec<_>>()
         );
         assert_eq!(report.path.len(), 3, "leaf → issuer → root");
+    }
+}
+
+#[test]
+fn root_graph_rejects_duplicate_cross_certificate_substitution() {
+    // Oracle: §3.2 is an exact directed matrix, not just a count.
+    // Substituting any edge with another valid edge must fail inventory
+    // validation even though every signature and file checksum still passes.
+    let tmp = TempDir::new("graph-substitution");
+    let root_dir = tmp.path().join("roots");
+    let manifest = engine::create_root_set(
+        &root_request(vec![
+            AlgorithmId::Ed25519,
+            AlgorithmId::P256,
+            AlgorithmId::Rsa4096,
+            AlgorithmId::MlDsa44,
+        ]),
+        &root_dir,
+    )
+    .unwrap();
+    assert_eq!(manifest.certificates.len(), 13);
+    assert!(
+        engine::validate_root_bundle(&root_dir)
+            .unwrap()
+            .iter()
+            .all(|c| c.ok)
+    );
+    // Independent §3.2 golden matrix: four diagonals, six classical
+    // directed crosses, three classical-to-PQ crosses, no PQ-to-classical.
+    use AlgorithmId::{Ed25519 as E, MlDsa44 as M, P256 as P, Rsa4096 as R};
+    let mut expected = vec![
+        (E, E),
+        (P, P),
+        (R, R),
+        (M, M),
+        (E, P),
+        (E, R),
+        (P, E),
+        (P, R),
+        (R, E),
+        (R, P),
+        (E, M),
+        (P, M),
+        (R, M),
+    ];
+    let mut actual: Vec<_> = manifest
+        .certificates
+        .iter()
+        .map(|r| (r.signer_algorithm.unwrap_or(r.algorithm), r.algorithm))
+        .collect();
+    expected.sort();
+    actual.sort();
+    assert_eq!(actual, expected);
+    let cross_indices: Vec<usize> = manifest
+        .certificates
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.role == "root-cross")
+        .map(|(i, _)| i)
+        .collect();
+    for &removed in &cross_indices {
+        for &duplicate in &cross_indices {
+            if removed == duplicate {
+                continue;
+            }
+            let mut changed = manifest.clone();
+            changed.certificates[removed] = manifest.certificates[duplicate].clone();
+            std::fs::write(
+                root_dir.join("manifest.json"),
+                serde_json::to_vec_pretty(&changed).unwrap(),
+            )
+            .unwrap();
+            let checks = engine::validate_root_bundle(&root_dir).unwrap();
+            assert!(
+                checks
+                    .iter()
+                    .filter(|c| c.name.starts_with("signature:") || c.name == "manifest-checksums")
+                    .all(|c| c.ok)
+            );
+            assert!(
+                checks.iter().any(|c| c.name == "graph-inventory" && !c.ok),
+                "duplicate edge {duplicate} replacing {removed} must fail the exact matrix: {checks:?}"
+            );
+        }
     }
 }
 

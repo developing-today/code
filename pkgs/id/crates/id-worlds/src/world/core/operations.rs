@@ -1076,6 +1076,12 @@ impl WorldCore {
             EnforcementPoint::WorldMembership,
             subject.as_deref().unwrap_or("guest"),
         )?;
+        if let Some(subject) = subject.as_deref() {
+            ensure!(
+                !self.expelled.contains_key(subject),
+                "this account is expelled from the world"
+            );
+        }
         let active = self
             .capabilities
             .values()
@@ -1142,6 +1148,68 @@ impl WorldCore {
             .and_then(|record| record.subject.as_deref())
             .unwrap_or("guest");
         self.check_world_boundary(EnforcementPoint::BlobStorage, subject)
+    }
+
+    /// Whether `subject` is expelled from the world (#18842).
+    #[must_use]
+    pub fn is_expelled(&self, subject: &str) -> bool {
+        self.expelled.contains_key(subject)
+    }
+
+    /// The live capabilities acting for `subject`, lowest participant id
+    /// first: what an expulsion revokes.
+    pub(crate) fn live_capabilities_for(&self, subject: &str) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .capabilities
+            .iter()
+            .filter(|(_, record)| !record.revoked && record.subject.as_deref() == Some(subject))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Replay an [`JournalEntry::Expelled`] entry. The writer journals the
+    /// revocations of the account's live capabilities before the
+    /// expulsion, so a journal that expels an account still holding one,
+    /// or expels it twice, is inconsistent and refused.
+    pub(crate) fn restore_expulsion(
+        &mut self,
+        subject: String,
+        expulsion: Expulsion,
+    ) -> Result<()> {
+        ensure!(!subject.is_empty(), "journal expels an empty account");
+        ensure!(
+            self.live_capabilities_for(&subject).is_empty(),
+            "journal expels an account that still holds a live capability"
+        );
+        ensure!(
+            self.expelled.insert(subject, expulsion).is_none(),
+            "journal expels an account that is already expelled"
+        );
+        Ok(())
+    }
+
+    /// Replay an [`JournalEntry::Admitted`] entry: it must lift a standing
+    /// expulsion.
+    pub(crate) fn restore_admission(&mut self, subject: &str) -> Result<()> {
+        ensure!(
+            self.expelled.remove(subject).is_some(),
+            "journal admits an account that is not expelled"
+        );
+        Ok(())
+    }
+
+    /// The expulsions a checkpoint re-emits, so compaction keeps them.
+    pub(crate) fn expulsion_entries(&self) -> Vec<JournalEntry> {
+        self.expelled
+            .iter()
+            .map(|(subject, expulsion)| JournalEntry::Expelled {
+                subject: subject.clone(),
+                by: expulsion.by.clone(),
+                at_ms: expulsion.at_ms,
+            })
+            .collect()
     }
 
     /// Revoke a capability and every capability delegated from it. Returns
@@ -1285,9 +1353,9 @@ impl WorldCore {
         .unwrap_or(u64::MAX);
         self.chat_abuse.prune_idle_endpoints(now_ms);
         self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        if let Err(refusal) = self
-            .chat_abuse
-            .check_frame(chat_endpoint(participant_id), true, now_ms)
+        if let Err(refusal) =
+            self.chat_abuse
+                .check_frame(chat_endpoint(participant_id), true, now_ms)
         {
             let refusal = crate::abuse::RefusalError::from(refusal);
             self.note_chat_refusal(participant_id, &refusal);
@@ -1858,12 +1926,12 @@ impl WorldCore {
 
     pub(super) fn restore_admin_history(
         &mut self,
-        events: Vec<WorldEvent>,
-        complete: bool,
+        mut events: Vec<WorldEvent>,
+        mut complete: bool,
         sequence: u64,
     ) -> Result<()> {
         ensure!(
-            events.len() <= self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS),
+            events.len() <= MAX_ADMIN_HISTORY_EVENTS,
             "checkpoint admin history exceeds its event bound"
         );
         ensure!(
@@ -1911,17 +1979,27 @@ impl WorldCore {
                     .is_some_and(|event| event.sequence == 1),
             "complete checkpoint admin history does not start at sequence 1"
         );
+
+        let retained_events = self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS);
+        let trim_count = events.len().saturating_sub(retained_events);
+        if trim_count > 0 {
+            events.drain(..trim_count);
+            complete = false;
+        }
         self.admin_history_ledger = AdminHistoryByteLedger::rebuild(&events);
         self.admin_history = events.into();
         self.admin_history_complete = complete;
         Ok(())
     }
 
-    /// Return the current bounded snapshot after validating join scope. Its
-    /// events are the viewer's projection: no chat without `chat` or
-    /// `history`, and no install seeds (#240).
+    /// Return the current bounded snapshot after validating join scope and
+    /// remaining committed-action budget. Reading does not spend a use, but
+    /// an exhausted capability cannot open a new snapshot. Its events are the
+    /// viewer's projection: no chat without `chat` or `history`, and no
+    /// install seeds (#240).
     pub fn snapshot(&self, token: &JoinCapability) -> Result<WorldSnapshot> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
+        self.ensure_uses_left(participant_id)?;
         Ok(self.snapshot_unchecked(self.viewer_scopes(participant_id)))
     }
 
@@ -1934,8 +2012,12 @@ impl WorldCore {
         token: &JoinCapability,
         event: &WorldEvent,
     ) -> Result<Option<WorldEvent>> {
+        Ok(project_event_for(self.projection_scopes(token)?, event))
+    }
+
+    pub(crate) fn projection_scopes(&self, token: &JoinCapability) -> Result<WorldScopes> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(project_event_for(self.viewer_scopes(participant_id), event))
+        Ok(self.viewer_scopes(participant_id))
     }
 
     pub(crate) fn viewer_scopes(&self, participant_id: u64) -> WorldScopes {
@@ -2007,17 +2089,19 @@ impl WorldCore {
         // `effective_scopes_seeded` only removes bits, so a required
         // authority bit survives only when every record in the chain
         // actually carries it.
-        if !(!record.revoked
-            && self
-                .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
-                .is_some_and(|scopes| scopes.contains(required)))
-        {
+        let scopes = self
+            .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
+            .filter(|scopes| !record.revoked && scopes.contains(required));
+        let Some(scopes) = scopes else {
             return Err(CapabilityDenied::new(
                 "invalid, revoked, or insufficient world capability",
             )
             .into());
-        }
+        };
         self.ensure_not_expired(participant_id)?;
+        // The admission locks run after the scope check and only narrow it
+        // (#21488, design §4.1).
+        self.check_admission_locks(participant_id, required, scopes)?;
         Ok(participant_id)
     }
 
@@ -2065,6 +2149,11 @@ impl WorldCore {
             oldest_retained_sequence,
             events: events.into_iter().collect(),
             participants,
+            // A replica refuses every local mutation, so its current
+            // sequence is the verified cursor it serves from (#20628).
+            replica: self.replica_mode.then_some(ReplicaFreshness {
+                verified_through_sequence: self.sequence,
+            }),
         }
     }
 }
