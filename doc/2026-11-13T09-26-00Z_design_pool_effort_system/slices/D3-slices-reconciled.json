@@ -96,19 +96,9 @@
     }
   },
   "shared_schema_boundary": {
-    "d3_storage": [
-      "fact_outcome",
-      "fact_link",
-      "fact_feedback shape only"
-    ],
-    "d6_owns": [
-      "outcome code meanings",
-      "observer/capture semantics",
-      "feedback gauge meaning and review workflow"
-    ],
-    "d5_d6_own": [
-      "decision_record and decision-leg field semantics"
-    ],
+    "d3_storage": ["fact_outcome", "fact_link", "fact_feedback shape only"],
+    "d6_owns": ["outcome code meanings", "observer/capture semantics", "feedback gauge meaning and review workflow"],
+    "d5_d6_own": ["decision_record and decision-leg field semantics"],
     "current_code_caveat": "pm-stack/aggregator/src/outcome-attribution.ts is the #2072 hot-list attribution projection and does not implement the D3/D6 decision-outcome contract.",
     "publication_rule": "D3-S11 remains blocked until the D6/D5 schema and semantics land as a current-source contract; do not open a D3-S11 implementation issue."
   },
@@ -142,10 +132,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.1-4.3",
-        "D3 §4.6.4"
-      ],
+      "design_refs": ["D3 §4.1-4.3", "D3 §4.6.4"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -207,9 +194,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.6.1-4.6.3"
-      ],
+      "design_refs": ["D3 §4.6.1-4.6.3"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -222,9 +207,7 @@
         "pm-stack/route-ledger-export/storage-growth.mjs (new)",
         "pm-stack/route-ledger-export/storage-growth.test.mjs (new)"
       ],
-      "tests": [
-        "pm-stack/route-ledger-export/storage-growth.test.mjs (new; fixture sizes and accounting oracle)"
-      ],
+      "tests": ["pm-stack/route-ledger-export/storage-growth.test.mjs (new; fixture sizes and accounting oracle)"],
       "oracle": "For each captured table/day, row counts and raw/export bytes reconcile to the input files; retention is not selected until 30 days of measured rows exist.",
       "dependencies": [
         {
@@ -244,11 +227,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.2.4",
-        "D3 §4.8.1",
-        "D1/D3 bridge §D3"
-      ],
+      "design_refs": ["D3 §4.2.4", "D3 §4.8.1", "D1/D3 bridge §D3"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -302,10 +281,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.2.1 fact_turn/fact_tool_call",
-        "D3 §4.7"
-      ],
+      "design_refs": ["D3 §4.2.1 fact_turn/fact_tool_call", "D3 §4.7"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -333,9 +309,7 @@
         "pm-stack/route-ledger-export/fact-tool-call.mjs (new)",
         "pm-stack/route-ledger-export/fact-tool-call.test.mjs (new)"
       ],
-      "tests": [
-        "pm-stack/route-ledger-export/fact-tool-call.test.mjs (new; redaction and event-grain oracle)"
-      ],
+      "tests": ["pm-stack/route-ledger-export/fact-tool-call.test.mjs (new; redaction and event-grain oracle)"],
       "oracle": "Every row is a tool-part or script-parse occurrence with a stable ID and source label; only names/status/timestamps/byte lengths are stored, never tool input/output content.",
       "dependencies": [
         {
@@ -355,18 +329,10 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.4",
-        "D3 §4.10"
-      ],
+      "design_refs": ["D3 §4.4", "D3 §4.10"],
       "current_sources": [],
-      "owned_paths": [
-        "scripts/stats/stats_rollup_oracle.py (new)",
-        "scripts/stats/test_stats_rollup_oracle.py (new)"
-      ],
-      "tests": [
-        "python3 -I scripts/stats/test_stats_rollup_oracle.py"
-      ],
+      "owned_paths": ["scripts/stats/stats_rollup_oracle.py (new)", "scripts/stats/test_stats_rollup_oracle.py (new)"],
+      "tests": ["python3 -I scripts/stats/test_stats_rollup_oracle.py"],
       "oracle": "Exact per-day/per-group recomputation from raw synthetic events. At least 200 fixed seeds must conserve counts, exactly match count/sum/min/max/mode, match Welford mean and sample stddev within relative 1e-9, and keep DDSketch-style Q1/median/Q3/p90/p99/p99.9 within alpha 0.01; report p99.9 cells below n=1000 as unresolved.",
       "dependencies": [],
       "status": "ready-issue-and-task-published",
@@ -395,10 +361,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.6.4",
-        "D3 §7 Q-D3-8/Q-D3-15"
-      ],
+      "design_refs": ["D3 §4.6.4", "D3 §7 Q-D3-8/Q-D3-15"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -415,9 +378,7 @@
           "note": "Existing laptop user-timer precedent; no D3 schedule is registered yet."
         }
       ],
-      "owned_paths": [
-        "pm-stack/route-ledger-export/* (new)"
-      ],
+      "owned_paths": ["pm-stack/route-ledger-export/* (new)"],
       "tests": [
         "pm-stack/route-ledger-export/route-ledger-export.test.mjs (new; current source-page fixtures and atomic high-water checks)"
       ],
@@ -445,11 +406,7 @@
       "version": "V2",
       "tier": "recommended",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.8.1",
-        "D3 §3.6",
-        "D3 Q-D3-3/Q-D3-13"
-      ],
+      "design_refs": ["D3 §4.8.1", "D3 §3.6", "D3 Q-D3-3/Q-D3-13"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -470,9 +427,7 @@
         "pm-stack/route-ledger-export/cost-basis.mjs (new)",
         "pm-stack/route-ledger-export/cost-basis.test.mjs (new)"
       ],
-      "tests": [
-        "pm-stack/route-ledger-export/cost-basis.test.mjs (new; cost provenance and calibration oracle)"
-      ],
+      "tests": ["pm-stack/route-ledger-export/cost-basis.test.mjs (new; cost provenance and calibration oracle)"],
       "oracle": "Unknown prices never become zero; recorded, subscription-zero, derived-aa, and unknown remain distinct; fixture calibration reports match rate and median absolute error without changing source values.",
       "dependencies": [
         {
@@ -499,10 +454,7 @@
       "version": "V2",
       "tier": "recommended",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.6.4",
-        "D3 §4.6.4 quota analytics consumer"
-      ],
+      "design_refs": ["D3 §4.6.4", "D3 §4.6.4 quota analytics consumer"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -526,9 +478,7 @@
           "note": "Projection math is a separate pure module."
         }
       ],
-      "owned_paths": [
-        "pm-stack/aggregator/src/analytics-store.ts (future historical D3 adapter; existing file)"
-      ],
+      "owned_paths": ["pm-stack/aggregator/src/analytics-store.ts (future historical D3 adapter; existing file)"],
       "tests": [
         "pm-stack/aggregator/src/quota-analytics.test.ts (existing pure projection oracle); a source parity test is new if the D3 reader is later built."
       ],
@@ -551,10 +501,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.4-4.5",
-        "D3 §4.10"
-      ],
+      "design_refs": ["D3 §4.4-4.5", "D3 §4.10"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -567,9 +514,7 @@
         "pm-stack/route-ledger-export/rollup.mjs (new)",
         "pm-stack/route-ledger-export/rollup.test.mjs (new)"
       ],
-      "tests": [
-        "pm-stack/route-ledger-export/rollup.test.mjs (new; uses D3-S5 oracle on identical generated events)"
-      ],
+      "tests": ["pm-stack/route-ledger-export/rollup.test.mjs (new; uses D3-S5 oracle on identical generated events)"],
       "oracle": "D3-S5 exact oracle; the same synthetic input must produce identical exact states and sketch quantiles within alpha regardless of partition merge order.",
       "dependencies": [
         {
@@ -598,9 +543,7 @@
       "version": "V2",
       "tier": "recommended",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.9"
-      ],
+      "design_refs": ["D3 §4.9"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -617,9 +560,7 @@
           "note": "Route source tables exist; D3 may not access the DB directly."
         }
       ],
-      "owned_paths": [
-        "scripts/stats/queries/q*.sql (new)"
-      ],
+      "owned_paths": ["scripts/stats/queries/q*.sql (new)"],
       "tests": [
         "scripts/stats/queries/test_queries.py (new, or the explicitly selected local DuckDB/SQLite query runner after S6 settles)"
       ],
@@ -647,10 +588,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.2.1 fact_decision/fact_outcome/fact_link/fact_feedback",
-        "D1/D3 bridge §D3"
-      ],
+      "design_refs": ["D3 §4.2.1 fact_decision/fact_outcome/fact_link/fact_feedback", "D1/D3 bridge §D3"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -671,9 +609,7 @@
         "pm-stack/route-ledger-export/outcomes.mjs (new)",
         "pm-stack/route-ledger-export/outcomes.test.mjs (new)"
       ],
-      "tests": [
-        "pm-stack/route-ledger-export/outcomes.test.mjs (new; append-only correction/supersedes oracle)"
-      ],
+      "tests": ["pm-stack/route-ledger-export/outcomes.test.mjs (new; append-only correction/supersedes oracle)"],
       "oracle": "Append-only corrections preserve prior observations; a fact_link references a valid shared identifier; outcome-code meanings and feedback fields match the settled D6 contract exactly.",
       "dependencies": [
         {
@@ -684,19 +620,9 @@
       ],
       "status": "blocked-on-D6-shared-contract",
       "shared_schema_boundary": {
-        "d3_owns": [
-          "fact_outcome storage shape",
-          "fact_link append-only joins",
-          "fact_feedback storage adapter shape"
-        ],
-        "d6_owns": [
-          "outcome code meaning",
-          "observer/capture semantics",
-          "feedback gauges and review flow"
-        ],
-        "d5_d6_own": [
-          "decision_record and decision-leg field semantics"
-        ],
+        "d3_owns": ["fact_outcome storage shape", "fact_link append-only joins", "fact_feedback storage adapter shape"],
+        "d6_owns": ["outcome code meaning", "observer/capture semantics", "feedback gauges and review flow"],
+        "d5_d6_own": ["decision_record and decision-leg field semantics"],
         "do_not_reuse": "pm-stack/aggregator outcome-attribution.ts is the #2072 hot-list projection; it is not the D3/D6 shared decision-outcome ledger."
       },
       "issue_task": null,
@@ -717,10 +643,7 @@
       "version": "V2/V2.1",
       "tier": "crucial",
       "kind": "integrate",
-      "design_refs": [
-        "D3 §4.2.1 fact_tool_call",
-        "D3 §4.7"
-      ],
+      "design_refs": ["D3 §4.2.1 fact_tool_call", "D3 §4.7"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -751,9 +674,7 @@
           "note": "Direct daemon-call ledger window and error-count tests."
         }
       ],
-      "owned_paths": [
-        "D3 fact export/join of the existing ledgers (new; part of D3-S4/S6)"
-      ],
+      "owned_paths": ["D3 fact export/join of the existing ledgers (new; part of D3-S4/S6)"],
       "tests": [
         "pm-stack/aggregator/test/fleet-invocation-ledger-9373.test.ts (existing)",
         "pm-stack/aggregator/test/mcpx-call-ledger-9374.test.ts (existing)"
@@ -786,11 +707,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D3 §4.3",
-        "D3 §4.6.3",
-        "D3 §4.9 Q15"
-      ],
+      "design_refs": ["D3 §4.3", "D3 §4.6.3", "D3 §4.9 Q15"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -842,10 +759,7 @@
       "version": "V2",
       "tier": "contingent",
       "kind": "integrate",
-      "design_refs": [
-        "D3 §4.6.4",
-        "D3 §7 Q-D3-6"
-      ],
+      "design_refs": ["D3 §4.6.4", "D3 §7 Q-D3-6"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -854,12 +768,8 @@
           "note": "No current Roadmap & Stats consumer path is declared here."
         }
       ],
-      "owned_paths": [
-        "consumer-specific adapter (new; path not determined)"
-      ],
-      "tests": [
-        "consumer-specific contract test (new; command/path not determined)"
-      ],
+      "owned_paths": ["consumer-specific adapter (new; path not determined)"],
+      "tests": ["consumer-specific contract test (new; command/path not determined)"],
       "oracle": "A named consumer reads the versioned rollup contract and can re-render the same rollup ID/input digest.",
       "dependencies": [
         {

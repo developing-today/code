@@ -116,7 +116,10 @@ impl OutboxHook for TraceOutbox {
         &self.id
     }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
-        self.trace.lock().unwrap().push("outbox:deliver".to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push("outbox:deliver".to_string());
         Ok(())
     }
 }
@@ -182,10 +185,22 @@ fn gate_refusals_never_append_to_file_journal() {
     let mut tampered = carrier(WORLD_JOURNAL_DOMAIN, "alice", &alice, TENANT_A, e1.clone());
     tampered.payload = e2;
 
-    let unknown = carrier(WORLD_JOURNAL_DOMAIN, "mallory", &mallory, TENANT_A, e1.clone());
+    let unknown = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "mallory",
+        &mallory,
+        TENANT_A,
+        e1.clone(),
+    );
     let wrong_tenant = carrier(WORLD_JOURNAL_DOMAIN, "alice", &alice, TENANT_B, e1.clone());
     let wrong_domain = carrier("id/other", "alice", &alice, TENANT_A, e1);
-    let bad_json = carrier(WORLD_JOURNAL_DOMAIN, "alice", &alice, TENANT_A, b"bad".to_vec());
+    let bad_json = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        b"bad".to_vec(),
+    );
 
     let cases: [(&str, Envelope, &str, &'static str); 6] = [
         ("forged sig", forged, "alice", "bad_signature"),
@@ -256,7 +271,10 @@ fn happy_path_replay_rebind_and_revocation_on_file_journal() {
         .admission
         .admit_append(&mut journal, op("op-j1"), &env1, &ctx("alice", TENANT_A))
         .unwrap();
-    assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        out,
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(
         *rig.trace.lock().unwrap(),
         ["prepare:a", "reauthorize", "outbox:deliver"]

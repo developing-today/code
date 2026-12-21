@@ -577,7 +577,15 @@ pub trait OutboxJournal: Send + Sync {
     fn record_pending(&self, pending: PendingDelivery);
     /// Every pending delivery, in stable (event ID, hook ID)
     /// order.
-    fn pending(&self) -> Vec<PendingDelivery>;
+    ///
+    /// # Errors
+    ///
+    /// A human-readable problem when the journal's records
+    /// cannot be trusted (issue #20568): the read path surfaces
+    /// corruption as an error instead of halting the process,
+    /// so callers such as [`AdmissionPipeline::retry_outbox`]
+    /// can fail closed without losing the corrupt record.
+    fn pending(&self) -> Result<Vec<PendingDelivery>, String>;
     /// Drops the pending record after a successful delivery.
     fn clear(&self, event_id: &str, hook_id: &HookId);
 }
@@ -605,13 +613,14 @@ impl OutboxJournal for MemoryOutboxJournal {
             .insert(key, pending);
     }
 
-    fn pending(&self) -> Vec<PendingDelivery> {
-        self.pending
+    fn pending(&self) -> Result<Vec<PendingDelivery>, String> {
+        Ok(self
+            .pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
             .cloned()
-            .collect()
+            .collect())
     }
 
     fn clear(&self, event_id: &str, hook_id: &HookId) {
@@ -676,6 +685,14 @@ pub enum LifecycleRejection {
         /// The commit step's failure description.
         problem: String,
     },
+    /// The durable outbox journal could not be read for a
+    /// retry (issue #20568): its records are corrupt or
+    /// unreadable, so no delivery was attempted and the
+    /// journal's bytes are preserved for operator repair.
+    OutboxUnavailable {
+        /// What was wrong with the journal.
+        problem: String,
+    },
 }
 
 impl LifecycleRejection {
@@ -690,6 +707,7 @@ impl LifecycleRejection {
             Self::Vetoed { .. } | Self::HookContract { .. } => "prepare",
             Self::Reauthorization(_) => "reauthorize",
             Self::CommitFailed { .. } => "commit",
+            Self::OutboxUnavailable { .. } => "outbox",
         }
     }
 
@@ -708,6 +726,7 @@ impl LifecycleRejection {
             Self::Vetoed { .. } => "vetoed",
             Self::HookContract { .. } => "hook_contract",
             Self::CommitFailed { .. } => "commit_failed",
+            Self::OutboxUnavailable { .. } => "outbox_unavailable",
         }
     }
 }
@@ -737,6 +756,9 @@ impl fmt::Display for LifecycleRejection {
             }
             Self::CommitFailed { problem } => {
                 write!(f, "commit step failed (outcome unknown): {problem}")
+            }
+            Self::OutboxUnavailable { problem } => {
+                write!(f, "durable outbox journal unavailable: {problem}")
             }
         }
     }
@@ -1228,8 +1250,11 @@ impl AdmissionPipeline {
             self.ledger.record(operation_id.clone(), entry);
             return Err(LifecycleRejection::Reauthorization(rejection));
         }
-        reauthorize_claims(&receipt, context, &claims)
-            .map_err(LifecycleRejection::Reauthorization)?;
+        if let Err(rejection) = reauthorize_claims(&receipt, context, &claims) {
+            entry.state = OpState::Rejected;
+            self.ledger.record(operation_id.clone(), entry);
+            return Err(LifecycleRejection::Reauthorization(rejection));
+        }
         let policy_epoch = self.reauthorizer.policy_epoch();
 
         // Stage 5 — the caller's commit step. A failure leaves
@@ -1322,9 +1347,21 @@ impl AdmissionPipeline {
     /// Retries every pending outbox delivery by stable event ID.
     /// Returns the hook IDs whose deliveries are still pending
     /// afterwards. Committed state is never touched here.
-    pub fn retry_outbox(&self) -> Vec<HookId> {
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleRejection::OutboxUnavailable`] when the
+    /// journal's records cannot be trusted (issue #20568):
+    /// the retry attempts no delivery and does not modify the
+    /// journal, so a corrupt durable record is preserved for
+    /// operator repair instead of panicking the process.
+    pub fn retry_outbox(&self) -> Result<Vec<HookId>, LifecycleRejection> {
         let mut still_pending = Vec::new();
-        for pending in self.journal.pending() {
+        let pending = self
+            .journal
+            .pending()
+            .map_err(|problem| LifecycleRejection::OutboxUnavailable { problem })?;
+        for pending in pending {
             let Some(hook) = self
                 .outbox_hooks
                 .iter()
@@ -1345,7 +1382,7 @@ impl AdmissionPipeline {
                 }
             }
         }
-        still_pending
+        Ok(still_pending)
     }
 }
 
@@ -2058,14 +2095,19 @@ impl OperationLedger for FileOperationLedger {
 // Durable outbox journal (issue #17179, slice 3)
 // ---------------------------------------------------------------------------
 
-/// Halts on a durable outbox record that cannot be trusted,
-/// mirroring [`ledger_fail_closed`]: the [`OutboxJournal`] trait
-/// has no error channel, and the alternatives are all worse than
-/// stopping — dropping a pending record silently breaks
-/// at-least-once delivery (a committed side-effect would never be
-/// retried), and inventing one risks duplicate delivery the
-/// receiver did not dedupe against a real stable ID. An operator
-/// repairs or removes the record and restarts.
+/// Halts on a durable outbox record that cannot be trusted on
+/// a WRITE path, mirroring [`ledger_fail_closed`]: appending to
+/// or clearing from a journal that does not parse in full would
+/// guess at delivery state — dropping a pending record silently
+/// breaks at-least-once delivery (a committed side-effect would
+/// never be retried), and inventing one risks duplicate delivery
+/// the receiver did not dedupe against a real stable ID. An
+/// operator repairs or removes the record and restarts. The
+/// READ path does not halt (issue #20568):
+/// [`OutboxJournal::pending`] returns the problem as an error
+/// and [`AdmissionPipeline::retry_outbox`] surfaces it as
+/// [`LifecycleRejection::OutboxUnavailable`], leaving the
+/// corrupt bytes untouched.
 #[allow(clippy::panic)]
 fn outbox_fail_closed(problem: String) -> ! {
     panic!("durable admission outbox (issue #17179) is unusable: {problem}")
@@ -2242,10 +2284,11 @@ fn outbox_parse_record(
 ///
 /// Fail-closed, per the parent oracle: a missing file is an
 /// empty journal (nothing was ever recorded pending), but a
-/// file that exists and cannot be read or parsed in full halts
-/// the process via [`outbox_fail_closed`] rather than guessing
-/// at delivery state — see that function for why the trait
-/// leaves no safer option.
+/// file that exists and cannot be read or parsed in full is
+/// never guessed at — reads surface the problem as an error
+/// (issue #20568) and writes halt the process via
+/// [`outbox_fail_closed`] rather than building on records
+/// that do not parse.
 ///
 /// One journal object serializes its own reads and writes; the
 /// format assumes a single writing process at a time (the same
@@ -2274,14 +2317,14 @@ impl FileOutboxJournal {
         &self.path
     }
 
-    fn load(&self) -> BTreeMap<(String, HookId), PendingDelivery> {
+    fn load(&self) -> Result<BTreeMap<(String, HookId), PendingDelivery>, String> {
         let content = match fs::read_to_string(&self.path) {
             Ok(content) => content,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return BTreeMap::new();
+                return Ok(BTreeMap::new());
             }
             Err(error) => {
-                outbox_fail_closed(format!(
+                return Err(format!(
                     "cannot read outbox record at {}: {error}",
                     self.path.display()
                 ));
@@ -2297,14 +2340,14 @@ impl FileOutboxJournal {
                     pending.remove(&key);
                 }
                 Ok(_) => {
-                    outbox_fail_closed(format!(
+                    return Err(format!(
                         "outbox record at {} line {} is inconsistent",
                         self.path.display(),
                         index + 1
                     ));
                 }
                 Err(problem) => {
-                    outbox_fail_closed(format!(
+                    return Err(format!(
                         "outbox record at {} line {} is corrupt: {problem}",
                         self.path.display(),
                         index + 1
@@ -2312,13 +2355,21 @@ impl FileOutboxJournal {
                 }
             }
         }
-        pending
+        Ok(pending)
+    }
+
+    /// The fold for a write path: a journal that does not parse
+    /// in full halts via [`outbox_fail_closed`], exactly as
+    /// before the read path gained its error channel.
+    fn load_for_write(&self) -> BTreeMap<(String, HookId), PendingDelivery> {
+        self.load()
+            .unwrap_or_else(|problem| outbox_fail_closed(problem))
     }
 
     fn append(&self, line: &str) {
         // Never append to a log that does not parse in full: the
         // fold must stay trustworthy for every later reader.
-        let _ = self.load();
+        let _ = self.load_for_write();
         let mut line = line.to_owned();
         line.push('\n');
         let appended = (|| -> Result<(), std::io::Error> {
@@ -2347,12 +2398,12 @@ impl OutboxJournal for FileOutboxJournal {
         self.append(&outbox_encode_pending(&pending));
     }
 
-    fn pending(&self) -> Vec<PendingDelivery> {
+    fn pending(&self) -> Result<Vec<PendingDelivery>, String> {
         let _guard = self
             .access_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.load().into_values().collect()
+        Ok(self.load()?.into_values().collect())
     }
 
     fn clear(&self, event_id: &str, hook_id: &HookId) {
@@ -2361,7 +2412,7 @@ impl OutboxJournal for FileOutboxJournal {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self
-            .load()
+            .load_for_write()
             .contains_key(&(event_id.to_owned(), hook_id.clone()))
         {
             self.append(&outbox_encode_cleared(event_id, hook_id));
@@ -2445,6 +2496,34 @@ mod tests {
     }
 
     struct TracingReauthorizer(Arc<Mutex<Vec<&'static str>>>);
+
+    struct RejectFirstReauthorizer {
+        calls: Arc<Mutex<usize>>,
+        reject_first: Mutex<bool>,
+    }
+
+    impl Reauthorizer for RejectFirstReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            9
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            *self.calls.lock().unwrap() += 1;
+            let mut reject_first = self.reject_first.lock().unwrap();
+            if *reject_first {
+                *reject_first = false;
+                Err(AdmissionRejection::Policy {
+                    problem: "transient reauthorization denial".to_string(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+    }
 
     impl Reauthorizer for TracingReauthorizer {
         fn policy_epoch(&self) -> u64 {
@@ -2554,10 +2633,9 @@ mod tests {
 
     #[tokio::test]
     async fn async_commit_follows_reauthorization_and_resumes_after_failure() {
-        // Oracle: the ordered lifecycle trace is prepare -> current
-        // policy reauthorization -> async commit. A failed commit
-        // remains admitted; retry reauthorizes but does not rerun a
-        // completed prepare hook.
+        // Oracle (#21954): a commit-stage failure leaves the operation
+        // admitted; retry reauthorizes and commits without rerunning the
+        // completed prepare hook (prepare exactly once across both tries).
         let trace = Arc::new(Mutex::new(Vec::new()));
         let ledger = Arc::new(MemoryOperationLedger::new());
         let pipeline = AdmissionPipeline::new(
@@ -2627,6 +2705,82 @@ mod tests {
             *trace.lock().unwrap(),
             ["prepare", "reauthorize", "commit", "reauthorize", "commit"]
         );
+        assert_eq!(
+            trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|step| **step == "prepare")
+                .count(),
+            1,
+            "a commit retry resumes from the prepare cursor"
+        );
+    }
+
+    #[test]
+    fn reauthorization_denial_retries_fresh_and_reruns_prepare() {
+        // Oracle (#21954): a reauthorization refusal at the commit-time
+        // check parks the operation `Rejected`; a retry of a rejected
+        // operation starts fresh, so prepare runs again (2 total).
+        let trace: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let reauth_calls = Arc::new(Mutex::new(0));
+        let ledger = Arc::new(MemoryOperationLedger::new());
+        let commit_calls = Arc::new(Mutex::new(0));
+        let mut pipeline = AdmissionPipeline::new(
+            gate(),
+            Arc::new(RejectFirstReauthorizer {
+                calls: reauth_calls.clone(),
+                reject_first: Mutex::new(true),
+            }),
+            ledger.clone(),
+            Arc::new(MemoryOutboxJournal::new()),
+        );
+        let prepare_trace = trace.clone();
+        pipeline.register_prepare(prepare_hook("counter", 0, move |_| {
+            prepare_trace.lock().unwrap().push("prepare");
+            PrepareDecision::Proceed
+        }));
+
+        let env = envelope(vec![12; 8]);
+        let first_commits = commit_calls.clone();
+        let err = pipeline
+            .run(op("op-reauth-retry"), &env, &context(), move |_| {
+                *first_commits.lock().unwrap() += 1;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.class(), "policy");
+        assert_eq!(err.stage(), "reauthorize");
+        assert_eq!(
+            ledger.entry(&op("op-reauth-retry")).unwrap().state,
+            OpState::Rejected
+        );
+        assert_eq!(*commit_calls.lock().unwrap(), 0, "denial must not commit");
+
+        let retry_commits = commit_calls.clone();
+        let outcome = pipeline
+            .run(op("op-reauth-retry"), &env, &context(), move |_| {
+                *retry_commits.lock().unwrap() += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(*commit_calls.lock().unwrap(), 1);
+        assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
+        assert_eq!(
+            trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|step| **step == "prepare")
+                .count(),
+            2,
+            "a rejected operation retries from a fresh prepare pass"
+        );
+        assert_eq!(
+            *reauth_calls.lock().unwrap(),
+            2,
+            "both attempts reach the commit-time reauthorization"
+        );
     }
 
     #[test]
@@ -2695,6 +2849,91 @@ mod tests {
             .run(op("op-veto"), &envelope(vec![2; 8]), &context(), ok_commit)
             .unwrap();
         assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
+    }
+
+    /// Gate fixture for claims-reauthorization tests: a shared switch flips
+    /// the outcome, and a shared counter records every invocation so the
+    /// retry oracle can assert how often reauthorization ran.
+    fn claims_reauth(
+        allow: Arc<Mutex<bool>>,
+        calls: Arc<Mutex<usize>>,
+    ) -> impl FnOnce(
+        &AdmissionReceipt,
+        &AdmissionContext,
+        &AdmissionClaims,
+    ) -> Result<(), AdmissionRejection> {
+        move |_receipt: &AdmissionReceipt,
+              _context: &AdmissionContext,
+              _claims: &AdmissionClaims| {
+            *calls.lock().unwrap() += 1;
+            if *allow.lock().unwrap() {
+                Ok(())
+            } else {
+                Err(AdmissionRejection::Policy {
+                    problem: "claims denied at current policy epoch".to_string(),
+                })
+            }
+        }
+    }
+
+    #[test]
+    fn claims_reauthorization_denial_marks_rejected_and_retry_starts_fresh() {
+        let mut rig = self::rig();
+        let prepare_runs = Arc::new(Mutex::new(0usize));
+        let prepare_runs_in_hook = prepare_runs.clone();
+        rig.pipeline
+            .register_prepare(prepare_hook("claims-counter", 0, move |_| {
+                *prepare_runs_in_hook.lock().unwrap() += 1;
+                PrepareDecision::Proceed
+            }));
+
+        let allow = Arc::new(Mutex::new(false));
+        let reauth_calls = Arc::new(Mutex::new(0usize));
+        let env = envelope(vec![8; 8]);
+
+        let err = rig
+            .pipeline
+            .run_transport_verified(
+                op("op-claims"),
+                &env,
+                &context(),
+                AdmissionClaims::default(),
+                claims_reauth(allow.clone(), reauth_calls.clone()),
+                |_: &CommitInput<'_>| panic!("denied claims must never commit"),
+            )
+            .unwrap_err();
+        assert_eq!(err.class(), "policy");
+        assert_eq!(err.stage(), "reauthorize");
+        assert_eq!(*reauth_calls.lock().unwrap(), 1);
+        assert_eq!(
+            rig.ledger.entry(&op("op-claims")).unwrap().state,
+            OpState::Rejected,
+            "a claims-reauthorization refusal must persist OpState::Rejected"
+        );
+
+        // A rejected op retries from the start: the prepare hook runs again,
+        // then authorized claims commit. With the old behaviour the cursor
+        // stayed at 1 (Admitted) and this retry skipped prepare entirely.
+        *allow.lock().unwrap() = true;
+        let prepares_before = *prepare_runs.lock().unwrap();
+        let outcome = rig
+            .pipeline
+            .run_transport_verified(
+                op("op-claims"),
+                &env,
+                &context(),
+                AdmissionClaims::default(),
+                claims_reauth(allow.clone(), reauth_calls.clone()),
+                ok_commit,
+            )
+            .unwrap();
+        assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
+        assert_eq!(
+            *prepare_runs.lock().unwrap() - prepares_before,
+            1,
+            "a retry after a claims refusal must prepare fresh, not resume at the cursor"
+        );
+        assert_eq!(*reauth_calls.lock().unwrap(), 2);
     }
 
     #[test]
@@ -2894,12 +3133,12 @@ mod tests {
             panic!("the commit stands even when delivery fails");
         };
         assert_eq!(pending_outbox, [HookId::new("mailer").unwrap()]);
-        assert_eq!(rig.journal.pending().len(), 1);
-        assert_eq!(rig.journal.pending()[0].attempts, 1);
+        assert_eq!(rig.journal.pending().unwrap().len(), 1);
+        assert_eq!(rig.journal.pending().unwrap()[0].attempts, 1);
 
-        let still = rig.pipeline.retry_outbox();
+        let still = rig.pipeline.retry_outbox().unwrap();
         assert_eq!(still, [] as [HookId; 0]);
-        assert!(rig.journal.pending().is_empty());
+        assert!(rig.journal.pending().unwrap().is_empty());
         let attempts = attempts.lock().unwrap();
         assert_eq!(attempts.len(), 2);
         assert_eq!(

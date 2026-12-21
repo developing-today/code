@@ -145,7 +145,10 @@ impl OutboxHook for TraceOutbox {
         &self.id
     }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
-        self.trace.lock().unwrap().push("outbox:deliver".to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push("outbox:deliver".to_string());
         Ok(())
     }
 }
@@ -204,16 +207,40 @@ fn gate_refusals_never_reach_hooks_or_commit() {
     let b2 = serde_json::to_vec(&f2).unwrap();
     let bm = serde_json::to_vec(&fm).unwrap();
 
-    let mut forged_outer = carrier(FRIEND_ENVELOPE_DOMAIN, "alice", &alice, TENANT_A, b1.clone());
+    let mut forged_outer = carrier(
+        FRIEND_ENVELOPE_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        b1.clone(),
+    );
     forged_outer.signature[0] ^= 0xff;
 
-    let mut tampered = carrier(FRIEND_ENVELOPE_DOMAIN, "alice", &alice, TENANT_A, b1.clone());
+    let mut tampered = carrier(
+        FRIEND_ENVELOPE_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        b1.clone(),
+    );
     tampered.payload = b2;
 
     let unknown = carrier(FRIEND_ENVELOPE_DOMAIN, "mallory", &mallory, TENANT_A, bm);
-    let wrong_tenant = carrier(FRIEND_ENVELOPE_DOMAIN, "alice", &alice, TENANT_B, b1.clone());
+    let wrong_tenant = carrier(
+        FRIEND_ENVELOPE_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_B,
+        b1.clone(),
+    );
     let wrong_domain = carrier("id/other", "alice", &alice, TENANT_A, b1.clone());
-    let bad_json = carrier(FRIEND_ENVELOPE_DOMAIN, "alice", &alice, TENANT_A, b"bad".to_vec());
+    let bad_json = carrier(
+        FRIEND_ENVELOPE_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        b"bad".to_vec(),
+    );
     let sender_mismatch = carrier(FRIEND_ENVELOPE_DOMAIN, "bob", &bob, TENANT_A, b1);
 
     let mut bad_inner = f1;
@@ -234,7 +261,12 @@ fn gate_refusals_never_reach_hooks_or_commit() {
         ("wrong domain", wrong_domain, "alice", "malformed"),
         ("bad json", bad_json, "alice", "malformed"),
         ("sender mismatch", sender_mismatch, "bob", "signer_binding"),
-        ("bad inner friend sig", bad_inner_env, "alice", "bad_signature"),
+        (
+            "bad inner friend sig",
+            bad_inner_env,
+            "alice",
+            "bad_signature",
+        ),
     ];
 
     for (name, env, principal, expected_class) in cases {

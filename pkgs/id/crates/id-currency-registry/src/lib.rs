@@ -54,7 +54,7 @@ pub use registry::{
     AccountKind, AccountRecord, CurrencyRecord, CurrencyStatus, IssuerGrant, IssuerRole,
     RegisterAccount, RegisterCurrency, Registry, RegistryError, SupplyPolicy,
 };
-pub use store::{InMemoryStore, Store, StoreError};
+pub use store::{CurrencyRegistrySnapshot, InMemoryStore, Store, StoreError};
 
 /// The first migration: the four registry tables, the allocator
 /// sequences and function, and the never-delete guard.

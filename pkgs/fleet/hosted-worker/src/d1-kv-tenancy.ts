@@ -3,12 +3,7 @@
 // INSERT so the revision check and append are atomic in SQLite/D1.
 
 import { D1DatabaseClient, type D1DatabaseLike } from "./d1-queue-store.ts";
-import {
-  MembershipLookupError,
-  normalizeGroupId,
-  BINDING_ID_RE,
-  type GroupMembershipRecord,
-} from "./tenancy.ts";
+import { MembershipLookupError, normalizeGroupId, BINDING_ID_RE, type GroupMembershipRecord } from "./tenancy.ts";
 import {
   MembershipMutationError,
   type KvTenancyAuthority,
@@ -56,10 +51,16 @@ function numberColumn(row: Record<string, unknown>, name: string): number {
 
 function checkedMutation(event: MembershipAuditEvent): MembershipAuditEvent {
   if (!event.mutationId || event.mutationId.length > 128) {
-    throw new MembershipMutationError("invalid_event", "membership event: mutation_id must contain 1 to 128 characters");
+    throw new MembershipMutationError(
+      "invalid_event",
+      "membership event: mutation_id must contain 1 to 128 characters",
+    );
   }
   if (!BINDING_ID_RE.test(event.actorBindingId) || !BINDING_ID_RE.test(event.subjectBindingId)) {
-    throw new MembershipMutationError("invalid_event", "membership event: actor and subject must be minted binding ids");
+    throw new MembershipMutationError(
+      "invalid_event",
+      "membership event: actor and subject must be minted binding ids",
+    );
   }
   let groupId: string;
   try {
@@ -81,19 +82,31 @@ function checkedMutation(event: MembershipAuditEvent): MembershipAuditEvent {
 
 function checkedOwnership(event: NamespaceOwnershipAuditEvent): NamespaceOwnershipAuditEvent {
   if (!event.mutationId || event.mutationId.length > 128) {
-    throw new MembershipMutationError("invalid_event", "namespace ownership event: mutation_id must contain 1 to 128 characters");
+    throw new MembershipMutationError(
+      "invalid_event",
+      "namespace ownership event: mutation_id must contain 1 to 128 characters",
+    );
   }
   if (!BINDING_ID_RE.test(event.actorBindingId) || !BINDING_ID_RE.test(event.ownerBindingId)) {
-    throw new MembershipMutationError("invalid_event", "namespace ownership event: actor and owner must be minted binding ids");
+    throw new MembershipMutationError(
+      "invalid_event",
+      "namespace ownership event: actor and owner must be minted binding ids",
+    );
   }
   if (!event.registry || event.registry.length > 128 || !event.namespace || event.namespace.length > 128) {
-    throw new MembershipMutationError("invalid_event", "namespace ownership event: registry and namespace are required");
+    throw new MembershipMutationError(
+      "invalid_event",
+      "namespace ownership event: registry and namespace are required",
+    );
   }
   if (event.operation !== "assign" && event.operation !== "revoke") {
     throw new MembershipMutationError("invalid_event", "namespace ownership event: operation must be assign or revoke");
   }
   if (!Number.isSafeInteger(event.revision) || event.revision < 1) {
-    throw new MembershipMutationError("invalid_event", "namespace ownership event: revision must be a positive safe integer");
+    throw new MembershipMutationError(
+      "invalid_event",
+      "namespace ownership event: revision must be a positive safe integer",
+    );
   }
   if (!Number.isFinite(Date.parse(event.recordedAt)) || !event.recordedAt.endsWith("Z")) {
     throw new MembershipMutationError("invalid_event", "namespace ownership event: recorded_at must be UTC");
@@ -102,13 +115,24 @@ function checkedOwnership(event: NamespaceOwnershipAuditEvent): NamespaceOwnersh
 }
 
 function sameMembershipPayload(a: MembershipAuditEvent, b: MembershipAuditEvent): boolean {
-  return a.actorBindingId === b.actorBindingId && a.subjectBindingId === b.subjectBindingId &&
-    a.groupId === b.groupId && a.operation === b.operation && a.revision === b.revision;
+  return (
+    a.actorBindingId === b.actorBindingId &&
+    a.subjectBindingId === b.subjectBindingId &&
+    a.groupId === b.groupId &&
+    a.operation === b.operation &&
+    a.revision === b.revision
+  );
 }
 
 function sameOwnershipPayload(a: NamespaceOwnershipAuditEvent, b: NamespaceOwnershipAuditEvent): boolean {
-  return a.actorBindingId === b.actorBindingId && a.registry === b.registry && a.namespace === b.namespace &&
-    a.ownerBindingId === b.ownerBindingId && a.operation === b.operation && a.revision === b.revision;
+  return (
+    a.actorBindingId === b.actorBindingId &&
+    a.registry === b.registry &&
+    a.namespace === b.namespace &&
+    a.ownerBindingId === b.ownerBindingId &&
+    a.operation === b.operation &&
+    a.revision === b.revision
+  );
 }
 
 function readMembership(row: Record<string, unknown>): MembershipAuditEvent {
@@ -153,7 +177,9 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
           await this.client.execute({ sql, args: [] });
         }
       })();
-      this.schemaReady.catch(() => { this.schemaReady = null; });
+      this.schemaReady.catch(() => {
+        this.schemaReady = null;
+      });
     }
     return this.schemaReady;
   }
@@ -171,7 +197,8 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
     try {
       await this.ready();
       const { rows } = await this.client.execute({
-        sql: "SELECT subject_binding_id, group_id, operation, revision, recorded_at " +
+        sql:
+          "SELECT subject_binding_id, group_id, operation, revision, recorded_at " +
           "FROM kv_membership_events WHERE subject_binding_id = ? AND group_id = ? " +
           "ORDER BY revision DESC LIMIT 2",
         args: [bindingId, normalized],
@@ -203,7 +230,8 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
     try {
       await this.ready();
       const { rows } = await this.client.execute({
-        sql: "SELECT registry, namespace, owner_binding_id, operation, revision " +
+        sql:
+          "SELECT registry, namespace, owner_binding_id, operation, revision " +
           "FROM kv_namespace_ownership_events WHERE registry = ? AND namespace = ? " +
           "ORDER BY revision DESC LIMIT 2",
         args: [registry, namespace],
@@ -216,7 +244,10 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
       }
       const operation = stringColumn(latest, "operation");
       if (operation !== "assign" && operation !== "revoke") {
-        throw new MembershipLookupError("ambiguous", "namespace ownership lookup: latest event has an invalid operation");
+        throw new MembershipLookupError(
+          "ambiguous",
+          "namespace ownership lookup: latest event has an invalid operation",
+        );
       }
       return {
         registry: stringColumn(latest, "registry"),
@@ -238,24 +269,40 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
     }
     await this.ready();
     const result = await this.client.execute({
-      sql: "INSERT INTO kv_membership_events " +
+      sql:
+        "INSERT INTO kv_membership_events " +
         "(mutation_id, actor_binding_id, subject_binding_id, group_id, operation, revision, recorded_at) " +
         "SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS " +
         "(SELECT 1 FROM kv_membership_events WHERE mutation_id = ?) AND ? = " +
         "COALESCE((SELECT MAX(revision) FROM kv_membership_events WHERE group_id = ? AND subject_binding_id = ?), 0)",
-      args: [event.mutationId, event.actorBindingId, event.subjectBindingId, event.groupId, event.operation,
-        event.revision, event.recordedAt, event.mutationId, expectedRevision, event.groupId, event.subjectBindingId],
+      args: [
+        event.mutationId,
+        event.actorBindingId,
+        event.subjectBindingId,
+        event.groupId,
+        event.operation,
+        event.revision,
+        event.recordedAt,
+        event.mutationId,
+        expectedRevision,
+        event.groupId,
+        event.subjectBindingId,
+      ],
     });
     if (result.affectedRowCount === 1) return event;
     const prior = await this.client.execute({
-      sql: "SELECT mutation_id, actor_binding_id, subject_binding_id, group_id, operation, revision, recorded_at " +
+      sql:
+        "SELECT mutation_id, actor_binding_id, subject_binding_id, group_id, operation, revision, recorded_at " +
         "FROM kv_membership_events WHERE mutation_id = ?",
       args: [event.mutationId],
     });
     if (prior.rows.length > 0) {
       const stored = readMembership(prior.rows[0]!);
       if (sameMembershipPayload(stored, event)) return stored;
-      throw new MembershipMutationError("conflict", "membership event: mutation_id was replayed with a different payload");
+      throw new MembershipMutationError(
+        "conflict",
+        "membership event: mutation_id was replayed with a different payload",
+      );
     }
     const current = await this.client.execute({
       sql: "SELECT COALESCE(MAX(revision), 0) AS revision FROM kv_membership_events WHERE group_id = ? AND subject_binding_id = ?",
@@ -263,36 +310,62 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
     });
     const revision = numberColumn(current.rows[0] ?? {}, "revision");
     if (revision !== expectedRevision) {
-      throw new MembershipMutationError("stale_revision", `membership event: expected revision ${expectedRevision}, current revision is ${revision}`);
+      throw new MembershipMutationError(
+        "stale_revision",
+        `membership event: expected revision ${expectedRevision}, current revision is ${revision}`,
+      );
     }
     throw new MembershipMutationError("conflict", "membership event: append did not commit");
   }
 
-  async appendNamespaceOwnership(raw: NamespaceOwnershipAuditEvent, expectedRevision: number): Promise<NamespaceOwnershipAuditEvent> {
+  async appendNamespaceOwnership(
+    raw: NamespaceOwnershipAuditEvent,
+    expectedRevision: number,
+  ): Promise<NamespaceOwnershipAuditEvent> {
     const event = checkedOwnership(raw);
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || event.revision !== expectedRevision + 1) {
-      throw new MembershipMutationError("invalid_event", "namespace ownership event: revision must be expected_revision + 1");
+      throw new MembershipMutationError(
+        "invalid_event",
+        "namespace ownership event: revision must be expected_revision + 1",
+      );
     }
     await this.ready();
     const result = await this.client.execute({
-      sql: "INSERT INTO kv_namespace_ownership_events " +
+      sql:
+        "INSERT INTO kv_namespace_ownership_events " +
         "(mutation_id, actor_binding_id, registry, namespace, owner_binding_id, operation, revision, recorded_at) " +
         "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS " +
         "(SELECT 1 FROM kv_namespace_ownership_events WHERE mutation_id = ?) AND ? = " +
         "COALESCE((SELECT MAX(revision) FROM kv_namespace_ownership_events WHERE registry = ? AND namespace = ?), 0)",
-      args: [event.mutationId, event.actorBindingId, event.registry, event.namespace, event.ownerBindingId,
-        event.operation, event.revision, event.recordedAt, event.mutationId, expectedRevision, event.registry, event.namespace],
+      args: [
+        event.mutationId,
+        event.actorBindingId,
+        event.registry,
+        event.namespace,
+        event.ownerBindingId,
+        event.operation,
+        event.revision,
+        event.recordedAt,
+        event.mutationId,
+        expectedRevision,
+        event.registry,
+        event.namespace,
+      ],
     });
     if (result.affectedRowCount === 1) return event;
     const prior = await this.client.execute({
-      sql: "SELECT mutation_id, actor_binding_id, registry, namespace, owner_binding_id, operation, revision, recorded_at " +
+      sql:
+        "SELECT mutation_id, actor_binding_id, registry, namespace, owner_binding_id, operation, revision, recorded_at " +
         "FROM kv_namespace_ownership_events WHERE mutation_id = ?",
       args: [event.mutationId],
     });
     if (prior.rows.length > 0) {
       const stored = readOwnership(prior.rows[0]!);
       if (sameOwnershipPayload(stored, event)) return stored;
-      throw new MembershipMutationError("conflict", "namespace ownership event: mutation_id was replayed with a different payload");
+      throw new MembershipMutationError(
+        "conflict",
+        "namespace ownership event: mutation_id was replayed with a different payload",
+      );
     }
     const current = await this.client.execute({
       sql: "SELECT COALESCE(MAX(revision), 0) AS revision FROM kv_namespace_ownership_events WHERE registry = ? AND namespace = ?",
@@ -300,7 +373,10 @@ export class D1KvTenancyStore implements KvTenancyAuthority {
     });
     const revision = numberColumn(current.rows[0] ?? {}, "revision");
     if (revision !== expectedRevision) {
-      throw new MembershipMutationError("stale_revision", `namespace ownership event: expected revision ${expectedRevision}, current revision is ${revision}`);
+      throw new MembershipMutationError(
+        "stale_revision",
+        `namespace ownership event: expected revision ${expectedRevision}, current revision is ${revision}`,
+      );
     }
     throw new MembershipMutationError("conflict", "namespace ownership event: append did not commit");
   }

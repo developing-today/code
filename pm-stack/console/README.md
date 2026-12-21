@@ -326,7 +326,8 @@ How it is made, for adding to it:
 - Each choice is **one attribute on the root element** (`data-theme`,
   `data-font`, `data-size`, `data-space`, `data-corners`, `data-motion`),
   put there by `public/look.js`. Nothing writes a style, so the page's
-  content policy stays `default-src 'self'`.
+  content policy stays `default-src 'self'` (with one more origin for
+  reads only: the laptop's tailnet name, for the read fallback).
 - **A new theme** is a block of thirteen colours in `public/themes.css`
   and a line in `THEMES` in `public/look.js`. The tests hold every theme
   to the contrast rules written at the top of `themes.css`, so one that
@@ -339,6 +340,16 @@ How it is made, for adding to it:
   and gaps through `--space`, corners through `--round`, edges through
   `--edge`. A rule that writes its own colour or a bare pixel padding
   fails a test.
+- **The look sweep** (`scripts/look-sweep.mjs`) draws every route at 412
+  and 1280 wide in Black, High contrast dark, Paper and Slate, at the
+  smallest text with the tightest spacing and the largest with the
+  airiest, and measures each render: the page wider than the window,
+  anything past the edge, text cut off, text below WCAG AA, a row that
+  scrolls sideways with things out of sight, a control something covers,
+  and console errors. Run it against `bun run scripts/demo.ts 4950`; it
+  writes `look-sweep.json`. `PLANT=1` and `OLDSEG=1` plant defects so you
+  can see the checks fail. Rows of choices (`.seg`) wrap and never
+  scroll, because a scrolling row hid its last choices.
 
 ### Trends
 

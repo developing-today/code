@@ -10,7 +10,8 @@
 // 4.3 — migration 0002 adds them and bumps schema_version to 2.
 // Migration 0003 (#15538) adds tenant_db.database_id for D1 tenants
 // and bumps schema_version to 3. Migration 0004 (#15538) adds the
-// event-log residency columns and bumps schema_version to 4.
+// event-log residency columns and bumps schema_version to 4. Migration
+// 0005 adds the D1 Worker activation proof used by front-door dispatch.
 //
 // The suite applies every migration under ../tenancy/migrations to
 // an in-memory SQLite database (the tenancy DB is a Turso/SQLite
@@ -156,6 +157,7 @@ const EXPECTED_SCHEMA: Record<string, string[]> = {
     "database_id",
     "event_log",
     "event_log_rehomed_at",
+    "tenant_worker_activation",
   ],
 };
 
@@ -197,14 +199,14 @@ test("migrations apply cleanly and create exactly the schema-of-record tables", 
   const row = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(row.value, "4");
+  assert.equal(row.value, "5");
 });
 
 test("event-log residency defaults to the DO and admits only do | d1 (#15538)", () => {
   const db = freshTenancyDb();
   const at = "2026-12-03T00:00:00Z";
   db.prepare(
-    "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES ('t1', 'user_hosted', 'us', 'd1', 'active', 4, ?)",
+    "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES ('t1', 'user_hosted', 'us', 'd1', 'active', 5, ?)",
   ).run(at);
   const row = db.prepare("SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = 't1'").get() as {
     event_log: string;
@@ -351,6 +353,38 @@ test("central registry creates an account idempotently and writes its first acti
     "the central writer refuses a second active binding without creating it",
   );
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 1);
+});
+
+test("the central tenant gate publishes and reads back the per-tenant D1 id", async () => {
+  const db = freshTenancyDb();
+  insertAccount(db);
+  insertBinding(db, BINDING_A, "active", null);
+  const registry = new TenancyRegistry(registryDatabase(db));
+  const databaseId = "11111111-2222-3333-4444-555555555555";
+  await registry.publishTenantGate({
+    tenantId: BINDING_A,
+    participantKind: "user_hosted",
+    jurisdiction: "us",
+    backend: "d1",
+    databaseId,
+    state: "active",
+    schemaVersion: 5,
+    createdAt: NOW,
+    deletedAt: null,
+  });
+  assert.equal((db.prepare("SELECT database_id FROM tenant_db WHERE tenant_id = ?").get(BINDING_A) as { database_id: string }).database_id, databaseId);
+  assert.equal((await registry.binding(BINDING_A))?.tenantDatabaseId, databaseId);
+  assert.equal((await registry.binding(BINDING_A))?.tenantBackend, "d1");
+  const activation = {
+    databaseId,
+    scriptName: `tenant-d1-${databaseId}`,
+    moduleDigest: "a".repeat(64),
+    stateDigest: "b".repeat(64),
+    migrationId: "tenant-worker-migration",
+    activatedAt: NOW,
+  };
+  await registry.publishTenantWorkerActivation(BINDING_A, activation);
+  assert.deepEqual((await registry.binding(BINDING_A))?.tenantWorkerActivation, activation);
 });
 
 test("central registry refuses an initial binding for a suspended account", async () => {

@@ -1,0 +1,21 @@
+[app]
+id = "battleship"
+name = "Battleship"
+version = "0.1.0"
+description = "Two-player Battleship where each viewer sees only its own fleet and its own shots, placements are committed with SHA-256 before play, and the reveal checks both commitments."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/battleship"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/battleship-web.wasm"
+purity = "pure"
+permissions = []

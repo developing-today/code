@@ -1482,7 +1482,7 @@ apart, and nothing in a shell command carries that: the agent does not know
 its own session id, and asking it to pass one would spend tokens on plumbing
 and be forgotten half the time.
 
-The retired V1 adapter supplied this through `plugin/opencode/mcpx-session.ts`.
+The retired V1 adapter supplied this through [retired V1 session adapter](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts).
 The current V2 adapter supplies session identity with the OpenCode session
 hook and environment API; see `docs/opencode-plugin-v2.md`.
 

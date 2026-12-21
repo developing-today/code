@@ -53,6 +53,26 @@ pub struct NavArgs {
     /// notes, their versions and authors, and the references between them.
     #[arg(long)]
     pub graph: Option<PathBuf>,
+    /// A durable board receipt store to add to the event store's note
+    /// graph: the composed view of `--board` joins it, with only the
+    /// posts and replies that view shows and note links only to notes
+    /// already in the note graph.
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "board",
+        conflicts_with = "graph"
+    )]
+    pub board_store: Option<PathBuf>,
+    /// The board, by root hash, whose view `--board-store` adds.
+    #[arg(long, value_name = "HASH", requires = "board_store")]
+    pub board: Option<String>,
+    /// Hide this board object from your own view of `--board` (repeatable).
+    #[arg(long = "hide", value_name = "HASH", requires = "board")]
+    pub hide: Vec<String>,
+    /// Mute this author on `--board`, by public key hex (repeatable).
+    #[arg(long = "mute", value_name = "KEY", requires = "board")]
+    pub mute: Vec<String>,
     /// Follow only this edge kind (repeatable), by record name such as
     /// `references` or `shared-as`.
     #[arg(long = "edge")]

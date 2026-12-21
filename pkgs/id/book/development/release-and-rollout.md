@@ -8,12 +8,12 @@ The `id` server binary has no tag-and-publish release process of its own. Native
 
 The server packages and native shell executables live in the `packages` set of `pkgs/id/flake.nix`. The server packages are version `0.1.0`; the two native shells are separate outputs so the default `id` package does not acquire their UI dependencies.
 
-| Package | Executable | Notes |
-| --- | --- | --- |
-| `id-web` | `id` | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
-| `id-lib` | `id` | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md). |
-| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package. |
-| `id-tui-shell` | `id-tui-shell` | Separate Linux terminal shell package; not part of the default `id` package. |
+| Package           | Executable        | Notes                                                                                                       |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
+| `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                     |
+| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package.                                    |
+| `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                |
 
 Build either package from `pkgs/id/`:
 
@@ -32,11 +32,11 @@ Both packages run their test phase under the `ci-check` profile, with the `serve
 
 ## Verification on `main`
 
-Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate:
+Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate. It runs on its nightly schedule and on manual dispatch; the repository's CI policy (`.github/ci-policy.md`) has no push or pull-request triggers.
 
-- On a push to `main`, it runs the fast checks as a parallel matrix, one job per check listed in `.github/scripts/id-pr-checks.txt`. A guard job checks that list against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name. The matrix is aggregated by a job that keeps the historical required status name `nix flake check`.
-- On its schedule (nightly) and on manual dispatch, it runs the full `nix flake check` for `pkgs/id` instead: the complete check set in [Building and testing](building.md), in the Nix sandbox.
-- The Playwright browser tests and the NixOS VM tests are not in the push matrix. They run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
+- A guard job checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name.
+- The full `nix flake check` for `pkgs/id` then runs: the complete check set in [Building and testing](building.md), in the Nix sandbox.
+- The Playwright browser tests and the NixOS VM tests run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
 
 A build that is red on `main` is not a release candidate. There is no second channel — no beta or stable branch — between `main` and a deployed node.
 
@@ -64,6 +64,10 @@ The hosted edition has no rollout to describe, because it is not deployed. Stati
 When the gating issues close and a deployment is authorised, the rollout procedure belongs in this chapter, written in the same change that performs the first deployment, per [Keeping this book current](keeping-this-book-current.md). Until then, any text — in this book or elsewhere — that presents the hosted edition as a running service is wrong, and the concepts chapter keeps the same discipline: [The hosted edition](../concepts/hosted.md).
 
 Two neighbouring Worker workflows are not the hosted edition and do not change this status: `.github/workflows/id-mail-worker-publish.yml` and `.github/workflows/id-mail-worker-promote.yml` concern the separate mail worker. Their existence is not evidence that `id-hosted-worker` is published or promoted.
+
+## Pre-release Launchpad Explorer and Android CI
+
+Separate from `pkgs/id/hosted-worker/`, the pre-release Launchpad sandbox in `pkgs/id-explorer/` deploys automatically on matching `main` pushes, manual dispatch, and `id-launchpad-v*` releases through `.github/workflows/id-explorer-deploy.yml` (building the `id` container image, staging Roc WASM apps, running Node/Playwright checks, and verifying live deployment drift against `https://id-launchpad.developing-today.workers.dev`). Launchpad Android checks run in `.github/workflows/id-launchpad-android-tests.yml`, and unsigned Android release inputs are staged by `id-explorer-deploy.yml` for signing. See [Launchpad web, Android and audio architecture](../plans/launchpad-platform.md) and [Project plans and execution status](../plans/index.md).
 
 ## This book's own release
 

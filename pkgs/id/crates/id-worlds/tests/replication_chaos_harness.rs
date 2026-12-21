@@ -94,7 +94,10 @@ async fn snapshot_tail_cuts_distinguish_writer_ack_from_replica_commit() {
     harness.withhold_terminal(0, false).unwrap();
     harness.drop_next_frame(1).unwrap();
     harness.unpartition(1).unwrap();
-    harness.resync_snapshot(1).await.unwrap();
+    assert!(
+        harness.resync_snapshot(1).await.is_err(),
+        "dropping only the snapshot leaves a terminal that must be refused"
+    );
     assert_eq!(
         harness.observations().last().unwrap().replicas[1].committed_cursor,
         initial_cursor,

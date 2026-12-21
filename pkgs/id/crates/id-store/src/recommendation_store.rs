@@ -51,6 +51,10 @@
 //! mutation takes an [`IdempotencyKey`]: repeating a request under the
 //! same key returns the first result without applying it again, and a
 //! different request under a used key is [`StoreError::Conflict`].
+//! These mutations and their receipts commit in one isolated backend
+//! transaction, including all pages of an explicit deletion. A failed
+//! pre-commit write leaves neither a partial mutation nor a success receipt.
+//! A lost commit acknowledgement is resolved by retrying after reconnect.
 //! A legal hold also carries the generation it was read at, and a
 //! write against a moved generation is [`StoreError::Stale`].
 //!
@@ -85,7 +89,8 @@ use crate::recommendation_object::{
 /// Schema tag of every record this store writes.
 pub const RECORD_SCHEMA: &str = "id/recommendation-store-record/v1";
 
-const SNAPSHOT_SPACE: &str = "rec/v1/";
+pub(crate) const WINDOW_ROWS: usize = 32;
+pub(crate) const SNAPSHOT_SPACE: &str = "rec/v1/";
 const HISTORY_SPACE: &str = "hist/v1/";
 
 /// A storage failure, in the design's error vocabulary.
@@ -152,6 +157,23 @@ pub struct Versioned {
 /// A keyed record store with conditional writes. Each engine adapter
 /// implements this; the store above it owns every format decision.
 pub trait RecordBackend {
+    /// Runs an isolated atomic operation, committing all writes (including
+    /// generation allocation) only on success. Errors before commit roll back
+    /// every write. An ambiguous commit error may mean committed; callers must
+    /// resolve it by reading their receipt, never by assuming rollback.
+    ///
+    /// # Errors
+    ///
+    /// The operation's error or a backend error. Implementations must not use
+    /// a sequential non-atomic fallback. Nested calls must preserve atomicity
+    /// or fail before running the nested operation.
+    fn transaction<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError>
+    where
+        Self: Sized;
+
     /// The record at `key`, if any.
     ///
     /// # Errors
@@ -185,6 +207,94 @@ pub trait RecordBackend {
     ///
     /// [`StoreError::Unavailable`] or [`StoreError::Retryable`].
     fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError>;
+
+    /// Ordered retention batch strictly after the cursor. For the root
+    /// snapshot namespace only parent rows (and malformed keys) are needed.
+    /// An empty batch terminates iteration. Adapters may return fewer than
+    /// WINDOW_ROWS to fit a transport budget.
+    ///
+    /// # Errors
+    /// Propagates backend errors without advancing the cursor.
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        Ok(self
+            .scan(prefix)?
+            .into_iter()
+            .filter(|(key, _)| after.is_none_or(|cursor| key.as_str() > cursor))
+            .filter(|(key, _)| {
+                prefix != SNAPSHOT_SPACE
+                    || key[prefix.len()..]
+                        .split_once('/')
+                        .is_none_or(|(_, rest)| rest.starts_with("s/"))
+            })
+            .take(WINDOW_ROWS)
+            .collect())
+    }
+
+    /// Remove the pages of a verified parent inside the caller's transaction.
+    ///
+    /// # Errors
+    /// Propagates scan and conditional deletion errors to the transaction.
+    fn remove_pages(
+        &mut self,
+        tenant: &str,
+        digest: &[u8; DIGEST_BYTES],
+    ) -> Result<usize, StoreError> {
+        let pages = self.scan(&pages_prefix(tenant, digest))?;
+        for (key, stored) in &pages {
+            self.delete(key, stored.generation)?;
+        }
+        Ok(pages.len())
+    }
+}
+
+/// A store-local view of an already active backend transaction.
+struct TransactionBackend<'a, B>(&'a mut B);
+
+impl<B: RecordBackend> RecordBackend for TransactionBackend<'_, B> {
+    fn transaction<R>(
+        &mut self,
+        _operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        // Inner mutation bodies never open another transaction. Reject accidental
+        // nesting rather than offering a false independent commit boundary.
+        Err(StoreError::Retryable)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
+        self.0.get(key)
+    }
+
+    fn put(&mut self, key: &str, expected: Option<u64>, bytes: Vec<u8>) -> Result<u64, StoreError> {
+        self.0.put(key, expected, bytes)
+    }
+
+    fn delete(&mut self, key: &str, expected: u64) -> Result<(), StoreError> {
+        self.0.delete(key, expected)
+    }
+
+    fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
+        self.0.scan(prefix)
+    }
+
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        self.0.retention_window(prefix, after)
+    }
+
+    fn remove_pages(
+        &mut self,
+        tenant: &str,
+        digest: &[u8; DIGEST_BYTES],
+    ) -> Result<usize, StoreError> {
+        self.0.remove_pages(tenant, digest)
+    }
 }
 
 /// The in-memory [`RecordBackend`]. Cloning it is how a test models a
@@ -259,6 +369,17 @@ impl MemoryBackend {
 }
 
 impl RecordBackend for MemoryBackend {
+    fn transaction<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        self.reachable()?;
+        let mut candidate = self.clone();
+        let result = operation(&mut candidate)?;
+        *self = candidate;
+        Ok(result)
+    }
+
     fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
         self.reachable()?;
         Ok(self.records.get(key).cloned())
@@ -293,6 +414,32 @@ impl RecordBackend for MemoryBackend {
             }
             _ => Err(StoreError::Stale),
         }
+    }
+
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        self.reachable()?;
+        use std::ops::Bound::{Excluded, Included, Unbounded};
+        if after.is_some_and(|key| !key.starts_with(prefix)) {
+            return Err(StoreError::Corrupt("retention cursor"));
+        }
+        let lower = after.map_or(Included(prefix), Excluded);
+        Ok(self
+            .records
+            .range::<str, _>((lower, Unbounded))
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .filter(|(key, _)| {
+                prefix != SNAPSHOT_SPACE
+                    || key[prefix.len()..]
+                        .split_once('/')
+                        .is_none_or(|(_, rest)| rest.starts_with("s/"))
+            })
+            .take(WINDOW_ROWS)
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect())
     }
 
     fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
@@ -481,7 +628,7 @@ fn snapshot_key(tenant: &str, digest: &[u8; DIGEST_BYTES]) -> String {
     format!("{}s/{}", tenant_space(tenant), hex::encode(digest))
 }
 
-fn pages_prefix(tenant: &str, digest: &[u8; DIGEST_BYTES]) -> String {
+pub(crate) fn pages_prefix(tenant: &str, digest: &[u8; DIGEST_BYTES]) -> String {
     format!("{}p/{}/", tenant_space(tenant), hex::encode(digest))
 }
 
@@ -564,6 +711,23 @@ impl<B: RecordBackend> RecommendationStore<B> {
     #[must_use]
     pub fn into_backend(self) -> B {
         self.backend
+    }
+
+    fn atomic<R>(
+        &mut self,
+        operation: impl FnOnce(
+            &mut RecommendationStore<TransactionBackend<'_, B>>,
+        ) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        let policy = self.policy;
+        let dispatch = self.dispatch.clone();
+        self.backend.transaction(|backend| {
+            operation(&mut RecommendationStore {
+                backend: TransactionBackend(backend),
+                dispatch,
+                policy,
+            })
+        })
     }
 
     /// Writes an immutable record: absent is written, the same bytes
@@ -853,6 +1017,18 @@ impl<B: RecordBackend> RecommendationStore<B> {
         expected: Option<u64>,
     ) -> Result<u64, StoreError> {
         principal.check_admin()?;
+        self.atomic(|store| store.set_legal_hold_inner(principal, key, id, held, expected))
+    }
+
+    fn set_legal_hold_inner(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        id: &SnapshotId,
+        held: bool,
+        expected: Option<u64>,
+    ) -> Result<u64, StoreError> {
+        principal.check_admin()?;
         let tenant = principal.tenant.as_str();
         let digest = digest_of(id);
         let request = Self::request(
@@ -893,6 +1069,17 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// [`StoreError::NotFound`], [`StoreError::Conflict`] for a reused
     /// key, or a backend error.
     pub fn compare(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        before: &SnapshotId,
+        after: &SnapshotId,
+    ) -> Result<Comparison, StoreError> {
+        principal.check_admin()?;
+        self.atomic(|store| store.compare_inner(principal, key, before, after))
+    }
+
+    fn compare_inner(
         &mut self,
         principal: &Principal,
         key: &IdempotencyKey,
@@ -944,6 +1131,16 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// [`StoreError::Unauthorized`] for a non-admin,
     /// [`StoreError::Conflict`] for a reused key, or a backend error.
     pub fn release_comparison(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        comparison: &Comparison,
+    ) -> Result<bool, StoreError> {
+        principal.check_admin()?;
+        self.atomic(|store| store.release_comparison_inner(principal, key, comparison))
+    }
+
+    fn release_comparison_inner(
         &mut self,
         principal: &Principal,
         key: &IdempotencyKey,
@@ -1077,10 +1274,7 @@ impl<B: RecordBackend> RecommendationStore<B> {
         tenant: &str,
         digest: &[u8; DIGEST_BYTES],
     ) -> Result<usize, StoreError> {
-        let pages = self.backend.scan(&pages_prefix(tenant, digest))?;
-        for (key, stored) in &pages {
-            self.backend.delete(key, stored.generation)?;
-        }
+        let pages = self.backend.remove_pages(tenant, digest)?;
         let key = snapshot_key(tenant, digest);
         if let Some(stored) = self.backend.get(&key)? {
             self.backend.delete(&key, stored.generation)?;
@@ -1089,7 +1283,7 @@ impl<B: RecordBackend> RecommendationStore<B> {
         if let Some(stored) = self.backend.get(&hold)? {
             self.backend.delete(&hold, stored.generation)?;
         }
-        Ok(pages.len())
+        Ok(pages)
     }
 
     /// Explicitly deletes snapshot `id` and its pages. Search history
@@ -1102,6 +1296,16 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// `LegalHold` or `Referenced`, [`StoreError::Conflict`] for a
     /// reused key, or a backend error.
     pub fn delete(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        id: &SnapshotId,
+    ) -> Result<usize, StoreError> {
+        principal.check_admin()?;
+        self.atomic(|store| store.delete_inner(principal, key, id))
+    }
+
+    fn delete_inner(
         &mut self,
         principal: &Principal,
         key: &IdempotencyKey,
@@ -1195,6 +1399,81 @@ impl<B: RecordBackend> RecommendationStore<B> {
         self.backend.delete(&key, stored.generation)
     }
 
+    /// Check a bounded group of parents against one tenant's comparison
+    /// stream. Only candidate digests consume memory between windows.
+    fn unpinned(
+        &self,
+        tenant: &str,
+        candidates: &mut BTreeMap<[u8; DIGEST_BYTES], SnapshotId>,
+    ) -> Result<(), StoreError> {
+        let prefix = comparisons_prefix(tenant);
+        let mut after = None;
+        while !candidates.is_empty() {
+            let rows = self.backend.retention_window(&prefix, after.as_deref())?;
+            if rows.is_empty() {
+                break;
+            }
+            for (key, stored) in rows {
+                let fields = read_record(&stored.bytes, "comparison")?;
+                candidates.remove(&digest_field(&fields, "before")?);
+                candidates.remove(&digest_field(&fields, "after")?);
+                after = Some(key);
+            }
+        }
+        Ok(())
+    }
+
+    fn sweep_parents(
+        &mut self,
+        rows: Vec<(String, Versioned)>,
+        now: u64,
+        sweep: &mut Sweep,
+    ) -> Result<(), StoreError> {
+        let mut groups: BTreeMap<String, BTreeMap<[u8; DIGEST_BYTES], SnapshotId>> =
+            BTreeMap::new();
+        for (key, stored) in rows {
+            let (tenant_hex, rest) = key
+                .strip_prefix(SNAPSHOT_SPACE)
+                .and_then(|s| s.split_once('/'))
+                .ok_or(StoreError::Corrupt("snapshot key"))?;
+            if !rest.starts_with("s/") {
+                continue;
+            }
+            let tenant = hex::decode(tenant_hex)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or(StoreError::Corrupt("tenant key"))?;
+            let envelope = stored_envelope(&stored.bytes, "parent")?;
+            let snapshot = RecommendationSnapshot::verify(envelope, &self.dispatch)
+                .map_err(|_| StoreError::Corrupt("stored parent fails verification"))?;
+            let digest = digest_of(&snapshot.id);
+            if snapshot.spec.tenant != tenant || key != snapshot_key(&tenant, &digest) {
+                return Err(StoreError::Corrupt("stored parent is not the one keyed"));
+            }
+            if now
+                >= snapshot
+                    .spec
+                    .created_at
+                    .saturating_add(self.policy.ttl(snapshot.spec.retention))
+            {
+                groups
+                    .entry(tenant)
+                    .or_default()
+                    .insert(digest, snapshot.id);
+            }
+        }
+        for (tenant, mut candidates) in groups {
+            self.unpinned(&tenant, &mut candidates)?;
+            for (digest, id) in candidates {
+                if !self.hold_state(&tenant, &digest)?.held {
+                    sweep.pages += self.remove_snapshot(&tenant, &digest)?;
+                    sweep.snapshots.push(id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Removes every snapshot whose class TTL has run out at `now` and
     /// that is neither under legal hold nor named by a recorded
     /// comparison, with its pages; and every search-history record past
@@ -1207,49 +1486,37 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// error stays done; a later sweep finishes it.
     pub fn sweep(&mut self, now: u64) -> Result<Sweep, StoreError> {
         let mut sweep = Sweep::default();
-        let mut expired = Vec::new();
-        for (key, stored) in self.backend.scan(SNAPSHOT_SPACE)? {
-            let Some((tenant_hex, rest)) = key[SNAPSHOT_SPACE.len()..].split_once('/') else {
-                return Err(StoreError::Corrupt("snapshot key"));
-            };
-            if !rest.starts_with("s/") {
-                continue;
-            }
-            let tenant = hex::decode(tenant_hex)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .ok_or(StoreError::Corrupt("tenant key"))?;
-            let envelope = stored_envelope(&stored.bytes, "parent")?;
-            let snapshot = RecommendationSnapshot::verify(envelope, &self.dispatch)
-                .map_err(|_error| StoreError::Corrupt("stored parent fails verification"))?;
-            let spec = &snapshot.spec;
-            if now
-                < spec
-                    .created_at
-                    .saturating_add(self.policy.ttl(spec.retention))
-            {
-                continue;
-            }
-            let digest = digest_of(&snapshot.id);
-            if self.hold_state(&tenant, &digest)?.held
-                || self
-                    .comparisons(&tenant)?
-                    .iter()
-                    .any(|comparison| comparison.before == digest || comparison.after == digest)
-            {
-                continue;
-            }
-            expired.push((tenant, digest, snapshot.id));
-        }
-        for (tenant, digest, id) in expired {
-            sweep.pages += self.remove_snapshot(&tenant, &digest)?;
-            sweep.snapshots.push(id);
-        }
-        for (key, stored) in self.backend.scan(HISTORY_SPACE)? {
-            let history = history_from(&stored.bytes)?;
-            if now >= history.created_at.saturating_add(self.policy.history_ttl) {
-                self.backend.delete(&key, stored.generation)?;
-                sweep.history += 1;
+        for prefix in [SNAPSHOT_SPACE, HISTORY_SPACE] {
+            let mut after: Option<String> = None;
+            loop {
+                // Reads, holds, pins and deletions share the transaction. Commit
+                // before moving the keyset cursor, including for a partial page.
+                let next = self.atomic(|store| {
+                    let rows = store.backend.retention_window(prefix, after.as_deref())?;
+                    let Some((last, _)) = rows.last() else {
+                        return Ok(None);
+                    };
+                    if after.as_ref().is_some_and(|cursor| last <= cursor) {
+                        return Err(StoreError::Corrupt("retention cursor"));
+                    }
+                    let next = last.clone();
+                    if prefix == SNAPSHOT_SPACE {
+                        store.sweep_parents(rows, now, &mut sweep)?;
+                    } else {
+                        for (key, stored) in rows {
+                            let history = history_from(&stored.bytes)?;
+                            if now >= history.created_at.saturating_add(store.policy.history_ttl) {
+                                store.backend.delete(&key, stored.generation)?;
+                                sweep.history += 1;
+                            }
+                        }
+                    }
+                    Ok(Some(next))
+                })?;
+                if next.is_none() {
+                    break;
+                }
+                after = next;
             }
         }
         Ok(sweep)

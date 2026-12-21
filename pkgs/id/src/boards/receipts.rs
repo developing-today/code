@@ -125,7 +125,11 @@ impl BoardReceiptStore {
     ///
     /// Returns an error if the record fails verification or the
     /// write fails.
-    pub fn ingest(&mut self, object: &SignedBoardObject, now_ms: u64) -> Result<BoardIngestOutcome> {
+    pub fn ingest(
+        &mut self,
+        object: &SignedBoardObject,
+        now_ms: u64,
+    ) -> Result<BoardIngestOutcome> {
         let checked = SignedBoardObject::from_artifact(object.artifact.clone())?;
         ensure!(
             checked.object == object.object,
@@ -250,7 +254,9 @@ impl BoardReceiptStore {
             ))
             .context("prepare board receipt order")?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
             .context("read board receipt order")?;
         let mut ordered = Vec::new();
         for row in rows {
@@ -392,8 +398,14 @@ mod tests {
         assert_eq!(store.hashes_in_receipt_order().unwrap(), expected);
         let records = store.records_in_receipt_order().unwrap();
         assert_eq!(
-            records.iter().map(|(object, _)| object.hash().unwrap()).collect::<Vec<_>>(),
-            expected.iter().map(|(hash, _)| hash.clone()).collect::<Vec<_>>()
+            records
+                .iter()
+                .map(|(object, _)| object.hash().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .map(|(hash, _)| hash.clone())
+                .collect::<Vec<_>>()
         );
         std::fs::remove_file(&path).unwrap();
     }

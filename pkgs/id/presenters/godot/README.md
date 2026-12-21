@@ -1,0 +1,72 @@
+# ID Godot shell
+
+This is a small Godot presenter for the unchanged Sketch app. Sketch continues
+to run on an ordinary ID world host; this project joins that host through the
+public shell WebSocket and displays its text view. It does not embed or copy
+the app bundle.
+
+## Join a world
+
+Open the project in Godot 4.7.2 or later, run the main scene, and enter the
+world WebSocket URL, world name (default `lobby`), and a join capability issued for that world. For example:
+
+```text
+wss://world.example/ws/world
+```
+
+Use `wss://` when the presenter is served by HTTPS. The browser blocks insecure
+WebSocket connections from a secure page. Desktop can use `ws://` on a trusted
+local network. The capability is held only in memory, cleared from the input
+field on connection, and not saved by this project. Web hosting must allow the
+Bearer-authenticated HTTP preflight as well as the WebSocket; a same-origin
+reverse proxy for `/api/world/current-release` and `/ws/world` avoids CORS.
+
+Before opening the socket, the presenter requests the selected world's
+`/api/world/current-release` with the capability as a Bearer credential. It
+requires a valid `active_module_hash` and binds the contract's JSON `join`
+frame to it via `expected_module_hash`. This binds the current module, not a
+signed publisher identity. The presenter sends the capability and world and
+then an initial `resize` frame, requests full text views, and polls the Godot `WebSocketPeer` once per frame,
+reads at most 32 pending packets in one frame, and displays each `view.data`
+frame. This baseline ignores binary view patches and does not send app input;
+those are later parity work.
+
+## Reproducible paths
+
+From this directory, with the Godot 4.7.2 editor/engine and its matching export
+templates installed:
+
+```sh
+godot --headless --editor --path . --quit
+godot --path .
+mkdir -p build/web
+godot --headless --path . --export-debug Linux build/id-godot-shell.x86_64
+godot --headless --path . --export-debug Web build/web/index.html
+```
+
+Run the desktop export directly. Serve the Web export from an HTTP server; use
+HTTPS when the world endpoint is `wss://`. Enter the same host URL and world
+capability in either build. Godot 4.7.2's WebSocketPeer is the built-in WebSocket
+client. The Web export uses the single-threaded preset and does not require
+cross-origin isolation headers. The hosting page still needs a secure context
+to use `wss://` without mixed-content restrictions.
+
+The [slice-2 receipt](../../../../doc/2026-12-11_21847_godot-slice-2.md)
+records successful exports with the official 4.7.2 matching templates.
+The [slice-4 receipt](../../../../doc/2026-12-11_21847_godot-slice-4.md)
+tracks the actual desktop and browser initial-view integration against the
+merged disposable Sketch host. The repeatable remote command is:
+
+```sh
+bash scripts/godot-sketch-presenter-smoke.sh
+```
+
+Run that command from the repository root in the Fleet build image, not from
+this project directory. It builds and launches both exports; HTTP 200 for the
+Web export alone is not its oracle.
+
+## Protocol references
+
+- [ID shell contract v1](../../contract/shell-contract.v1.json)
+- [Godot WebSocketPeer 4.7 docs](https://docs.godotengine.org/en/4.7/classes/class_websocketpeer.html)
+- [Godot Web export 4.7 docs](https://docs.godotengine.org/en/4.7/tutorials/export/exporting_for_web.html)

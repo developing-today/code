@@ -106,6 +106,37 @@ class RegistryShapeTests(unittest.TestCase):
         rec["secrets"] = ["ghp_0123456789abcdef0123456789abcdef"]
         self.assertTrue(validator.validate(doc_with(rec)))
 
+    def test_server_url_must_be_a_plain_http_endpoint(self):
+        # Oracle: code#20506. The watchdog sends opencode_server across a
+        # remote shell, so the declaration is held to scheme, host and port.
+        for good in (
+            "http://127.0.0.1:13420",
+            "https://amd-6.example:443/opencode",
+            "http://[::1]:13420",
+        ):
+            rec = valid_record()
+            rec["access"]["opencode_server"] = good
+            self.assertEqual(validator.validate(doc_with(rec)), [], good)
+        for bad in (
+            "http://127.0.0.1:13420;touch /tmp/pwned",
+            "http://127.0.0.1:13420$(id)",
+            "http://127.0.0.1:13420 `id`",
+            "http://127.0.0.1",
+            "ftp://127.0.0.1:21",
+            "127.0.0.1:13420",
+            "http://user@127.0.0.1:13420",
+            "http://127.0.0.1:13420/?x=1",
+            "http://127.0.0.1:notaport",
+            "http://127.0.0.1:13420'",
+        ):
+            rec = valid_record()
+            rec["access"]["opencode_server"] = bad
+            errors = validator.validate(doc_with(rec))
+            self.assertTrue(
+                any("opencode_server must be an http(s) URL" in e for e in errors),
+                f"{bad!r} passed: {errors}",
+            )
+
     def test_unknown_health_status_fails(self):
         rec = valid_record()
         rec["health"]["status"] = "fine"

@@ -466,10 +466,14 @@ textarea {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* A row of choices. It wraps, never scrolls off the side: at a large
+   text size or on a narrow phone a scrolling row hid its last choices
+   with nothing to say they were there (Needs me's Questions and
+   Escalated, Roadmap's projects, Ask's "From now on"). */
 .seg {
   display: flex;
+  flex-wrap: wrap;
   gap: calc(6px * var(--space));
-  overflow-x: auto;
   padding-bottom: calc(6px * var(--space));
   margin-bottom: calc(6px * var(--space));
 }
@@ -488,12 +492,6 @@ textarea {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
-}
-/* A row of choices that are all to be seen at once (the steps of a
-   setting): it wraps instead of scrolling off the side. */
-.seg.wrap {
-  flex-wrap: wrap;
-  overflow-x: visible;
 }
 
 /* ---- questions ------------------------------------------------------ */

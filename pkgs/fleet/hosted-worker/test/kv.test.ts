@@ -479,46 +479,58 @@ test("grant upsert fails closed before any primary write until membership author
   assert.equal(primary.bodies.length, before, "the rejected request never reached the primary");
 });
 
-test("grant upsert requires active membership, namespace ownership, and independent kv-admin before writing", withDb(async (db) => {
-  const primary = new SqlitePrimary();
-  const deps = await depsWith(primary);
-  const authority = openD1KvTenancyStore(db);
-  deps.kvTenancyAuthority = authority;
-  const before = primary.bodies.length;
-  const absent = await call(deps, adminA, grantUpsert("code-build", "fleet"));
-  assert.equal(absent.status, 403);
-  assert.equal(absent.body.error, "membership_absent");
-  assert.equal(primary.bodies.length, before, "a refused admission never reaches the primary");
+test(
+  "grant upsert requires active membership, namespace ownership, and independent kv-admin before writing",
+  withDb(async (db) => {
+    const primary = new SqlitePrimary();
+    const deps = await depsWith(primary);
+    const authority = openD1KvTenancyStore(db);
+    deps.kvTenancyAuthority = authority;
+    const before = primary.bodies.length;
+    const absent = await call(deps, adminA, grantUpsert("code-build", "fleet"));
+    assert.equal(absent.status, 403);
+    assert.equal(absent.body.error, "membership_absent");
+    assert.equal(primary.bodies.length, before, "a refused admission never reaches the primary");
 
-  const at = "2026-12-05T00:00:00.000Z";
-  await authority.appendMembership({
-    mutationId: "grant-member-add",
-    actorBindingId: BINDING_A,
-    subjectBindingId: BINDING_A,
-    groupId: "repo-code",
-    operation: "add",
-    revision: 1,
-    recordedAt: at,
-  }, 0);
-  await authority.appendNamespaceOwnership({
-    mutationId: "grant-owner-assign",
-    actorBindingId: BINDING_A,
-    registry: REGISTRY,
-    namespace: "fleet",
-    ownerBindingId: BINDING_A,
-    operation: "assign",
-    revision: 1,
-    recordedAt: at,
-  }, 0);
-  const admitted = await call(deps, adminA, grantUpsert("code-build", "fleet"));
-  assert.equal(admitted.status, 200, JSON.stringify(admitted.body));
-  assert.equal(primary.db.prepare("SELECT group_id FROM kv_grants WHERE database_name = ?").get("code-build")?.group_id, "repo-code");
+    const at = "2026-12-05T00:00:00.000Z";
+    await authority.appendMembership(
+      {
+        mutationId: "grant-member-add",
+        actorBindingId: BINDING_A,
+        subjectBindingId: BINDING_A,
+        groupId: "repo-code",
+        operation: "add",
+        revision: 1,
+        recordedAt: at,
+      },
+      0,
+    );
+    await authority.appendNamespaceOwnership(
+      {
+        mutationId: "grant-owner-assign",
+        actorBindingId: BINDING_A,
+        registry: REGISTRY,
+        namespace: "fleet",
+        ownerBindingId: BINDING_A,
+        operation: "assign",
+        revision: 1,
+        recordedAt: at,
+      },
+      0,
+    );
+    const admitted = await call(deps, adminA, grantUpsert("code-build", "fleet"));
+    assert.equal(admitted.status, 200, JSON.stringify(admitted.body));
+    assert.equal(
+      primary.db.prepare("SELECT group_id FROM kv_grants WHERE database_name = ?").get("code-build")?.group_id,
+      "repo-code",
+    );
 
-  const ordinary = await call(deps, userA, grantUpsert("other-db", "fleet"));
-  assert.equal(ordinary.status, 403);
-  assert.equal(ordinary.body.error, "kv_admin_required");
-  assert.equal(primary.db.prepare("SELECT COUNT(*) AS count FROM kv_grants").get()?.count, 1);
-}));
+    const ordinary = await call(deps, userA, grantUpsert("other-db", "fleet"));
+    assert.equal(ordinary.status, 403);
+    assert.equal(ordinary.body.error, "kv_admin_required");
+    assert.equal(primary.db.prepare("SELECT COUNT(*) AS count FROM kv_grants").get()?.count, 1);
+  }),
+);
 
 test("a group database the deployment does not provision refuses group_db_unprovisioned", async () => {
   const { deps } = await seededGroup(true);

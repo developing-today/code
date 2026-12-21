@@ -6,21 +6,23 @@
 //! - `roc-telnet` (`id-worlds::world_telnet`) — RFC 854/1073/1091 Telnet with `#13929 Q4` gate.
 
 use std::collections::BTreeMap;
-#[cfg(any(feature = "sandbox-exec", test))]
+#[cfg(any(feature = "sandbox-exec", all(test, feature = "world-state")))]
 use std::fs;
 #[cfg(feature = "sandbox-exec")]
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
-#[cfg(any(feature = "sandbox-exec", test))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
+#[cfg(feature = "world-state")]
 use id_platform_gemini::{
     GeminiAppDriver, GeminiRegistry, TlsAcceptor, build_tls_acceptor, generate_self_signed_tls,
     serve_gemini,
 };
+#[cfg(feature = "world-state")]
 use id_platform_gopher::{GopherAppDriver, GopherRegistry, serve_gopher};
+#[cfg(feature = "world-state")]
 use id_platform_html::{HtmlAppDriver, HtmlPlatformState, serve_html};
 use id_worlds::world_telnet::{
     TelnetAppDriver, TelnetSecurityPolicy, format_telnet_view, serve_telnet_sessions,
@@ -28,7 +30,7 @@ use id_worlds::world_telnet::{
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tracing::error;
-#[cfg(any(feature = "sandbox-exec", test))]
+#[cfg(any(feature = "sandbox-exec", all(test, feature = "world-state")))]
 use tracing::warn;
 
 use crate::app_manifest::DiscoveredApp;
@@ -39,10 +41,13 @@ use id_worlds::sandbox::{Sandbox, SandboxLimits, WorldInstance};
 use std::sync::OnceLock;
 
 /// Canonical `[platforms].supported` identifier for standalone zero-WASM HTML.
+#[cfg(feature = "world-state")]
 pub(super) const PLATFORM_HTML: &str = "roc-html";
 /// Canonical `[platforms].supported` identifier for standalone RFC 1436 Gopher.
+#[cfg(feature = "world-state")]
 pub(super) const PLATFORM_GOPHER: &str = "roc-gopher";
 /// Canonical `[platforms].supported` identifier for standalone TLS Gemini.
+#[cfg(feature = "world-state")]
 pub(super) const PLATFORM_GEMINI: &str = "roc-gemini";
 /// Canonical `[platforms].supported` identifier for standalone Telnet.
 pub(super) const PLATFORM_TELNET: &str = "roc-telnet";
@@ -91,7 +96,7 @@ pub(super) fn filter_apps_for_platform<'a>(
 
 /// Resolve and confine `<app_dir>/program/<app_id>.wasm` inside the app folder,
 /// rejecting symlink escapes and oversized modules.
-#[cfg(any(feature = "sandbox-exec", test))]
+#[cfg(any(feature = "sandbox-exec", all(test, feature = "world-state")))]
 pub(super) fn resolve_program_wasm(app: &DiscoveredApp) -> Option<PathBuf> {
     let canonical_app_dir = fs::canonicalize(&app.path).ok()?;
     let candidate = app
@@ -176,13 +181,19 @@ struct ServeAppDriver {
 }
 
 impl ServeAppDriver {
+    #[cfg(feature = "world-state")]
     fn from_discovered(app: &DiscoveredApp) -> Self {
         AppTemplate::from_discovered(app).instantiate_driver()
     }
 
     #[cfg(feature = "sandbox-exec")]
-    fn compiled_sandbox(&self) -> Option<&Sandbox> {
-        let wasm_path = self.template.wasm_path.as_ref()?;
+    fn compiled_sandbox_result(&self) -> Result<&Sandbox, String> {
+        let Some(wasm_path) = self.template.wasm_path.as_ref() else {
+            return Err(format!(
+                "missing program/{}.wasm for app '{}'",
+                self.template.app_id, self.template.app_id
+            ));
+        };
         let result = self.template.compiled.get_or_init(|| {
             let canonical_app_dir = fs::canonicalize(&self.template.app_dir).map_err(|err| {
                 format!("canonicalize {}: {err}", self.template.app_dir.display())
@@ -224,6 +235,14 @@ impl ServeAppDriver {
                 .map_err(|err| format!("compile {}: {err}", canonical_wasm.display()))
         });
         match result {
+            Ok(sandbox) => Ok(sandbox),
+            Err(reason) => Err(reason.clone()),
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn compiled_sandbox(&self) -> Option<&Sandbox> {
+        match self.compiled_sandbox_result() {
             Ok(sandbox) => Some(sandbox),
             Err(reason) => {
                 warn!(
@@ -399,6 +418,7 @@ impl ServeAppDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 impl HtmlAppDriver for ServeAppDriver {
     fn view(&self) -> String {
         self.current_view()
@@ -409,6 +429,7 @@ impl HtmlAppDriver for ServeAppDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 impl GopherAppDriver for ServeAppDriver {
     fn handle_selector(&self, selector: &str, query: Option<&str>) -> String {
         if let Some(q) = query.filter(|q| !q.is_empty()) {
@@ -427,6 +448,7 @@ impl GopherAppDriver for ServeAppDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 impl GeminiAppDriver for ServeAppDriver {
     fn handle_path(&self, path: &str, query: Option<&str>) -> String {
         if let Some(q) = query.filter(|q| !q.is_empty()) {
@@ -557,6 +579,7 @@ impl TelnetAppDriver for TelnetSessionDriver {
     }
 }
 
+#[cfg(feature = "world-state")]
 struct BoundHtmlListener {
     listener: TcpListener,
     addr: SocketAddr,
@@ -564,6 +587,7 @@ struct BoundHtmlListener {
     app_count: usize,
 }
 
+#[cfg(feature = "world-state")]
 struct BoundGopherListener {
     listener: TcpListener,
     addr: SocketAddr,
@@ -571,6 +595,7 @@ struct BoundGopherListener {
     app_count: usize,
 }
 
+#[cfg(feature = "world-state")]
 struct BoundGeminiListener {
     listener: TcpListener,
     addr: SocketAddr,
@@ -593,8 +618,11 @@ struct BoundTelnetListener {
 /// Pre-bound standalone protocol listeners ready to publish into `.iroh-serve.lock`
 /// and spawn as background tasks.
 pub(super) struct BoundProtocolListeners {
+    #[cfg(feature = "world-state")]
     html: Option<BoundHtmlListener>,
+    #[cfg(feature = "world-state")]
     gopher: Option<BoundGopherListener>,
+    #[cfg(feature = "world-state")]
     gemini: Option<BoundGeminiListener>,
     telnet: Option<BoundTelnetListener>,
 }
@@ -617,11 +645,20 @@ impl ProtocolListenerHandles {
 impl BoundProtocolListeners {
     /// Extract lockfile metadata (`ServeInfo` optional fields) for every bound listener.
     pub(super) fn lock_info(&self) -> ProtocolLockInfo {
+        #[cfg(feature = "world-state")]
+        let (html_addr, gopher_addr, gemini_addr, gemini_fingerprint) = (
+            self.html.as_ref().map(|h| h.addr.to_string()),
+            self.gopher.as_ref().map(|g| g.addr.to_string()),
+            self.gemini.as_ref().map(|g| g.addr.to_string()),
+            self.gemini.as_ref().map(|g| g.fingerprint.clone()),
+        );
+        #[cfg(not(feature = "world-state"))]
+        let (html_addr, gopher_addr, gemini_addr, gemini_fingerprint) = (None, None, None, None);
         ProtocolLockInfo {
-            html_addr: self.html.as_ref().map(|h| h.addr.to_string()),
-            gopher_addr: self.gopher.as_ref().map(|g| g.addr.to_string()),
-            gemini_addr: self.gemini.as_ref().map(|g| g.addr.to_string()),
-            gemini_fingerprint: self.gemini.as_ref().map(|g| g.fingerprint.clone()),
+            html_addr,
+            gopher_addr,
+            gemini_addr,
+            gemini_fingerprint,
             telnet_addr: self.telnet.as_ref().map(|t| t.addr.to_string()),
         }
     }
@@ -638,27 +675,30 @@ impl BoundProtocolListeners {
     /// Deterministic human-readable startup lines emitted via `status!`.
     pub(super) fn status_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if let Some(html) = &self.html {
-            lines.push(format!(
-                "platform html: http://{} ({} app(s))",
-                html.addr, html.app_count
-            ));
-        }
-        if let Some(gopher) = &self.gopher {
-            lines.push(format!(
-                "platform gopher: gopher://{} ({} app(s))",
-                gopher.addr, gopher.app_count
-            ));
-        }
-        if let Some(gemini) = &self.gemini {
-            lines.push(format!(
-                "platform gemini: gemini://{} ({} app(s))",
-                gemini.addr, gemini.app_count
-            ));
-            lines.push(format!(
-                "platform gemini tls sha256: {}",
-                gemini.fingerprint
-            ));
+        #[cfg(feature = "world-state")]
+        {
+            if let Some(html) = &self.html {
+                lines.push(format!(
+                    "platform html: http://{} ({} app(s))",
+                    html.addr, html.app_count
+                ));
+            }
+            if let Some(gopher) = &self.gopher {
+                lines.push(format!(
+                    "platform gopher: gopher://{} ({} app(s))",
+                    gopher.addr, gopher.app_count
+                ));
+            }
+            if let Some(gemini) = &self.gemini {
+                lines.push(format!(
+                    "platform gemini: gemini://{} ({} app(s))",
+                    gemini.addr, gemini.app_count
+                ));
+                lines.push(format!(
+                    "platform gemini tls sha256: {}",
+                    gemini.fingerprint
+                ));
+            }
         }
         if let Some(telnet) = &self.telnet {
             lines.push(format!(
@@ -672,28 +712,31 @@ impl BoundProtocolListeners {
     /// Spawn one background server task per bound listener.
     pub(super) fn spawn(self) -> ProtocolListenerHandles {
         let mut tasks = Vec::new();
-        if let Some(html) = self.html {
-            tasks.push(tokio::spawn(async move {
-                if let Err(err) = serve_html(html.listener, html.state).await {
-                    error!("platform html server error: {err}");
-                }
-            }));
-        }
-        if let Some(gopher) = self.gopher {
-            tasks.push(tokio::spawn(async move {
-                if let Err(err) = serve_gopher(gopher.listener, gopher.registry).await {
-                    error!("platform gopher server error: {err}");
-                }
-            }));
-        }
-        if let Some(gemini) = self.gemini {
-            tasks.push(tokio::spawn(async move {
-                if let Err(err) =
-                    serve_gemini(gemini.listener, gemini.acceptor, gemini.registry).await
-                {
-                    error!("platform gemini server error: {err}");
-                }
-            }));
+        #[cfg(feature = "world-state")]
+        {
+            if let Some(html) = self.html {
+                tasks.push(tokio::spawn(async move {
+                    if let Err(err) = serve_html(html.listener, html.state).await {
+                        error!("platform html server error: {err}");
+                    }
+                }));
+            }
+            if let Some(gopher) = self.gopher {
+                tasks.push(tokio::spawn(async move {
+                    if let Err(err) = serve_gopher(gopher.listener, gopher.registry).await {
+                        error!("platform gopher server error: {err}");
+                    }
+                }));
+            }
+            if let Some(gemini) = self.gemini {
+                tasks.push(tokio::spawn(async move {
+                    if let Err(err) =
+                        serve_gemini(gemini.listener, gemini.acceptor, gemini.registry).await
+                    {
+                        error!("platform gemini server error: {err}");
+                    }
+                }));
+            }
         }
         if let Some(telnet) = self.telnet {
             let templates = telnet.templates;
@@ -730,6 +773,27 @@ pub(super) fn validate_protocol_options(
     bind: IpAddr,
     discovered_apps: &[DiscoveredApp],
 ) -> Result<()> {
+    #[cfg(not(feature = "world-state"))]
+    {
+        if opts.html_port.is_some() {
+            anyhow::bail!(
+                "standalone html listener (--html-port) requires the 'world-state' feature; \
+                 rebuild with '--features world-state'"
+            );
+        }
+        if opts.gopher_port.is_some() {
+            anyhow::bail!(
+                "standalone gopher listener (--gopher-port) requires the 'world-state' feature; \
+                 rebuild with '--features world-state'"
+            );
+        }
+        if opts.gemini_port.is_some() {
+            anyhow::bail!(
+                "standalone gemini listener (--gemini-port) requires the 'world-state' feature; \
+                 rebuild with '--features world-state'"
+            );
+        }
+    }
     if opts.telnet_port.is_some() {
         let telnet_ip = opts.telnet_bind.unwrap_or(bind);
         let policy = TelnetSecurityPolicy {
@@ -770,6 +834,7 @@ pub(super) async fn bind_protocol_listeners(
         None
     };
 
+    #[cfg(feature = "world-state")]
     let html = if let Some(port) = opts.html_port {
         let bind_addr = SocketAddr::new(bind, port);
         let listener = TcpListener::bind(bind_addr)
@@ -795,6 +860,7 @@ pub(super) async fn bind_protocol_listeners(
         None
     };
 
+    #[cfg(feature = "world-state")]
     let gopher = if let Some(port) = opts.gopher_port {
         let bind_addr = SocketAddr::new(bind, port);
         let listener = TcpListener::bind(bind_addr)
@@ -820,6 +886,7 @@ pub(super) async fn bind_protocol_listeners(
         None
     };
 
+    #[cfg(feature = "world-state")]
     let gemini = if let Some(port) = opts.gemini_port {
         let bind_addr = SocketAddr::new(bind, port);
         let listener = TcpListener::bind(bind_addr)
@@ -887,30 +954,283 @@ pub(super) async fn bind_protocol_listeners(
     };
 
     Ok(BoundProtocolListeners {
+        #[cfg(feature = "world-state")]
         html,
+        #[cfg(feature = "world-state")]
         gopher,
+        #[cfg(feature = "world-state")]
         gemini,
         telnet,
     })
+}
+
+/// Resolve the apps directory for `id serve`.
+///
+/// Honors explicit `--apps-dir` or non-empty `ID_APPS_DIR` fail-closed;
+/// otherwise probes `./apps`, `./pkgs/id/apps`, and ancestors of `current_exe`.
+pub(super) fn resolve_default_apps_root(explicit: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = explicit {
+        return dir;
+    }
+    if let Some(env_dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(env_dir);
+    }
+    for cand in [PathBuf::from("apps"), PathBuf::from("pkgs/id/apps")] {
+        if cand.is_dir() {
+            return cand;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            for sub in ["apps", "pkgs/id/apps"] {
+                let cand = ancestor.join(sub);
+                if cand.is_dir() {
+                    return cand;
+                }
+            }
+        }
+    }
+    PathBuf::from("apps")
+}
+
+#[cfg(feature = "web")]
+#[derive(Debug)]
+struct NativeAppSlot {
+    #[cfg(feature = "sandbox-exec")]
+    template: AppTemplate,
+    #[cfg(feature = "sandbox-exec")]
+    driver: ServeAppDriver,
+    platforms: std::collections::BTreeSet<String>,
+}
+
+/// Wasmtime-backed [`id_web::default_home::NativeAppExecutor`] wired into
+/// `id-web`'s `DefaultHomeState` by `id serve` for `/native/{app}`,
+/// `/embed/{app}`, and `/compat/{gopher,gemini}/{app}/*`.
+#[cfg(feature = "web")]
+#[derive(Debug)]
+pub(super) struct ServeNativeAppExecutor {
+    apps: BTreeMap<String, NativeAppSlot>,
+}
+
+#[cfg(feature = "web")]
+impl ServeNativeAppExecutor {
+    pub(super) fn from_discovered(discovered_apps: &[DiscoveredApp]) -> Self {
+        let mut apps = BTreeMap::new();
+        for app in discovered_apps {
+            let mut platforms = std::collections::BTreeSet::new();
+            for plat in [PLATFORM_HTML, PLATFORM_GOPHER, PLATFORM_GEMINI] {
+                if app_supports_platform(app, plat) {
+                    platforms.insert(plat.to_owned());
+                }
+            }
+            if platforms.is_empty() {
+                continue;
+            }
+            #[cfg(feature = "sandbox-exec")]
+            let template = AppTemplate::from_discovered(app);
+            #[cfg(feature = "sandbox-exec")]
+            let driver = template.instantiate_driver();
+            apps.insert(
+                app.manifest.app.id.clone(),
+                NativeAppSlot {
+                    #[cfg(feature = "sandbox-exec")]
+                    template,
+                    #[cfg(feature = "sandbox-exec")]
+                    driver,
+                    platforms,
+                },
+            );
+        }
+        Self { apps }
+    }
+}
+
+#[cfg(feature = "web")]
+impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
+    fn supports_app(&self, app_id: &str, platform_id: &str) -> bool {
+        self.apps
+            .get(app_id)
+            .is_some_and(|slot| slot.platforms.contains(platform_id))
+    }
+
+    fn render_view(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+    ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
+        let slot = self.apps.get(app_id)?;
+        if !slot.platforms.contains(platform_id) {
+            return None;
+        }
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let sandbox = match slot.driver.compiled_sandbox_result() {
+                Ok(sb) => sb,
+                Err(err) => return Some(Err(err)),
+            };
+            let mut guard = slot
+                .driver
+                .instance
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if guard.is_none() {
+                match sandbox.instantiate(1) {
+                    Ok(inst) => *guard = Some(inst),
+                    Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
+                }
+            }
+            let Some(inst) = guard.as_mut() else {
+                return Some(Err("wasmtime instance unavailable".to_owned()));
+            };
+            match inst.view() {
+                Ok(bytes) => {
+                    let raw_view = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    Some(Ok(id_web::default_home::NativeAppView {
+                        app_id: slot.template.app_id.clone(),
+                        title: slot.template.name.clone(),
+                        raw_view,
+                    }))
+                }
+                Err(err) => Some(Err(format!("wasmtime view failed: {err}"))),
+            }
+        }
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            Some(Err(
+                "wasmtime sandbox feature disabled in this build".to_owned()
+            ))
+        }
+    }
+
+    fn apply_input(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+        input: &str,
+    ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
+        let slot = self.apps.get(app_id)?;
+        if !slot.platforms.contains(platform_id) {
+            return None;
+        }
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let sandbox = match slot.driver.compiled_sandbox_result() {
+                Ok(sb) => sb,
+                Err(err) => return Some(Err(err)),
+            };
+            let clean = sanitize_control_chars(input);
+            let mut guard = slot
+                .driver
+                .instance
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if guard.is_none() {
+                match sandbox.instantiate(1) {
+                    Ok(inst) => *guard = Some(inst),
+                    Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
+                }
+            }
+            let Some(inst) = guard.as_mut() else {
+                return Some(Err("wasmtime instance unavailable".to_owned()));
+            };
+            if let Err(err) = inst.update(1, clean.as_bytes()) {
+                return Some(Err(format!("wasmtime update failed: {err}")));
+            }
+            match inst.view() {
+                Ok(bytes) => {
+                    let raw_view = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    Some(Ok(id_web::default_home::NativeAppView {
+                        app_id: slot.template.app_id.clone(),
+                        title: slot.template.name.clone(),
+                        raw_view,
+                    }))
+                }
+                Err(err) => Some(Err(format!("wasmtime view failed: {err}"))),
+            }
+        }
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            let _ = input;
+            Some(Err(
+                "wasmtime sandbox feature disabled in this build".to_owned()
+            ))
+        }
+    }
+
+    fn render_with_transient_input(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+        input: &str,
+    ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
+        let slot = self.apps.get(app_id)?;
+        if !slot.platforms.contains(platform_id) {
+            return None;
+        }
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let sandbox = match slot.driver.compiled_sandbox_result() {
+                Ok(sb) => sb,
+                Err(err) => return Some(Err(err)),
+            };
+            let clean = sanitize_control_chars(input);
+            let mut inst = match sandbox.instantiate(1) {
+                Ok(inst) => inst,
+                Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
+            };
+            if let Err(err) = inst.update(1, clean.as_bytes()) {
+                return Some(Err(format!("wasmtime update failed: {err}")));
+            }
+            match inst.view() {
+                Ok(bytes) => {
+                    let raw_view = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    Some(Ok(id_web::default_home::NativeAppView {
+                        app_id: slot.template.app_id.clone(),
+                        title: slot.template.name.clone(),
+                        raw_view,
+                    }))
+                }
+                Err(err) => Some(Err(format!("wasmtime view failed: {err}"))),
+            }
+        }
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            let _ = input;
+            Some(Err(
+                "wasmtime sandbox feature disabled in this build".to_owned()
+            ))
+        }
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::net::Ipv4Addr;
+    #[cfg(feature = "world-state")]
     use std::path::Path;
+    #[cfg(feature = "world-state")]
     use std::time::Duration;
 
+    #[cfg(feature = "world-state")]
     use id_platform_gemini::fetch_gemini_tofu;
+    #[cfg(feature = "world-state")]
     use id_worlds::world_telnet::{
         DO, IAC, OPT_NAWS, OPT_TTYPE, SB, SE, TTYPE_IS, TTYPE_SEND, WILL,
     };
+    #[cfg(feature = "world-state")]
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[cfg(feature = "world-state")]
     use tokio::net::TcpStream;
 
     use super::*;
+    #[cfg(feature = "world-state")]
     use crate::app_manifest::discover_apps;
 
+    #[cfg(feature = "world-state")]
     async fn http_request(addr: SocketAddr, raw_req: &str) -> String {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         stream.write_all(raw_req.as_bytes()).await.unwrap();
@@ -919,6 +1239,7 @@ mod tests {
         String::from_utf8(resp).unwrap()
     }
 
+    #[cfg(feature = "world-state")]
     async fn gopher_request(addr: SocketAddr, selector_line: &str) -> String {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         stream.write_all(selector_line.as_bytes()).await.unwrap();
@@ -927,6 +1248,7 @@ mod tests {
         String::from_utf8(resp).unwrap()
     }
 
+    #[cfg(feature = "world-state")]
     async fn read_telnet_until(stream: &mut TcpStream, acc: &mut Vec<u8>, needle: &[u8]) {
         let mut buf = [0u8; 1024];
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -941,6 +1263,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "world-state")]
     fn write_synthetic_app(root: &Path, id: &str, platforms_block: Option<&str>) {
         let dir = root.join(id);
         fs::create_dir_all(&dir).unwrap();
@@ -954,6 +1277,45 @@ mod tests {
         fs::write(dir.join("app.toml"), manifest).unwrap();
     }
 
+    #[cfg(not(feature = "world-state"))]
+    #[tokio::test]
+    async fn html_gopher_gemini_listeners_refuse_cleanly_without_world_state() {
+        for (label, opts) in [
+            (
+                "html",
+                ProtocolServeOptions {
+                    html_port: Some(0),
+                    ..ProtocolServeOptions::default()
+                },
+            ),
+            (
+                "gopher",
+                ProtocolServeOptions {
+                    gopher_port: Some(0),
+                    ..ProtocolServeOptions::default()
+                },
+            ),
+            (
+                "gemini",
+                ProtocolServeOptions {
+                    gemini_port: Some(0),
+                    ..ProtocolServeOptions::default()
+                },
+            ),
+        ] {
+            let err = bind_protocol_listeners(&opts, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
+                .await
+                .err()
+                .expect("listener must refuse when world-state feature is disabled");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("world-state"),
+                "{label} refusal should mention world-state, got: {msg}"
+            );
+        }
+    }
+
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn manifest_platform_filtering_rejects_unsupported_apps_and_symlink_escapes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1185,6 +1547,7 @@ mod tests {
         bound.spawn().shutdown().await;
     }
 
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn live_protocol_listeners_serve_real_repo_apps_end_to_end() {
         let apps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1463,6 +1826,84 @@ mod tests {
         handles.shutdown().await;
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    #[cfg(feature = "world-state")]
+    #[tokio::test]
+    async fn standalone_gemini_listener_updates_the_shipped_text_counter_and_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps_dir = tmp.path().join("apps");
+        let app_dir = apps_dir.join("text-counter");
+        let program_dir = app_dir.join("program");
+        fs::create_dir_all(&program_dir).unwrap();
+        fs::write(
+            app_dir.join("app.toml"),
+            "[app]\nid = \"text-counter\"\nname = \"Text Counter\"\nversion = \"0.1.0\"\n\n[interfaces.web]\nmode = \"adapter\"\nroute = \"/text-counter\"\n\n[program]\nkind = \"roc-world\"\nsource = \"program/\"\n\n[platforms]\nsupported = [\"roc-gemini\"]\n",
+        )
+        .unwrap();
+        let artifact = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/roc-text-counter/text-counter.wasm");
+        fs::copy(artifact, program_dir.join("text-counter.wasm")).unwrap();
+
+        let discovery = discover_apps(&apps_dir);
+        assert!(
+            discovery.errors.is_empty(),
+            "counter fixture should be discovered: {:?}",
+            discovery.errors
+        );
+        let app = discovery
+            .apps
+            .iter()
+            .find(|app| app.manifest.app.id == "text-counter")
+            .expect("counter fixture is discovered");
+        let driver = Arc::new(ServeAppDriver::from_discovered(app));
+        let registry = GeminiRegistry::new();
+        registry.register("text-counter", driver.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let tls_id =
+            generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        let expected_fingerprint = tls_id.sha256_fingerprint.clone();
+        let acceptor = build_tls_acceptor(&tls_id).unwrap();
+        let server = tokio::spawn(serve_gemini(listener, acceptor, registry));
+
+        let base_url = format!("gemini://{addr}/apps/text-counter");
+        let (initial_fingerprint, initial_bytes) = fetch_gemini_tofu(addr, "localhost", &base_url)
+            .await
+            .unwrap();
+        assert_eq!(initial_fingerprint, expected_fingerprint);
+        let initial = String::from_utf8(initial_bytes).unwrap();
+        assert!(initial.starts_with("20 text/gemini\r\n"), "got {initial:?}");
+        assert!(initial.contains("count=0"), "got {initial:?}");
+
+        let (input_fingerprint, input_bytes) =
+            fetch_gemini_tofu(addr, "localhost", &format!("{base_url}/action/inc"))
+                .await
+                .unwrap();
+        assert_eq!(input_fingerprint, expected_fingerprint);
+        let after_input = String::from_utf8(input_bytes).unwrap();
+        // Oracle: the checked-in guest's view and records both derive from its Roc counter model.
+        assert!(
+            after_input.starts_with("20 text/gemini\r\n"),
+            "got {after_input:?}"
+        );
+        assert!(after_input.contains("count=1"), "got {after_input:?}");
+
+        let records = driver
+            .instance
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("Gemini request instantiated the counter")
+            .records()
+            .unwrap()
+            .expect("counter publishes records");
+        assert_eq!(records, br#"{"count":1}"#);
+
+        server.abort();
+        let _ = server.await;
+    }
+
     #[test]
     fn telnet_session_driver_projects_semantic_and_screen_surfaces_without_json_leak() {
         let driver = TelnetSessionDriver::new(&BTreeMap::new(), None, true);
@@ -1479,5 +1920,84 @@ mod tests {
         assert!(projected_screen.contains("OK"));
         assert!(projected_screen.contains("DONE"));
         assert!(!projected_screen.contains("\"kind\":\"screen\""));
+    }
+
+    #[cfg(all(feature = "web", feature = "sandbox-exec"))]
+    #[test]
+    fn serve_native_app_executor_runs_real_wasmtime_apps_and_fails_closed_on_unknown() {
+        use id_web::default_home::NativeAppExecutor as _;
+
+        let apps_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("apps");
+        let discovered = discover_apps(&apps_root);
+        let executor = ServeNativeAppExecutor::from_discovered(&discovered.apps);
+
+        assert!(executor.supports_app("sheets", PLATFORM_HTML));
+        assert!(executor.supports_app("docs-viewer", PLATFORM_GOPHER));
+        assert!(executor.supports_app("docs-viewer", PLATFORM_GEMINI));
+        assert!(!executor.supports_app("nonexistent-app", PLATFORM_HTML));
+        assert!(
+            executor
+                .render_view("nonexistent-app", PLATFORM_HTML)
+                .is_none()
+        );
+
+        // The apps' program/*.wasm files are untracked Roc build artifacts (each program
+        // directory's .gitignore carries `*.wasm`); they are built by each program's
+        // build.sh under the Roc toolchain, so in a plain cargo-test checkout they are
+        // absent and real Wasmtime execution cannot run (code#20604, same class as
+        // code#20577 in id-web). Sections whose program artifact is missing are skipped
+        // with a note instead of failing, and the executor must fail closed with the
+        // missing-program error; where the artifacts are built, every section runs.
+        let has_wasm = |app_id: &str| {
+            apps_root
+                .join(app_id)
+                .join("program")
+                .join(format!("{app_id}.wasm"))
+                .exists()
+        };
+
+        if has_wasm("sheets") {
+            let sheets_after = executor
+                .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
+                .expect("sheets discovered")
+                .expect("sheets wasmtime exec");
+            assert!(sheets_after.raw_view.contains("SET_OK A1=42"));
+            assert!(sheets_after.raw_view.contains("92"));
+        } else {
+            eprintln!(
+                "skipping sheets: apps/sheets/program/sheets.wasm not built in this checkout"
+            );
+            let sheets_err = executor
+                .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
+                .expect("sheets discovered")
+                .expect_err("sheets without its program artifact must fail closed");
+            assert!(
+                sheets_err.contains("missing program/sheets.wasm"),
+                "got {sheets_err:?}"
+            );
+        }
+
+        if has_wasm("docs-viewer") {
+            let docs_next = executor
+                .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
+                .expect("docs-viewer discovered")
+                .expect("docs-viewer wasmtime exec");
+            assert!(docs_next.raw_view.contains("Portable Document Export"));
+        } else {
+            eprintln!(
+                "skipping docs-viewer: apps/docs-viewer/program/docs-viewer.wasm not built in this checkout"
+            );
+            let docs_err = executor
+                .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
+                .expect("docs-viewer discovered")
+                .expect_err("docs-viewer without its program artifact must fail closed");
+            assert!(
+                docs_err.contains("missing program/docs-viewer.wasm"),
+                "got {docs_err:?}"
+            );
+        }
     }
 }

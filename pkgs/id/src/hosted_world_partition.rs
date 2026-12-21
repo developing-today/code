@@ -40,6 +40,7 @@
 //! [`validate_world_name`]: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/src/world_hub.rs
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -79,19 +80,36 @@ impl WorldPartitionKey {
     }
 
     /// The partition this key addresses.
+    #[must_use]
     pub fn jurisdiction(&self) -> &str {
         &self.jurisdiction
     }
 
     /// The world name this key addresses.
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// The logical catalog key. Both components exclude `/`, so the
     /// delimiter cannot alias two different `(jurisdiction, name)` pairs.
+    #[must_use]
     pub fn catalog_key(&self) -> String {
         format!("{}/{}", self.jurisdiction, self.name)
+    }
+
+    /// Durable directory for this world under a partition-aware host root.
+    ///
+    /// The namespace keeps same-name worlds in different jurisdictions
+    /// physically separate. Callers must construct this key from a trusted
+    /// jurisdiction and the catalog's world identity; a request hint is not
+    /// an authority source.
+    #[must_use]
+    pub fn storage_dir(&self, root: &Path) -> PathBuf {
+        root.join("partitions")
+            .join(self.jurisdiction())
+            .join("worlds")
+            .join(self.name())
     }
 }
 
@@ -117,8 +135,10 @@ fn valid_partition_world_name(name: &str) -> bool {
 /// never stored state.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PartitionError {
+    /// Jurisdiction label failed `[a-z0-9-]` / length validation.
     #[error("invalid jurisdiction label: {0:?}")]
     InvalidJurisdiction(String),
+    /// World name failed `[a-z0-9-_]` / length / dot-segment validation.
     #[error("invalid world name: {0:?}")]
     InvalidName(String),
 }
@@ -127,8 +147,10 @@ pub enum PartitionError {
 /// wrong-partition lookups: the caller cannot tell them apart.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum WorldRefusal {
+    /// Absent world, wrong partition, or disallowed guest lookup.
     #[error("world not found")]
     NotFound,
+    /// Shard creation named a jurisdiction invalid or different from the world's.
     #[error("shard jurisdiction does not match the world's jurisdiction")]
     PartitionMismatch,
 }
@@ -195,7 +217,10 @@ pub fn check_shard_partition(
     world_jurisdiction: &str,
     shard_jurisdiction: &str,
 ) -> Result<(), WorldRefusal> {
-    if world_jurisdiction == shard_jurisdiction {
+    if valid_partition_jurisdiction(world_jurisdiction)
+        && valid_partition_jurisdiction(shard_jurisdiction)
+        && world_jurisdiction == shard_jurisdiction
+    {
         Ok(())
     } else {
         Err(WorldRefusal::PartitionMismatch)
@@ -262,6 +287,23 @@ mod tests {
     }
 
     #[test]
+    fn same_name_world_storage_paths_are_partition_local() {
+        let us = WorldPartitionKey::parse("us", "arena").unwrap();
+        let eu = WorldPartitionKey::parse("eu", "arena").unwrap();
+        let root = Path::new("/srv/id-worlds");
+
+        assert_eq!(
+            us.storage_dir(root),
+            root.join("partitions/us/worlds/arena"),
+        );
+        assert_eq!(
+            eu.storage_dir(root),
+            root.join("partitions/eu/worlds/arena"),
+        );
+        assert_ne!(us.storage_dir(root), eu.storage_dir(root));
+    }
+
+    #[test]
     fn foreign_caller_learns_nothing() {
         let stored = stored_pair("us");
         let key = WorldPartitionKey::parse("us", "arena").unwrap();
@@ -301,6 +343,18 @@ mod tests {
             Err(WorldRefusal::PartitionMismatch),
         );
         assert_eq!(check_shard_partition("us", "us"), Ok(()));
+    }
+
+    #[test]
+    fn shard_partition_rejects_malformed_matching_jurisdictions() {
+        let overlong = "a".repeat(MAX_JURISDICTION_LEN + 1);
+        for invalid in ["", "US", "../escape", "us/eu", overlong.as_str()] {
+            assert_eq!(
+                check_shard_partition(invalid, invalid),
+                Err(WorldRefusal::PartitionMismatch),
+                "malformed jurisdiction {invalid:?} must fail closed even when equal",
+            );
+        }
     }
 
     #[test]

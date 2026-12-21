@@ -316,16 +316,16 @@ fn u128_hex(value: u128) -> String {
 /// items 1 and 5). Shared with the production gateway service
 /// ([`super::gateway_service`]) so the two compositions read the
 /// registry identically.
-pub(crate) struct RegistryView<'a> {
-    registry: &'a Registry<InMemoryStore>,
+pub(crate) struct RegistryView<'a, S: Store = InMemoryStore> {
+    registry: &'a Registry<S>,
     currency_ids: &'a BTreeMap<[u8; 32], String>,
     minters: &'a BTreeMap<String, HashSet<String>>,
     issued: &'a BTreeMap<String, u128>,
 }
 
-impl<'a> RegistryView<'a> {
+impl<'a, S: Store> RegistryView<'a, S> {
     pub(crate) fn new(
-        registry: &'a Registry<InMemoryStore>,
+        registry: &'a Registry<S>,
         currency_ids: &'a BTreeMap<[u8; 32], String>,
         minters: &'a BTreeMap<String, HashSet<String>>,
         issued: &'a BTreeMap<String, u128>,
@@ -339,7 +339,7 @@ impl<'a> RegistryView<'a> {
     }
 }
 
-impl CurrencyRegistry for RegistryView<'_> {
+impl<S: Store> CurrencyRegistry for RegistryView<'_, S> {
     fn currency(&self, key: &[u8; 32]) -> Option<GatewayCurrency> {
         let currency_id = self.currency_ids.get(key)?;
         let record = self.registry.resolve(currency_id)?;

@@ -81,7 +81,8 @@ func (p *Pool) Era() (mcpclient.Era, string) {
 	defer p.mu.Unlock()
 	for _, in := range p.instances {
 		if in.Client.Alive() {
-			return in.Client.Era, in.Client.Negotiated
+			metadata := in.Client.Metadata()
+			return metadata.Era, metadata.Negotiated
 		}
 	}
 	return "", ""
@@ -114,7 +115,7 @@ func (p *Pool) Capabilities() map[string]json.RawMessage {
 	defer p.mu.Unlock()
 	for _, in := range p.instances {
 		if in.Client.Alive() {
-			return in.Client.Capabilities
+			return in.Client.Metadata().Capabilities
 		}
 	}
 	return nil

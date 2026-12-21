@@ -53,7 +53,7 @@
 
 use std::collections::BTreeMap;
 
-use id_currency_registry::{AccountKind, PLATFORM_OWNER_ID, account_spec};
+use id_currency_registry::{AccountKind, PLATFORM_OWNER_ID, Store, account_spec};
 use num_bigint::BigInt;
 use p2panda_core::Hash;
 use serde::{Deserialize, Serialize};
@@ -184,7 +184,7 @@ fn movement(op: &str, event: &Event, body: &[u8], currency: &[u8; 32]) -> Option
     }
 }
 
-impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
+impl<B: LedgerBackend, I: IntentStore, R: Store> GatewayService<B, I, R> {
     /// The account map the gateway derives for a currency: the issuer and
     /// burn accounts as the mint source, and each holder account the
     /// gateway's graph objects name under that holder's key.

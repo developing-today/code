@@ -50,6 +50,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const STORE = { store: A, backend: "do_sqlite" as const };
@@ -515,7 +516,9 @@ function makeDO(env: Record<string, unknown> = {}, sql = fakeSql()) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never), sql };
+  const doA = new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never);
+  installEmptyB02Snapshot(sql, A);
+  return { doA, sql };
 }
 
 function routed(path: string, init: RequestInit = {}, irohHex: string | null = null): Request {
@@ -769,6 +772,10 @@ test("two planes: the tenant's step is the worse plane's, each plane keeps its o
   // Hysteresis is per plane: D1 left degraded at 70 % stays degraded.
   const held = planes(10, 70);
   assert.equal(twoPlaneStep({ ...held, d1: { ...held.d1, previous: "degraded" } }).planes.d1, "degraded");
+  const heldDo = planes(70, 10);
+  assert.equal(twoPlaneStep({ ...heldDo, do: { ...heldDo.do, previous: "degraded" } }).planes.do, "degraded");
+  const clearedDo = planes(64, 10);
+  assert.equal(twoPlaneStep({ ...clearedDo, do: { ...clearedDo.do, previous: "degraded" } }).planes.do, "warning");
   // An unconfigured plane never raises the tenant's step.
   assert.equal(twoPlaneStep({ ...planes(10, 0), d1: { ...planes(10, 0).d1, ceiling: null } }).step, "normal");
 });

@@ -106,7 +106,9 @@ export function flipRoutes(state: RouteState, surfaces: readonly string[], tier:
   if (surfaces.length === 0 || new Set(surfaces).size !== surfaces.length) {
     throw new Error("route state: surfaces must be a non-empty unique list");
   }
-  if (surfaces.some((surface) => !M1_FRONT_DOOR_SURFACES.includes(surface as (typeof M1_FRONT_DOOR_SURFACES)[number]))) {
+  if (
+    surfaces.some((surface) => !M1_FRONT_DOOR_SURFACES.includes(surface as (typeof M1_FRONT_DOOR_SURFACES)[number]))
+  ) {
     throw new Error("route state: release flip includes an unapproved M1 surface");
   }
   return surfaces.reduce((next, surface) => flipRoute(next, surface, tier), state);

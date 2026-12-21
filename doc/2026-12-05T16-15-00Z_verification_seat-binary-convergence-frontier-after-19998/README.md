@@ -20,6 +20,7 @@
 ### Fleet binary — covered by slice (a)
 
 On `origin/main` @ `641fee48011`, `scripts/muse/fleet-binary-keeper.sh` carries the slice (a) features for the fleet binary:
+
 - `--state-file` and `--health-command` options; retain-prior copy to `<target>.keeper-prev` before a swap; post-swap health check (default `<target> --version`) that restores the retained prior and exits non-zero on failure; a census-readable `pin / running / pending / status` state line (`scripts/muse/fleet-binary-keeper.sh`, header lines 8–31 and the STATE_FILE/PREV logic).
 - Contract tests landed in `scripts/tests/test_fleet_binary_keeper.py` and `scripts/muse/test-fleet-binary-keeper.sh` (slice (a) test commit `56274e02950`).
 - Verdict: the fleet-binary frontier is landed, unchanged since #19998.
@@ -27,6 +28,7 @@ On `origin/main` @ `641fee48011`, `scripts/muse/fleet-binary-keeper.sh` carries 
 ### The four remaining binaries — not converged at runtime
 
 `scripts/muse/bootstrap.sh` on `origin/main` pins each of the four at install time with a sha256 check:
+
 - `bws` → `BWS_URL` (bws-v2.1.0) + `BWS_SHA256`, `fetch()` verifies the sum before extracting.
 - `restic` → `RESTIC_URL` (v0.20.0) + `RESTIC_SHA256`, same `fetch()` gate.
 - `tailscale`/`tailscaled` → `TS_URL` (1.104.7) + `TS_SHA256`, same gate (the tailscale download is explicitly non-fatal).

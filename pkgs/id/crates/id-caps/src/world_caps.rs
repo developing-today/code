@@ -235,6 +235,8 @@ pub enum ArgumentType {
     UnsignedInteger,
     /// JSON object payload.
     Object,
+    /// JSON array payload.
+    Array,
 }
 
 /// A recognized field in a provider's request arguments.
@@ -356,9 +358,26 @@ pub use client::{
     CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME, MAX_CLIENT_FILE_READ_BYTES,
     MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };
-pub use purity::{ImpurityKind, PurityClass};
+pub use purity::{
+    ImpurityKind, PurityClass, PurityLevel, derive_purity_level,
+    min_purity_level_for_known_provider,
+};
 
 impl ProviderManifest {
+    /// Proven scalar success payloads for the bounded Roc result experiment.
+    /// Compare the v1 host reply shapes in id-worlds' request execution.
+    /// Missing metadata must not be guessed from request arguments.
+    pub(crate) fn roc_success_u64_field(&self) -> Option<&'static str> {
+        if self.kind != ProviderKind::Request || self.side != ProviderSide::Host {
+            return None;
+        }
+        match (self.name, self.version) {
+            ("time.now", 1) => Some("now"),
+            ("random.u64", 1) => Some("value"),
+            _ => None,
+        }
+    }
+
     /// The F13.7 side contract, enforced by the registry conformance
     /// fixtures: a client-side provider must live in the `client.`
     /// namespace and must stay out of every default ceiling (a world
@@ -580,6 +599,15 @@ pub const NOTIFY_RATE_WINDOW_MS: u64 = 60_000;
 /// `records.read` result is delivered through `result_event` and is
 /// bounded by [`MAX_RECORDS_RESULT_PAGE_BYTES`] instead (#4888).
 pub const MAX_RECORDS_PAGE_BYTES: usize = 768 * 1024;
+
+/// Largest number of IDs one `selected_records` request may name. The
+/// request is a bounded explicit working set, not a bulk read: ordinary
+/// callers page the unfiltered records frame instead.
+pub const MAX_SELECTED_RECORDS: usize = 64;
+
+/// Largest UTF-8 ID allowed in a selected request; also bounds escaped
+/// status-only response overhead independently of the values budget.
+pub const MAX_SELECTED_RECORD_ID_BYTES: usize = 256;
 
 /// Bytes of [`MAX_EVENT_BYTES`] reserved for the `result_event`
 /// envelope around a `records.read` value: the outer
@@ -1883,7 +1911,7 @@ mod tests {
         let long_cap = "x".repeat(MAX_NAME_BYTES + 1);
         let hidden_cap = format!(r#"{{"requests":[{{"id":"r1","cap":"{long_cap}","cap":"ok"}}]}}"#);
         assert!(parse_wants(&hidden_cap).is_err(), "{hidden_cap:?}");
-        let hidden_id = "{\"requests\":[{\"id\":\"a\\u0001b\",\"id\":\"ok\",\"cap\":\"x\"}]}";
+        let hidden_id = "{\"requests\":[{\"id\":\"a\\^Ab\",\"id\":\"ok\",\"cap\":\"x\"}]}";
         assert!(parse_wants(hidden_id).is_err(), "{hidden_id:?}");
         // #6499 pin: a whole non-conforming requests array hidden behind
         // a duplicate top-level "requests" key.
@@ -2148,6 +2176,9 @@ mod tests {
             validate_http_fetch_entry("[2001:db8::1]:8443").unwrap(),
             "[2001:db8::1]:8443"
         );
+        for host in ["[2001:db8::1]", "2001:db8::1"] {
+            assert_eq!(validate_http_fetch_entry(host).unwrap(), host);
+        }
         for bad in [
             "",
             "https://example.com/",
@@ -2155,6 +2186,11 @@ mod tests {
             "user@example.com",
             "*.example.com",
             "example.com:99999",
+            "example.com:",
+            "example.com:abc",
+            "example.com:80x",
+            "[2001:db8::1]:",
+            "[2001:db8::1]:abc",
             "exa mple.com",
         ] {
             assert!(validate_http_fetch_entry(bad).is_err(), "{bad:?}");
@@ -2222,7 +2258,7 @@ mod tests {
         //! port admits exactly that port, a bare host admits exactly
         //! the scheme's default port, and an entry whose port suffix
         //! is not a valid port admits nothing.
-        use super::super::http_fetch_entry_admits;
+        use super::super::{http_fetch_entry_admits, validate_http_fetch_entry};
         use proptest::prelude::*;
 
         fn host() -> impl Strategy<Value = String> {
@@ -2271,11 +2307,16 @@ mod tests {
                 (scheme, _default) in scheme(),
                 suffix in prop_oneof![
                     Just(String::new()),
+                    "[a-z][a-z0-9]{0,8}",
+                    "[0-9]{1,5}[a-z]",
                     (65_536u32..10_000_000).prop_map(|port| port.to_string()),
                 ],
                 requested in 1u16..,
             ) {
                 let entry = format!("{host}:{suffix}");
+                // Oracle (#18746, #20238): a malformed declared port
+                // is rejected at admission, not stored as a dead source.
+                prop_assert!(validate_http_fetch_entry(&entry).is_err());
                 let ported = format!("{scheme}://{host}:{requested}/x");
                 let unported = format!("{scheme}://{host}/x");
                 prop_assert!(!http_fetch_entry_admits(&entry, &ported));
@@ -2561,6 +2602,7 @@ mod tests {
                 "speech.transcribe",
                 "speech.capture",
                 "speech.synthesize",
+                "AudioOut",
                 "Key",
                 "Screen",
                 "RocJson",
@@ -2579,6 +2621,12 @@ mod tests {
                 "layout.inspect.pages",
                 "layout.inspect.background",
                 "net.connect",
+                "net.send",
+                "net.close",
+                "http.request",
+                "ws.connect",
+                "ws.send",
+                "ws.close",
                 "exec.python",
                 "ipc.call",
                 "ipc.subscribe",
@@ -2651,6 +2699,7 @@ mod tests {
         // provider whose effect lands on the world's users, with a
         // per-world rate bound in its executor instead of a list.
         let excluded_from_ceiling = names(&[
+            "AudioOut",
             "loc.position",
             "loc.watch",
             "speech.transcribe",
@@ -2661,6 +2710,12 @@ mod tests {
             "layout.inspect.pages",
             "layout.inspect.background",
             "net.connect",
+            "net.send",
+            "net.close",
+            "http.request",
+            "ws.connect",
+            "ws.send",
+            "ws.close",
             "exec.python",
             "ipc.call",
             "ipc.subscribe",

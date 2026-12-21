@@ -253,6 +253,13 @@ impl FunctionTickDriver {
         }
     }
 
+    /// Module bytes needed to restore all active and pending versions. The
+    /// durable world sidecar stores them by their content hash before it
+    /// installs this checkpoint.
+    pub(crate) fn checkpoint_modules(&self) -> Vec<(String, Vec<u8>)> {
+        self.host.checkpoint_modules()
+    }
+
     /// Rebuild a driver from a checkpoint, resolving module bytes by their
     /// content hash. The mapper's order, suspension records, and strike
     /// threshold are restored exactly.

@@ -180,6 +180,38 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Bind a world to a jurisdiction (#3898), such as `eu`. The binding
+    /// is permanent: repeating it changes nothing, and another label is
+    /// refused. Reaches the host file as `pin` does.
+    Jurisdiction {
+        /// The data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The jurisdiction label: lowercase ASCII letters, digits or
+        /// hyphens.
+        jurisdiction: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bind a region of a coordinator world to a shard world (#3898). The
+    /// shard must be another world with the same jurisdiction. The binding
+    /// is permanent: repeating it changes nothing, and another shard for
+    /// the same region is refused. Reaches the host file as `pin` does.
+    Region {
+        /// The data root.
+        root: PathBuf,
+        /// The coordinator world.
+        world: String,
+        /// The region name.
+        region: String,
+        /// The shard world.
+        shard: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the host's export signing key (64 hex digits), creating
     /// `host.key` in the data root, readable by its owner alone, when it
     /// is missing. Give this to whoever restores this host's exports.
@@ -198,6 +230,40 @@ pub enum HostCommand {
         /// The file to write; it must not exist.
         file: PathBuf,
         /// Print the export manifest as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Hand a world on the running host to another host (#20627): stop
+    /// it if live, fence it archived so nothing wakes or writes it, export
+    /// it signed to a new file, and record the handoff head. Carry the file
+    /// to the target and `id host import` it there with this host's key.
+    /// Running it again re-exports the same head to a new file.
+    MigrateOut {
+        /// The data root the host runs on.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The export file to write; it must not exist.
+        file: PathBuf,
+        /// The actor recorded on the transitions.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the handoff record as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take back a migration on the running host (#20627): clear its
+    /// record and restore the world asleep here. Only correct when the
+    /// target host never imported the world.
+    AbortMigration {
+        /// The data root the host runs on.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The actor recorded on the transition.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the host's answer as JSON instead of a line.
         #[arg(long)]
         json: bool,
     },

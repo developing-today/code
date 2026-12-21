@@ -427,7 +427,9 @@ pub struct DrillFreshness {
 /// Only passes in `records` count toward freshness; a newer failure does
 /// not hide an older pass that is still inside the window, and it is
 /// reported as the last attempt so the operator still sees it. Records
-/// are judged by their timestamps, not their order in the file.
+/// are judged by their timestamps, not their order in the file. Attempts
+/// after `now_secs` are ignored until the report clock reaches them;
+/// deletion tombstones remain authoritative.
 #[must_use]
 pub fn drill_freshness(
     records: &[DrillRecord],
@@ -435,16 +437,19 @@ pub fn drill_freshness(
     now_secs: u64,
     max_age_secs: u64,
 ) -> DrillFreshness {
-    let mine = records
-        .iter()
-        .filter(|record| record.world == world && record.kind == DrillRecordKind::Drill);
+    // A remote receipt with a future clock cannot prove freshness yet,
+    // nor can it defer a legitimate retry. Deletion records below use
+    // the separate tombstone rule and remain authoritative.
+    let mine = records.iter().filter(|record| {
+        record.world == world && record.kind == DrillRecordKind::Drill && record.at_secs <= now_secs
+    });
     let last_pass_at_secs = mine
         .clone()
         .filter(|record| record.outcome == DrillOutcome::Pass)
         .map(|record| record.at_secs)
         .max();
     let last_attempt = mine.max_by_key(|record| record.at_secs);
-    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs - at <= max_age_secs);
     let tombstone = tombstone_for(records, world);
     DrillFreshness {
         world: world.to_owned(),
@@ -990,8 +995,12 @@ mod tests {
         let records = [record_for("w", 900, DrillOutcome::Pass)];
         assert!(drill_freshness(&records, "w", 1_000, 100).fresh);
         assert!(!drill_freshness(&records, "w", 1_001, 100).fresh);
-        // A record from the future (clock skew) is not stale.
-        assert!(drill_freshness(&records, "w", 800, 100).fresh);
+        // A report cannot count an attempt until its timestamp is reached.
+        let before = drill_freshness(&records, "w", 899, 100);
+        assert!(!before.fresh);
+        assert_eq!(before.last_attempt_at_secs, None);
+        assert_eq!(before.last_pass_at_secs, None);
+        assert!(drill_freshness(&records, "w", 900, 100).fresh);
     }
 
     // Oracle (#13744 slice 2): only passes keep a world fresh; a newer
@@ -1117,6 +1126,137 @@ mod tests {
             "an export beyond the tombstone's head continued past the deletion point"
         );
         assert_eq!(tombstone_refusal(root.path(), "other", 3).unwrap(), None);
+    }
+
+    // Oracle (#20627 cross-host import semantics): a world ID the
+    // target root already records is refused — reject is the only
+    // collision outcome (no fork, no overwrite) — and the refusal
+    // changes nothing: the resident world's journal is byte-identical
+    // afterwards and the host file still records exactly one world.
+    #[tokio::test]
+    async fn import_into_root_refuses_a_world_id_collision() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // First import into a fresh root lands, as migration expects.
+        let target = tempfile::TempDir::new().unwrap();
+        import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        let journal_before = std::fs::read(target.path().join("w").join(JOURNAL_FILE)).unwrap();
+
+        // The same export again — the migration collision — is refused.
+        let error = import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("already in this data root"),
+            "{error:#}"
+        );
+        assert_eq!(
+            std::fs::read(target.path().join("w").join(JOURNAL_FILE)).unwrap(),
+            journal_before,
+            "the resident world's journal is untouched by the refused import"
+        );
+        let file = HostFile::read_or_rebuild(target.path()).unwrap();
+        assert_eq!(
+            file.worlds.len(),
+            1,
+            "the host file still records one world"
+        );
+    }
+
+    // Oracle (#20627 membership/ACL transport): member grants travel
+    // INSIDE the signed export set — the imported world serves the
+    // source world's grant with no separate artefact — while operator
+    // lifecycle settings do not travel at all: the export manifest
+    // carries no pin, and the target host adopts the world under a
+    // fresh unpinned record of its own.
+    #[tokio::test]
+    async fn import_carries_membership_inside_the_set_and_no_operator_pin() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann.clone(), "hello").await.unwrap();
+
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        let target = tempfile::TempDir::new().unwrap();
+        let manifest = import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+
+        // No operator lifecycle settings ride the manifest.
+        let manifest_json = serde_json::to_string(&manifest).unwrap();
+        assert!(!manifest_json.contains("pinned"), "{manifest_json}");
+        // The target record is the target operator's own: fresh and
+        // unpinned, whatever the source host's record said.
+        let file = HostFile::read_or_rebuild(target.path()).unwrap();
+        assert!(!file.worlds["w"].pinned, "an import never inherits a pin");
+
+        // Membership rode inside the set: the imported world, reopened
+        // in the target root, serves ann's source-world grant.
+        let (restored, _) = open_world(
+            &target.path().join("w"),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        restored.world().chat(ann, "back again").await.unwrap();
+        restored.world().shutdown().await.unwrap();
     }
 
     // Oracle (#18856 contract §3.4, end to end): an export of a world

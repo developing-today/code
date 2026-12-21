@@ -180,7 +180,7 @@ fn failed_delivery_survives_restart_and_clears_on_retry() {
     // Restart: the pending delivery is still there, with its
     // first failure recorded.
     let journal = FileOutboxJournal::new(journal_path.clone());
-    let pending = journal.pending();
+    let pending = journal.pending().unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].hook_id.as_str(), "notify");
     assert_eq!(pending[0].attempts, 1);
@@ -192,7 +192,7 @@ fn failed_delivery_survives_restart_and_clears_on_retry() {
     // same stable event ID and clears the record.
     let (hook, delivered) = FlakyHook::new("notify", false);
     let second = pipeline(journal_path.clone(), hook);
-    let still_pending = second.retry_outbox();
+    let still_pending = second.retry_outbox().unwrap();
     assert!(still_pending.is_empty());
     assert_eq!(delivered.lock().unwrap().as_slice(), [event_id]);
     drop(second);
@@ -200,7 +200,7 @@ fn failed_delivery_survives_restart_and_clears_on_retry() {
     // A further restart sees an empty journal: the tombstone
     // holds, the cleared delivery does not resurrect.
     let journal = FileOutboxJournal::new(journal_path);
-    assert!(journal.pending().is_empty());
+    assert!(journal.pending().unwrap().is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -222,7 +222,7 @@ fn failing_retry_updates_the_same_pending_record_across_restart() {
         .unwrap();
     // One retry in the first process: attempts go to 2 on the
     // same record.
-    assert_eq!(first.retry_outbox().len(), 1);
+    assert_eq!(first.retry_outbox().unwrap().len(), 1);
     drop(first);
 
     // Restart and retry again: still exactly one pending record
@@ -230,11 +230,11 @@ fn failing_retry_updates_the_same_pending_record_across_restart() {
     // accumulate duplicate delivery records — with attempts at 3.
     let (hook, _delivered) = FlakyHook::new("notify", true);
     let second = pipeline(journal_path.clone(), hook);
-    assert_eq!(second.retry_outbox().len(), 1);
+    assert_eq!(second.retry_outbox().unwrap().len(), 1);
     drop(second);
 
     let journal = FileOutboxJournal::new(journal_path);
-    let pending = journal.pending();
+    let pending = journal.pending().unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].attempts, 3);
 
@@ -263,7 +263,7 @@ fn journal_fold_orders_stably_and_clear_removes_only_its_key() {
     drop(first);
 
     let journal = FileOutboxJournal::new(journal_path.clone());
-    let pending = journal.pending();
+    let pending = journal.pending().unwrap();
     assert_eq!(pending.len(), 2);
     let mut ids: Vec<&str> = pending.iter().map(|p| p.event_id.as_str()).collect();
     let sorted = {
@@ -280,7 +280,7 @@ fn journal_fold_orders_stably_and_clear_removes_only_its_key() {
     drop(journal);
 
     let journal = FileOutboxJournal::new(journal_path);
-    let remaining = journal.pending();
+    let remaining = journal.pending().unwrap();
     assert_eq!(remaining.len(), 1);
     assert_ne!(remaining[0].event_id, cleared.event_id);
 
@@ -288,11 +288,18 @@ fn journal_fold_orders_stably_and_clear_removes_only_its_key() {
 }
 
 #[test]
-#[should_panic(expected = "durable admission outbox")]
-fn corrupt_outbox_record_halts_fail_closed() {
+fn corrupt_outbox_record_fails_closed_with_an_error() {
+    // Issue #20568: the read path surfaces corruption as a
+    // typed error instead of halting the process, and the
+    // corrupt bytes stay on disk for operator repair.
     let dir = outbox_dir("corrupt");
     let journal_path = dir.join("admission-outbox");
     std::fs::write(&journal_path, "adm-outbox-v1 kind=pending evid=zz\n").unwrap();
-    let journal = FileOutboxJournal::new(journal_path);
-    let _ = journal.pending();
+    let journal = FileOutboxJournal::new(journal_path.clone());
+    let error = journal.pending().unwrap_err();
+    assert!(error.contains("corrupt"), "unexpected error: {error}");
+    assert_eq!(
+        std::fs::read(&journal_path).unwrap(),
+        b"adm-outbox-v1 kind=pending evid=zz\n"
+    );
 }

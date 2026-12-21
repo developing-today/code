@@ -20,6 +20,7 @@ Quantile definition (oracle and sketch use the same rank rule):
 nearest rank, the ceil(q*n)-th smallest sample. Sample stddev uses
 n-1. Mode ties break to the smaller value.
 """
+
 import json
 import math
 import random
@@ -40,9 +41,15 @@ PROVIDERS = {
 EFFORTS = ["low", "medium", "high"]
 EFFORT_SHIFT = {"low": 0.0, "medium": 0.15, "high": 0.35}
 POOLS = ["workhorse", "limited", "speed"]
-QUANTILES = {"q1": 0.25, "median": 0.5, "q3": 0.75, "p90": 0.90, "p99": 0.99, "p999": 0.999}
+QUANTILES = {
+    "q1": 0.25,
+    "median": 0.5,
+    "q3": 0.75,
+    "p90": 0.90,
+    "p99": 0.99,
+    "p999": 0.999,
+}
 P999_MIN_SAMPLES = 1000
-
 
 
 def group_key(e):
@@ -54,7 +61,7 @@ def bucket_index(x):
 
 
 def bucket_value(i):
-    return 2 * GAMMA ** i / (GAMMA + 1)
+    return 2 * GAMMA**i / (GAMMA + 1)
 
 
 def nearest_rank(sorted_vals, q):
@@ -71,7 +78,11 @@ def oracle_stats(vals):
     counts = Counter(s)
     top = max(counts.values())
     out = {
-        "count": n, "sum": total, "mean": mean, "min": s[0], "max": s[-1],
+        "count": n,
+        "sum": total,
+        "mean": mean,
+        "min": s[0],
+        "max": s[-1],
         "stddev": math.sqrt(var) if var is not None else None,
         "mode": min(v for v, c in counts.items() if c == top),
     }
@@ -132,7 +143,10 @@ def state_stats(st):
     counts = st.vals
     top = max(counts.values())
     out = {
-        "count": n, "sum": st.sum, "min": st.min, "max": st.max,
+        "count": n,
+        "sum": st.sum,
+        "min": st.min,
+        "max": st.max,
         "mean": st.sum / n,
         "stddev": math.sqrt(st.m2 / (n - 1)) if n > 1 else None,
         "mode": min(v for v, c in counts.items() if c == top),
@@ -150,9 +164,18 @@ def state_stats(st):
 
 
 def state_bytes(st):
-    return len(json.dumps({
-        "n": st.n, "sum": st.sum, "min": st.min, "max": st.max,
-        "mean": st.mean, "m2": st.m2,
-        "hist": {str(k): v for k, v in st.hist.items()},
-        "vals": {str(k): v for k, v in st.vals.items()},
-    }, separators=(",", ":")))
+    return len(
+        json.dumps(
+            {
+                "n": st.n,
+                "sum": st.sum,
+                "min": st.min,
+                "max": st.max,
+                "mean": st.mean,
+                "m2": st.m2,
+                "hist": {str(k): v for k, v in st.hist.items()},
+                "vals": {str(k): v for k, v in st.vals.items()},
+            },
+            separators=(",", ":"),
+        )
+    )

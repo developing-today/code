@@ -48,10 +48,10 @@ Startup prints a warning when a web listener is bound without `--web-token`. On 
 
 | Flag                           | Default | Effect                                                                                                                                                              |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--world`                      | off     | Host a multiplayer world. Requires the `world-state` capability and `--world-admin-token <TOKEN>`.                                                                 |
+| `--world`                      | off     | Host a multiplayer world. Requires the `world-state` capability and `--world-admin-token <TOKEN>`.                                                                  |
 | `--world-admin-token <TOKEN>`  | unset   | The admin token for the hosted world. The environment variable `ID_WORLD_ADMIN_TOKEN` sets the same value. The value is never printed in this book.                 |
 | `--world-name <NAME>`          | `lobby` | Name of the default world. Its files live in `.id-worlds/<NAME>/` inside the data directory. The name uses the characters `a-z`, `0-9`, `-` and `_`.                |
-| `--world-module <FILE>`        | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world`, `world-state` and `sandbox-exec`.                                                     |
+| `--world-module <FILE>`        | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world`, `world-state` and `sandbox-exec`.                                                   |
 | `--world-checkpoint-every <N>` | `1000`  | Journal events between checkpoints. `0` never trims the journal.                                                                                                    |
 | `--world-max-open <N>`         | `256`   | Maximum open worlds.                                                                                                                                                |
 | `--world-max-sessions <N>`     | `1024`  | Maximum world sessions.                                                                                                                                             |
@@ -100,6 +100,8 @@ id host stop    /var/lib/id-primary/.id-worlds lobby --actor alice
 id host start   /var/lib/id-primary/.id-worlds lobby --actor alice
 id host pin     /var/lib/id-primary/.id-worlds lobby
 id host disk-limit /var/lib/id-primary/.id-worlds lobby 10737418240
+id host jurisdiction /var/lib/id-primary/.id-worlds lobby eu
+id host region  /var/lib/id-primary/.id-worlds lobby north lobby-north
 id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.idworld
 ```
 
@@ -107,6 +109,7 @@ id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.i
 - **Stop:** records the world asleep and drains it. Sessions still attached see the world close.
 - **Archive and restore:** follow the lifecycle. A live world is stopped before it is archived, and an archived world is restored before it starts.
 - **Disk limit:** caps the bytes a world may hold on disk (journal, modules and other files, as `id host inspect` counts them). A world over its limit is not woken, by a client or by `id host start`, until the limit is raised or lifted with `off`. A live world is never paused for it.
+- **Jurisdiction and regions:** `id host jurisdiction` binds a world to a jurisdiction label, and `id host region` binds a region of a coordinator world to a shard world with the same jurisdiction. Both bindings are permanent: repeating one changes nothing, and a different label or shard is refused without changing the host file. Owner registration, handoffs and their recovery read owner jurisdictions from these bindings, never from the caller.
 - **CPU and memory limits:** come from the world's own execution profile, resolved beneath the host's ceilings; a request can only lower a bound. `id host inspect` prints them on its `run-limits` line, marked `(world request)` when the world asked for any. A guest call over its fuel or memory bound is refused and the world stays live.
 - **Egress:** a world's only outbound path is `http.fetch`, bounded by the host's fetch allowlist. A host-mode data root lists no hosts, so `id host inspect` prints `egress none` and a hosted world makes no outbound fetch. Where hosts are listed, each world gets at most 10 fetches a minute, with 2 KiB URLs and 32 KiB responses.
 - **Storage pressure:** `id host propose-archive <root> <asleep-bytes>` lists the asleep worlds whose archiving would bring asleep storage within that budget, least recently changed first. Pinned worlds are never proposed. It only proposes: automation never archives, so nothing changes until you run `id host archive`.
@@ -174,10 +177,10 @@ Without a gallery directory, the gallery routes answer 404. Operating the galler
 
 ## Server config and ephemeral mode
 
-| Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--server-config <FILE>` | none    | Load an operator server-config TOML file: provisioned users and groups, create policy, pull policy, budgets, residency and boundaries. A malformed file fails startup and names the parse error. Loading requires `world-state` (legacy alias `world`). The key list is in [Configuration and environment](../reference/configuration.md). |
-| `--ephemeral`            | off     | Use an in-memory store. All content is lost when the process exits. No `.iroh-store` on disk is the record for an ephemeral node.                                                                                                                                                                                                      |
+| `--ephemeral`            | off     | Use an in-memory store. All content is lost when the process exits. No `.iroh-store` on disk is the record for an ephemeral node.                                                                                                                                                                                                          |
 
 An ephemeral node is the right shape for a throwaway test peer and the wrong shape for anything whose files must survive the terminal closing. Nothing about `--ephemeral` is written to the data directory's store, because there is no store.
 
@@ -193,6 +196,22 @@ Serve reads three environment variables outside the flag parser:
 
 For `--world-mail-command`, serve sets `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` in the child process environment. Those are outputs of serve, not settings an operator provides.
 
+## File-descriptor headroom (Unix)
+
+Before opening stores or listeners, `id serve` checks the inherited soft
+`RLIMIT_NOFILE`. It warns to stderr if a finite limit is below the planning
+estimate: **128 baseline FDs plus two per `--world-max-open` when `--world` is
+on** (journal and journal lock). For example, 256 open worlds estimate 640
+FDs. QUIC sessions share sockets and do not add one FD per session here.
+This estimate is not an exact census or a guarantee against exhaustion.
+
+The warning does not prevent startup or change limits. Raise the shell's
+`ulimit -n` within its hard limit, or configure the service's systemd
+`LimitNOFILE`; reducing `--world-max-open` also reduces the estimate. Infinite
+soft limits do not warn; a failed limit probe warns but permits startup.
+Non-Unix platforms do not run this check. Idle journal FD pooling is not
+implemented by this warning. See the [slice decision and verification oracle](../../../../doc/2026-12-11T11-42-00Z_feature_serve_nofile_warning/2026-12-11T11-42-00Z_feature_serve_nofile_warning.md).
+
 ## The serve lock
 
 While serve runs, the data directory holds `.iroh-serve.lock`. Two readers depend on it:
@@ -200,7 +219,7 @@ While serve runs, the data directory holds `.iroh-serve.lock`. Two readers depen
 - a second `id serve` in the same data directory cannot take the store while the first holds it;
 - the REPL detects the lock at startup and switches to its Remote mode, proxying operations to the running serve instead of opening the store directly. See [The interactive REPL](../reference/repl.md).
 
-The lock file name is `.iroh-serve.lock`, from the constant `SERVE_LOCK` in `id-core`. A module comment in `serve.rs` spells a different name, `.id-serve-lock`; that spelling is wrong and no file with that name is created. This is disagreement CLI-5 in the survey record. Deleting a lock file by hand is not a procedure this book documents: stop the serve process that owns the directory. What to do when a lock outlives its process is in [Troubleshooting](troubleshooting.md), marked there as unverified because the surveys record no stale-lock recovery path in the code.
+The lock file name is `.iroh-serve.lock`, from the constant `SERVE_LOCK` in `id-core`. A module comment in `serve.rs` spells a different name, `.id-serve-lock`; that spelling is wrong and no file with that name is created. This is disagreement CLI-5 in the survey record. Deleting a lock file by hand is not normally needed on Unix: the next serve start and the REPL's lock read both probe the recorded PID (and, on Linux when both start times are available, the process start time) and remove a lock whose owner is dead, so an ordinary crash does not require operator cleanup. Non-Unix platforms do not reclaim automatically, and a malformed or copied lock can need manual removal. What to do when a lock outlives its process, including the manual-removal fallback, is in [Troubleshooting](troubleshooting.md).
 
 ## Publications on a running serve
 

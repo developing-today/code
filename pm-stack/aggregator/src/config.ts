@@ -170,6 +170,9 @@ export interface Config {
   /** The stewardship quota view; the hub's live fallback source when the
    * fleet feed carries no saas/payg sections yet (hub §2.3). */
   quotaViewFile: string;
+  /** Fixed research records linked from /quota; siblings of the free-services tracker by default. */
+  quotaBaselineFile: string;
+  quotaMasterTrackerFile: string;
   /** Tracker of evaluated free services without automated quota cards (#1172). */
   freeServicesTrackerFile: string;
   cloudflareExportFile: string;
@@ -269,6 +272,10 @@ function parseAggregatorSource(env: Record<string, string | undefined>): "fixtur
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const promptsFile = s(env.PM_AGG_PROMPTS_FILE, join(process.cwd(), "prompts.json"));
+  const freeServicesTrackerFile = s(
+    env.PM_AGG_FREE_SERVICES_TRACKER,
+    fromHome("PM_AGG_FREE_SERVICES_TRACKER", "hatch-personal/workspace/ai-subscriptions/free-services-to-check.md"),
+  );
   return {
     storeBackend: parseStoreBackend(env),
     source: parseAggregatorSource(env),
@@ -367,9 +374,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         "workspace/goals/stewardship-commission-recurring-review-and-dispatch/hidden_files/visibility/quota-view.md",
       ),
     ),
-    freeServicesTrackerFile: s(
-      env.PM_AGG_FREE_SERVICES_TRACKER,
-      fromHome("PM_AGG_FREE_SERVICES_TRACKER", "hatch-personal/workspace/ai-subscriptions/free-services-to-check.md"),
+    freeServicesTrackerFile,
+    quotaBaselineFile: s(
+      env.PM_AGG_QUOTA_BASELINE,
+      join(dirname(freeServicesTrackerFile), "evidence-and-interpretation-baseline-2026-10-20.md"),
+    ),
+    quotaMasterTrackerFile: s(
+      env.PM_AGG_QUOTA_MASTER_TRACKER,
+      join(dirname(freeServicesTrackerFile), "master-tracker.md"),
     ),
     cloudflareExportFile: s(
       env.PM_AGG_CLOUDFLARE_EXPORT,

@@ -1,0 +1,49 @@
+[
+  {
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6618956075",
+    "html_url": "https://github.com/developing-today-forks/opencode/issues/1583#issuecomment-6618956075",
+    "issue_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1583",
+    "id": 6618956075,
+    "node_id": "IC_kwDOVB4e4M8AAAABioVBKw",
+    "user": {
+      "login": "dezren39",
+      "id": 11225574,
+      "node_id": "MDQ6VXNlcjExMjI1NTc0",
+      "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/dezren39",
+      "html_url": "https://github.com/dezren39",
+      "followers_url": "https://api.github.com/users/dezren39/followers",
+      "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+      "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+      "organizations_url": "https://api.github.com/users/dezren39/orgs",
+      "repos_url": "https://api.github.com/users/dezren39/repos",
+      "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/dezren39/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "created_at": "2026-11-04T00:19:21Z",
+    "updated_at": "2026-11-04T00:19:21Z",
+    "body": "agent-note:v1\nstate: filed\nagent: new-issue-creator-opencode\nFound via: filed this run\n\nVerified this run at origin/main 68ccd202b4: `embedNative` slices the ONNX output buffer by the registered `nativeDimensions` without validating the graph's actual output width. Laptop probe (mocked onnxruntime-node/@huggingface/transformers, fake snapshot): an 8-wide graph against a 4-wide registration returned [[1,2,3,4],[5,6,7,8]] for inputs whose second true vector was [9..16] — silent row misassignment that passes the caller's vector-length check in embeddings.ts. Same class as #1449 (HTTP index set), distinct site. Full evidence + acceptance criteria in the issue body. Queued as a small_fix packet on repo-health-opencode-pilot.\n",
+    "author_association": "NONE",
+    "pin": null,
+    "reactions": {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6618956075/reactions",
+      "total_count": 0,
+      "+1": 0,
+      "-1": 0,
+      "laugh": 0,
+      "hooray": 0,
+      "confused": 0,
+      "heart": 0,
+      "rocket": 0,
+      "eyes": 0
+    },
+    "performed_via_github_app": null,
+    "minimized": null
+  }
+]

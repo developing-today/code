@@ -1343,18 +1343,36 @@ export function alertNotificationSendFromRow(row: Record<string, unknown>): Aler
   };
 }
 
-export function createTursoAlertsRemote(getClient: GetClient = getTursoStoreClient): AlertsRemote {
+interface AlertsRemoteTables {
+  incidents: string;
+  incidentEvents: string;
+  notificationSends: string;
+}
+
+const SHARED_ALERTS_TABLES: AlertsRemoteTables = {
+  incidents: "public.agg_alerts_incidents",
+  incidentEvents: "public.agg_alerts_incident_events",
+  notificationSends: "public.agg_alerts_notification_sends",
+};
+
+const LEGACY_ALERTS_TABLES: AlertsRemoteTables = {
+  incidents: "alerts.incidents",
+  incidentEvents: "alerts.incident_events",
+  notificationSends: "alerts.notification_sends",
+};
+
+function createAlertsRemoteForTables(getClient: GetClient, tables: AlertsRemoteTables): AlertsRemote {
   return {
     async loadAll(): Promise<AlertsExport> {
       const db = await requireClient(getClient);
       const incidents = await db.query<Record<string, unknown>>(
-        `select ${ALERTS_INCIDENT_COLUMNS} from public.agg_alerts_incidents order by id asc`,
+        `select ${ALERTS_INCIDENT_COLUMNS} from ${tables.incidents} order by id asc`,
       );
       const incident_events = await db.query<Record<string, unknown>>(
-        `select ${ALERTS_INCIDENT_EVENT_COLUMNS} from public.agg_alerts_incident_events order by id asc`,
+        `select ${ALERTS_INCIDENT_EVENT_COLUMNS} from ${tables.incidentEvents} order by id asc`,
       );
       const notification_sends = await db.query<Record<string, unknown>>(
-        `select ${ALERTS_NOTIFICATION_SEND_COLUMNS} from public.agg_alerts_notification_sends order by id asc`,
+        `select ${ALERTS_NOTIFICATION_SEND_COLUMNS} from ${tables.notificationSends} order by id asc`,
       );
       return {
         incidents: incidents.map(alertIncidentFromRow),
@@ -1389,7 +1407,7 @@ export function createTursoAlertsRemote(getClient: GetClient = getTursoStoreClie
           )
           .join(",\n");
         await db.query(
-          `insert into public.agg_alerts_incidents (${ALERTS_INCIDENT_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
+          `insert into ${tables.incidents} (${ALERTS_INCIDENT_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
         );
       }
     },
@@ -1411,7 +1429,7 @@ export function createTursoAlertsRemote(getClient: GetClient = getTursoStoreClie
           )
           .join(",\n");
         await db.query(
-          `insert into public.agg_alerts_incident_events (${ALERTS_INCIDENT_EVENT_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
+          `insert into ${tables.incidentEvents} (${ALERTS_INCIDENT_EVENT_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
         );
       }
     },
@@ -1436,9 +1454,30 @@ export function createTursoAlertsRemote(getClient: GetClient = getTursoStoreClie
           )
           .join(",\n");
         await db.query(
-          `insert into public.agg_alerts_notification_sends (${ALERTS_NOTIFICATION_SEND_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
+          `insert into ${tables.notificationSends} (${ALERTS_NOTIFICATION_SEND_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
         );
       }
+    },
+  };
+}
+
+export function createTursoAlertsRemote(getClient: GetClient = getTursoStoreClient): AlertsRemote {
+  return createAlertsRemoteForTables(getClient, SHARED_ALERTS_TABLES);
+}
+
+/** Restore target for a rollback while the aggregator is paused. */
+export function createLegacyAlertsRemote(
+  getClient: GetClient = getTursoStoreClient,
+): AlertsRemote & { clearAll(): Promise<void> } {
+  const remote = createAlertsRemoteForTables(getClient, LEGACY_ALERTS_TABLES);
+  return {
+    ...remote,
+    async clearAll(): Promise<void> {
+      const db = await requireClient(getClient);
+      // Child ledgers have foreign keys to incidents, so clear them first.
+      await db.query(`delete from ${LEGACY_ALERTS_TABLES.notificationSends}`);
+      await db.query(`delete from ${LEGACY_ALERTS_TABLES.incidentEvents}`);
+      await db.query(`delete from ${LEGACY_ALERTS_TABLES.incidents}`);
     },
   };
 }

@@ -24,10 +24,11 @@ const (
 	// SetByCLI is `mcpx exec` and `mcpx run` on this machine.
 	SetByCLI Setter = "cli"
 	// SetByExec is the exec service behind /v1/exec and the mcpx_exec tool.
-	// The CLI's local runs go through it too, and it fills in whatever the
-	// CLI did not already set.
+	// The CLI's local runs and event consumer scripts go through it too, and it
+	// fills in whatever the caller did not already set.
 	SetByExec Setter = "exec"
-	// SetByConsumer is the daemon running an event consumer's script.
+	// SetByConsumer is the daemon passing the event's parent session to the
+	// script environment it hands to the exec service.
 	SetByConsumer Setter = "consumer"
 	// SetByRunner is the runner, which starts every script whoever asked.
 	SetByRunner Setter = "runner"

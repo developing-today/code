@@ -26,20 +26,20 @@ What is the current state of #9155 after the eight-row decision note on Dec 4 an
 
 GitHub GraphQL `repository.issue(9155).subIssues` reports 12 native sub-issues:
 
-| Issue | State | Domain |
-|---:|---|---|
-| #9156 | OPEN | Repository census & v0.3 requirements traceability |
-| #9157 | CLOSED | Rust crate, API & CLI architecture |
-| #9158 | OPEN | Canonical secrets model, provider adapters & custody policy |
-| #9159 | OPEN | Reconciliation engine, history, journal & recovery |
-| #9160 | OPEN | Provider benchmarks and fnox / SOPS-age integration |
-| #9162 | OPEN | Cryptographic generators & format adapters |
-| #9163 | OPEN | PKI roots, cross-signing & root-key custody |
-| #9164 | OPEN | Issuer/leaf lifecycle, publication & revocation |
-| #9165 | OPEN | Operations, documentation, automation & test evidence |
-| #9166 | OPEN | Federation/infrastructure research (explicitly nonblocking) |
-| #9167 | OPEN | Merkle Tree Certificates experiment (optional, nonblocking) |
-| #20083 | OPEN at verification | This bounded frontier-verification slice |
+|  Issue | State                | Domain                                                      |
+| -----: | -------------------- | ----------------------------------------------------------- |
+|  #9156 | OPEN                 | Repository census & v0.3 requirements traceability          |
+|  #9157 | CLOSED               | Rust crate, API & CLI architecture                          |
+|  #9158 | OPEN                 | Canonical secrets model, provider adapters & custody policy |
+|  #9159 | OPEN                 | Reconciliation engine, history, journal & recovery          |
+|  #9160 | OPEN                 | Provider benchmarks and fnox / SOPS-age integration         |
+|  #9162 | OPEN                 | Cryptographic generators & format adapters                  |
+|  #9163 | OPEN                 | PKI roots, cross-signing & root-key custody                 |
+|  #9164 | OPEN                 | Issuer/leaf lifecycle, publication & revocation             |
+|  #9165 | OPEN                 | Operations, documentation, automation & test evidence       |
+|  #9166 | OPEN                 | Federation/infrastructure research (explicitly nonblocking) |
+|  #9167 | OPEN                 | Merkle Tree Certificates experiment (optional, nonblocking) |
+| #20083 | OPEN at verification | This bounded frontier-verification slice                    |
 
 The native roster is not a count of implementation steps: granular children are filed beneath the domain starters as the design mill progresses. The roster itself shows one starter closed and the remainder open; the parent remains open.
 
