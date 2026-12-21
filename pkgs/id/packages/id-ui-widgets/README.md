@@ -113,3 +113,9 @@ adds renderer-ready fill values in basis points (0–10,000) to the
 same meter projection. Full segments come first, at most one is
 partially filled, and unfilled segments remain present as zeros.
 Rendering style and accessibility labels still belong to the host.
+
+`TurnOrder.transition(before, after)` summarizes two projected panels
+for display or accessibility announcements. It notices round and active
+participant changes, participant additions/removals and status changes.
+Pure reorder and label edits are not turn transitions. Neither panel nor
+the underlying encounter is changed.
