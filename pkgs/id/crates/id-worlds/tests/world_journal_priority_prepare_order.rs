@@ -13,9 +13,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -104,12 +103,9 @@ impl PrepareHook for PrioPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.order.lock().unwrap().push(self.id.as_str().to_owned());
-        PrepareDecision::Annotate(vec![Annotation::new(
-            "ns/prio",
-            self.id.as_str(),
-            b"ran".to_vec(),
-        )
-        .unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ns/prio", self.id.as_str(), b"ran".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -143,7 +139,9 @@ fn prepare_hooks_execute_in_ascending_priority_order() {
     let dir = tempfile::tempdir().unwrap();
     let jpath = dir.path().join("journal.jsonl");
     let (mut journal, _initial) = FileJournal::open(&jpath, "world-1").unwrap();
-    let outcome = admission.admit_append(&mut journal, op("op-prio-prep"), &env, &ctx("alice")).unwrap();
+    let outcome = admission
+        .admit_append(&mut journal, op("op-prio-prep"), &env, &ctx("alice"))
+        .unwrap();
     let WorldJournalAdmissionOutcome::Committed { annotations, .. } = outcome else {
         panic!("expected Committed outcome");
     };

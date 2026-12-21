@@ -974,10 +974,7 @@ impl SignedEntry {
 
     /// Hydrate summary bytes and salt from sidecar material while retaining
     /// the signed commitment and entry hash.
-    pub fn attach_summary_material(
-        &mut self,
-        material: BodyMaterial,
-    ) -> Result<(), TalkPageError> {
+    pub fn attach_summary_material(&mut self, material: BodyMaterial) -> Result<(), TalkPageError> {
         if self.record_version != RECORD_VERSION {
             return Err(TalkPageError::Invalid(
                 "legacy changelog summaries do not use salted material",
@@ -1156,10 +1153,7 @@ impl ChangelogEntry {
 
     /// Reattach summary material stored outside the signed/chained record.
     /// The entry hash is unchanged because it covers only [`Self::record_bytes`].
-    pub fn attach_summary_material(
-        &mut self,
-        material: BodyMaterial,
-    ) -> Result<(), TalkPageError> {
+    pub fn attach_summary_material(&mut self, material: BodyMaterial) -> Result<(), TalkPageError> {
         self.signed.attach_summary_material(material)
     }
 

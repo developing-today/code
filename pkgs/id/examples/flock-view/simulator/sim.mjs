@@ -1,4 +1,4 @@
-import {createFlock,resetFlock,resizeFlock,stepFlock,WIDTH,HEIGHT,MAX_BIRDS,MAX_FLOCKS,MAX_CENTERS} from "./engine.mjs";
+import {createFlock,resetFlock,resizeFlock,stepScene,settleScene,WIDTH,HEIGHT,MAX_BIRDS,MAX_FLOCKS,MAX_CENTERS} from "./engine.mjs";
 import {renderer} from "./render.mjs";
 import {encode,decode,MAX_BYTES,getSave,listSaves,deleteSave,putSave} from "./saves.mjs";
 
@@ -38,6 +38,20 @@ const help={
 // Run small flocks directly. A worker can take as long as it needs for
 // large flocks, while the last completed tick stays playable and saveable.
 let worker, pending, spare=[];
+function stepState() {
+  // Even a cancelled request owns its worker buffer until the reply arrives.
+  $("step").disabled=playing || !!pending;
+}
+function stopWorker() {
+  const manual=pending?.manual && !pending.cancelled;
+  worker?.terminate();
+  worker=null;
+  pending=null;
+  stepState();
+  hint(manual
+    ?"Background step failed before committing. Press Step to retry with local simulation."
+    :"Background simulation is unavailable. Try fewer birds if flight slows down.");
+}
 function startWorker() {
   try {
     // The portable build contains a bundled worker. The hosted app uses
@@ -49,23 +63,23 @@ function startWorker() {
     worker.onmessage=({data})=>{
       const job=pending;
       pending=null;
+      stepState();
+      if(!job) return;
       if(job.cancelled) {spare=data;return;}
       spare=world.flocks;
       for (let i=0;i<data.length;i++) data[i].config=world.flocks[i].config;
       world.flocks=data;
       world.tick+=job.steps;
       invalid=true;
+      if(job.manual) changed(false,false); // save the committed frame, not the submitted one
     };
     worker.onerror=event=>{
       event.preventDefault();
-      worker.terminate();
-      worker=null;
-      pending=null;
-      hint("Background simulation is unavailable. Try fewer birds if flight slows down.");
+      stopWorker();
     };
   } catch { worker=null; }
 }
-function simulate(steps) {
+function simulate(steps,manual=false) {
   if(total()>=3000 && worker) {
     const flocks=world.flocks.map((f,i)=>{
       let data=spare[i]?.data;
@@ -73,14 +87,17 @@ function simulate(steps) {
       data.set(f.data);
       return {...f,data};
     });
-    pending={steps,cancelled:false};
-    worker.postMessage({flocks,steps},flocks.map(f=>f.data.buffer));
+    pending={steps,manual,cancelled:false};
+    stepState();
     spare=[];
+    try {worker.postMessage({flocks,steps},flocks.map(f=>f.data.buffer));}
+    catch {stopWorker();}
     return;
   }
-  for(const f of world.flocks) for(let i=0;i<steps;i++) stepFlock(f);
+  for(let i=0;i<steps;i++) stepScene(world.flocks);
   world.tick+=steps;
   invalid=true;
+  if(manual) changed(false,false);
 }
 function run(value) {
   playing=value;
@@ -90,7 +107,7 @@ function run(value) {
   debt=0;
   $("play").querySelector("span").textContent=playing?"Pause":"Play";
   $("play").querySelector("use").setAttribute("href",playing?"#pause":"#playIcon");
-  $("step").disabled=playing;
+  stepState();
   $("perf").textContent=playing?"Flying":"Paused";
   frames=0;
   lastStats=lastFrame;
@@ -116,7 +133,7 @@ function clock(now) {
     $("tick").dataset.tick=world.tick;
     $("tick").title="Tick "+num(world.tick);
     const engine=worker && count>=3000 ? "Worker" : "Local";
-    const legend=render+" · "+engine+" · "+num(count)+(count===1?" bird":" birds");
+    const legend=render+" · Shared airspace"+" · "+engine+" · "+num(count)+(count===1?" bird":" birds");
     if($("system").textContent!==legend) $("system").textContent=legend;
     if(playing && ++frames && now-lastStats>=1000) {
       $("perf").textContent=Math.round(1000*frames/(now-lastStats))+" fps";
@@ -193,6 +210,7 @@ function changed(refresh=false,interrupt=true) {
 }
 function restart() {
   resetFlock(active());
+  settleScene(world.flocks,active());
   painter.reset();
   changed();
 }
@@ -218,12 +236,14 @@ $("newFlock").onclick=()=>{
   const i=world.flocks.length;
   const x=120+(307*i)%910, y=135+(201*i)%360;
   world.flocks.push(build("Flock "+(i+1),i,{x,y},[{x:WIDTH-x,y:HEIGHT-y}],Math.min(120,MAX_BIRDS-total())));
+  settleScene(world.flocks,world.flocks[i]);
   selectFlock(i);
   hint("Drag the new flag to change the start. Add a center to extend the flight.");
 };
 $("removeFlock").onclick=()=>{
   if(world.flocks.length<=1 || !confirm("Remove "+config().name+" from this flight?")) return;
   world.flocks.splice(world.selected,1);
+  settleScene(world.flocks);
   selectFlock(Math.min(world.selected,world.flocks.length-1));
 };
 $("target").onclick=()=>{active().target=center;changed();hint("Heading to center "+(center+1)+".");};
@@ -248,6 +268,7 @@ function applyCount(count) {
   }
   hint();
   resizeFlock(active(),count);
+  settleScene(world.flocks,active());
   painter.reset();
   changed(true);
 }
@@ -265,16 +286,15 @@ $("rate").onchange=e=>{world.rate=Number(e.target.value);changed();};
 $("restart").onclick=restart;
 $("restartAll").onclick=()=>{
   for(const f of world.flocks) resetFlock(f);
+  settleScene(world.flocks);
   world.tick=0;
   painter.reset();
   changed();
 };
 $("play").onclick=()=>run(!playing);
 $("step").onclick=()=>{
-  if(playing || !ready) return;
-  for(const f of world.flocks) stepFlock(f);
-  world.tick++;
-  changed();
+  if(playing || !ready || pending) return;
+  simulate(1,true);
 };
 $("fullscreen").onclick=()=>{
   const open=document.body.classList.toggle("expanded");
@@ -444,7 +464,14 @@ $("quickSave").onclick=()=>{
   $("saveName").select();
 };
 $("closeFiles").onclick=()=>files.close();
-files.onclose=()=>{librarySession++;run(resume);};
+// The browser queues close after the dialog disappears. A paused pilot
+// can request Step before that event arrives. Do not cancel the new frame
+// by pausing a second time, or resume over a newer dialog or manual step.
+files.onclose=()=>{
+  if(files.open) return;
+  librarySession++;
+  if(resume && !playing && !(pending?.manual && !pending.cancelled)) run(true);
+};
 function action(id,fn) {
   const element=$(id);
   const handle=async ()=>{
@@ -482,6 +509,7 @@ action("delete",async()=>{
 });
 function restore(buffer) {
   const restored=decode(buffer);
+  settleScene(restored.flocks);
   world=restored;
   resume=false;
   painter.reset();
@@ -536,6 +564,7 @@ async function start() {
       hint("Resumed your last flight. Drag a center to steer, or move the flag to restart.");
     }
   } catch(error) {hint(error.message);}
+  settleScene(world.flocks);
   ready=true;
   savedAt=Date.now();
   document.querySelector("main").inert=false;

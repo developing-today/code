@@ -12,14 +12,22 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-runtime](id-runtime/README.md) | Reject late results, coalesce edits, schedule work, undo changes | Request, Backoff, Debounce, Agenda, History |
 | [id-scene](id-scene/README.md) | Convert pointer coordinates, cull tiles and sample animations on a fixed clock | Viewport, Camera, Grid, StepClock, Animation |
 | [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog |
-| [id-live](id-live/README.md) | Schedule simulation and snapshot updates, capture short taps, order peer inputs and smooth motion | Frame, Controls, Sequence, Interpolate |
-| [id-app-kit](id-app-kit/README.md) | Reuse the same commands and results across semantic UI, text and JSON | Commands, Panel |
+| [id-live](id-live/README.md) | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick` | Frame, Controls, Sequence, Interpolate, Seed, TickLoop |
+| [id-app-kit](id-app-kit/README.md) | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON | Commands, Panel, Settings, RunEnvelope |
+| [id-rpg-core](id-rpg-core/README.md) | Health/lives/status, capacity-bounded inventory & equipment, NPCs, quest DAGs, boss/duel/team combat | Health, Inventory, Npc, Quest, Combat |
+| [id-economy](id-economy/README.md) | Multi-currency accounts, atomic two-phase escrow trades, auction house with buyout & outbid refunds | Currency, Trade, Auction |
+| [id-social](id-social/README.md) | Character/user creation, multi-channel chat & DMs, parties/guilds/lobbies with roles & ready checks | Identity, Chat, Group |
+| [id-roguelike](id-roguelike/README.md) | Persistent attempt history, death telemetry & ghosts, meta-progression unlocks, seeded encounters | RunHistory, Progression |
+| [id-replay-overlay](id-replay-overlay/README.md) | Simultaneous multi-attempt replay timeline engine, failure markers, speed/scrub/loop playback | Overlay |
+| [id-utility-kit](id-utility-kit/README.md) | Shared tool workspace: presets, history ring-buffer, A/B comparison, undo/redo, CSV/MD/JSON/graph export | Workspace |
 
-The first six packages have no external imports. The app kit adds the pure
+The core portable packages and the six domain libraries above have no external imports (and [id-sim-sdk](id-sim-sdk/README.md) is likewise `zero-dependency`). The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
-specialized packages still cover [layout](id-layout/Layout.roc),
+specialized packages still cover [simulation data structures & snapshots](id-sim-sdk/README.md), [graph proposals & run/leaderboard claims](id-graph/README.md), [sprites & theme packs](id-sprites/README.md), [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
-[PDF](id-pdf/README.md), [journal records](id-journal/README.md) and games.
+[PDF](id-pdf/README.md), [journal records](id-journal/README.md),
+[base encodings](id-encoding/README.md), [hashes](id-hash/README.md),
+[JSON text](id-json/README.md) and games.
 
 ## Find a function
 
@@ -39,10 +47,46 @@ python3 scripts/roc-kit.py list --json U64
 ```
 
 To see one row per package, including the exported module names and existing
-external consumer manifests (including the cross-package starter witness), run `python3 scripts/roc-kit.py packages`
-(or add `--json`). The import policy reports documented zero-dependency claims;
+external consumer manifests (including the cross-package starter witness), run `python3 -I scripts/roc-kit.py packages`
+(or add `--json`). To inspect the 5-host (`web`, `world`, `stdio`, `native`, `android`) compatibility matrix derived from `app.toml` and `app-receipts.toml`, run `python3 -I scripts/roc-kit.py matrix --verify --json`. The import policy reports documented zero-dependency claims;
 `unclassified` is not a capability or purity verdict. The presence of a
 consumer manifest is a source inventory, not proof of a passing test.
+
+## Check a reusable package's dependency claim
+
+When a pure app core depends on a package documented as zero-dependency, make
+that expectation explicit in the Fleet check. From `pkgs/id`:
+
+```sh
+python3 -B scripts/roc_package_import_policy.py \
+  --require-zero-dependency id-sim-sdk \
+  --require-zero-dependency id-runtime
+```
+
+The named gate fails if a package is missing, unclassified, or contradicts its
+documented claim. Use `--json` to keep the same check in a machine-readable
+report. This inspects manifests and imports; it does not prove runtime purity,
+grant capabilities, or run the public consumer suites. Treat a later host
+adapter's effects as a separate contract.
+
+## Record package conformance
+
+Run this on a Fleet Linux runner from a clean, pushed checkout with pinned Roc,
+Python, and Node available (the Explorer starter-tools shell supplies them).
+From `pkgs/id`, first generate the ignored sprite gallery from its checked-in
+sources. This prepares the Sprite tests without modifying tracked source.
+Store the evidence outside the checkout:
+
+```sh
+bash packages/id-sprites/ensure-gallery.sh && \
+  python3 -B scripts/roc_package_conformance.py record --all-dedicated --format json > "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py check "$EVIDENCE" && \
+  python3 -B scripts/roc_package_conformance.py render "$EVIDENCE"
+```
+
+Set `EVIDENCE` to an absolute path outside the checkout. A failing witness makes
+the capture fail; a package without a dedicated witness remains unverified.
+Use repeated `--package NAME` instead of `--all-dedicated` for a smaller check.
 
 ## Start an app
 
@@ -163,9 +207,29 @@ these checks and all fourteen migrated utility cores. After building their web
 modules, run `node examples/roc-web-wasm/test/roc-kit.mjs` and
 `node examples/roc-web-wasm/test/portions.mjs` to exercise the web ABI.
 
-For a full adapter check, run `bash scripts/roc-kit-hosts-test.sh` in the same
-Linux toolchain with Node.js and Zig. It builds a new app in a temporary
-directory, compares browser and world output after each event, and checks the native transcript.
+### Check adapter parity before shipping
+
+From `pkgs/id`, run the starter host smoke test in the same Linux toolchain
+with Node.js and Zig:
+
+```sh
+bash scripts/roc-kit-hosts-test.sh
+```
+
+The test generates Field Notes in a temporary directory and builds all three
+adapters. The browser Wasm and ID world module must agree on decoded records
+and views and on the exact snapshot after each checked transition, including
+Unicode input, rejection and restore. The native executable has a separate
+plain-text edit/undo transcript check; it is not expected to emit browser
+records or snapshots.
+
+For your own app, build all three targets in one go with
+`python3 scripts/roc-kit.py build APP --target all`. Use the same logical
+actions on each host and compare the results that host exposes. Include one
+invalid input that preserves state and, where supported, a save/reopen case.
+Keep the fixture in the app or shared package tests so another host can replay
+it. A passing starter smoke test does not exercise your app, Android WebView,
+or the hosted room deployment.
 
 Run `python3 scripts/test_roc_kit_catalog.py` for qualified names, source-only
 discovery and JSON error behavior. For browser checks, build all three HTML
@@ -178,3 +242,10 @@ to a directory containing the 14 built HTML files named by app ID.
 ```sh
 node scripts/test_roc_kit_web.mjs examples/field-notes/dist/field-notes.html bill-split.html recipe-scaler.html
 ```
+
+Search the source catalogue with `python3 scripts/roc-kit.py list` from
+`pkgs/id`. JSON normally retains every signature of each matching module.
+For a smaller response that contains only matching signatures, use
+`python3 scripts/roc-kit.py list --json --matched-signatures History.undo`.
+Module-only lookups still include the full signature list. Use `--all` for
+packages outside the portable kit.

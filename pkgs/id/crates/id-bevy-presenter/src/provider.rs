@@ -102,8 +102,7 @@ impl SurfaceGrants {
                 .into_iter()
                 .filter(|surface| {
                     ledger.is_granted(surface.provider())
-                        || (*surface == Surface::AudioOut
-                            && ledger.is_granted("speech.synthesize"))
+                        || (*surface == Surface::AudioOut && ledger.is_granted("speech.synthesize"))
                 })
                 .collect(),
         }

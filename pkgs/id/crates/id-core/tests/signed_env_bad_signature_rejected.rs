@@ -39,5 +39,15 @@ fn envelope_verify_rejects_corrupted_signature_bytes() {
     let err = env.verify(&ProfileDispatch::default()).unwrap_err();
     assert_eq!(err, EnvelopeError::BadSignature);
     assert_eq!(err.class(), "bad_signature");
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, signature_preimage);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        signature_preimage,
+    );
 }

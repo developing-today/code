@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, OperationLedger,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -99,9 +99,24 @@ fn three_sequential_operations_commit_independently() {
     let e1 = carrier("alice", &alice, route_payload("POST", "/a"));
     let e2 = carrier("alice", &alice, route_payload("PUT", "/b"));
     let e3 = carrier("alice", &alice, route_payload("DELETE", "/c"));
-    assert!(matches!(admission.admit_route(op("op-1"), &e1, &ctx("alice"), |r| Ok(r.path.clone())).unwrap(), WebRouteAdmissionOutcome::Committed { .. }));
-    assert!(matches!(admission.admit_route(op("op-2"), &e2, &ctx("alice"), |r| Ok(r.path.clone())).unwrap(), WebRouteAdmissionOutcome::Committed { .. }));
-    assert!(matches!(admission.admit_route(op("op-3"), &e3, &ctx("alice"), |r| Ok(r.path.clone())).unwrap(), WebRouteAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        admission
+            .admit_route(op("op-1"), &e1, &ctx("alice"), |r| Ok(r.path.clone()))
+            .unwrap(),
+        WebRouteAdmissionOutcome::Committed { .. }
+    ));
+    assert!(matches!(
+        admission
+            .admit_route(op("op-2"), &e2, &ctx("alice"), |r| Ok(r.path.clone()))
+            .unwrap(),
+        WebRouteAdmissionOutcome::Committed { .. }
+    ));
+    assert!(matches!(
+        admission
+            .admit_route(op("op-3"), &e3, &ctx("alice"), |r| Ok(r.path.clone()))
+            .unwrap(),
+        WebRouteAdmissionOutcome::Committed { .. }
+    ));
     assert!(ledger.entry(&op("op-1")).is_some());
     assert!(ledger.entry(&op("op-2")).is_some());
     assert!(ledger.entry(&op("op-3")).is_some());

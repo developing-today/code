@@ -25,7 +25,7 @@ The flake output uses the default `siteUrl` of `/`. The Pages deploy overrides i
 
 ### `id-docs.yml` — build only
 
-This workflow runs on pushes to `main` and on manual dispatch. It installs Nix, builds `.#id-docs` with `nix build .#id-docs --print-build-logs`, then stages the result — `cp -rL result site`, dereferencing the store symlink so the staged tree is a plain static site — and asserts `site/index.html` exists. It is the gate: a broken chapter, a missing chapter (`create-missing = false`), or a failed book check fails the build here, before anything can deploy.
+This workflow runs on pushes to `main`, nightly on its schedule, on manual dispatch, and on pull requests touching app manifests, web build scripts, or the roster metadata paths listed in `.github/workflows/id-docs.yml`. It installs Nix, builds `.#id-docs` with `nix build .#id-docs --print-build-logs`, then stages the result — `cp -rL result site`, dereferencing the store symlink so the staged tree is a plain static site — and asserts `site/index.html` exists. It is the gate: a broken chapter, a missing chapter (`create-missing = false`), or a failed book check fails the build here, before anything can deploy.
 
 It publishes nothing. Its permissions are `contents: read` only; there is no Pages deploy step in it, and adding one would be the standalone-deploy mistake described below. Its own header states the reason in full: a repository has exactly one GitHub Pages site and every Pages deployment replaces the whole site, so the id book is deployed by the `mcpx-docs` workflow's deploy job, staged under `id/` with `siteUrl` `/code/id/`.
 

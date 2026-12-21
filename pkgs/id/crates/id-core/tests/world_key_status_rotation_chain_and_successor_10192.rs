@@ -70,16 +70,46 @@ fn multi_hop_rotation_preserves_historical_windows_and_successor_links() {
     assert_eq!(history.successor_of("k3"), None);
     assert_eq!(history.current_key_id(), Some("k3"));
 
-    assert_eq!(history.historical_validity("k1", 99), HistoricalValidity::OutsideWindow);
-    assert_eq!(history.historical_validity("k1", 100), HistoricalValidity::Valid);
-    assert_eq!(history.historical_validity("k1", 199), HistoricalValidity::Valid);
-    assert_eq!(history.historical_validity("k1", 200), HistoricalValidity::OutsideWindow);
+    assert_eq!(
+        history.historical_validity("k1", 99),
+        HistoricalValidity::OutsideWindow
+    );
+    assert_eq!(
+        history.historical_validity("k1", 100),
+        HistoricalValidity::Valid
+    );
+    assert_eq!(
+        history.historical_validity("k1", 199),
+        HistoricalValidity::Valid
+    );
+    assert_eq!(
+        history.historical_validity("k1", 200),
+        HistoricalValidity::OutsideWindow
+    );
 
-    assert_eq!(history.historical_validity("k2", 199), HistoricalValidity::OutsideWindow);
-    assert_eq!(history.historical_validity("k2", 200), HistoricalValidity::Valid);
-    assert_eq!(history.historical_validity("k2", 299), HistoricalValidity::Valid);
-    assert_eq!(history.historical_validity("k2", 300), HistoricalValidity::OutsideWindow);
+    assert_eq!(
+        history.historical_validity("k2", 199),
+        HistoricalValidity::OutsideWindow
+    );
+    assert_eq!(
+        history.historical_validity("k2", 200),
+        HistoricalValidity::Valid
+    );
+    assert_eq!(
+        history.historical_validity("k2", 299),
+        HistoricalValidity::Valid
+    );
+    assert_eq!(
+        history.historical_validity("k2", 300),
+        HistoricalValidity::OutsideWindow
+    );
 
-    assert_eq!(history.historical_validity("k3", 299), HistoricalValidity::OutsideWindow);
-    assert_eq!(history.historical_validity("k3", 300), HistoricalValidity::Valid);
+    assert_eq!(
+        history.historical_validity("k3", 299),
+        HistoricalValidity::OutsideWindow
+    );
+    assert_eq!(
+        history.historical_validity("k3", 300),
+        HistoricalValidity::Valid
+    );
 }

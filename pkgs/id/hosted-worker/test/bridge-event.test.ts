@@ -7,7 +7,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { encodeCanonical, type CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
-import { bytesToHex, hexToBytes, importIdKey, verifyEd25519 } from "../src/ed25519.ts";
+import {
+  MAX_VERIFY_KEY_CACHE_ENTRIES,
+  bytesToHex,
+  clearVerifyKeyCache,
+  hexToBytes,
+  importIdKey,
+  verifyEd25519,
+  verifyKeyCacheSize,
+} from "../src/ed25519.ts";
 import { decodeEvent, Malformed, parseEvent, signEvent } from "../src/event.ts";
 
 interface BridgeEventVector {
@@ -39,6 +47,44 @@ test("ed25519 seam verifies the RFC 8032 test vector", async () => {
   );
   assert.equal(await verifyEd25519(pub, sig, new Uint8Array(0)), true);
   assert.equal(await verifyEd25519(pub, sig, new Uint8Array([1])), false);
+});
+
+test("ed25519 verify key cache enforces bounded LRU capacity and evicts failed imports", async () => {
+  clearVerifyKeyCache();
+  const emptySig = new Uint8Array(64);
+  const emptyMsg = new Uint8Array(0);
+  const total = MAX_VERIFY_KEY_CACHE_ENTRIES + 32;
+  for (let i = 0; i < total; i++) {
+    const pub = new Uint8Array(32);
+    pub[0] = i & 0xff;
+    pub[1] = (i >> 8) & 0xff;
+    pub[2] = 0x55;
+    await verifyEd25519(pub, emptySig, emptyMsg);
+  }
+  assert.ok(
+    verifyKeyCacheSize() <= MAX_VERIFY_KEY_CACHE_ENTRIES,
+    `expected verify key cache <= ${MAX_VERIFY_KEY_CACHE_ENTRIES}, got ${verifyKeyCacheSize()}`,
+  );
+
+  // Verify rejected importKey promises are evicted rather than poisoning the cache.
+  clearVerifyKeyCache();
+  const origImportKey = crypto.subtle.importKey.bind(crypto.subtle);
+  const brokenPub = new Uint8Array(32).fill(0xab);
+  let calls = 0;
+  crypto.subtle.importKey = (async (...args: Parameters<SubtleCrypto["importKey"]>) => {
+    calls++;
+    if (calls === 1) throw new Error("transient import failure");
+    return origImportKey(...args);
+  }) as SubtleCrypto["importKey"];
+  try {
+    assert.equal(await verifyEd25519(brokenPub, emptySig, emptyMsg), false);
+    assert.equal(verifyKeyCacheSize(), 0, "failed importKey must not remain cached");
+    assert.equal(await verifyEd25519(brokenPub, emptySig, emptyMsg), false);
+    assert.equal(calls, 2, "subsequent verification retries after eviction");
+  } finally {
+    crypto.subtle.importKey = origImportKey;
+    clearVerifyKeyCache();
+  }
 });
 
 test("sign and decode round-trip a chain", async () => {

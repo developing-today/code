@@ -33,9 +33,15 @@ fn links_defaults_and_control_empty_object_match_absent_digest() {
         r#""revision": 1, "links": {"control": {}, "sync": {"enabled": null, "adapter": null}, "query": null, "send_only": null},"#,
     );
     let res_a = ConfigDocument::parse(absent).unwrap().resolve().unwrap();
-    let res_b = ConfigDocument::parse(&with_control_empty).unwrap().resolve().unwrap();
+    let res_b = ConfigDocument::parse(&with_control_empty)
+        .unwrap()
+        .resolve()
+        .unwrap();
     assert_eq!(res_a, res_b);
-    assert_eq!(resolved_digest(&res_a).unwrap(), resolved_digest(&res_b).unwrap());
+    assert_eq!(
+        resolved_digest(&res_a).unwrap(),
+        resolved_digest(&res_b).unwrap()
+    );
 }
 
 #[test]

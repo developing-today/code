@@ -74,7 +74,9 @@ pub struct PreflightShortfallSample {
 
 impl fmt::Debug for PreflightShortfallSample {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PreflightShortfallSample").field("kind", &self.kind).finish_non_exhaustive()
+        f.debug_struct("PreflightShortfallSample")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
     }
 }
 
@@ -98,6 +100,70 @@ pub enum PreflightShortfallError {
 
 const MAX_PREFLIGHT_SHORTFALL_SAMPLES: usize = 65_536;
 
+/// Local bounded aggregation for a caller-authorized observation window.
+/// Does not release partial cells during collection or join adjacent windows.
+pub struct PreflightShortfallAccumulator {
+    minimum_participants: usize,
+    sample_limit: usize,
+    samples_seen: usize,
+    refused: bool,
+    cells: BTreeMap<PreflightShortfallKind, BTreeSet<[u8; 16]>>,
+}
+
+impl PreflightShortfallAccumulator {
+    /// Start an empty window with an explicit sample budget.
+    ///
+    /// # Errors
+    /// Refuses a threshold below two distinct participants.
+    pub fn new(
+        minimum_participants: usize,
+        sample_budget: usize,
+    ) -> Result<Self, PreflightShortfallError> {
+        if minimum_participants < 2 {
+            return Err(PreflightShortfallError::InvalidThreshold);
+        }
+        Ok(Self {
+            minimum_participants,
+            sample_limit: sample_budget.min(MAX_PREFLIGHT_SHORTFALL_SAMPLES),
+            samples_seen: 0,
+            refused: false,
+            cells: BTreeMap::new(),
+        })
+    }
+
+    /// Accept one local sample. Repeated participants still count against
+    /// the input budget but count once in their category's released cell.
+    ///
+    /// # Errors
+    /// Excess input invalidates the whole window. No prefix can be released.
+    pub fn observe(&mut self, sample: PreflightShortfallSample) -> Result<(), PreflightShortfallError> {
+        if self.refused || self.samples_seen == self.sample_limit {
+            self.refused = true;
+            self.cells.clear();
+            return Err(PreflightShortfallError::TooManySamples);
+        }
+        self.samples_seen += 1;
+        self.cells.entry(sample.kind).or_default().insert(sample.participant);
+        Ok(())
+    }
+
+    /// Finish this window, omitting cells below the distinct-participant threshold.
+    ///
+    /// # Errors
+    /// Returns TooManySamples if any observation was refused for capacity.
+    pub fn finish(self) -> Result<Vec<PreflightShortfallCell>, PreflightShortfallError> {
+        if self.refused {
+            return Err(PreflightShortfallError::TooManySamples);
+        }
+        let minimum = self.minimum_participants;
+        Ok(self.cells.into_iter().filter_map(|(kind, participants)| {
+            let participants = participants.len();
+            (participants >= minimum).then_some(PreflightShortfallCell { kind, participants })
+        }).collect())
+    }
+}
+
+
 /// Project a fixed set of preflight shortfall categories with small cells omitted.
 ///
 /// The caller chooses one authorized observation window and stable participant
@@ -112,23 +178,14 @@ pub fn aggregate_preflight_shortfalls(
     minimum_participants: usize,
     sample_budget: usize,
 ) -> Result<Vec<PreflightShortfallCell>, PreflightShortfallError> {
-    if minimum_participants < 2 {
-        return Err(PreflightShortfallError::InvalidThreshold);
-    }
-    if samples.len() > sample_budget.min(MAX_PREFLIGHT_SHORTFALL_SAMPLES) {
+    let mut accumulator = PreflightShortfallAccumulator::new(minimum_participants, sample_budget)?;
+    if samples.len() > accumulator.sample_limit {
         return Err(PreflightShortfallError::TooManySamples);
     }
-    let mut cells: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
-    for sample in samples {
-        cells.entry(sample.kind).or_default().insert(sample.participant);
+    for &sample in samples {
+        accumulator.observe(sample)?;
     }
-    Ok(cells
-        .into_iter()
-        .filter_map(|(kind, participants)| {
-            let participants = participants.len();
-            (participants >= minimum_participants).then_some(PreflightShortfallCell { kind, participants })
-        })
-        .collect())
+    accumulator.finish()
 }
 
 #[cfg(test)]
@@ -136,7 +193,10 @@ mod shortfall_aggregate_tests {
     use super::*;
 
     fn sample(participant: u8, kind: PreflightShortfallKind) -> PreflightShortfallSample {
-        PreflightShortfallSample { participant: [participant; 16], kind }
+        PreflightShortfallSample {
+            participant: [participant; 16],
+            kind,
+        }
     }
 
     #[test]
@@ -151,24 +211,65 @@ mod shortfall_aggregate_tests {
         ];
         assert_eq!(
             aggregate_preflight_shortfalls(&samples, 2, 5),
-            Ok(vec![PreflightShortfallCell { kind: MissingCapability, participants: 2 }])
+            Ok(vec![PreflightShortfallCell {
+                kind: MissingCapability,
+                participants: 2
+            }])
         );
-        assert_eq!(aggregate_preflight_shortfalls(&samples, 3, 5), Ok(Vec::new()));
+        assert_eq!(
+            aggregate_preflight_shortfalls(&samples, 3, 5),
+            Ok(Vec::new())
+        );
     }
 
     #[test]
     fn shortfall_report_bytes_are_fixed_categories_in_stable_order() {
         use PreflightShortfallKind::{InsufficientBudget, MissingCapability};
         let samples = [
-            sample(2, InsufficientBudget), sample(1, MissingCapability),
-            sample(1, InsufficientBudget), sample(2, MissingCapability),
+            sample(2, InsufficientBudget),
+            sample(1, MissingCapability),
+            sample(1, InsufficientBudget),
+            sample(2, MissingCapability),
         ];
         let expected = serde_json::json!([
             {"kind":"missing_capability","participants":2},
             {"kind":"insufficient_budget","participants":2},
         ]);
         let computed = aggregate_preflight_shortfalls(&samples, 2, 4);
-        assert_eq!(computed.as_ref().ok().and_then(|cells| serde_json::to_value(cells).ok()), Some(expected));
+        assert_eq!(
+            computed
+                .as_ref()
+                .ok()
+                .and_then(|cells| serde_json::to_value(cells).ok()),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn streamed_shortfalls_match_slice_and_never_release_an_over_budget_prefix() {
+        use PreflightShortfallKind::{IncompatibleProvider, MissingCapability};
+        let input = [
+            sample(2, MissingCapability),
+            sample(1, MissingCapability),
+            sample(2, MissingCapability),
+            sample(1, IncompatibleProvider),
+        ];
+        let mut valid = PreflightShortfallAccumulator::new(2, input.len()).unwrap();
+        let mut capped = PreflightShortfallAccumulator::new(2, input.len() - 1).unwrap();
+        for &event in &input[..3] {
+            valid.observe(event).unwrap();
+            capped.observe(event).unwrap();
+        }
+        valid.observe(input[3]).unwrap();
+        let expected = vec![PreflightShortfallCell {
+            kind: MissingCapability,
+            participants: 2,
+        }];
+        assert_eq!(valid.finish(), Ok(expected.clone()));
+        assert_eq!(aggregate_preflight_shortfalls(&input, 2, input.len()), Ok(expected));
+        assert_eq!(capped.observe(input[3]), Err(PreflightShortfallError::TooManySamples));
+        assert_eq!(capped.observe(input[0]), Err(PreflightShortfallError::TooManySamples));
+        assert_eq!(capped.finish(), Err(PreflightShortfallError::TooManySamples));
     }
 
     #[test]

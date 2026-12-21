@@ -95,6 +95,10 @@ update = |old, _pid, raw| {
         move_to(m, (m.cursor + 1) % count)
     } else if raw == "prev" or raw == "k" {
         move_to(m, (m.cursor + count - 1) % count)
+    } else if raw == "home" or raw == "g" {
+        move_to(m, 0)
+    } else if raw == "end" or raw == "G" {
+        move_to(m, count - 1)
     } else if raw == "launch" {
         { ..m, launching: Bool.True, pending: "" }
     } else if Str.starts_with(raw, "select\t") {
@@ -146,6 +150,10 @@ pair = |m| update(update(m, 1, "add\ta\tSketch"), 1, "add\tb\tSketch")
 
 expect snapshot(pair(init(0))) == "a"
 expect snapshot(update(pair(init(0)), 1, "prev")) == "b"
+expect snapshot(update(pair(init(0)), 1, "end")) == "b"
+expect snapshot(update(update(pair(init(0)), 1, "end"), 1, "home")) == "a"
+expect snapshot(update(pair(init(0)), 1, "G")) == "b"
+expect snapshot(update(update(pair(init(0)), 1, "G"), 1, "g")) == "a"
 expect snapshot(update(pair(init(0)), 1, "select\tb")) == "b"
 expect snapshot(update(pair(init(0)), 1, "clear")) == ""
 expect snapshot(pair(restore("b"))) == "b"
