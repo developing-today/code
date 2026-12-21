@@ -156,3 +156,35 @@ expect {
         _ => Bool.False
     }
 }
+
+batch_flow_example : List(GridPath.Flow)
+batch_flow_example = [
+    { cell: { x: 1, y: 0 }, cost: 0, step: GridPath.Direction.AtGoal },
+    { cell: { x: 0, y: 0 }, cost: 2, step: GridPath.Direction.Toward({ x: 1, y: 0 }) },
+]
+
+expect match GridPath.routes_from_flow({ columns: 3, rows: 1 },
+    [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 0 }], 2, batch_flow_example) {
+    Ok([Ok(first_route), Err(GridPath.FlowRouteFailure.Outside),
+        Err(GridPath.FlowRouteFailure.Unreachable), Ok(goal_route)]) =>
+            first_route.cost == 2 and List.len(first_route.cells) == 2
+            and goal_route.cost == 0 and List.len(goal_route.cells) == 1
+    _ => Bool.False
+}
+
+expect match GridPath.routes_from_flow({ columns: 3, rows: 1 },
+    [{ x: 0, y: 0 }, { x: 1, y: 0 }], 1, batch_flow_example) {
+    Ok([Err(GridPath.FlowRouteFailure.SearchLimit), Ok(goal_route)]) => goal_route.cost == 0
+    _ => Bool.False
+}
+
+expect match (
+    GridPath.routes_from_flow({ columns: 3, rows: 1 }, [], 0, batch_flow_example),
+    GridPath.routes_from_flow({ columns: 3, rows: 1 }, List.repeat({ x: 0, y: 0 }, 17), 2, batch_flow_example),
+    GridPath.routes_from_flow({ columns: 3, rows: 1 }, [], 0,
+        List.concat(batch_flow_example, List.take_first(batch_flow_example, 1))),
+) {
+    (Ok([]), Err(GridPath.BatchRouteFailure.TooManyStarts),
+        Err(GridPath.BatchRouteFailure.Field(GridPath.FlowRouteFailure.InvalidField))) => Bool.True
+    _ => Bool.False
+}
