@@ -25,7 +25,11 @@ fi
 
 script="$(cd "$(dirname "$0")" && pwd)/build.sh"
 self="$(cd "$(dirname "$0")" && pwd)/build-sh-test.sh"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || tmp=""
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "build-sh-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/bin" "$tmp/work/web/dist" "$tmp/work/src" "$tmp/work/crates" "$tmp/work/scripts" "$tmp/work/composition" \
@@ -320,4 +324,22 @@ rm "$(printf 'src/a\nb.rs')"
 
 # ── Teardown: manifest/source rebuild path (#6883/#6869 fixed form) ─
 # Not part of the arg-contract case; keep the file ending stable.
+# Empty mktemp output (#24253): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, never deriving
+# root-anchored fixture paths from an empty tmp.
+empty_mktemp_bin="$tmp/empty-mktemp-bin"
+mkdir -p "$empty_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+chmod +x "$empty_mktemp_bin/mktemp"
+if PATH="$empty_mktemp_bin:$PATH" bash "$self" \
+  >"$tmp/empty-mktemp.out" 2>&1; then
+  echo "FAIL: empty mktemp output unexpectedly succeeded" >&2
+  exit 1
+fi
+if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
+  cat "$tmp/empty-mktemp.out" >&2
+  echo "FAIL: empty mktemp failure did not name mktemp" >&2
+  exit 1
+fi
+
 echo "build-sh tests passed"

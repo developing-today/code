@@ -23,6 +23,7 @@ final class GoogleExchange {
     private static final Pattern COOKIE = Pattern.compile(
             "__Host-launchpad=[0-9a-f]{64}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800");
     private static final Pattern HEX = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
 
     static String session(String cookies) {
         Matcher match = SESSION.matcher(cookies == null ? "" : cookies);
@@ -33,6 +34,7 @@ final class GoogleExchange {
         final String ticket, nonce;
 
         Challenge(JSONObject data) throws JSONException, Rejected {
+            if (data == null) throw new JSONException("Invalid Google challenge");
             ticket = data.getString("ticket");
             JSONObject options = data.getJSONObject("options");
             if (!WEB_CLIENT_ID.equals(options.getString("clientId"))) throw new Rejected("google_client");
@@ -47,8 +49,9 @@ final class GoogleExchange {
         final String id, cookie;
 
         Login(JSONObject body, String header) throws JSONException {
+            if (body == null) throw new JSONException("Invalid Launchpad session");
             id = body.getString("id");
-            if (!id.matches("u-[0-9a-f]{64}") || header == null || !COOKIE.matcher(header).matches()) {
+            if (!USER_ID.matcher(id).matches() || header == null || !COOKIE.matcher(header).matches()) {
                 throw new JSONException("Invalid Launchpad session");
             }
             cookie = header;
@@ -60,6 +63,7 @@ final class GoogleExchange {
     }
 
     static Login finish(Challenge challenge, String token) throws IOException, JSONException {
+        if (challenge == null || challenge.ticket == null) throw new JSONException("Invalid Google challenge");
         if (token == null || token.isEmpty() || token.length() > 16384) throw new JSONException("Invalid token");
         return post(new JSONObject().put("op", "finish").put("ticket", challenge.ticket)
                 .put("response", new JSONObject().put("id", token)), Login::new);
@@ -72,6 +76,7 @@ final class GoogleExchange {
     }
 
     static String messageFor(String code) {
+        if (code == null) return "Launchpad couldn’t verify this sign-in. Try again or use Google in your browser.";
         switch (code) {
             case "google_client": return "Google couldn’t match this Android app to Launchpad. Use Google in your browser.";
             case "google_keys": return "Google’s verification service is temporarily unavailable. Retry in a minute.";
