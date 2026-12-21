@@ -74,3 +74,8 @@ returning a partial range. No time zone is used.
 date bounds and row count for the smallest whole-week display grid
 containing that month. It yields four to six rows and refuses a grid
 that would extend outside years 1–9999.
+
+`CivilDay.month_cells(year, month, first_weekday)` returns those dates in
+display order, seven per row. Check `in_month` to distinguish padding
+days before or after the requested month. It uses the same error rules as
+`month_grid`.
