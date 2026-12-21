@@ -1,9 +1,14 @@
 """Inventory Roc package imports and enforce documented zero-dependency claims.
 
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False`` before reading any files or
+performing package checks; unaccounted or malformed options exit with status 2.
+
 This is a source guard for the shipped syntax and package roster, not a Roc
 parser, an effects analyzer, or a runtime capability grant.
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -12,7 +17,9 @@ import sys
 # no external imports. Additional packages opt in through their header prose.
 ZERO_DEPENDENCY_KIT = frozenset({
     "id-foundation", "id-interaction", "id-runtime", "id-scene", "id-sync", "id-live",
+    "id-rpg-core", "id-economy", "id-social", "id-roguelike", "id-replay-overlay", "id-utility-kit",
 })
+REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
 # Keep newlines so tokens hidden in comments/strings cannot become imports
 # and diagnostics can point to the exact offending line.
@@ -84,11 +91,42 @@ def inspect_packages(root):
     return rows, violations
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.parse_args()
+    parser.add_argument("--json", action="store_true", help="emit a single structured report")
+    parser.add_argument("--require-zero-dependency", action="append", default=[],
+                        metavar="PACKAGE", help="require a clean documented package; repeat as needed")
+    args = parser.parse_args(argv)
+    for name in args.require_zero_dependency:
+        if not name.strip() or "\x00" in name:
+            parser.error("--require-zero-dependency must be a non-empty package name")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     root = Path(__file__).resolve().parents[1] / "packages"
     rows, violations = inspect_packages(root)
+    by_name = {name: label for name, label, _ in rows}
+    for name in dict.fromkeys(args.require_zero_dependency):
+        if name not in by_name:
+            violations.append(f"{name}: required zero-dependency package is missing")
+            continue
+        label = by_name[name]
+        if label != "zero-dependency":
+            violations.append(f"{name}: expected zero-dependency classification, found {label}")
+    if args.json:
+        report = {
+            "format": "id.roc-package-import-policy.v1",
+            "package_count": len(rows),
+            "packages": [
+                {"name": name, "classification": label, "dependencies": dependencies}
+                for name, label, dependencies in rows
+            ],
+            "violations": violations,
+        }
+        print(json.dumps(report))
+        return int(bool(violations))
     for name, label, dependencies in rows:
         print(f"{name} [{label}]: {', '.join(dependencies) or 'no external imports found'}")
     print(f"Inspected {len(rows)} Roc packages")

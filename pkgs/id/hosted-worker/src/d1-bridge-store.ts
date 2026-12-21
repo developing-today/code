@@ -249,9 +249,7 @@ export class D1BridgeStore {
   }
 
   async ensureSchema(): Promise<void> {
-    for (const statement of D1_BRIDGE_SCHEMA) {
-      await this.db.prepare(statement).run();
-    }
+    await this.db.batch(D1_BRIDGE_SCHEMA.map((statement) => this.db.prepare(statement)));
   }
 
   /** The hosted boundary uses the same explicit unsupported result as native traits. These
@@ -408,12 +406,45 @@ export class D1BridgeStore {
 
   /** Chain heads for the given authors, or for every known author. */
   async heads(authors?: string[]): Promise<D1AuthorHead[]> {
-    const list = authors ?? (await this.knownAuthors());
-    const out: D1AuthorHead[] = [];
-    for (const author of list) {
-      out.push({ author, ...(await this.chainHead(author)) });
+    if (authors === undefined) {
+      const [list, { results }] = await Promise.all([
+        this.knownAuthors(),
+        this.db
+          .prepare("SELECT author, next_seq, head FROM bridge_chains")
+          .bind()
+          .all<{ author: unknown; next_seq: unknown; head: unknown }>(),
+      ]);
+      const byAuthor = new Map<string, D1ChainHead>();
+      for (const row of results) {
+        byAuthor.set(String(row.author), {
+          next_seq: Number(row.next_seq),
+          head: row.head === null ? null : String(row.head),
+        });
+      }
+      return list.map((author) => ({ author, ...(byAuthor.get(author) ?? { next_seq: 0, head: null }) }));
     }
-    return out;
+    if (authors.length === 0) return [];
+    if (authors.length === 1) {
+      return [{ author: authors[0], ...(await this.chainHead(authors[0])) }];
+    }
+    const unique = [...new Set(authors)];
+    const byAuthor = new Map<string, D1ChainHead>();
+    const CHUNK_SIZE = 90;
+    for (let offset = 0; offset < unique.length; offset += CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + CHUNK_SIZE);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(`SELECT author, next_seq, head FROM bridge_chains WHERE author IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ author: unknown; next_seq: unknown; head: unknown }>();
+      for (const row of results) {
+        byAuthor.set(String(row.author), {
+          next_seq: Number(row.next_seq),
+          head: row.head === null ? null : String(row.head),
+        });
+      }
+    }
+    return authors.map((author) => ({ author, ...(byAuthor.get(author) ?? { next_seq: 0, head: null }) }));
   }
 
   /** Stored events at or beyond each author's frontier (an author
@@ -523,14 +554,19 @@ export class D1BridgeStore {
   /** An event held in any form (stored, proof header, waiting), with
    * its exact signed bytes — `BridgeStore.heldEvent`. */
   async heldEvent(id: string): Promise<{ author: string; seq: number; id: string; bytes: Uint8Array } | null> {
-    for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
-      const row = await this.db
-        .prepare(`SELECT author, seq, bytes FROM ${table} WHERE id = ?`)
-        .bind(id)
-        .first<{ author: unknown; seq: unknown; bytes: unknown }>();
-      if (row !== null) return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
-    }
-    return null;
+    const row = await this.db
+      .prepare(
+        `SELECT 1 AS ord, author, seq, bytes FROM bridge_events WHERE id = ?
+         UNION ALL
+         SELECT 2 AS ord, author, seq, bytes FROM bridge_proof_headers WHERE id = ?
+         UNION ALL
+         SELECT 3 AS ord, author, seq, bytes FROM bridge_waiting WHERE id = ?
+         ORDER BY ord LIMIT 1`,
+      )
+      .bind(id, id, id)
+      .first<{ author: unknown; seq: unknown; bytes: unknown }>();
+    if (row === null) return null;
+    return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
   }
 
   /** Open fork reports, sorted by (author, seq). No branch is
@@ -639,19 +675,23 @@ export class D1BridgeStore {
   async releasable(): Promise<D1WaitingEvent[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT id FROM bridge_waiting w
+        `SELECT id, author, seq, bytes, arrived_at, arrival, parked FROM bridge_waiting w
           WHERE w.parked = 0
             AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
           ORDER BY w.arrival`,
       )
       .bind()
-      .all<{ id: unknown }>();
-    const out: D1WaitingEvent[] = [];
-    for (const row of results) {
-      const held = await this.waitingEvent(String(row.id));
-      if (held !== null) out.push(held);
-    }
-    return out;
+      .all<Record<string, unknown>>();
+    return results.map((row) => ({
+      author: String(row.author),
+      seq: Number(row.seq),
+      id: String(row.id),
+      bytes: blobToBytes(row.bytes),
+      deps: [],
+      parked: false,
+      arrivedAt: Number(row.arrived_at),
+      arrival: Number(row.arrival),
+    }));
   }
 
   /** Stop holding an event (released elsewhere, or refused). */

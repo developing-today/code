@@ -45,8 +45,14 @@ fn decide_separates_authorization_from_transport_carrier() {
     assert!(!d1.allowed());
 
     // Enabling query + sync links carries QueryOut, but still denies unconfigured SyncAccept.
-    doc.links.query = Some(QueryLink { enabled: Some(true), timeout_ms: None });
-    doc.links.sync = Some(SyncLink { enabled: Some(true), ..SyncLink::default() });
+    doc.links.query = Some(QueryLink {
+        enabled: Some(true),
+        timeout_ms: None,
+    });
+    doc.links.sync = Some(SyncLink {
+        enabled: Some(true),
+        ..SyncLink::default()
+    });
     let resolved_on = doc.resolve().unwrap();
 
     let d_ok = resolved_on.decide("peer-1", PeerOperation::QueryOut, 0);

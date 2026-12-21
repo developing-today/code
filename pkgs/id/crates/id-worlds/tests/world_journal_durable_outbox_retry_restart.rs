@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer, FileOperationLedger, FileOutboxJournal,
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
+    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -130,7 +130,9 @@ fn durable_outbox_pending_entry_drains_cleanly_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let jpath = dir.path().join("journal.jsonl");
     let (mut journal, _initial) = FileJournal::open(&jpath, "world-1").unwrap();
-    let outcome = admission.admit_append(&mut journal, op("op-dur-retry"), &env, &ctx("alice")).unwrap();
+    let outcome = admission
+        .admit_append(&mut journal, op("op-dur-retry"), &env, &ctx("alice"))
+        .unwrap();
     let WorldJournalAdmissionOutcome::Committed { pending_outbox, .. } = outcome else {
         panic!("expected Committed outcome");
     };

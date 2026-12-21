@@ -506,7 +506,7 @@ impl LocalEvents {
                         &self.admission.context,
                         now_ms(),
                     )
-                },
+                }
                 (None, Some(_)) => unreachable!("validated before entering the store"),
                 (body, None) => self.admission.events.admit_with_body(
                     store,
@@ -1898,7 +1898,11 @@ mod tests {
                 .filter(|head| head.author != author)
                 .collect();
             assert_eq!(before.len(), usize::from(foreign));
-            let expected: Vec<_> = before.iter().take(MAX_AFTER).map(|head| head.event).collect();
+            let expected: Vec<_> = before
+                .iter()
+                .take(MAX_AFTER)
+                .map(|head| head.event)
+                .collect();
             drop(writer);
 
             let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
@@ -1911,9 +1915,16 @@ mod tests {
             assert_eq!(event.header.extensions.after, expected);
             assert!(!event.header.extensions.after.contains(&first));
             let frontier = writer.frontier().unwrap();
-            assert!(frontier.iter().any(|head| head.author == author && head.event == second));
+            assert!(
+                frontier
+                    .iter()
+                    .any(|head| head.author == author && head.event == second)
+            );
             assert_eq!(
-                frontier.into_iter().filter(|head| head.author != author).collect::<Vec<_>>(),
+                frontier
+                    .into_iter()
+                    .filter(|head| head.author != author)
+                    .collect::<Vec<_>>(),
                 before
             );
         }

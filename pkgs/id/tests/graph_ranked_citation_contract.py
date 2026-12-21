@@ -121,6 +121,25 @@ class RankedCitationContract(unittest.TestCase):
         self.assertEqual(reproduced.read_bytes(), received)
         self.assertFalse(self.sender.exists())
 
+    def test_score_changes_keep_reference_pin_when_selected_citation_is_unchanged(self):
+        self.ranking("migration", "east", "west")
+        first = self.cli(*self.select)
+        self.cli(*self.select, "--expect-pin", first["pin"], "--pack", self.pack)
+        self.assertEqual(set(first["objects"]),
+                         {self.origin, self.first, self.east, self.east_topic})
+
+        # Both cosine scores move, but east stays above west. The selected
+        # graph descriptors, not the embedding values, define the reference pin.
+        changed = json.loads(self.vectors.read_text(encoding="utf-8"))
+        changed["documents"][hashlib.sha256(b'topic "east"').hexdigest()] = [3, 1]
+        changed["documents"][hashlib.sha256(b'topic "west"').hexdigest()] = [1, 3]
+        self.vectors.write_text(json.dumps(changed), encoding="utf-8")
+        self.assertEqual(self.cli(*self.select), first)
+
+        later_pack = self.root / "same-selection.idpack"
+        self.cli(*self.select, "--expect-pin", first["pin"], "--pack", later_pack)
+        self.assertEqual(later_pack.read_bytes(), self.pack.read_bytes())
+
     def test_changed_top_hit_refuses_export_with_old_pin(self):
         self.ranking("migration", "east", "west")
         before = self.cli(*self.select)
@@ -132,6 +151,43 @@ class RankedCitationContract(unittest.TestCase):
         self.cli(*self.select, "--expect-pin", before["pin"], "--pack", self.pack,
                  failure="selection changed since preview")
         self.assertFalse(self.pack.exists())
+
+    def test_offline_recipient_keeps_existing_citation_on_pin_mismatch(self):
+        self.ranking("migration", "east", "west")
+        earlier = self.cli(*self.select, "--pack", self.pack)
+        self.cli("unpack", self.pack, "--expect-pin", earlier["pin"], receiver=True)
+
+        later_pack = self.root / "later.idpack"
+        self.ranking("migration", "west", "east")
+        later = self.cli(*self.select, "--pack", later_pack)
+        self.assertNotEqual(later["pin"], earlier["pin"])
+        self.vectors.unlink()
+        shutil.rmtree(self.sender)
+
+        self.cli("unpack", later_pack, "--expect-pin", earlier["pin"], receiver=True,
+                 failure="pack does not match the expected reference pin")
+        recipient = Collection(self.receiver)
+        try:
+            self.assertEqual(set(recipient.objects()),
+                             {self.origin, self.first, self.east, self.east_topic})
+            self.assertEqual(set(recipient.missing()),
+                             {cid(b"Orchard note"), cid(b"Eastern observation")})
+        finally:
+            recipient.close()
+
+        for _ in range(2):
+            self.cli("unpack", later_pack, "--expect-pin", later["pin"], receiver=True)
+        recipient = Collection(self.receiver)
+        try:
+            self.assertEqual(set(recipient.objects()),
+                             {self.origin, self.first, self.east, self.east_topic,
+                              self.second, self.west, self.west_topic})
+            self.assertEqual(set(recipient.missing()),
+                             {cid(b"Orchard note"), cid(b"Eastern observation"),
+                              cid(b"Western observation")})
+            self.assertFalse(self.sender.exists())
+        finally:
+            recipient.close()
 
     def test_empty_ranked_result_never_exports_a_fallback(self):
         self.cli("share", "--match", self.query, "--search", "no-such-citation",

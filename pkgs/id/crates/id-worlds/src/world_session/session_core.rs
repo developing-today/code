@@ -22,6 +22,8 @@ pub(crate) async fn run_world_session<I: SessionIo>(
             capability,
             expected_module_hash,
             expected_release_identity,
+            expected_agreement_digest,
+            preflight_surface,
             after,
             screen_patches,
             screen_msgpack,
@@ -42,6 +44,10 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 JoinCapability::from_wire(capability),
                 expected_module_hash,
                 expected_release_identity,
+                types::JoinPreflight {
+                    expected_agreement_digest,
+                    preflight_surface,
+                },
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -54,11 +60,11 @@ pub(crate) async fn run_world_session<I: SessionIo>(
             )
             .await;
         }
-        ClientFrame::FormResult { .. } => {
+        ClientFrame::BlobPut { .. } | ClientFrame::FormResult { .. } => {
             let _ = send_error(
                 service.frame_meter(),
                 io,
-                "form results need a joined session",
+                "this frame needs a joined session",
             )
             .await;
         }
@@ -118,6 +124,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         // Query frames keep the session open for further queries: a client
         // can page through records, and may still join later on.
         ClientFrame::Info { .. }
+        | ClientFrame::PreflightQuery { .. }
         | ClientFrame::Metrics { .. }
         | ClientFrame::Records { .. }
         | ClientFrame::SelectedRecords { .. }
@@ -840,6 +847,8 @@ async fn query_session<I: SessionIo>(
                 capability,
                 expected_module_hash,
                 expected_release_identity,
+                expected_agreement_digest,
+                preflight_surface,
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -860,6 +869,10 @@ async fn query_session<I: SessionIo>(
                     JoinCapability::from_wire(capability),
                     expected_module_hash,
                     expected_release_identity,
+                    types::JoinPreflight {
+                        expected_agreement_digest,
+                        preflight_surface,
+                    },
                     after,
                     screen_patches,
                     screen_msgpack,
@@ -872,6 +885,16 @@ async fn query_session<I: SessionIo>(
                 )
                 .await;
                 return;
+            }
+            ClientFrame::PreflightQuery {
+                capability,
+                surface,
+            } => {
+                if !preflight::handle_preflight_query(service, io, world_name, capability, surface)
+                    .await
+                {
+                    return;
+                }
             }
             ClientFrame::Info { capability } => {
                 let token = JoinCapability::from_wire(capability);

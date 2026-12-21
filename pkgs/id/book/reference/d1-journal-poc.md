@@ -9,7 +9,7 @@ Source: https://github.com/developing-today/code/blob/main/pkgs/id/worker-poc/d1
 | Worker name        | `id-d1-journal-poc`                                                                                                                                                    |
 | Source             | `pkgs/id/worker-poc/d1-journal-poc/` — entry point `worker.mjs`                                                                                                        |
 | Compatibility date | `2025-03-01`                                                                                                                                                           |
-| Database           | D1 binding `DB`, database name `id-d1-journal-poc`, database ID `00000000-0000-0000-0000-000000000001` — a **placeholder**, used only by local Wrangler with `--local` |
+| Database           | Three local-only D1 bindings in `wrangler.toml`: `DB` (`id-d1-journal-poc`, `00000000-0000-0000-0000-000000000001`), plus `TENANT_A_DB` (`...00a1`) and `TENANT_B_DB` (`...00b1`) — **placeholders**, used only by local Wrangler with `--local`. |
 | Status             | A completed probe with a passing local smoke. It is never deployed: its harness always supplies its own temporary persistence directory and the `--local` flag.        |
 
 ## What it was for, and what it proved
@@ -32,22 +32,27 @@ It is an ordinal-allocation and exact-byte fit probe. Its own README is explicit
 
 ## The surface
 
-One binding, from `wrangler.toml`:
+Three local-only D1 bindings, from `wrangler.toml`:
 
-| Binding | Value                                                                          |
-| ------- | ------------------------------------------------------------------------------ |
-| `DB`    | D1 database, database name `id-d1-journal-poc`, placeholder database ID above. |
+| Binding | Value |
+| --- | --- |
+| `DB` | D1 database, database name `id-d1-journal-poc`, placeholder database ID `00000000-0000-0000-0000-000000000001`. |
+| `TENANT_A_DB` | Per-tenant event-store D1 database `id-d1-journal-poc-tenant-a` (`00000000-0000-0000-0000-0000000000a1`) for `#15538` slice-3 binding-isolation verification. |
+| `TENANT_B_DB` | Per-tenant event-store D1 database `id-d1-journal-poc-tenant-b` (`00000000-0000-0000-0000-0000000000b1`) for `#15538` slice-3 binding-isolation verification. |
 
 There are no routes, no Durable Objects, no secrets and no environment variables. The synthetic world is a constant in the source, `WORLD_ID = "d1-journal-poc-world"`; there is no world parameter.
 
-Routes, from `worker.mjs`:
+Seven HTTP routes, from `worker.mjs`:
 
-| Method | Path        | Purpose                                                                                 |
-| ------ | ----------- | --------------------------------------------------------------------------------------- |
-| GET    | `/health`   | Answers the plain text `ok`. Does not touch the database or create the schema.          |
-| POST   | `/append`   | Append one journal entry (shape below). Answers `{world_id, ordinal, bookmark}`.        |
-| GET    | `/snapshot` | Every entry for the world, in ordinal order, as one JSONL body.                         |
-| GET    | `/tail`     | Entries after the `?after=` ordinal (default `0`), in ordinal order, as one JSONL body. |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Answers the plain text `ok`. Does not touch the database or create the schema. |
+| POST | `/append` | Append one journal entry (shape below) to `DB`. Answers `{world_id, ordinal, bookmark}`. |
+| GET | `/snapshot` | Every entry for the world from `DB`, in ordinal order, as one JSONL body. |
+| GET | `/tail` | Entries from `DB` after the `?after=` ordinal (default `0`), in ordinal order, as one JSONL body. |
+| POST | `/tenant-append` | Append `{author, seq, id, bytes_hex}` into the selected `?tenant=` DB (`bridge_events`/`bridge_chains`), enforcing contiguous `next_seq` (`422` on gap). |
+| GET | `/tenant-event` | Read `{id, bytes_hex}` by `?tenant=&author=&seq=` from the tenant's isolated D1 database. |
+| GET | `/tenant-head` | Read `{next_seq, head}` for `?tenant=&author=` from the tenant's isolated `bridge_chains` table. |
 
 Any other method/path combination is `404 {"error":"not found"}`.
 
@@ -79,8 +84,9 @@ Failure shapes, all JSON `{"error": ...}`:
 
 | Status | Cause                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `400`  | The body is not exactly one newline-terminated entry; the line is not valid UTF-8 JSON or not a JSON object; a `created` entry names another world or a version other than `1`; a `caps_granted` entry's `granted` is not a string array; the entry kind is neither of the two; or `after` on `/tail` is not a non-negative safe integer. Each refusal's message names its specific cause. |
-| `404`  | Any other method/path combination: `{"error":"not found"}`.                                                                                                                                                                                                                                                                                                                                |
+| `400`  | The body is not exactly one newline-terminated entry; the line is not valid UTF-8 JSON or not a JSON object; a `created` entry names another world or a version other than `1`; a `caps_granted` entry's `granted` is not a string array; the entry kind is neither of the two; or `after` on `/tail` (or tenant parameters on `/tenant-*`) are invalid. Each refusal's message names its specific cause. |
+| `404`  | Any other method/path combination (`{"error":"not found"}`), or a missing `/tenant-event` record.                                                                                                                                                                                                                                                                                         |
+| `422`  | `sequence_gap` returned by `POST /tenant-append` when `seq` does not match the author's contiguous `next_seq` in `bridge_chains`.                                                                                                                                                                                                                                                           |
 | `500`  | Anything else, including a D1 result the code cannot interpret — for example an append that returns no ordinal or no session bookmark, or a stored value that is not a byte array, an `ArrayBuffer` or a typed-array view when read back. The message is the thrown error's message.                                                                                                       |
 
 ## Running its proof

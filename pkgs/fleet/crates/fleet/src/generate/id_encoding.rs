@@ -200,7 +200,7 @@ pub(super) fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingEr
 }
 
 /// Decode a canonical `base64-nopad` string (RFC 4648 §4).
-fn decode_base64_nopad_std(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+pub(super) fn decode_base64_nopad_std(text: &str) -> Result<Vec<u8>, IdEncodingError> {
     decode_base64_nopad(text, BASE64_ALPHABET)
 }
 
