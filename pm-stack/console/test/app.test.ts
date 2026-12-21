@@ -3,12 +3,17 @@
 // Oracles: the elapsed-time phrases and the device labels are written
 // out here by hand for real inputs (two real browser names).
 import { expect, test } from "bun:test";
+import { away, El, page } from "./dom.ts";
 import { readFileSync } from "node:fs";
 import {
+  api,
   plainWords,
   ASK_KINDS,
+  NEEDS_SET_SOURCE,
+  NOW_COUNTS_SOURCE,
   ago,
   askArgs,
+  askChoicesView,
   askKind,
   askSent,
   androidSource,
@@ -22,6 +27,7 @@ import {
   laneSaid,
   mergedBySaid,
   acceptAllSaid,
+  applySaid,
   awayState,
   blockedSaid,
   band,
@@ -33,13 +39,19 @@ import {
   endpointMark,
   enrollCommand,
   everyRead,
+  sendsWhileClosed,
+  unmetered,
   flushSaid,
   freshSaid,
   intakeArgs,
   intakeSaid,
+  KEEP_ALL_EVERY_MS,
+  keepAllDue,
   keptGroups,
   keptSaid,
   heldWaitsSaid,
+  keepSubscribed,
+  enrollSaid,
   levelHeadings,
   listed,
   liveDelay,
@@ -49,6 +61,9 @@ import {
   needsLead,
   recommendedSets,
   machinesMark,
+  reposTyped,
+  settingSaid,
+  settingsTakenSaid,
   matchReportSaid,
   mergeMatchReport,
   offerSaid,
@@ -56,6 +71,7 @@ import {
   platformCounts,
   prCheck,
   runSaid,
+  rememberPushDeviceId,
   sharedGoal,
   sharedGoalSaid,
   sentSaid,
@@ -105,8 +121,19 @@ test("a device is labelled by what it runs on, not by the engine's name", () => 
   expect(deviceLabel(`(${"x".repeat(100)})`)).toHaveLength(60);
 });
 
+test("the TWA remembers the linked phone id handed off by native link completion", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+  expect(rememberPushDeviceId("?theme=dark&pm_device_id=device-1", storage)).toBe("device-1");
+  expect(rememberPushDeviceId("?theme=dark", storage)).toBe("device-1");
+  expect(rememberPushDeviceId("?pm_device_id=not%20an%20id", storage)).toBe("device-1");
+});
+
 test("priority bands in words", () => {
-  expect([10, 20, 30, 40, 50, 70, 90].map(band)).toEqual(["Top", "High", "Normal", "Low", "Low", "Later", "Later"]);
+  expect([1, 2, 3, 4, 5, 7, 9].map(band)).toEqual(["Top", "High", "Normal", "Low", "Low", "Later", "Later"]);
   expect([band(null), band(undefined), band("")]).toEqual(["Normal", "Normal", "Normal"]);
 });
 
@@ -132,8 +159,138 @@ test("a device with notifications on tells whether the sender still has it, and 
   expect(subscriptionState("KEY-OLD", "mine", null)).toBe("keep");
 });
 
+test("an authorized TWA renews against the shared registry without asking permission again", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/android-twa";
+  const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+  const previous = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ["navigator", "window", "Notification", "localStorage"]) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  }
+  const previousFetch = globalThis.fetch;
+  let permissionRequests = 0;
+  let oldUnsubscribed = false;
+  const subscribeOptions: PushSubscriptionOptionsInit[] = [];
+  const refreshed = {
+    endpoint,
+    options: { applicationServerKey: Uint8Array.from([1, 2, 3]).buffer },
+    toJSON: () => ({ endpoint, keys: { p256dh: "fresh-p256dh", auth: "fresh-auth" } }),
+  };
+  const registration = {
+    pushManager: {
+      getSubscription: async () => ({
+        endpoint,
+        options: { applicationServerKey: Uint8Array.from([9, 8, 7]).buffer },
+        toJSON: () => ({ endpoint, keys: { p256dh: "old-p256dh", auth: "old-auth" } }),
+        unsubscribe: async () => {
+          oldUnsubscribed = true;
+          return true;
+        },
+      }),
+      subscribe: async (options: PushSubscriptionOptionsInit) => {
+        subscribeOptions.push(options);
+        return refreshed;
+      },
+    },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { userAgent: "Android TWA", serviceWorker: { getRegistration: async () => registration } },
+  });
+  const notification = {
+    permission: "granted",
+    requestPermission: async () => {
+      permissionRequests++;
+      return "granted";
+    },
+  };
+  // In a page, window is the global object, so the app's
+  // `"Notification" in window` check sees the same Notification.
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { PushManager: {}, Notification: notification },
+  });
+  Object.defineProperty(globalThis, "Notification", { configurable: true, value: notification });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (key: string) => (key === "pm-push-device-id" ? "device-1" : null) },
+  });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method: init?.method ?? "GET", body });
+    return Response.json(init?.method ? { ok: true } : { key: "AQID", known: [], devices: 1 });
+  }) as typeof fetch;
+
+  try {
+    await keepSubscribed();
+    expect(oldUnsubscribed).toBe(true);
+    expect(subscribeOptions[0]?.applicationServerKey).toEqual(Uint8Array.from([1, 2, 3]));
+    expect(permissionRequests).toBe(0);
+    expect(calls.map(({ url, method }) => [url, method])).toEqual([
+      ["/api/push/status", "GET"],
+      ["/api/push/subscriptions", "POST"],
+    ]);
+    expect(calls[1]?.body).toMatchObject({
+      endpoint,
+      client: "android-app",
+      deviceId: "device-1",
+      label: "Android TWA",
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+// Every screen that asks the platform for something (Queue, Pull
+// requests, Ranked issues, Agents and the rest) reads through api(). The
+// oracle is a stand-in network: a read that the network answers with
+// JSON is that JSON, and the network was asked. (It once threw before
+// asking, from a name inside api() that hid the read it calls, and every
+// one of those screens said there was no connection.)
+test("a read through api() asks the network and is its answer", async () => {
+  const previousFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    return Response.json({ tasks: [], counts: { queued: 3 } });
+  }) as typeof fetch;
+  try {
+    expect(await api("queue?status=queued&q=")).toEqual({ tasks: [], counts: { queued: 3 } });
+    expect(asked.map((url) => url.replace(/^.*\/api\//, "api/"))).toEqual(["api/queue?status=queued&q="]);
+    // An answer that is not JSON is no answer, said once.
+    globalThis.fetch = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;
+    await expect(api("queue")).rejects.toThrow("the answer could not be read");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("the contact given to push services is the project's page, never a person's address", () => {
   expect(contact("developing-today/code")).toBe("https://github.com/developing-today/code");
+});
+
+test("the Cloudflare screen says where its configuration was last applied from (#13495)", () => {
+  const now = Date.parse("2026-11-25T07:00:00Z");
+  // Fixture provenance, as the cloudflare-apply read returns it: the
+  // sentence names the source, the short commit and when it finished.
+  expect(
+    applySaid(
+      {
+        source: "pm-console-cloudflare config, dispatched by dezren39",
+        commit: "c58cf1540b1488c9c642e8b424eeed3471e62740",
+        at: "2026-11-25T04:00:00Z",
+        url: "https://github.com/developing-today/code/actions/runs/3",
+      },
+      now,
+    ),
+  ).toBe("Last applied from pm-console-cloudflare config, dispatched by dezren39, at commit c58cf1540b14, 3 h ago.");
+  // No successful apply on record: the screen says provenance is
+  // unavailable, and never presents a failed or running one instead.
+  expect(applySaid(null, now)).toBe("Apply provenance is unavailable: no successful apply is on record.");
 });
 
 test("the Cloudflare screen reads the edge's own account of itself", () => {
@@ -728,6 +885,7 @@ test("keeping a copy of every screen reads each under the address its screen ask
     "queue?status=parked&q=",
     "releases",
     "platform",
+    "tokens",
     "messages?limit=15",
     "push",
     "devices",
@@ -752,6 +910,7 @@ test("keeping a copy of every screen reads each under the address its screen ask
     "queue?status=parked&q=",
     "releases",
     "platform",
+    "tokens",
     "messages?limit=15",
     "push",
     "devices",
@@ -875,6 +1034,8 @@ test("a machine, as the Machines screen says it: what only it reports and does, 
     // Nothing said of the code Cloudflare runs, and it is on main's settings.
     otherCode: "",
     differs: [],
+    // The owner has changed no setting: nothing to take.
+    settings: "",
   });
   // Cloudflare's own commit, where it is known: said when the machine runs another, and only then.
   expect(machineSaid(machine, platform, now, "0123abcd4567").otherCode).toBe("");
@@ -882,6 +1043,15 @@ test("a machine, as the Machines screen says it: what only it reports and does, 
     "Cloudflare runs fedcba9: the two are on different code.",
   );
   expect(machineSaid({ ...machine, version: null }, platform, now, "fedcba987654").otherCode).toBe("");
+  // On other code than Cloudflare by the tree it runs, said with how
+  // long once the edge says it has lasted (#13833); the two sayings
+  // stand together when both hold.
+  expect(machineSaid({ ...machine, treeDivergedFor: 26 * 60_000 }, platform, now).otherCode).toBe(
+    "It has run other code than Cloudflare for 26 min.",
+  );
+  expect(machineSaid({ ...machine, treeDivergedFor: 2 * 3600_000 }, platform, now, "fedcba987654").otherCode).toBe(
+    "Cloudflare runs fedcba9: the two are on different code. It has run other code than Cloudflare for 2 h.",
+  );
   // On other settings than main's: each is said, in the order given.
   const differs = [
     { name: "queue", machine: "another-queue", platform: "repo-health-code-pilot", goesBy: "platform" },
@@ -958,6 +1128,7 @@ test("the Machines screen is drawn again when what it shows has changed, and not
     ["it can do something more", answer({ machines: [{ ...machine, actions: ["a.b", "c.d"] }] })],
     ["it is called something else", answer({ machines: [{ ...machine, name: "amd" }] })],
     ["there is another", answer({ machines: [machine, { ...machine, name: "amd" }] })],
+    ["it took the owner's settings", answer({ machines: [{ ...machine, settingsRev: 2 }] })],
     ["there is none", answer({ machines: [] })],
     ["something else waits", answer({ held: [{ id: "h1" }, { id: "h2" }] })],
     ["what waits now waits for someone else", answer({ held: [{ id: "h1", kind: "task.move", waits: "asked" }] })],
@@ -969,6 +1140,10 @@ test("the Machines screen is drawn again when what it shows has changed, and not
     [
       "the platform was turned away for something",
       answer({ platform: { primary: true, actions: [], sections: ["board"], refused: ["pr.merge"] } }),
+    ],
+    [
+      "the owner changed a setting",
+      answer({ platform: { primary: true, actions: ["ask.send"], sections: ["board"], refused: [], settingsRev: 3 } }),
     ],
     ["nothing is in front any more", answer({ platform: null })],
   ] as const) {
@@ -1220,10 +1395,88 @@ test("each kind of prompt has its own words, and the platform takes every kind t
   expect(askSent("task", { issue: 7, queued: true })).toBe("Sent as #7; first in the queue");
   expect(askSent("question", { issue: 7, queued: true })).toBe("Asked as #7; first in the queue");
   expect(askSent("directive", { issue: 7, queued: true })).toBe("Set as #7; first in the queue");
+  // Not in the queue: said once, with why.
   expect(askSent("question", { issue: 7, queued: false, note: "filed, not queued: the queue is down" })).toBe(
-    "Filed as #7. filed, not queued: the queue is down",
+    "Asked as #7; not in the queue yet: the queue is down",
   );
-  expect(askSent("task", { issue: 7, queued: false })).toBe("Filed as #7.");
+  expect(askSent("task", { issue: 7, queued: false })).toBe("Sent as #7; not in the queue yet");
+  // Where he chose a place other than the top, it is said.
+  expect(askSent("task", { issue: 7, queued: true, priority: 10 })).toBe("Sent as #7; first in the queue");
+  expect(askSent("question", { issue: 7, queued: true, priority: 40 })).toBe(
+    "Asked as #7; in the queue at priority 40",
+  );
+  // Where he named things to wait for: whether it waits for them.
+  expect(askSent("task", { issue: 7, queued: true, priority: 30, waiting: true })).toBe(
+    "Sent as #7; waiting for what you named, then in the queue at priority 30",
+  );
+  expect(askSent("task", { issue: 7, queued: true, priority: 10, waiting: true })).toBe(
+    "Sent as #7; waiting for what you named, then first in the queue",
+  );
+  expect(askSent("task", { issue: 7, queued: true, priority: 10, waiting: false })).toBe(
+    "Sent as #7; first in the queue, already under way, so not waiting for what you named",
+  );
+  // Its task held for a machine: not said to be in the queue.
+  expect(askSent("task", { issue: 7, queued: true, priority: 10, held: "the queue's store did not answer" })).toBe(
+    "Sent as #7; a machine puts it in the queue when one is back (the queue's store did not answer)",
+  );
+  // His choices go with it, after the words and the kind.
+  expect(askArgs("Why?", "question", { urgency: "today", note: "n" })).toEqual({
+    text: "Why?",
+    intent: "question",
+    urgency: "today",
+    note: "n",
+  });
+});
+
+// Under the box: how soon and how much it matters, in sight and set to
+// the top of the queue; the day it is wanted by; and the rest folded
+// away. The oracle is the stand-in page (test/dom.ts) the composer is
+// drawn on, read back as a person would read it.
+test("the composer's choices are in sight, set to now and critical, with the rest folded away", () => {
+  page();
+  try {
+    const box = new El("textarea") as unknown as HTMLTextAreaElement;
+    const drawn = askChoicesView(box) as unknown as El[];
+    const holder = new El("div");
+    holder.append(...drawn);
+    const groups = holder.all((el) => el.attrs.role === "group");
+    expect(groups.map((g) => g.find("button").map((b) => [b.textContent, b.attrs["aria-pressed"]]))).toEqual([
+      [
+        ["Now", "true"],
+        ["Today", "false"],
+        ["This week", "false"],
+        ["Whenever", "false"],
+      ],
+      [
+        ["Critical", "true"],
+        ["High", "false"],
+        ["Normal", "false"],
+        ["Low", "false"],
+      ],
+    ]);
+    // Each group is named by the words beside it.
+    for (const g of groups) {
+      const named = holder.all((el) => el.attrs.id === g.attrs["aria-labelledby"]);
+      expect(named.map((el) => el.textContent)).toHaveLength(1);
+    }
+    expect(holder.all((el) => el.attrs.type === "date")).toHaveLength(1);
+    const fold = holder.find("details");
+    expect(fold).toHaveLength(1);
+    expect(fold[0].attrs.open).toBeUndefined();
+    expect(fold[0].find("summary")[0].textContent).toBe("More: what it waits for, a note, names");
+    expect(holder.find(".where")[0].textContent).toBe(
+      "Queue priority 10 (critical), picked up next, ahead of everything waiting",
+    );
+    // Typing in the fold keeps what is typed for the send, and says so on the fold.
+    const note = holder.all((el) => el.attrs.id === "ask-note")[0];
+    note.fire("input", { target: { value: "after the docs" } });
+    const again = new El("div");
+    again.append(...(askChoicesView(box) as unknown as El[]));
+    expect(again.find("summary")[0].textContent).toBe("More: what it waits for, a note, names · 1 set");
+    note.fire("input", { target: { value: "" } });
+  } finally {
+    away();
+  }
 });
 
 // An enroll command shared to the phone is read back for the
@@ -1234,7 +1487,13 @@ test("each kind of prompt has its own words, and the platform takes every kind t
 test("a shared enroll command gives its binding back, and other text does not", () => {
   expect(
     enrollCommand("fleet agent enroll --name scout-1 --kind muse --groups muse,fleet --bootstrap tok-abc123"),
-  ).toEqual({ token: "tok-abc123", name: "scout-1", kind: "muse", groups: ["muse", "fleet"], notesIdentity: undefined });
+  ).toEqual({
+    token: "tok-abc123",
+    name: "scout-1",
+    kind: "muse",
+    groups: ["muse", "fleet"],
+    notesIdentity: undefined,
+  });
   expect(enrollCommand("fleet agent enroll --name solo --bootstrap tok-xyz")).toEqual({
     token: "tok-xyz",
     name: "solo",
@@ -1293,7 +1552,13 @@ test("a goal most of the tasks share is found, to be said once; where there is n
 test("a match report is said with its recipients, and a broaden folds into it", () => {
   const sent = { batch: "b9", matched: 2, delivered: 1, recipients: ["felix-1"], remaining: 1 };
   expect(matchReportSaid(sent)).toBe("Matched 2 · sent to 1 (felix-1) · 1 more matched and not yet reached");
-  const widened = mergeMatchReport(sent, { batch: "b9", matched: 2, delivered: 1, recipients: ["felix-2"], remaining: 0 });
+  const widened = mergeMatchReport(sent, {
+    batch: "b9",
+    matched: 2,
+    delivered: 1,
+    recipients: ["felix-2"],
+    remaining: 0,
+  });
   expect(widened.delivered).toBe(2);
   expect(widened.recipients).toEqual(["felix-1", "felix-2"]);
   expect(widened.remaining).toBe(0);
@@ -1304,8 +1569,12 @@ test("a match report is said with its recipients, and a broaden folds into it", 
   expect(matchReportSaid(null)).toBeNull();
   expect(mergeMatchReport(sent, { held: true })).toBe(sent);
   // An offer is said by its state and its claimed slots.
-  expect(offerSaid({ state: "open", claimed: 1, slots: 2, claims: [{ agent: "felix-1" }] })).toBe("open · 1 of 2 claimed");
-  expect(offerSaid({ state: "filled", slots: 2, claims: [{ agent: "a" }, { agent: "b" }] })).toBe("filled · 2 of 2 claimed");
+  expect(offerSaid({ state: "open", claimed: 1, slots: 2, claims: [{ agent: "felix-1" }] })).toBe(
+    "open · 1 of 2 claimed",
+  );
+  expect(offerSaid({ state: "filled", slots: 2, claims: [{ agent: "a" }, { agent: "b" }] })).toBe(
+    "filled · 2 of 2 claimed",
+  );
 });
 
 // A reason that was cut where the queue's store cuts it says that it
@@ -1695,6 +1964,24 @@ test("each list that could not be read is said on the screens that show it, with
   }
 });
 
+// #14063: the Now and Needs screens each name their own need-you/count
+// source, so the same words as the aggregator are not read as the same
+// counts. The oracle is the exported wording plus the cross-links in
+// the rendered page source.
+test("the Now and Needs screens name their own source and cross-link the aggregator (#14063)", () => {
+  expect(NOW_COUNTS_SOURCE).toContain("queue-broker");
+  expect(NOW_COUNTS_SOURCE).toContain(
+    "Same words as the aggregator's board-derived work-item counts, different source",
+  );
+  expect(NEEDS_SET_SOURCE).toContain("console's need-you set");
+  expect(NEEDS_SET_SOURCE).toContain("Different from the aggregator's NEEDS USER intake queue");
+  const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  expect(source).toContain('href: "/queue"');
+  expect(source).toContain('href: "/attention"');
+  expect(source).toContain("Aggregator /queue");
+  expect(source).toContain("Aggregator Needs you");
+});
+
 test("words written for a Markdown file are shown as plain words", () => {
   // A row of the PM stack's roadmap, as its file has it (seen raw on the Roadmap screen on 2026-11-24).
   expect(
@@ -1715,4 +2002,136 @@ test("words written for a Markdown file are shown as plain words", () => {
   expect(readFileSync(new URL("../public/app.js", import.meta.url), "utf8")).toContain(
     'h("p", {}, plainWords(r.intent))',
   );
+});
+
+test("every screen is kept in the background only on a connection that is not metered, and only once in a while (#13501)", () => {
+  // Named by the browser as Wi-Fi or a cable.
+  expect(unmetered({ type: "wifi" })).toBe(true);
+  expect(unmetered({ type: "ethernet", effectiveType: "2g" })).toBe(true);
+  // Named as anything else: left alone, however fast.
+  expect(unmetered({ type: "cellular", effectiveType: "4g" })).toBe(false);
+  expect(unmetered({ type: "bluetooth" })).toBe(false);
+  expect(unmetered({ type: "none" })).toBe(false);
+  // Not named: a fast one only.
+  expect(unmetered({ effectiveType: "4g" })).toBe(true);
+  expect(unmetered({ type: "unknown", effectiveType: "4g" })).toBe(true);
+  expect(unmetered({ effectiveType: "3g" })).toBe(false);
+  // The owner asked to save data, or the browser says nothing at all.
+  expect(unmetered({ type: "wifi", saveData: true })).toBe(false);
+  expect(unmetered(undefined)).toBe(false);
+  expect(unmetered(null)).toBe(false);
+  // Never kept, or not for twelve hours: due. Since then: not.
+  const now = 1_800_000_000_000;
+  expect(KEEP_ALL_EVERY_MS).toBe(12 * 60 * 60_000);
+  expect(keepAllDue(null, now)).toBe(true);
+  expect(keepAllDue("", now)).toBe(true);
+  expect(keepAllDue(String(now - KEEP_ALL_EVERY_MS), now)).toBe(true);
+  expect(keepAllDue(String(now - KEEP_ALL_EVERY_MS + 1), now)).toBe(false);
+  expect(keepAllDue(String(now - 60_000), now)).toBe(false);
+  // A time that cannot be read, or one ahead of the clock, is taken as never.
+  expect(keepAllDue("soon", now)).toBe(true);
+  expect(keepAllDue(String(now + 60_000), now)).toBe(true);
+});
+
+test("what is kept is sent with the app closed only where the browser has Background Sync (#13501)", () => {
+  // Chrome: SyncManager is there to register with.
+  expect(sendsWhileClosed({ SyncManager: function SyncManager() {} })).toBe(true);
+  // Safari and Firefox: nothing of the kind, under any other shape.
+  expect(sendsWhileClosed({})).toBe(false);
+  expect(sendsWhileClosed({ SyncManager: {} })).toBe(false);
+  expect(sendsWhileClosed(undefined)).toBe(false);
+  expect(sendsWhileClosed(null)).toBe(false);
+});
+
+// The oracle is the design's §5 (doc/2026-11-25T08-48-36Z_design_pm-owner-settings-at-edge.md):
+// each setting with its value, whose it is and since when, main's beside
+// an owner's change, and a way to change only the two the owner may.
+test("a platform setting is said with its value, whose it is and since when, and whether the owner may change it", () => {
+  const now = Date.parse("2026-11-25T12:00:00Z");
+  expect(
+    settingSaid(
+      {
+        name: "promptLabel",
+        source: "owner",
+        since: now - 20 * 60_000,
+        value: "owner/now",
+        repository: "owner/prompt",
+        by: "owner@example.com",
+        rev: 2,
+      },
+      now,
+    ),
+  ).toEqual({
+    name: "promptLabel",
+    what: "The label that marks an instruction",
+    value: "owner/now",
+    whose: "Yours: changed 20 min ago by owner@example.com.",
+    main: "Main says owner/prompt.",
+    changeable: true,
+    changed: true,
+  });
+  // Main's, and changeable: no main's beside it, since it is main's.
+  expect(
+    settingSaid(
+      { name: "needsRepos", source: "repository", since: null, value: ["a/b", "c/d"], repository: ["a/b", "c/d"] },
+      now,
+    ),
+  ).toMatchObject({ value: "a/b and c/d", whose: "Main's.", main: null, changeable: true, changed: false });
+  // A machine's list, for now.
+  expect(settingSaid({ name: "needsRepos", source: "machine", since: null, value: ["a/b"] }, now).whose).toBe(
+    "The machine's: Cloudflare goes by the list it reports until it runs main's.",
+  );
+  // Main's alone decides it: nothing to press.
+  expect(
+    settingSaid({ name: "queue", source: "repository", since: null, value: "repo-health-code-pilot" }, now),
+  ).toMatchObject({
+    what: "The queue",
+    changeable: false,
+    changed: false,
+  });
+  // What is not one is not a crash.
+  expect(settingSaid(null, now)).toMatchObject({ what: "A setting", value: "nothing", changeable: false });
+});
+
+test("a list of repositories is read as typed: commas, spaces or lines between them", () => {
+  expect(reposTyped("a/b, c/d\ne/f  g/h,,")).toEqual(["a/b", "c/d", "e/f", "g/h"]);
+  expect(reposTyped("")).toEqual([]);
+  expect(reposTyped(undefined)).toEqual([]);
+});
+
+test("a machine that has not taken the owner's latest change to the settings is said to, and one that has is not", () => {
+  // The owner has changed none: nothing to say, whatever the machine says.
+  expect(settingsTakenSaid(0, 0)).toBe("");
+  expect(settingsTakenSaid(null, 0)).toBe("");
+  expect(settingsTakenSaid(undefined, undefined)).toBe("");
+  // It runs with the latest.
+  expect(settingsTakenSaid(3, 3)).toBe("");
+  // It is behind: it takes it with its next report.
+  expect(settingsTakenSaid(2, 3)).toBe(
+    "It has not taken your latest change to the settings yet: it will with its next report.",
+  );
+  expect(settingsTakenSaid(0, 1)).toBe(
+    "It has not taken your latest change to the settings yet: it will with its next report.",
+  );
+  // Its console does not take them at all.
+  expect(settingsTakenSaid(null, 1)).toBe(
+    "Its console is older than changing the settings from here: it runs with its own.",
+  );
+  expect(settingsTakenSaid(undefined, 1)).toBe(
+    "Its console is older than changing the settings from here: it runs with its own.",
+  );
+});
+
+test("enrollSaid: a minted code while it lasts, with the settings for the other machine (#13492)", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const minted = { code: "ABCD2345", expiresAt: "2026-12-02T12:14:30Z" };
+  expect(enrollSaid(minted, "https://pm.example", now)).toEqual({
+    code: "ABCD2345",
+    minutes: 15,
+    settings: "PM_CONSOLE_EDGE_URL=https://pm.example PM_CONSOLE_ENROLL_CODE=ABCD2345",
+  });
+  expect(enrollSaid(minted, "https://pm.example", Date.parse("2026-12-02T12:14:10Z"))?.minutes).toBe(1);
+  expect(enrollSaid(minted, "https://pm.example", Date.parse("2026-12-02T12:14:30Z"))).toBeNull();
+  expect(enrollSaid(null, "https://pm.example", now)).toBeNull();
+  expect(enrollSaid({ code: "X", expiresAt: "never" }, "https://pm.example", now)).toBeNull();
 });

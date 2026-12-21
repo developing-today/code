@@ -35,7 +35,14 @@ pub const CLAIM_ESTIMATE_MINUTES: f64 = 10.0;
 /// Err means "coordinator unreachable", never a dispatch failure.
 pub trait CoordinatorRemote {
     /// Hold a slot for this dispatch (`/placement-claim`).
-    fn claim(&self, handle: &str, surface: &str, seat: &str, est_minutes: f64, allow_paid: f64) -> Result<Value, String>;
+    fn claim(
+        &self,
+        handle: &str,
+        surface: &str,
+        seat: &str,
+        est_minutes: f64,
+        allow_paid: f64,
+    ) -> Result<Value, String>;
     /// Confirm a granted slot after dispatch (`/placement-confirm`).
     fn confirm(&self, handle: &str, run_id: Option<i64>) -> Result<Value, String>;
     /// Give a slot back (`/placement-release`).
@@ -67,7 +74,14 @@ impl BrokerCoordinator {
 }
 
 impl CoordinatorRemote for BrokerCoordinator {
-    fn claim(&self, handle: &str, surface: &str, seat: &str, est_minutes: f64, allow_paid: f64) -> Result<Value, String> {
+    fn claim(
+        &self,
+        handle: &str,
+        surface: &str,
+        seat: &str,
+        est_minutes: f64,
+        allow_paid: f64,
+    ) -> Result<Value, String> {
         self.call(
             "/placement-claim",
             &json!({
@@ -161,7 +175,9 @@ pub enum ClaimDecision {
 /// dispatch decision. A `refused` answer carries no claim row —
 /// nothing polls it. Any transport or backend error is the singular
 /// fallback, never a dispatch failure.
-pub fn classify_claim(answer: Result<Value, String>) -> (ClaimDecision, Option<Value>, Option<String>) {
+pub fn classify_claim(
+    answer: Result<Value, String>,
+) -> (ClaimDecision, Option<Value>, Option<String>) {
     match answer {
         Err(e) => (ClaimDecision::Unreachable, None, Some(e)),
         Ok(v) => match v.get("status").and_then(|s| s.as_str()) {
@@ -195,7 +211,10 @@ pub fn placement_path(decision: &ClaimDecision) -> &'static str {
 /// unreachable fallback). Queued and refused dispatch nothing on
 /// this pass.
 pub fn dispatch_now(decision: &ClaimDecision) -> bool {
-    matches!(decision, ClaimDecision::Granted | ClaimDecision::Unreachable)
+    matches!(
+        decision,
+        ClaimDecision::Granted | ClaimDecision::Unreachable
+    )
 }
 
 /// A clone of the registry with every Blacksmith surface removed —
@@ -223,7 +242,11 @@ pub fn coord_overrides(load: &Value) -> String {
         .unwrap_or_default()
         .iter()
         .map(|o| {
-            let owner = o.get("owner").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let owner = o
+                .get("owner")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let occupancy = o.get("occupancy").and_then(|v| v.as_i64()).unwrap_or(0);
             (owner, occupancy)
         })
@@ -235,6 +258,78 @@ pub fn coord_overrides(load: &Value) -> String {
         .map(|(owner, occupancy)| format!("{owner}={occupancy}"))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// One owner's true view as a single operator line for the
+/// `placement-load` front door (#15900): the GitHub counts the
+/// coordinator sweep last read, the active coordinator claims, the
+/// resulting occupancy against the owner's cap, and the read's age
+/// evidence (`load_read_at` / `load_source` — the sweep freshness
+/// fields; a null read time means no sweep has read GitHub yet).
+pub fn format_owner_load(owner: &Value) -> String {
+    let field = |name: &str| -> String {
+        match owner.get(name) {
+            Some(Value::Null) | None => "-".to_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+        }
+    };
+    format!(
+        "owner={} cap={} gh_running={} gh_queued={} claims_active={} occupancy={} load_read_at={} load_source={}",
+        field("owner"),
+        field("cap"),
+        field("gh_running"),
+        field("gh_queued"),
+        field("claims_active"),
+        field("occupancy"),
+        field("load_read_at"),
+        field("load_source"),
+    )
+}
+
+/// The `fleet queue placement-load` report (#15900): the read-only
+/// front door over the coordinator's `/placement-load` view, so an
+/// operator (or a verification pass) can inspect observed GitHub
+/// load, active claims, and sweep freshness without dispatching.
+/// Pure over the coordinator answer so the read path and its
+/// broker-unavailable behavior are testable with a fake remote:
+/// returns (exit code, stdout, stderr). Success prints the owners
+/// (pretty JSON with `as_json`, operator lines otherwise); a
+/// coordinator failure is exit 3 naming the unavailability — never
+/// a fabricated empty load view.
+pub fn placement_load_report(
+    answer: Result<Value, String>,
+    as_json: bool,
+) -> (i32, String, String) {
+    match answer {
+        Err(e) => (
+            3,
+            String::new(),
+            format!("repo-queue placement-load: coordinator unavailable: {e}\n"),
+        ),
+        Ok(load) => {
+            if as_json {
+                let text =
+                    serde_json::to_string_pretty(&load).unwrap_or_else(|_| "null".to_string());
+                return (0, format!("{text}\n"), String::new());
+            }
+            let mut out = String::from("placement load (broker coordinator /placement-load):\n");
+            let owners = load
+                .get("owners")
+                .and_then(|o| o.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if owners.is_empty() {
+                out.push_str("(no owners in the coordinator view)\n");
+            } else {
+                for owner in &owners {
+                    out.push_str(&format_owner_load(owner));
+                    out.push('\n');
+                }
+            }
+            (0, out, String::new())
+        }
+    }
 }
 
 /// The queued-session record: the shape the all-tiers-exhausted path
@@ -251,6 +346,7 @@ pub fn queued_session_record(
     reasoning: &[String],
     coverage: Value,
     submitted_by: &str,
+    actor: &str,
     created_at: &str,
 ) -> Value {
     let mut rec = Map::new();
@@ -265,10 +361,7 @@ pub fn queued_session_record(
     rec.insert("run_url".into(), Value::Null);
     rec.insert("state".into(), json!("queued"));
     rec.insert("submitted_by".into(), json!(submitted_by));
-    rec.insert(
-        "actor".into(),
-        json!("developing-today[bot] (GitHub App dispatch)"),
-    );
+    rec.insert("actor".into(), json!(actor));
     rec.insert("created_at".into(), json!(created_at));
     rec.insert("updated_at".into(), json!(created_at));
     Value::Object(rec)
@@ -286,6 +379,7 @@ mod tests {
         claim_answer: RefCell<Result<Value, String>>,
         confirms: RefCell<Vec<(String, Option<i64>)>>,
         releases: RefCell<Vec<(String, Option<f64>)>>,
+        load_answer: RefCell<Result<Value, String>>,
     }
 
     impl FakeCoordinator {
@@ -294,6 +388,7 @@ mod tests {
                 claim_answer: RefCell::new(Ok(json!({"status": "claimed", "handle": "fp_x"}))),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
+                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
         fn queued() -> Self {
@@ -303,6 +398,7 @@ mod tests {
                 }))),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
+                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
         fn refused() -> Self {
@@ -312,6 +408,7 @@ mod tests {
                 }))),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
+                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
         fn down() -> Self {
@@ -319,6 +416,7 @@ mod tests {
                 claim_answer: RefCell::new(Err("connection refused".to_string())),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
+                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
     }
@@ -328,18 +426,22 @@ mod tests {
             self.claim_answer.borrow().clone()
         }
         fn confirm(&self, handle: &str, run_id: Option<i64>) -> Result<Value, String> {
-            self.confirms.borrow_mut().push((handle.to_string(), run_id));
+            self.confirms
+                .borrow_mut()
+                .push((handle.to_string(), run_id));
             Ok(json!({"confirmed": true}))
         }
         fn release(&self, handle: &str, actual: Option<f64>) -> Result<Value, String> {
-            self.releases.borrow_mut().push((handle.to_string(), actual));
+            self.releases
+                .borrow_mut()
+                .push((handle.to_string(), actual));
             Ok(json!({"released": true}))
         }
         fn claim_status(&self, _h: &str) -> Result<Value, String> {
             Err("unused".to_string())
         }
         fn load(&self) -> Result<Value, String> {
-            Err("unused".to_string())
+            self.load_answer.borrow().clone()
         }
     }
 
@@ -364,17 +466,22 @@ mod tests {
     #[test]
     fn granted_slot_confirms_and_names_coordinator() {
         let remote = FakeCoordinator::granted();
-        let (decision, _, _) =
-            classify_claim(remote.claim("fp_x", "fleet-org", "seat", 10.0, 0.0));
+        let (decision, _, _) = classify_claim(remote.claim("fp_x", "fleet-org", "seat", 10.0, 0.0));
         assert_eq!(decision, ClaimDecision::Granted);
         assert!(dispatch_now(&decision));
         assert_eq!(placement_path(&decision), "coordinator");
         // Granted dispatches, then confirms with the run id.
         remote.confirm("fp_x", Some(4242)).unwrap();
-        assert_eq!(remote.confirms.borrow().as_slice(), &[("fp_x".to_string(), Some(4242))]);
+        assert_eq!(
+            remote.confirms.borrow().as_slice(),
+            &[("fp_x".to_string(), Some(4242))]
+        );
         // A dispatch failure releases the held slot instead.
         remote.release("fp_x", None).unwrap();
-        assert_eq!(remote.releases.borrow().as_slice(), &[("fp_x".to_string(), None)]);
+        assert_eq!(
+            remote.releases.borrow().as_slice(),
+            &[("fp_x".to_string(), None)]
+        );
     }
 
     /// Test 5c: a queued claim commits the session queued and
@@ -404,12 +511,14 @@ mod tests {
             &["tier 1 saturated; coordinator queued at position 1".to_string()],
             json!({}),
             "archer@test",
+            "user token (dispatch_as: user)",
             "2026-11-24T00:00:00Z",
         );
         assert_eq!(rec["state"], "queued");
         assert_eq!(rec["surface"], "fleet-org");
         assert_eq!(rec["claim_handle"], "fp_x");
         assert_eq!(rec["placement_path"], "coordinator");
+        assert_eq!(rec["actor"], "user token (dispatch_as: user)");
         // No dispatch leg ran: no confirm, no release, no GitHub call.
         assert!(remote.confirms.borrow().is_empty());
         assert!(remote.releases.borrow().is_empty());
@@ -436,6 +545,51 @@ mod tests {
             .filter_map(|s| s.get("id").and_then(|i| i.as_str()))
             .collect();
         assert_eq!(ids, vec!["fleet-org"]);
+    }
+
+    /// #15900: the placement-load front door renders the true view
+    /// — GitHub counts, active claims, occupancy, and the sweep
+    /// freshness fields — and its JSON form is the broker's answer
+    /// verbatim. Oracle: the canned `/placement-load` answer.
+    #[test]
+    fn placement_load_report_renders_the_true_view() {
+        let remote = FakeCoordinator::granted();
+        *remote.load_answer.borrow_mut() = Ok(json!({"owners": [
+            {"owner": "dezren39", "cap": 40, "gh_running": 3, "gh_queued": 1,
+             "claims_active": 2, "occupancy": 6,
+             "load_read_at": "2026-11-27T03:40:00Z", "load_source": "BrokerCoordGh"},
+            {"owner": "developing-today", "cap": 20, "gh_running": 0, "gh_queued": 0,
+             "claims_active": 0, "occupancy": 0,
+             "load_read_at": null, "load_source": null},
+        ]}));
+        let (code, out, err) = placement_load_report(remote.load(), false);
+        assert_eq!(code, 0);
+        assert!(err.is_empty());
+        assert!(out.contains(
+            "owner=dezren39 cap=40 gh_running=3 gh_queued=1 claims_active=2 \
+             occupancy=6 load_read_at=2026-11-27T03:40:00Z load_source=BrokerCoordGh"
+        ));
+        // A never-swept owner shows the freshness fields as absent,
+        // not as a fabricated read.
+        assert!(out.contains("owner=developing-today"));
+        assert!(out.contains("load_read_at=- load_source=-"));
+        let (code, out, _) = placement_load_report(remote.load(), true);
+        assert_eq!(code, 0);
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["owners"][0]["occupancy"], 6);
+    }
+
+    /// #15900: a coordinator failure is an unavailable report
+    /// (exit 3, the error named on stderr), never an empty load
+    /// view on stdout. Oracle: the fake remote's transport error.
+    #[test]
+    fn placement_load_report_names_coordinator_unavailable() {
+        let remote = FakeCoordinator::down();
+        *remote.load_answer.borrow_mut() = Err("connection refused".to_string());
+        let (code, out, err) = placement_load_report(remote.load(), false);
+        assert_eq!(code, 3);
+        assert!(out.is_empty(), "no fabricated load view: {out:?}");
+        assert!(err.contains("coordinator unavailable: connection refused"));
     }
 
     #[test]

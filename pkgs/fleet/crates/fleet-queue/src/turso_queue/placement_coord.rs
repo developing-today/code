@@ -65,8 +65,7 @@ pub(crate) const PLACEMENT_COORD_DDL_BUDGETS: &str = "CREATE TABLE IF NOT EXISTS
     reserved_minutes REAL NOT NULL DEFAULT 0, used_minutes REAL NOT NULL DEFAULT 0, \
     updated_at TEXT NOT NULL, PRIMARY KEY (month, surface))";
 /// FIFO promotion order is `(owner, state, created_at)`.
-pub(crate) const PLACEMENT_COORD_DDL_CLAIMS_IDX: &str =
-    "CREATE INDEX IF NOT EXISTS placement_claims_owner_state \
+pub(crate) const PLACEMENT_COORD_DDL_CLAIMS_IDX: &str = "CREATE INDEX IF NOT EXISTS placement_claims_owner_state \
     ON placement_claims(owner, state, created_at)";
 
 /// The embedded surface registry — the same file the placement
@@ -86,8 +85,8 @@ struct SurfaceSpec {
 }
 
 fn coord_registry() -> Result<Value, String> {
-    let v: Value =
-        serde_json::from_str(COORD_REGISTRY).map_err(|e| format!("embedded registry invalid: {e}"))?;
+    let v: Value = serde_json::from_str(COORD_REGISTRY)
+        .map_err(|e| format!("embedded registry invalid: {e}"))?;
     if v.get("surfaces").and_then(|s| s.as_array()).is_none() {
         return Err("embedded registry has no surfaces array".to_string());
     }
@@ -98,7 +97,10 @@ fn surface_spec(registry: &Value, id: &str) -> Result<SurfaceSpec, String> {
     let surface = registry
         .get("surfaces")
         .and_then(|s| s.as_array())
-        .and_then(|ss| ss.iter().find(|s| s.get("id").and_then(|v| v.as_str()) == Some(id)))
+        .and_then(|ss| {
+            ss.iter()
+                .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(id))
+        })
         .ok_or_else(|| format!("unknown surface {id}"))?;
     let owner = surface
         .get("owner")
@@ -122,8 +124,12 @@ fn surface_spec(registry: &Value, id: &str) -> Result<SurfaceSpec, String> {
     let budget_minutes = surface
         .get("budget")
         .map(|b| {
-            b.get("free_minutes_monthly").and_then(|v| v.as_f64()).unwrap_or(0.0)
-                + b.get("paid_cap_minutes").and_then(|v| v.as_f64()).unwrap_or(0.0)
+            b.get("free_minutes_monthly")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                + b.get("paid_cap_minutes")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
         })
         .unwrap_or(0.0);
     Ok(SurfaceSpec {
@@ -147,11 +153,23 @@ fn ensure_owner(t: &TursoBackend, owner: &str, cap: i64) -> Result<(), TErr> {
     t.exec(
         "INSERT OR IGNORE INTO placement_owner_state \
         (owner, cap, updated_at) VALUES (?, ?, ?)",
-        &[Arg::Text(owner.to_string()), Arg::Int(cap), Arg::Text(now.clone())],
+        &[
+            Arg::Text(owner.to_string()),
+            Arg::Int(cap),
+            Arg::Text(now.clone()),
+        ],
     )?;
     t.exec(
-        "UPDATE placement_owner_state SET cap = ?, updated_at = ? WHERE owner = ?",
-        &[Arg::Int(cap), Arg::Text(now), Arg::Text(owner.to_string())],
+        // Guarded: the sweep calls this every pass, and an unchanged
+        // cap must not cost a Turso row write.
+        "UPDATE placement_owner_state SET cap = ?, updated_at = ? \
+        WHERE owner = ? AND cap IS NOT ?",
+        &[
+            Arg::Int(cap),
+            Arg::Text(now),
+            Arg::Text(owner.to_string()),
+            Arg::Int(cap),
+        ],
     )?;
     Ok(())
 }
@@ -200,7 +218,10 @@ fn owner_view(t: &TursoBackend, owner: &str) -> Result<Value, TErr> {
     let cap = row.get("cap").and_then(|v| v.as_i64()).unwrap_or(0);
     let running = row.get("gh_running").and_then(|v| v.as_i64()).unwrap_or(0);
     let queued = row.get("gh_queued").and_then(|v| v.as_i64()).unwrap_or(0);
-    let active = row.get("claims_active").and_then(|v| v.as_i64()).unwrap_or(0);
+    let active = row
+        .get("claims_active")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
     Ok(json!({
         "owner": owner,
         "cap": cap,
@@ -227,7 +248,12 @@ fn claim_row(t: &TursoBackend, handle: &str) -> Result<Value, TErr> {
 /// Waitlist position of a `queued` claim: 1-based FIFO among the
 /// owner's queued claims by creation time (handle breaks ties
 /// within one timestamp tick).
-fn queue_position(t: &TursoBackend, owner: &str, created_at: &str, handle: &str) -> Result<i64, TErr> {
+fn queue_position(
+    t: &TursoBackend,
+    owner: &str,
+    created_at: &str,
+    handle: &str,
+) -> Result<i64, TErr> {
     let rows = t.query_objs(
         "SELECT COUNT(*) AS n FROM placement_claims \
         WHERE owner = ? AND state = 'queued' \
@@ -268,11 +294,17 @@ pub(crate) fn verb_placement_claim(t: &TursoBackend, req: &Value) -> Value {
         return fail(2, "seat is required".to_string());
     };
     let seat = seat.to_string();
-    let est = req.get("est_minutes").and_then(|v| v.as_f64()).unwrap_or(10.0);
+    let est = req
+        .get("est_minutes")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(10.0);
     if !est.is_finite() || est < 0.0 {
         return fail(2, "est_minutes must be a non-negative number".to_string());
     }
-    let allow_paid = req.get("allow_paid").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let allow_paid = req
+        .get("allow_paid")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
     if !allow_paid.is_finite() || allow_paid < 0.0 {
         return fail(2, "allow_paid must be a non-negative number".to_string());
     }
@@ -444,7 +476,10 @@ pub(crate) fn verb_placement_release(t: &TursoBackend, req: &Value) -> Value {
     let actual = req.get("actual_minutes").and_then(|v| v.as_f64());
     if let Some(a) = actual {
         if !a.is_finite() || a < 0.0 {
-            return fail(2, "actual_minutes must be a non-negative number".to_string());
+            return fail(
+                2,
+                "actual_minutes must be a non-negative number".to_string(),
+            );
         }
     }
     let work = (|| -> Result<Value, TErr> {
@@ -453,15 +488,34 @@ pub(crate) fn verb_placement_release(t: &TursoBackend, req: &Value) -> Value {
         let now = now_iso();
         match state {
             "" => Ok(json!({"handle": handle, "released": false, "reason": "unknown claim"})),
-            "released" | "expired" | "settled" => {
-                Ok(json!({"handle": handle, "released": true, "state": state, "note": "already terminal"}))
-            }
+            "released" | "expired" | "settled" => Ok(
+                json!({"handle": handle, "released": true, "state": state, "note": "already terminal"}),
+            ),
             "claimed" | "granted" | "queued" => {
-                let owner = row.get("owner").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let kind = row.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let est = row.get("est_minutes").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let month = row.get("budget_month").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let owner = row
+                    .get("owner")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let kind = row
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let est = row
+                    .get("est_minutes")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let month = row
+                    .get("budget_month")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let surface = row
+                    .get("surface")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 t.exec(
                     "UPDATE placement_claims SET state = 'released', expires_at = NULL, \
                     updated_at = ? WHERE handle = ?",
@@ -495,10 +549,25 @@ pub(crate) fn verb_placement_release(t: &TursoBackend, req: &Value) -> Value {
                 Ok(json!({"handle": handle, "released": true, "state": "released"}))
             }
             "confirmed" => {
-                let kind = row.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let est = row.get("est_minutes").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let month = row.get("budget_month").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let kind = row
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let est = row
+                    .get("est_minutes")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let month = row
+                    .get("budget_month")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let surface = row
+                    .get("surface")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if kind == "blacksmith" && !month.is_empty() {
                     if let Some(a) = actual {
                         t.exec(
@@ -521,8 +590,10 @@ pub(crate) fn verb_placement_release(t: &TursoBackend, req: &Value) -> Value {
                                 Arg::Text(surface.clone()),
                             ],
                         )?;
-                        Ok(json!({"handle": handle, "released": true, "state": "settled",
-                            "actual_minutes": a}))
+                        Ok(
+                            json!({"handle": handle, "released": true, "state": "settled",
+                            "actual_minutes": a}),
+                        )
                     } else {
                         t.exec(
                             "UPDATE placement_claims SET state = 'released', updated_at = ? \
@@ -542,8 +613,10 @@ pub(crate) fn verb_placement_release(t: &TursoBackend, req: &Value) -> Value {
                                 Arg::Text(surface.clone()),
                             ],
                         )?;
-                        Ok(json!({"handle": handle, "released": true, "state": "released",
-                            "note": "confirmed Blacksmith use closed without actuals; estimate unreserved"}))
+                        Ok(
+                            json!({"handle": handle, "released": true, "state": "released",
+                            "note": "confirmed Blacksmith use closed without actuals; estimate unreserved"}),
+                        )
                     }
                 } else {
                     // Non-Blacksmith confirmed use holds no
@@ -581,7 +654,11 @@ pub(crate) fn verb_placement_claim_status(t: &TursoBackend, req: &Value) -> Valu
         if row.is_null() {
             return Ok(json!({"handle": handle, "found": false}));
         }
-        let owner = row.get("owner").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let owner = row
+            .get("owner")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let mut out = Map::new();
         out.insert("handle".to_string(), json!(handle));
         out.insert("found".to_string(), json!(true));
@@ -640,18 +717,43 @@ use std::collections::{HashMap, HashSet};
 /// How often the broker's coordinator thread runs the sweep.
 pub(crate) const COORD_SWEEP_INTERVAL_SECS: u64 = 20;
 
+/// How often an unchanged owner load reading is still written, so
+/// load_read_at keeps showing the sweep is alive.
+const LOAD_HEARTBEAT_SECS: i64 = 300;
+
 /// The sweep's GitHub surface: load counts and run states over the
 /// runner-host repos — the same reads `build_ctx` makes. The
 /// production implementation lives in queue_broker.rs (broker-owned
 /// token, full-coverage host); tests substitute a fake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CoordRunState {
+    Live,
+    Succeeded,
+    OtherTerminal,
+    Unknown,
+}
+
 pub(crate) trait CoordGh {
     /// (running, queued) totals for one host repo.
     fn load_counts(&self, repo: &str) -> Result<(i64, i64), String>;
-    /// Live (in_progress or queued) run ids for one host repo.
+    /// Live (in_progress or queued) run ids for one host repo. An error
+    /// means the list may be incomplete, so no terminal claim is released.
     fn live_run_ids(&self, repo: &str) -> Result<Vec<i64>, String>;
+    /// Read a run's state and verify the response belongs to `run_id`.
+    /// Errors are API failures; Unknown is a successful but inconclusive read.
+    fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String>;
     /// Terminal runs resolve to their billable minutes; live runs
     /// resolve to None. Errors leave the claim alone.
     fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String>;
+}
+
+/// Cap detail reads in one pass so stale confirmed rows cannot make a
+/// coordinator sweep issue an unbounded number of GitHub requests.
+const MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP: i64 = 50;
+
+fn coordinator_sweep_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
 }
 
 /// Runner-host repos per owner — the same derivation `build_ctx`
@@ -668,7 +770,9 @@ fn coord_hosts(registry: &Value) -> HashMap<String, Vec<String>> {
         let kind = s.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let repo = s.get("repo").and_then(|v| v.as_str()).unwrap_or("");
         let owner = s.get("owner").and_then(|v| v.as_str()).unwrap_or("");
-        if (kind == "github-actions" || kind == "blacksmith") && !repo.is_empty() && !owner.is_empty()
+        if (kind == "github-actions" || kind == "blacksmith")
+            && !repo.is_empty()
+            && !owner.is_empty()
         {
             let repos = hosts.entry(owner.to_string()).or_default();
             if !repos.contains(&repo.to_string()) {
@@ -760,6 +864,82 @@ pub(crate) fn coord_minutes_between(start: &str, end: &str) -> Option<f64> {
     Some(1.0f64.max((secs as f64 / 60.0).ceil()))
 }
 
+/// Bound the diagnostic sample so coordinator observability cannot
+/// make a sweep proportional to an unbounded historical claims table.
+const MAX_COORDINATOR_CLAIM_AGE_SAMPLE: i64 = 10_000;
+
+/// Count a bounded sample of claims by lifecycle state and creation
+/// age. Buckets are `<5m`, `5m-30m`, `30m-2h`, `>=2h`, and `unknown`
+/// (malformed timestamps). At most the first 10,000 rows are read;
+/// `truncated` warns when one additional row proves the sample incomplete.
+fn coordinator_claim_state_age_counts(t: &TursoBackend, now: &str) -> Result<Value, TErr> {
+    let mut rows = t.query_objs(
+        "SELECT state, created_at FROM placement_claims LIMIT ?",
+        &[Arg::Int(MAX_COORDINATOR_CLAIM_AGE_SAMPLE + 1)],
+        &[],
+    )?;
+    let truncated = rows.len() as i64 > MAX_COORDINATOR_CLAIM_AGE_SAMPLE;
+    rows.truncate(MAX_COORDINATOR_CLAIM_AGE_SAMPLE as usize);
+    let states = [
+        "claimed",
+        "queued",
+        "granted",
+        "confirmed",
+        "released",
+        "expired",
+        "settled",
+        "other",
+    ];
+    let buckets = ["lt_5m", "5m_to_30m", "30m_to_2h", "gte_2h", "unknown"];
+    let mut counts = serde_json::Map::new();
+    for state in states {
+        let mut by_age = serde_json::Map::new();
+        for bucket in buckets {
+            by_age.insert(bucket.to_string(), json!(0));
+        }
+        counts.insert(state.to_string(), Value::Object(by_age));
+    }
+    let now_epoch = coord_parse_iso(now);
+    for row in &rows {
+        let raw_state = row.get("state").and_then(Value::as_str).unwrap_or("other");
+        let state = if counts.contains_key(raw_state) {
+            raw_state
+        } else {
+            "other"
+        };
+        let age_bucket = match (
+            now_epoch,
+            row.get("created_at")
+                .and_then(Value::as_str)
+                .and_then(coord_parse_iso),
+        ) {
+            (Some(now), Some(created)) => {
+                let age = (now - created).max(0);
+                if age < 5 * 60 {
+                    "lt_5m"
+                } else if age < 30 * 60 {
+                    "5m_to_30m"
+                } else if age < 2 * 60 * 60 {
+                    "30m_to_2h"
+                } else {
+                    "gte_2h"
+                }
+            }
+            _ => "unknown",
+        };
+        let n = counts[state][age_bucket].as_i64().unwrap_or(0) + 1;
+        counts[state][age_bucket] = json!(n);
+    }
+    Ok(json!({
+        "as_of": now,
+        "bucket_boundaries_seconds": {"lt_5m": [0, 299], "5m_to_30m": [300, 1799], "30m_to_2h": [1800, 7199], "gte_2h": [7200, null]},
+        "sample_limit": MAX_COORDINATOR_CLAIM_AGE_SAMPLE,
+        "sampled_claims": rows.len(),
+        "truncated": truncated,
+        "counts": counts,
+    }))
+}
+
 /// The sweep: refresh the true load view, expire stale holds,
 /// settle finished Blacksmith runs, recompute the counters from
 /// the claims table (self-healing), and grant the waitlist FIFO
@@ -769,10 +949,17 @@ pub(crate) fn coord_minutes_between(start: &str, end: &str) -> Option<f64> {
 /// bad row never aborts the pass. Returns the pass summary (the
 /// broker thread logs it).
 pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -> Value {
+    // The broker caller has its own single-flight flag. This shared
+    // guard also serializes direct callers and multiple broker states
+    // in one process, so recompute and FIFO grant cannot race each other.
+    let _sweep_guard = coordinator_sweep_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut errors: Vec<Value> = Vec::new();
     let mut refreshed: i64 = 0;
     let mut expired: i64 = 0;
     let mut settled: i64 = 0;
+    let mut github_released: i64 = 0;
     let mut granted: i64 = 0;
     let registry = match coord_registry() {
         Ok(r) => r,
@@ -834,9 +1021,18 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             continue;
         }
         live_by_owner.insert(owner.clone(), live);
+        // Written only when the counts moved, or as a heartbeat once
+        // LOAD_HEARTBEAT_SECS has passed since the last write (so
+        // load_read_at still shows the reading is live). Every 20 s
+        // pass used to rewrite each owner row unconditionally.
+        let heartbeat_before = coord_parse_iso(now)
+            .map(|base| coord_iso_from_epoch(base - LOAD_HEARTBEAT_SECS))
+            .unwrap_or_else(|| now.to_string());
         let upd = t.exec(
             "UPDATE placement_owner_state SET gh_running = ?, gh_queued = ?, \
-            load_read_at = ?, load_source = ?, updated_at = ? WHERE owner = ?",
+            load_read_at = ?, load_source = ?, updated_at = ? WHERE owner = ? \
+            AND (gh_running IS NOT ? OR gh_queued IS NOT ? \
+            OR load_read_at IS NULL OR load_read_at < ?)",
             &[
                 Arg::Int(running),
                 Arg::Int(queued),
@@ -847,6 +1043,9 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                 ),
                 Arg::Text(now.to_string()),
                 Arg::Text(owner.clone()),
+                Arg::Int(running),
+                Arg::Int(queued),
+                Arg::Text(heartbeat_before),
             ],
         );
         match upd {
@@ -866,16 +1065,35 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
     match stale {
         Ok(rows) => {
             for row in rows {
-                let handle = row.get("handle").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let owner = row.get("owner").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let kind = row.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let est = row.get("est_minutes").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let handle = row
+                    .get("handle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let owner = row
+                    .get("owner")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let kind = row
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let est = row
+                    .get("est_minutes")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
                 let bmonth = row
                     .get("budget_month")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let surface = row
+                    .get("surface")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let step: Result<(), TErr> = (|| {
                     t.exec(
                         "UPDATE placement_claims SET state = 'expired', expires_at = NULL, \
@@ -915,8 +1133,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         }
         Err(e) => errors.push(json!(format!("expire scan: {e}"))),
     }
-    // (3) Settle: confirmed Blacksmith claims whose runs are
-    // terminal convert the reservation to actual use.
+    // (3) Settle confirmed Blacksmith claims whose runs are terminal
+    // and convert their reservation to actual use.
     let done = t.query_objs(
         "SELECT handle, surface, run_id, est_minutes, budget_month \
         FROM placement_claims WHERE state = 'confirmed' AND kind = 'blacksmith' \
@@ -927,10 +1145,21 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
     match done {
         Ok(rows) => {
             for row in rows {
-                let handle = row.get("handle").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let handle = row
+                    .get("handle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let surface = row
+                    .get("surface")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let run_id = row.get("run_id").and_then(|v| v.as_i64()).unwrap_or(0);
-                let est = row.get("est_minutes").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let est = row
+                    .get("est_minutes")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
                 let bmonth = row
                     .get("budget_month")
                     .and_then(|v| v.as_str())
@@ -942,12 +1171,20 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                 }
                 match gh.run_actual_minutes(&repo, run_id) {
                     Ok(Some(actual)) => {
-                        let step: Result<(), TErr> = (|| {
-                            t.exec(
+                        let step: Result<bool, TErr> = (|| {
+                            let changed = t.exec(
                                 "UPDATE placement_claims SET state = 'settled', updated_at = ? \
-                                WHERE handle = ?",
-                                &[Arg::Text(now.to_string()), Arg::Text(handle.clone())],
+                                WHERE handle = ? AND state = 'confirmed' AND kind = 'blacksmith' \
+                                AND run_id = ?",
+                                &[
+                                    Arg::Text(now.to_string()),
+                                    Arg::Text(handle.clone()),
+                                    Arg::Int(run_id),
+                                ],
                             )?;
+                            if changed.affected == 0 {
+                                return Ok(false);
+                            }
                             t.exec(
                                 "UPDATE placement_budgets \
                                 SET reserved_minutes = CASE WHEN reserved_minutes > ? \
@@ -963,10 +1200,11 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                                     Arg::Text(surface.clone()),
                                 ],
                             )?;
-                            Ok(())
+                            Ok(true)
                         })();
                         match step {
-                            Ok(()) => settled += 1,
+                            Ok(true) => settled += 1,
+                            Ok(false) => {}
                             Err(e) => errors.push(json!(format!("settle {handle}: {e}"))),
                         }
                     }
@@ -976,6 +1214,83 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             }
         }
         Err(e) => errors.push(json!(format!("settle scan: {e}"))),
+    }
+    // Confirmed GitHub claims are released only after a complete owner
+    // live-list read and a correlated successful terminal detail read.
+    // Live IDs need no detail call; a run absent from a complete list
+    // is checked directly to distinguish a stale list from completion.
+    let gh_done = t.query_objs(
+        "SELECT handle, owner, surface, run_id FROM placement_claims \
+        WHERE state = 'confirmed' AND kind = 'github-actions' AND run_id IS NOT NULL \
+        ORDER BY updated_at, handle LIMIT ?",
+        &[Arg::Int(MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP)],
+        &[],
+    );
+    match gh_done {
+        Ok(rows) => {
+            for row in rows {
+                let handle = row.get("handle").and_then(|v| v.as_str()).unwrap_or("");
+                let owner = row.get("owner").and_then(|v| v.as_str()).unwrap_or("");
+                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("");
+                let Some(run_id) = row.get("run_id").and_then(|v| v.as_i64()) else {
+                    continue;
+                };
+                // Rotate every examined row, even when live or inconclusive:
+                // otherwise the same first 50 claims starve all later rows.
+                // This is observation bookkeeping, not terminal evidence.
+                if let Err(e) = t.exec(
+                    "UPDATE placement_claims SET updated_at = ? \
+                    WHERE handle = ? AND state = 'confirmed' AND kind = 'github-actions' \
+                    AND owner = ? AND surface = ? AND run_id = ?",
+                    &[
+                        Arg::Text(now.to_string()),
+                        Arg::Text(handle.to_string()),
+                        Arg::Text(owner.to_string()),
+                        Arg::Text(surface.to_string()),
+                        Arg::Int(run_id),
+                    ],
+                ) {
+                    errors.push(json!(format!("observe {handle}: {e}")));
+                    continue;
+                }
+                let Some(live) = live_by_owner.get(owner) else {
+                    // The owner refresh failed or was incomplete.
+                    continue;
+                };
+                if live.contains(&run_id) {
+                    continue;
+                }
+                let repo = coord_surface_repo(&registry, surface);
+                if repo.is_empty() {
+                    continue;
+                }
+                match gh.run_state(&repo, run_id) {
+                    Ok(CoordRunState::Succeeded) => {
+                        match t.exec(
+                            "UPDATE placement_claims SET state = 'released', updated_at = ? \
+                            WHERE handle = ? AND owner = ? AND surface = ? \
+                            AND state = 'confirmed' AND kind = 'github-actions' AND run_id = ?",
+                            &[
+                                Arg::Text(now.to_string()),
+                                Arg::Text(handle.to_string()),
+                                Arg::Text(owner.to_string()),
+                                Arg::Text(surface.to_string()),
+                                Arg::Int(run_id),
+                            ],
+                        ) {
+                            Ok(changed) if changed.affected == 1 => github_released += 1,
+                            Ok(_) => {}
+                            Err(e) => errors.push(json!(format!("release {handle}: {e}"))),
+                        }
+                    }
+                    Ok(
+                        CoordRunState::Live | CoordRunState::OtherTerminal | CoordRunState::Unknown,
+                    ) => {}
+                    Err(e) => errors.push(json!(format!("run {repo}/{run_id}: {e}"))),
+                }
+            }
+        }
+        Err(e) => errors.push(json!(format!("github terminal scan: {e}"))),
     }
     // (4) Recompute: claims_active from the claims table, so a
     // crashed or partitioned broker heals instead of leaking
@@ -990,34 +1305,35 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             &[],
         );
         let active: i64 = match rows {
-            Ok(rs) => {
-                rs.iter()
-                    .filter(|r| {
-                        let st = r.get("state").and_then(|v| v.as_str()).unwrap_or("");
-                        if st == "claimed" || st == "granted" {
-                            return true;
-                        }
-                        if st != "confirmed" {
-                            return false;
-                        }
-                        match r.get("run_id").and_then(|v| v.as_i64()) {
-                            Some(id) => !live.contains(&id),
-                            None => true,
-                        }
-                    })
-                    .count() as i64
-            }
+            Ok(rs) => rs
+                .iter()
+                .filter(|r| {
+                    let st = r.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                    if st == "claimed" || st == "granted" {
+                        return true;
+                    }
+                    if st != "confirmed" {
+                        return false;
+                    }
+                    match r.get("run_id").and_then(|v| v.as_i64()) {
+                        Some(id) => !live.contains(&id),
+                        None => true,
+                    }
+                })
+                .count() as i64,
             Err(e) => {
                 errors.push(json!(format!("recompute {owner}: {e}")));
                 continue;
             }
         };
         if let Err(e) = t.exec(
-            "UPDATE placement_owner_state SET claims_active = ?, updated_at = ? WHERE owner = ?",
+            "UPDATE placement_owner_state SET claims_active = ?, updated_at = ? \
+            WHERE owner = ? AND claims_active IS NOT ?",
             &[
                 Arg::Int(active),
                 Arg::Text(now.to_string()),
                 Arg::Text(owner.clone()),
+                Arg::Int(active),
             ],
         ) {
             errors.push(json!(format!("recompute {owner}: {e}")));
@@ -1037,7 +1353,10 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                     break;
                 }
             };
-            let occupancy = view.get("occupancy").and_then(|v| v.as_i64()).unwrap_or(i64::MAX);
+            let occupancy = view
+                .get("occupancy")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(i64::MAX);
             if occupancy >= cap {
                 break;
             }
@@ -1060,10 +1379,25 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                     break;
                 }
             };
-            let handle = head.get("handle").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let surface = head.get("surface").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let kind = head.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let est = head.get("est_minutes").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let handle = head
+                .get("handle")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let surface = head
+                .get("surface")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let kind = head
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let est = head
+                .get("est_minutes")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
             let bmonth = head
                 .get("budget_month")
                 .and_then(|v| v.as_str())
@@ -1097,8 +1431,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             let grant_at = coord_parse_iso(now)
                 .map(|base| coord_iso_from_epoch(base + GRANT_TTL_SECS))
                 .unwrap_or_else(|| now.to_string());
-            let step: Result<(), TErr> = (|| {
-                t.exec(
+            let step: Result<bool, TErr> = (|| {
+                let changed = t.exec(
                     "UPDATE placement_claims SET state = 'granted', expires_at = ?, \
                     updated_at = ? WHERE handle = ? AND state = 'queued'",
                     &[
@@ -1107,15 +1441,34 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                         Arg::Text(handle.clone()),
                     ],
                 )?;
+                if changed.affected == 0 {
+                    // Another sweep won the queued->granted transition. Undo
+                    // only the budget reservation made by this losing attempt.
+                    if kind == "blacksmith" && !bmonth.is_empty() && bmonth == month {
+                        t.exec(
+                            "UPDATE placement_budgets \
+                            SET reserved_minutes = MAX(0, reserved_minutes - ?), updated_at = ? \
+                            WHERE month = ? AND surface = ?",
+                            &[
+                                Arg::Float(est),
+                                Arg::Text(now.to_string()),
+                                Arg::Text(bmonth.clone()),
+                                Arg::Text(surface.clone()),
+                            ],
+                        )?;
+                    }
+                    return Ok(false);
+                }
                 t.exec(
                     "UPDATE placement_owner_state SET claims_active = claims_active + 1, \
                     updated_at = ? WHERE owner = ?",
                     &[Arg::Text(now.to_string()), Arg::Text(owner.clone())],
                 )?;
-                Ok(())
+                Ok(true)
             })();
             match step {
-                Ok(()) => granted += 1,
+                Ok(true) => granted += 1,
+                Ok(false) => break,
                 Err(e) => {
                     errors.push(json!(format!("grant {handle}: {e}")));
                     break;
@@ -1123,12 +1476,21 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             }
         }
     }
+    let claim_state_age_counts = match coordinator_claim_state_age_counts(t, now) {
+        Ok(counts) => counts,
+        Err(e) => {
+            errors.push(json!(format!("claim state/age counts: {e}")));
+            Value::Null
+        }
+    };
     json!({
         "ok": true,
         "refreshed": refreshed,
         "expired": expired,
         "settled": settled,
+        "github_released": github_released,
         "granted": granted,
+        "claim_state_age_counts": claim_state_age_counts,
         "errors": errors,
     })
 }
@@ -1245,11 +1607,11 @@ mod placement_coord_tests {
                                 // hrana floats arrive as JSON numbers;
                                 // stringified mirrors arrive as strings.
                                 Some("float") => rusqlite::types::Value::Real(
-                                    a.get("value").and_then(|v| {
-                                        v.as_f64().or_else(|| {
-                                            v.as_str()?.parse::<f64>().ok()
+                                    a.get("value")
+                                        .and_then(|v| {
+                                            v.as_f64().or_else(|| v.as_str()?.parse::<f64>().ok())
                                         })
-                                    }).unwrap_or(0.0),
+                                        .unwrap_or(0.0),
                                 ),
                                 _ => rusqlite::types::Value::Null,
                             });
@@ -1270,7 +1632,9 @@ mod placement_coord_tests {
             Integer(i) => json!({"type": "integer", "value": i.to_string()}),
             Real(f) => json!({"type": "float", "value": f}),
             Text(s) => json!({"type": "text", "value": String::from_utf8_lossy(s)}),
-            Blob(b) => json!({"type": "blob", "value": b.iter().map(|x| format!("{x:02x}")).collect::<String>()}),
+            Blob(b) => {
+                json!({"type": "blob", "value": b.iter().map(|x| format!("{x:02x}")).collect::<String>()})
+            }
         }
     }
 
@@ -1282,7 +1646,10 @@ mod placement_coord_tests {
         let is_query = sql.trim_start().to_ascii_uppercase().starts_with("SELECT");
         if !is_query {
             let head = sql.trim_start().to_ascii_uppercase();
-            if head.starts_with("BEGIN") || head.starts_with("COMMIT") || head.starts_with("ROLLBACK") {
+            if head.starts_with("BEGIN")
+                || head.starts_with("COMMIT")
+                || head.starts_with("ROLLBACK")
+            {
                 return match conn.execute_batch(sql) {
                     Ok(()) => json!({"type": "ok", "response": {"type": "execute", "result": {
                         "cols": [], "rows": [], "affected_row_count": 0, "last_insert_rowid": null}}}),
@@ -1374,6 +1741,71 @@ mod placement_coord_tests {
         assert_eq!(st["claim"]["state"], "queued", "{st}");
     }
 
+    /// Proof-bar test 1 (#15594/1): two threads race the last
+    /// fleet-org slot through the real gate path — one shared
+    /// backend, barrier-released together so both gate UPDATEs
+    /// are in flight at once. Exactly one wins `claimed`, the
+    /// other waits `queued`: the slot gate is a single
+    /// conditional UPDATE, so the loser's counter never moves.
+    /// The sequential cap test above cannot show this; the
+    /// name-invariant oracle (one claimed + one queued across
+    /// the two handles, owner back at cap) pins the atomicity.
+    #[test]
+    fn slot_gate_last_slot_race_single_winner() {
+        use std::sync::Barrier;
+        let t = fake_backend();
+        for i in 0..19 {
+            let out = claim(&t, &format!("race-seed-{i:02}"), "fleet-org", json!({}));
+            assert_eq!(out["status"], "claimed", "{i}: {out}");
+        }
+        let barrier = Barrier::new(2);
+        let (ra, rb) = std::thread::scope(|s| {
+            let ta = s.spawn(|| {
+                barrier.wait();
+                claim(&t, "race-a", "fleet-org", json!({"seat": "seat-a"}))
+            });
+            let tb = s.spawn(|| {
+                barrier.wait();
+                claim(&t, "race-b", "fleet-org", json!({"seat": "seat-b"}))
+            });
+            (ta.join().unwrap(), tb.join().unwrap())
+        });
+        assert_eq!(ra["ok"], true, "{ra}");
+        assert_eq!(rb["ok"], true, "{rb}");
+        let mut statuses = [ra["status"].clone(), rb["status"].clone()];
+        statuses.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        assert_eq!(statuses, [json!("claimed"), json!("queued")], "{ra} {rb}");
+        // The winner holds the last slot and the loser waits:
+        // both rows resolve from either seat, and the owner is
+        // back at cap with nothing left to grant.
+        let winner = if ra["status"] == "claimed" {
+            "race-a"
+        } else {
+            "race-b"
+        };
+        let loser = if winner == "race-a" {
+            "race-b"
+        } else {
+            "race-a"
+        };
+        let w = verb_placement_claim_status(&t, &json!({"handle": winner}));
+        assert_eq!(w["found"], true, "{w}");
+        assert_eq!(w["claim"]["state"], "claimed", "{w}");
+        let l = verb_placement_claim_status(&t, &json!({"handle": loser}));
+        assert_eq!(l["found"], true, "{l}");
+        assert_eq!(l["claim"]["state"], "queued", "{l}");
+        let load = verb_placement_load(&t, &json!({}));
+        let dt = load["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["owner"] == "developing-today")
+            .cloned()
+            .unwrap();
+        assert_eq!(dt["claims_active"], 20, "{load}");
+        assert_eq!(dt["occupancy"], 20, "{load}");
+    }
+
     /// Test 2: the Blacksmith budget refuses terminally once spent,
     /// and settling converts a reservation to use. Budget is 3000
     /// free min/mo: reserve 2000, a second 2000 refuses with no
@@ -1403,10 +1835,7 @@ mod placement_coord_tests {
         // Confirm then settle at 500 actual minutes.
         let c = verb_placement_confirm(&t, &json!({"handle": "bs-a", "run_id": 7}));
         assert_eq!(c["confirmed"], true, "{c}");
-        let r = verb_placement_release(
-            &t,
-            &json!({"handle": "bs-a", "actual_minutes": 500.0}),
-        );
+        let r = verb_placement_release(&t, &json!({"handle": "bs-a", "actual_minutes": 500.0}));
         assert_eq!(r["state"], "settled", "{r}");
         assert_eq!(r["actual_minutes"], 500.0, "{r}");
         // 500 used + 2500 estimate fits; 2600 does not.
@@ -1424,6 +1853,96 @@ mod placement_coord_tests {
             json!({"est_minutes": 2600.0, "allow_paid": 0.0}),
         );
         assert_eq!(e["status"], "refused", "{e}");
+    }
+
+    /// Proof-bar test 2 (#15594/2): the sweep refreshes the true
+    /// view from nonzero GitHub counts, and admission gates on
+    /// the full occupancy — not just the claims half. FakeGh
+    /// reports developing-today/fleet at (5, 3) and
+    /// developing-today/code at (2, 1): 7 running + 4 queued
+    /// across the owner's two runner hosts. Nine held claims
+    /// fill the cap of 20, so a zero-coverage seat (seat-9,
+    /// never seen before) queues; the load verb returns the
+    /// exact counts to that seat; freeing one slot and sweeping
+    /// grants the waiter FIFO; draining the rest admits again.
+    #[test]
+    fn gh_seeded_load_gates_queues_then_drains() {
+        let t = fake_backend();
+        let gh = FakeGh {
+            loads: HashMap::from([
+                ("developing-today/fleet".to_string(), (5, 3)),
+                ("developing-today/code".to_string(), (2, 1)),
+            ]),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+        for i in 0..9 {
+            let out = claim(&t, &format!("gh{i:02}"), "fleet-org", json!({}));
+            assert_eq!(out["status"], "claimed", "{i}: {out}");
+        }
+        let now = now_iso();
+        let sum = coordinator_sweep(&t, &gh, &now);
+        assert_eq!(sum["ok"], true, "{sum}");
+        assert_eq!(sum["refreshed"], 3, "{sum}");
+        assert_eq!(sum["granted"], 0, "{sum}");
+        assert!(sum["errors"].as_array().unwrap().is_empty(), "{sum}");
+        // 7 running + 4 queued + 9 held = cap 20: the next
+        // claim, from a seat with no history, waits.
+        let w = claim(&t, "gh-full", "fleet-org", json!({"seat": "seat-9"}));
+        assert_eq!(w["status"], "queued", "{w}");
+        assert_eq!(w["position"], 1, "{w}");
+        // The load verb answers the full shape to that
+        // zero-coverage seat: exact GitHub counts included.
+        let load = verb_placement_load(&t, &json!({"seat": "seat-9"}));
+        let dt = load["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["owner"] == "developing-today")
+            .cloned()
+            .unwrap();
+        assert_eq!(dt["cap"], 20, "{load}");
+        assert_eq!(dt["gh_running"], 7, "{load}");
+        assert_eq!(dt["gh_queued"], 4, "{load}");
+        assert_eq!(dt["claims_active"], 9, "{load}");
+        assert_eq!(dt["occupancy"], 20, "{load}");
+        // One slot frees: the sweep grants exactly the waiter.
+        let r = verb_placement_release(&t, &json!({"handle": "gh00"}));
+        assert_eq!(r["state"], "released", "{r}");
+        let sum2 = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(sum2["ok"], true, "{sum2}");
+        assert_eq!(sum2["granted"], 1, "{sum2}");
+        assert!(sum2["errors"].as_array().unwrap().is_empty(), "{sum2}");
+        let g = verb_placement_claim_status(&t, &json!({"handle": "gh-full"}));
+        assert_eq!(g["claim"]["state"], "granted", "{g} {sum2}");
+        assert_eq!(g["owner_load"]["claims_active"], 9, "{g} {sum2}");
+        // Drain: release every held slot and the grant; the next
+        // claim admits and the owner shows only GitHub load.
+        for i in 1..9 {
+            let rr = verb_placement_release(&t, &json!({"handle": format!("gh{i:02}")}));
+            assert_eq!(rr["state"], "released", "{i}: {rr}");
+        }
+        let rg = verb_placement_release(&t, &json!({"handle": "gh-full"}));
+        assert_eq!(rg["state"], "released", "{rg}");
+        let sum3 = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(sum3["granted"], 0, "{sum3}");
+        let load2 = verb_placement_load(&t, &json!({}));
+        let dt2 = load2["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["owner"] == "developing-today")
+            .cloned()
+            .unwrap();
+        assert_eq!(dt2["claims_active"], 0, "{load2}");
+        assert_eq!(dt2["occupancy"], 11, "{load2}");
+        let n = claim(&t, "gh-next", "fleet-org", json!({}));
+        assert_eq!(n["status"], "claimed", "{n}");
+        assert_eq!(n["owner_load"]["occupancy"], 12, "{n}");
     }
 
     /// Test 3: confirm/release close the loop and free the slot.
@@ -1479,7 +1998,11 @@ mod placement_coord_tests {
     struct FakeGh {
         loads: HashMap<String, (i64, i64)>,
         live: HashMap<String, Vec<i64>>,
+        live_errors: HashMap<String, String>,
+        run_states: HashMap<(String, i64), CoordRunState>,
+        run_errors: HashMap<(String, i64), String>,
         terminal: HashMap<(String, i64), f64>,
+        run_calls: Mutex<Vec<i64>>,
     }
 
     impl CoordGh for FakeGh {
@@ -1487,11 +2010,344 @@ mod placement_coord_tests {
             Ok(self.loads.get(repo).copied().unwrap_or((0, 0)))
         }
         fn live_run_ids(&self, repo: &str) -> Result<Vec<i64>, String> {
+            if let Some(error) = self.live_errors.get(repo) {
+                return Err(error.clone());
+            }
             Ok(self.live.get(repo).cloned().unwrap_or_default())
+        }
+        fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String> {
+            self.run_calls.lock().unwrap().push(run_id);
+            let key = (repo.to_string(), run_id);
+            if let Some(error) = self.run_errors.get(&key) {
+                return Err(error.clone());
+            }
+            Ok(self
+                .run_states
+                .get(&key)
+                .copied()
+                .unwrap_or(CoordRunState::Unknown))
         }
         fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String> {
             Ok(self.terminal.get(&(repo.to_string(), run_id)).copied())
         }
+    }
+
+    fn seed_confirmed_github_with_waiter(t: &TursoBackend, run_id: i64) {
+        for i in 0..20 {
+            let handle = format!("gh-held-{i:02}");
+            let out = claim(t, &handle, "fleet-org", json!({}));
+            assert_eq!(out["status"], "claimed", "{i}: {out}");
+            if i == 0 {
+                let confirmed =
+                    verb_placement_confirm(t, &json!({"handle": handle, "run_id": run_id}));
+                assert_eq!(confirmed["state"], "confirmed", "{confirmed}");
+            }
+        }
+        let queued = claim(t, "gh-waiter", "fleet-org", json!({}));
+        assert_eq!(queued["status"], "queued", "{queued}");
+        let younger = claim(t, "gh-waiter-younger", "fleet-org", json!({}));
+        assert_eq!(younger["status"], "queued", "{younger}");
+        // Oracle: deterministic FIFO ages, independent of wall-clock resolution.
+        t.exec(
+            "UPDATE placement_claims SET created_at = ? WHERE handle = 'gh-waiter'",
+            &[Arg::Text("2020-01-01T00:00:00Z".to_string())],
+        )
+        .unwrap();
+    }
+
+    fn confirmed_state(t: &TursoBackend, handle: &str) -> String {
+        verb_placement_claim_status(t, &json!({"handle": handle}))["claim"]["state"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn coordinator_sweep_bounded_scan_rotates_past_fifty_unknown_claims() {
+        // Oracle: two bounded passes must reach the 51st row even while
+        // the first 50 remain unresolved. Each pass reads at most 50 details.
+        let t = fake_backend();
+        let now = now_iso();
+        let old = coord_iso_from_epoch(coord_parse_iso(&now).unwrap() - 10);
+        for id in 1..=51 {
+            t.exec(
+                "INSERT INTO placement_claims \
+                (handle, owner, surface, kind, seat, state, run_id, created_at, updated_at) \
+                VALUES (?, 'developing-today', 'fleet-org', 'github-actions', 'test', 'confirmed', ?, ?, ?)",
+                &[
+                    Arg::Text(format!("rotate-{id:03}")),
+                    Arg::Int(id),
+                    Arg::Text(old.clone()),
+                    Arg::Text(old.clone()),
+                ],
+            ).unwrap();
+        }
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, 51), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+        let first = coordinator_sweep(&t, &gh, &now);
+        assert_eq!(first["github_released"], 0, "{first}");
+        assert_eq!(gh.run_calls.lock().unwrap().len(), 50);
+        gh.run_calls.lock().unwrap().clear();
+        let later = coord_iso_from_epoch(coord_parse_iso(&now).unwrap() + 1);
+        let second = coordinator_sweep(&t, &gh, &later);
+        assert_eq!(second["github_released"], 1, "{second}");
+        assert!(gh.run_calls.lock().unwrap().contains(&51));
+        assert!(gh.run_calls.lock().unwrap().len() <= 50);
+        assert_eq!(confirmed_state(&t, "rotate-051"), "released");
+        assert_eq!(confirmed_state(&t, "rotate-001"), "confirmed");
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_success_releases_once_and_grants_fifo() {
+        let t = fake_backend();
+        let run_id = 7001;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+
+        let first = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(first["github_released"], 1, "{first}");
+        assert_eq!(first["granted"], 1, "{first}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+
+        let second = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(second["github_released"], 0, "{second}");
+        assert_eq!(second["granted"], 0, "{second}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+    }
+
+    #[test]
+    fn coordinator_sweep_concurrent_terminal_passes_release_and_grant_once() {
+        let t = std::sync::Arc::new(fake_backend());
+        let run_id = 7050;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = std::sync::Arc::new(FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        });
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let t = t.clone();
+                let gh = gh.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    coordinator_sweep(&t, gh.as_ref(), &now_iso())
+                })
+            })
+            .collect();
+        barrier.wait();
+        let summaries: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| s["github_released"].as_i64().unwrap())
+                .sum::<i64>(),
+            1,
+            "{summaries:?}"
+        );
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| s["granted"].as_i64().unwrap())
+                .sum::<i64>(),
+            1,
+            "{summaries:?}"
+        );
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        let load = verb_placement_load(&t, &json!({}));
+        let owner = load["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["owner"] == "developing-today")
+            .unwrap();
+        assert_eq!(owner["claims_active"], 20, "{load}");
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_live_and_uncertain_states_keep_reservation() {
+        for state in [
+            CoordRunState::Live,
+            CoordRunState::OtherTerminal,
+            CoordRunState::Unknown,
+        ] {
+            let t = fake_backend();
+            let run_id = 7100;
+            seed_confirmed_github_with_waiter(&t, run_id);
+            let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+            let gh = FakeGh {
+                loads: HashMap::new(),
+                live: HashMap::new(),
+                live_errors: HashMap::new(),
+                run_states: HashMap::from([((repo, run_id), state)]),
+                run_errors: HashMap::new(),
+                terminal: HashMap::new(),
+                run_calls: Mutex::new(Vec::new()),
+            };
+            let summary = coordinator_sweep(&t, &gh, &now_iso());
+            assert_eq!(summary["github_released"], 0, "{state:?}: {summary}");
+            assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+            assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        }
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_partial_live_list_and_detail_errors_keep_reservation() {
+        let t = fake_backend();
+        let run_id = 7200;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let registry = coord_registry().unwrap();
+        let repo = coord_surface_repo(&registry, "fleet-org");
+        let owner_repo = coord_hosts(&registry)["developing-today"][0].clone();
+        let mut gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::from([(owner_repo, "partial GitHub live-list read".to_string())]),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::from([((repo, run_id), "GitHub detail unavailable".to_string())]),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+
+        let summary = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(summary["github_released"], 0, "{summary}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert!(
+            !summary["errors"].as_array().unwrap().is_empty(),
+            "{summary}"
+        );
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+        // Independently exercise a detail error after a complete list.
+        gh.live_errors.clear();
+        let failed_detail = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+        assert_eq!(failed_detail["github_released"], 0, "{failed_detail}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_run_lifecycle_releases_once_and_grants_fifo() {
+        let t = fake_backend();
+        let run_id = 7300;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let registry = coord_registry().unwrap();
+        let repo = coord_surface_repo(&registry, "fleet-org");
+        let mut gh = FakeGh {
+            // A complete live snapshot plus (running=0, queued=1) models the
+            // queued observation after the client has stopped polling.
+            loads: HashMap::from([(repo.clone(), (0, 1))]),
+            live: HashMap::from([(repo.clone(), vec![run_id])]),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Live)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+
+        let queued = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(queued["github_released"], 0, "{queued}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // The next complete snapshot observes the same run executing. The
+        // coordinator still trusts live-list membership and does not poll a
+        // client or ask for terminal detail.
+        gh.loads.insert(repo.clone(), (1, 0));
+        let running = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(running["github_released"], 0, "{running}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // After the run leaves the complete live snapshot, successful
+        // terminal detail releases exactly once and advances the oldest
+        // waiter, leaving the younger waiter queued.
+        gh.loads.insert(repo.clone(), (0, 0));
+        gh.live.clear();
+        gh.run_states
+            .insert((repo.clone(), run_id), CoordRunState::Succeeded);
+        let terminal = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(terminal["github_released"], 1, "{terminal}");
+        assert_eq!(terminal["granted"], 1, "{terminal}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+
+        let repeated = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(repeated["github_released"], 0, "{repeated}");
+        assert_eq!(repeated["granted"], 0, "{repeated}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+    }
+
+    /// The fixed-clock oracle pins every inclusive lower bucket edge,
+    /// malformed timestamp handling, and zero-filled state/age cells.
+    #[test]
+    fn coordinator_claim_state_age_counts() {
+        let t = fake_backend();
+        for (handle, state, created_at) in [
+            ("age-fresh", "claimed", "2026-12-13T00:55:01Z"),
+            ("age-5m", "queued", "2026-12-13T00:55:00Z"),
+            ("age-30m", "granted", "2026-12-13T00:30:00Z"),
+            ("age-2h", "confirmed", "2026-12-12T23:00:00Z"),
+            ("age-invalid", "released", "not-a-timestamp"),
+        ] {
+            let sql = format!(
+                "INSERT INTO placement_claims (handle, owner, surface, kind, seat, state, est_minutes, created_at, updated_at) VALUES ('{handle}', 'developing-today', 'fleet-org', 'github-actions', 'test-seat', '{state}', 1, '{created_at}', '2026-12-13T01:00:00Z')"
+            );
+            t.exec(&sql, &[]).unwrap();
+        }
+
+        let counts = super::coordinator_claim_state_age_counts(&t, "2026-12-13T01:00:00Z").unwrap();
+        assert_eq!(counts["sampled_claims"], 5, "{counts}");
+        assert_eq!(counts["truncated"], false, "{counts}");
+        assert_eq!(counts["counts"]["claimed"]["lt_5m"], 1, "{counts}");
+        assert_eq!(counts["counts"]["queued"]["5m_to_30m"], 1, "{counts}");
+        assert_eq!(counts["counts"]["granted"]["30m_to_2h"], 1, "{counts}");
+        assert_eq!(counts["counts"]["confirmed"]["gte_2h"], 1, "{counts}");
+        assert_eq!(counts["counts"]["released"]["unknown"], 1, "{counts}");
+        assert_eq!(counts["counts"]["claimed"]["gte_2h"], 0, "{counts}");
+        assert_eq!(counts["counts"]["settled"]["lt_5m"], 0, "{counts}");
+        assert_eq!(counts["bucket_boundaries_seconds"]["5m_to_30m"][0], 300);
+        assert_eq!(counts["bucket_boundaries_seconds"]["30m_to_2h"][0], 1800);
     }
 
     /// Test 4: saturation queues, and the sweep grants FIFO as
@@ -1516,7 +2372,11 @@ mod placement_coord_tests {
         let gh = FakeGh {
             loads: HashMap::new(),
             live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
         let now = now_iso();
         let sum = coordinator_sweep(&t, &gh, &now);
@@ -1525,13 +2385,20 @@ mod placement_coord_tests {
         assert_eq!(sum["expired"], 0, "{sum}");
         assert_eq!(sum["settled"], 0, "{sum}");
         assert_eq!(sum["granted"], 1, "{sum}");
+        assert!(
+            sum["claim_state_age_counts"]["counts"]["claimed"].is_object(),
+            "{sum}"
+        );
         assert!(sum["errors"].as_array().unwrap().is_empty(), "{sum}");
         // Exactly the older waiter holds the grant; the younger
         // still waits. The grant resolves cross-seat (the status
         // verb carries no seat — any seat reads the same row).
         let g1 = verb_placement_claim_status(&t, &json!({"handle": "sq-1"}));
         assert_eq!(g1["claim"]["state"], "granted", "{g1}");
-        assert!(g1["claim"]["expires_at"].as_str().unwrap() > now.as_str(), "{g1}");
+        assert!(
+            g1["claim"]["expires_at"].as_str().unwrap() > now.as_str(),
+            "{g1}"
+        );
         let g2 = verb_placement_claim_status(&t, &json!({"handle": "sq-2"}));
         assert_eq!(g2["claim"]["state"], "queued", "{g2}");
         // A stale held slot (TTL lapsed) expires on the next pass

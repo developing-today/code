@@ -6,7 +6,7 @@
 //! One schema, two subjects: a world announcement carries an iroh
 //! endpoint (node id + relay hint, never a raw IP/port); a program
 //! announcement replaces the endpoint with a content hash. The whole
-//! signed packet is CBOR and must fit the BEP44 budget
+//! signed packet is CBOR and must fit the pkarr packet budget
 //! ([`MAX_PACKET_BYTES`]); the field caps keep a sane packet under
 //! ~800 bytes. Signing follows the envelope machinery's pattern
 //! (#1069): the signature covers the canonical body encoding and
@@ -32,8 +32,12 @@ pub const MAX_RELAY_CHARS: usize = 200;
 /// Maximum announcement lifetime: 7 days, in seconds (design
 /// section 3 — expired announcements are void, not stale).
 pub const MAX_LIFETIME_SECONDS: u64 = 7 * 24 * 60 * 60;
-/// The BEP44 value budget for the whole signed packet, in bytes.
-pub const MAX_PACKET_BYTES: usize = 1_000;
+/// The budget for the whole signed packet, in bytes: the largest
+/// payload one pkarr DNS packet can carry (1000 bytes, less the
+/// `_ida.<z32>` TXT record framing; #10706,
+/// [`crate::announcement_pkarr`]). Anything `to_bytes` accepts can
+/// therefore be published.
+pub const MAX_PACKET_BYTES: usize = 915;
 
 /// Coarse occupancy (design section 3, Q1): exact counts are a
 /// privacy leak and the runtime does not track them.
@@ -116,6 +120,19 @@ pub struct Announcement {
     /// The BEP44 sequence: monotone per world key. A lower-or-equal
     /// seq never replaces a higher one.
     pub seq: u64,
+    /// Optional binding to the world's pre-join facts record
+    /// (#18843, IDEA-0479): the blake3 hash of the facts record's
+    /// canonical encoding, so a listing can point at its facts
+    /// without embedding them (#18855, IDEA-0512). Absent on
+    /// announcements issued before the binding existed — the field
+    /// is omitted from the canonical encoding when `None`, so
+    /// pre-binding bodies and signatures are byte-identical.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "byte_array_opt"
+    )]
+    pub facts_hash: Option<[u8; 32]>,
 }
 
 impl Announcement {
@@ -280,7 +297,7 @@ impl SignedAnnouncement {
     }
 
     /// The signed packet: CBOR of the whole signed object, held to
-    /// the BEP44 budget.
+    /// the pkarr packet budget.
     ///
     /// # Errors
     ///
@@ -293,7 +310,7 @@ impl SignedAnnouncement {
             .encode();
         if bytes.len() > MAX_PACKET_BYTES {
             bail!(
-                "signed announcement is {} bytes, over the {MAX_PACKET_BYTES}-byte BEP44 budget",
+                "signed announcement is {} bytes, over the {MAX_PACKET_BYTES}-byte pkarr budget",
                 bytes.len()
             );
         }
@@ -311,7 +328,7 @@ impl SignedAnnouncement {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_PACKET_BYTES {
             bail!(
-                "signed announcement is {} bytes, over the {MAX_PACKET_BYTES}-byte BEP44 budget",
+                "signed announcement is {} bytes, over the {MAX_PACKET_BYTES}-byte pkarr budget",
                 bytes.len()
             );
         }
@@ -394,6 +411,64 @@ pub(crate) mod byte_array {
     }
 }
 
+/// Serde for an optional fixed byte array as a CBOR byte string,
+/// for fields (like [`Announcement::facts_hash`]) that are omitted
+/// entirely when absent.
+pub(crate) mod byte_array_opt {
+    use serde::{Deserializer, Serializer, de::Visitor};
+
+    pub fn serialize<S, const N: usize>(
+        value: &Option<[u8; N]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        struct Bytes<'a, const M: usize>(&'a [u8; M]);
+        impl<const M: usize> serde::Serialize for Bytes<'_, M> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_bytes(self.0)
+            }
+        }
+        match value {
+            Some(bytes) => serializer.serialize_some(&Bytes(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D, const N: usize>(deserializer: D) -> Result<Option<[u8; N]>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_option(ByteArrayOptVisitor::<N>)
+    }
+
+    struct ByteArrayOptVisitor<const N: usize>;
+
+    impl<'de, const N: usize> Visitor<'de> for ByteArrayOptVisitor<N> {
+        type Value = Option<[u8; N]>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "an optional {N}-byte string")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            super::byte_array::deserialize(deserializer).map(Some)
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -449,6 +524,7 @@ mod tests {
             issued_at: ISSUED,
             expires_at: ISSUED + 3 * 24 * 60 * 60,
             seq: 41,
+            facts_hash: None,
         };
         (key, announcement)
     }
@@ -468,6 +544,7 @@ mod tests {
             issued_at: ISSUED,
             expires_at: ISSUED + 24 * 60 * 60,
             seq: 1,
+            facts_hash: None,
         };
         (key, announcement)
     }
@@ -505,6 +582,39 @@ mod tests {
         let decoded = SignedAnnouncement::from_bytes(&signed.to_bytes().unwrap()).unwrap();
         assert_eq!(decoded, signed);
         decoded.verify_at(ISSUED + 60).unwrap();
+    }
+
+    #[test]
+    fn legacy_packet_without_facts_hash_decodes_with_none() {
+        // The pre-binding KAT packet carries no facts_hash key; it
+        // must still decode, with the binding absent, and verify.
+        let packet: Vec<u8> = (0..WORLD_PACKET_HEX.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&WORLD_PACKET_HEX[i..i + 2], 16).unwrap())
+            .collect();
+        let decoded = SignedAnnouncement::from_bytes(&packet).unwrap();
+        assert_eq!(decoded.announcement.facts_hash, None);
+        decoded.verify().unwrap();
+    }
+
+    #[test]
+    fn facts_hash_binding_signs_verifies_and_round_trips() {
+        let (key, mut announcement) = world_announcement();
+        let facts_hash = *blake3::hash(b"pre-join facts record").as_bytes();
+        announcement.facts_hash = Some(facts_hash);
+        let signed = SignedAnnouncement::sign(&key, announcement).unwrap();
+        signed.verify().unwrap();
+        let decoded = SignedAnnouncement::from_bytes(&signed.to_bytes().unwrap()).unwrap();
+        assert_eq!(decoded, signed);
+        assert_eq!(decoded.announcement.facts_hash, Some(facts_hash));
+        // The binding is inside the signed body: swapping it breaks
+        // verification, exactly like tampering with any other field.
+        let mut tampered = signed.clone();
+        tampered.announcement.facts_hash = Some(*blake3::hash(b"other facts").as_bytes());
+        assert!(tampered.verify().is_err());
+        let mut stripped = signed;
+        stripped.announcement.facts_hash = None;
+        assert!(stripped.verify().is_err());
     }
 
     #[test]

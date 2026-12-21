@@ -175,10 +175,14 @@ type Options struct {
 	// TypeCheckOnError and TypeCheckOnUnsupported carry the caller's preflight policies.
 	TypeCheckOnError       string `json:"checkOnError,omitempty"`
 	TypeCheckOnUnsupported string `json:"checkOnUnsupported,omitempty"`
+	// CheckJs false suppresses JavaScript checking; absent takes the default.
+	CheckJs *bool `json:"checkJs,omitempty"`
 	// TypeCheckDefaulted says TypeCheck is on only because the
 	// caller's per-command default switched it on (#1868 point 4):
 	// the Deno-only notice is suppressed for a defaulted check.
 	TypeCheckDefaulted bool `json:"typecheckDefaulted,omitempty"`
+	// Compile is off, auto or always; empty takes the daemon's setting.
+	Compile string `json:"compile,omitempty"`
 	// Imports is off, report or prepare; empty takes the daemon's default.
 	Imports string `json:"imports,omitempty"`
 	// ImportsOnDynamic is warn, fail or ignore; empty takes the daemon's.
@@ -711,6 +715,7 @@ type Source interface {
 type Limits struct {
 	Timeout     time.Duration
 	Runtime     string
+	Compile     string
 	Permissions string
 	// Interpreter is the configured script.interpreter command line.
 	Interpreter string
@@ -734,6 +739,7 @@ type Limits struct {
 	Typecheck              string
 	TypeCheckOnError       string
 	TypeCheckOnUnsupported string
+	CheckJs                bool
 	Imports                string
 	ImportsOnDynamic       string
 	ImportsOnMissing       string
@@ -745,6 +751,10 @@ type Limits struct {
 	InterceptImages        bool
 	// StdoutLimit caps the stdout a Result returns (bytes); <= 0 is no cap.
 	StdoutLimit int64
+	// ResultBudget is script.resultBudget (#21058): an emitted or final
+	// value whose JSON is larger than this many bytes is spilled to an
+	// artifact and replaced by a SpilledResult envelope; <= 0 is off.
+	ResultBudget int64
 }
 
 // DefaultLimits are the built-in values, before any configuration.
@@ -752,6 +762,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		Timeout:         defaults.ExecTimeout,
 		Runtime:         "auto",
+		Compile:         "off",
 		Permissions:     defaults.Permissions,
 		CaptureConsole:  defaults.CaptureConsole,
 		Delivery:        defaults.ExecDelivery,
@@ -828,6 +839,17 @@ type Service struct {
 	// (daemon policy, CLI settings) stamps it here, the same way
 	// ModelMaxTokens is stamped.
 	ModelDefault string
+	// PromptModel is the prompt.model override (#1925): the model or
+	// profile a prompt hook that names no model asks for, ahead of
+	// ModelDefault. Stamped the same way ModelDefault is.
+	PromptModel string
+	// PromptAsk is the elicitation broker an ask prompt hook's
+	// question is raised through (#15809): it returns true only when
+	// the question was answered with approval. Nil means no broker
+	// is configured, and an ask question then goes unanswered —
+	// which refuses the run, fail-closed, the
+	// elicit.confirmDestructive precedent (unanswered refuses).
+	PromptAsk func(ctx context.Context, question string) (bool, error)
 	// Logs, when set, receives every record the script produced, for the
 	// durable log.
 	Logs func(logging.Record)
@@ -932,6 +954,20 @@ func (s *Service) resolveFile(req Request) (string, error) {
 }
 
 func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, error) {
+	return s.RunWithOutputWriters(ctx, req, sink, nil, nil)
+}
+
+// RunWithOutputWriters executes the same request as Run while mirroring the
+// runner's raw stdout and stderr to local writers. The daemon's legacy recipe
+// result still exposes those streams separately; they are not added to the
+// /v1/exec response schema.
+func (s *Service) RunWithOutputWriters(
+	ctx context.Context,
+	req Request,
+	sink Sink,
+	stdout io.Writer,
+	stderr io.Writer,
+) (*Result, error) {
 	if req.Source == "" && req.File == "" {
 		return nil, errors.New("exec: need source or a file")
 	}
@@ -986,6 +1022,10 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 	if opts.CaptureConsole != nil {
 		capture = *opts.CaptureConsole
 	}
+	checkJs := s.Limits.CheckJs
+	if opts.CheckJs != nil {
+		checkJs = *opts.CheckJs
+	}
 	ropts := runner.Options{
 		Source:                 req.Source,
 		File:                   req.File,
@@ -1006,8 +1046,10 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 		Permissions:            firstNonEmpty(opts.Permissions, s.Limits.Permissions),
 		CaptureConsole:         capture,
 		TypeCheck:              firstNonEmpty(opts.TypeCheck, s.Limits.Typecheck),
+		Compile:                firstNonEmpty(opts.Compile, s.Limits.Compile),
 		TypeCheckOnError:       firstNonEmpty(opts.TypeCheckOnError, s.Limits.TypeCheckOnError),
 		TypeCheckOnUnsupported: firstNonEmpty(opts.TypeCheckOnUnsupported, s.Limits.TypeCheckOnUnsupported),
+		CheckJs:                checkJs,
 		TypeCheckDefaulted:     opts.TypeCheck != "" && opts.TypeCheckDefaulted,
 		Imports:                firstNonEmpty(opts.Imports, s.Limits.Imports),
 		ImportsOnDynamic:       firstNonEmpty(opts.ImportsOnDynamic, s.Limits.ImportsOnDynamic),
@@ -1023,7 +1065,9 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 		// Explicitly not the daemon's standard input. A script run on
 		// somebody else's behalf reading the daemon's stdin would be reading
 		// whatever started the daemon.
-		Stdin: strings.NewReader(opts.Stdin),
+		Stdin:  strings.NewReader(opts.Stdin),
+		Stdout: stdout,
+		Stderr: stderr,
 	}
 	if req.RunID != "" || req.CallSettings != "" {
 		ropts.Env = map[string]string{}
@@ -1256,14 +1300,16 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 		// parsed. Discarding the rendering is right for a caller that wants
 		// the records as data.
 		ropts.Log = logging.NewWriter(io.Discard, logging.FormatText, slog.LevelDebug)
+		// Keep an error tail even when an internal caller also asks for the
+		// raw stream. A script that exits non-zero is not an error to the
+		// runner, so discarding stderr would leave its caller without the
+		// reason; mirroring preserves both the legacy stream and this
+		// service's bounded diagnostic.
+		stderr = &tailBuffer{limit: defaults.ExecStderrLimit}
 		if ropts.Stderr == nil {
-			// Kept, not discarded. A script that runs and exits non-zero is
-			// not an error to the runner, so nothing else fills in Error:
-			// discarding stderr left a caller with exitCode 1 and no way at
-			// all to find out why -- which is most of what /v1/exec exists
-			// to tell an agent.
-			stderr = &tailBuffer{limit: defaults.ExecStderrLimit}
 			ropts.Stderr = stderr
+		} else {
+			ropts.Stderr = io.MultiWriter(ropts.Stderr, stderr)
 		}
 	}
 
@@ -1293,8 +1339,27 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 			priorFinal(v)
 		}
 	}
+	// script.resultBudget (#21058): an emitted or final value over the
+	// budget is stored as an artifact and replaced by its envelope, so
+	// both the frame and the Result carry the small form.
+	spill := func(v json.RawMessage, name string) json.RawMessage {
+		out, meta, err := spillResult(s.Store, s.Limits.ResultBudget, v, name, runID, session)
+		if err != nil {
+			rec := LogRecord{Time: time.Now().Format(time.RFC3339Nano), Level: "warn", Message: err.Error()}
+			res.Logs = append(res.Logs, rec)
+			emitFrame(Frame{Type: FrameLog, Level: rec.Level, Message: rec.Message})
+		}
+		if meta != nil {
+			art := Artifact{Meta: *meta}
+			res.Artifacts = append(res.Artifacts, art)
+			frameArt := art
+			emitFrame(Frame{Type: FrameArtifact, Artifact: &frameArt})
+		}
+		return out
+	}
 	priorResult := ropts.OnResult
 	ropts.OnResult = func(v logging.Streamed) {
+		v.Value = spill(v.Value, fmt.Sprintf("emit-%d.json", len(res.Emits)+1))
 		res.Emits = append(res.Emits, v.Value)
 		emitFrame(Frame{Type: FrameEmit, Value: v.Value})
 		if priorResult != nil {
@@ -1303,9 +1368,14 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	}
 	// `before` hooks run once the run's own writers are in place, so a hook
 	// that logs or emits reaches the same stream the script would.
+	var beforeRefusal string
 	if before := phaseHooks(hooks, HookBefore); len(before) > 0 {
 		hookCtx.Phase = HookBefore
-		s.runHooks(runCtx, HookBefore, before, hookCtx, ropts, res, emitFrame)
+		for _, run := range s.runHooks(runCtx, HookBefore, before, hookCtx, ropts, res, emitFrame) {
+			if run.Refusal != "" && beforeRefusal == "" {
+				beforeRefusal = run.Refusal
+			}
+		}
 	}
 	// A before hook is a snippet too, and the runner rewrote its
 	// final expression like any other: its capture must not become
@@ -1356,6 +1426,27 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 			_ = s.Release(relCtx, session)
 			relCancel()
 		}
+	}
+	if beforeRefusal != "" {
+		// An ask prompt hook refused this run (#15809): the script
+		// never starts, so there is no result frame and no calls —
+		// the refusal reason is the run's error. Suffix hooks still
+		// run, as on the never-started path below.
+		res.Error = beforeRefusal
+		res.ErrorKind = FailureNotStarted
+		res.ExitCode = 1
+		emitFrame(Frame{Type: FrameError, Error: beforeRefusal})
+		if hs := phaseHooks(hooks, HookSuffix); len(hs) > 0 {
+			hookCtx.Phase = HookSuffix
+			hookCtx.Error = res.Error
+			hookCtx.Diagnostic = hookDiagnostic(res.Error)
+			hookCtx.ExitCode = res.ExitCode
+			s.runHooks(runCtx, HookSuffix, hs, hookCtx, ropts, res, emitFrame)
+		}
+		release()
+		code := res.ExitCode
+		emitFrame(Frame{Type: FrameEnd, ExitCode: &code})
+		return res, errors.New(beforeRefusal)
 	}
 	rres, rerr := runner.Run(runCtx, ropts)
 	// Close call-frame delivery before the terminal frames below:
@@ -1465,6 +1556,7 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	// script printed along the way. The outcome hooks below still
 	// see (and may replace) this result.
 	if finalCaptured {
+		finalValue = spill(finalValue, "result.json")
 		var v any
 		if err := json.Unmarshal(finalValue, &v); err == nil {
 			res.Result = v

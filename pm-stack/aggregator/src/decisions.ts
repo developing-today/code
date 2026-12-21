@@ -31,8 +31,8 @@
 // same trust model as the #8568 per-question answer token.
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { requireHome } from "./home.ts";
 
 export type DeferLean = "none" | "skeptical" | "approve";
 export const DEFER_LEANS: readonly DeferLean[] = ["none", "skeptical", "approve"];
@@ -218,7 +218,7 @@ export const DECISIONS_OPEN_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 /** Default decision-set store path (mirrors src/config.ts decisionsFile). */
 export function defaultDecisionsFile(env: Record<string, string | undefined> = process.env): string {
   const v = env.PM_AGG_DECISIONS_FILE?.trim();
-  return v ? v : join(homedir(), ".local", "state", "pm-aggregator", "decisions.json");
+  return v ? v : join(requireHome("PM_AGG_DECISIONS_FILE"), ".local", "state", "pm-aggregator", "decisions.json");
 }
 
 const SET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -751,6 +751,16 @@ export async function getDecisionSet(file: string, setId: string): Promise<Decis
   return sets.find((s) => s.setId === setId) ?? null;
 }
 
+/** Every stored set, in store order. The definitions publisher
+ * (#13491) reads the whole store to push each set's definitions to
+ * the decision-events Worker, and the decision-sets index (#8867)
+ * browses the same full list — unlike listOpenDecisionSets,
+ * fully-resolved and older sets are included: the index is the
+ * browse-everything view. */
+export async function listDecisionSets(file: string): Promise<DecisionSet[]> {
+  return readDecisionSets(file);
+}
+
 /**
  * Append a new wording version to a question (#9335 v2 versioning):
  * the new text becomes current, every prior version stays on the
@@ -1227,13 +1237,6 @@ export async function listOpenDecisionSets(file: string, now = Date.now()): Prom
   return sets
     .filter((s) => !isDecisionSetFullyResolved(s) && now - Date.parse(s.createdAt) < DECISIONS_OPEN_MAX_AGE_MS)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
-/** Every set in the store, in raise order (the #8867 index page's
- * source — unlike listOpenDecisionSets, fully-resolved and older sets
- * are included: the index is the browse-everything view). */
-export async function listDecisionSets(file: string): Promise<DecisionSet[]> {
-  return readDecisionSets(file);
 }
 
 /** One set's row on the decision-sets index (#8867): identity plus the

@@ -5,8 +5,9 @@ framework of record by the orchestrator review on #2024, 2026-11-17): a
 dispatcher-consumable evaluator over the machine-readable policy artifact
 (`doc/2026-11-03T15-10-56Z_design_task-placement-framework-v1/placement-policy.yaml`,
 merged in PR #6766) that emits the **placement record** the policy declares —
-`option`, `rule`, `pool_read_at`, `supervision` — for ONE dispatch path, the
-**queue-worker handoff**.
+`option`, `rule`, `pool_read_at`, and `supervision` — for the
+**queue-worker handoff**. The #2179 machine-placement consumer adds `machine`
+and `machine_view` when configured.
 
 ## What it does
 
@@ -77,9 +78,24 @@ line the weekly audit already counts (`[source: hard-stop]`); a pool
 with no entry — or an explicit `stopped: false` — seats unaffected,
 and the file never clears a `pool_hard_stop` recorded in the answers.
 A missing or malformed registry fails the dispatch loudly instead of
-seating unguarded. Follow-up (not this slice): the steward writer that
-maintains `hard-stops.json` beside `quota-current.json`, and the
-trailing-pace input, which still has no live producer.
+seating unguarded. The `placement-hard-stop` command maintains this
+registry atomically; both setting and clearing require a reason, and a
+clear is recorded as `stopped:false` rather than deleting the pool entry:
+
+```sh
+placement-hard-stop --action set --file hard-stops.json --pool chatgpt-plan \
+  --note "monthly usage near the wall"
+placement-hard-stop --action clear --file hard-stops.json --pool chatgpt-plan \
+  --note "provider quota recovered"
+```
+
+`--issued-at <RFC3339>` can supply a fixed timestamp for a steward action;
+otherwise the command records the current UTC time. Each pool retains its
+latest action, reason, and timestamp (not an append-only history). A persistent
+`hard-stops.json.lock` sidecar serializes cooperating writers across the
+read-modify-rename transaction; do not delete it while writers may run. Invalid
+or unknown registry data is rejected without replacing it. This supplies the
+steward writer; the production trailing-pace input still has no live producer.
 
 ## Tests
 
@@ -93,7 +109,8 @@ proceed), the hard-stop registry (stopped/absent/explicit-false reads,
 sticky stop, fail-closed I/O, pool identity required), and the weekly
 audit sample (emitted records re-checked against
 the table, tampered records named by finding kind, deterministic
-sampling, refusal counting).
+sampling, refusal counting), and hard-stop writer create/update/clear plus
+strict command-argument validation.
 
 ## Monthly pace guard (issue #2732, slice 1)
 
@@ -136,24 +153,51 @@ record lands on `Muse` with the option's own supervision text. The emitted
 record for a live handoff of exactly that shape is posted on #4986 with the
 PR that carries this PoC.
 
-One seam the PoC review should settle: implementation handoffs. The table's
-default rule (R4) places implementation work on a dispatched OpenCode
-session, while the newer direct-assignment doctrine (#8187, which the #2024
-review says wins where the two differ) makes the claim itself the placement
-for queue work. This PoC evaluates the table as written; how a claimed
-implementation task's record should be emitted — R4 as evaluated, or the
-claiming lane's option under a recorded E1 exception citing #8187 — is a
-review decision, not something the PoC pre-judges.
+For a claimed queue-work implementation task, record the claiming lane's
+option under `rule: "exception"` with an `exception_id` citing #8187; the
+claim itself is the placement.
+
+## Machine pool on automatic queue claims (#2179)
+
+The automatic `repo-queue claim` path can consume the machine registry reader
+before it contacts the queue broker. Configure `FLEET_MACHINE_PLACEMENT_REGISTRY`
+and `FLEET_MACHINE_ID` together on every eligible worker host; the reader
+binary is `fleet-machine-placement` on `PATH`, or the executable named by
+`FLEET_MACHINE_PLACEMENT_BIN`. The client invokes it with `--select --json
+--require queue_worker`. Only the registry-selected machine proceeds to the
+automatic queue claim. An unavailable or invalid reader fails closed before a
+claim; a non-selected host returns the normal no-work status. Explicit by-id
+claims and session transfers keep their named claim path.
+
+When the machine gate and `FLEET_PLACEMENT_POLICY` emission are enabled, the
+queue-worker placement record carries the selected registry id in `machine`
+and the reader's health view and tier in `machine_view`. With both identity
+settings unset, automatic queue claims keep their existing behavior and
+legacy placement records omit those two fields.
+
+Lanes whose names do not use the `oc-` or `code-` prefix may set
+`FLEET_PLACEMENT_OPTION` to `opencode-session`, `aster-codex`, or `Muse`.
+That explicit option overrides lane-prefix inference; an unrecognized value
+suppresses record emission instead of guessing.
+
+For a pool-drawn option with no current monthly quota observation, a runtime
+may explicitly set `FLEET_PLACEMENT_B4_POOL_ID` and
+`FLEET_PLACEMENT_B4_REASON` while leaving `FLEET_PLACEMENT_QUOTA_CURRENT`
+unset. The answers pass `pool_read_unobtainable` and a read timestamp; the
+record marks `b4_unknown_read_relied_on` and logs the stated reason. The option
+in the policy names the pool being relied on. It does not invent a quota
+percentage. Use a quota-current read whenever the gatherer exposes a fresh
+monthly observation for the pool.
 
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
-- Wiring into the live fleet queue client or the OpenChamber dispatcher
-  (the second named path) — that is the permanent rollout, gated on review
-  of this PoC per the #2024 program rule. The producer and the call shape
-  for that wiring are now named: the quota-current producer is the
-  gatherer's `quota-current.json` (read by `ReadQuotaCurrent`, with the
-  `--quota-current` / `--pool` flags on `placement-record`), and the
-  dispatcher invokes `placement-record` before seating and captures its
-  refusal stderr into the dispatcher log, where `placement-audit --log`
-  counts it. What remains is the invocation itself — the queue client or
-  dispatcher calling the tool on the seating path.
+- Wiring into the OpenChamber dispatcher (the second named path) — that is
+  the remaining permanent rollout, gated on review of this PoC per the
+  #2024 program rule. The queue-worker client now consumes the machine
+  registry reader for configured automatic claims (see the #2179 section
+  above). The quota-current producer is the gatherer's
+  `quota-current.json` (read by `ReadQuotaCurrent`, with the
+  `--quota-current` / `--pool` flags on `placement-record`). The OpenChamber
+  dispatcher still needs to invoke `placement-record` before seating and
+  capture refusal stderr into the dispatcher log, where
+  `placement-audit --log` counts it.

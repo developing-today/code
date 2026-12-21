@@ -4,10 +4,20 @@
 //
 // The page draws from three documents the server keeps ready (core,
 // questions, ops), so moving between sections never waits on a fetch.
+import { askChoices, askForm, askMoreSet, askWhere, IMPORTANCES, URGENCIES } from "./ask-options.js";
 import { h } from "./ui.js";
 import { PAGES } from "./pages/index.js";
+import { readWithTailnetFallback } from "./tailnet-fallback.js";
 
 const API = "/console/api/";
+const tailnetMeta =
+  typeof document !== "undefined" && typeof document.querySelector === "function"
+    ? document.querySelector('meta[name="pm-tailnet-origin"]')
+    : null;
+const TAILNET_ORIGIN = tailnetMeta?.getAttribute("content") || "";
+const PRIMARY_ORIGIN = typeof location === "undefined" ? "https://pm.security.cab" : location.origin;
+const read = (url, init = {}) =>
+  readWithTailnetFallback(url, init, { primaryOrigin: PRIMARY_ORIGIN, tailnetOrigin: TAILNET_ORIGIN });
 // Without a page (the tests import the small functions) nothing is found.
 const $ = (id) => (typeof document === "undefined" ? null : document.getElementById(id));
 const view = $("view");
@@ -76,10 +86,10 @@ export const capital = (word) => (word ? word[0].toUpperCase() + word.slice(1) :
 export function band(priority) {
   const p = Number(priority);
   if (!priority && priority !== 0) return "Normal";
-  if (p <= 10) return "Top";
-  if (p <= 20) return "High";
-  if (p <= 30) return "Normal";
-  if (p <= 50) return "Low";
+  if (p <= 1) return "Top";
+  if (p <= 2) return "High";
+  if (p <= 3) return "Normal";
+  if (p <= 5) return "Low";
   return "Later";
 }
 
@@ -87,6 +97,24 @@ const card = (...kids) => h("div", { class: "card" }, ...kids);
 const empty = (text) => h("div", { class: "empty" }, text);
 const chip = (text, tone) => h("span", { class: `chip${tone ? ` ${tone}` : ""}` }, text);
 const ext = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
+
+/** The one copy button, shared by every screen (#14433): copies its
+ * text and says so the same way wherever it stands. Agents (twice) and
+ * Sign-in each built their own before, with two different wordings for
+ * the same failure. */
+const copyButton = (text, label, cls = "small") =>
+  h(
+    "button",
+    {
+      class: cls,
+      onclick: () =>
+        navigator.clipboard
+          .writeText(text)
+          .then(() => toast("Copied"))
+          .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
+    },
+    label,
+  );
 
 let toastTimer;
 function toast(message, bad, undo) {
@@ -102,7 +130,7 @@ function toast(message, bad, undo) {
 
 /** Ask before acting. Resolves to the typed text ("" when none is asked
  * for), or null when the person backs out. */
-function ask({ title, text, label, okLabel, danger, required, value }) {
+function ask({ title, text, label, okLabel, danger, required, value, trim = true }) {
   const dialog = $("ask");
   const input = $("ask-input");
   const ok = $("ask-ok");
@@ -115,7 +143,7 @@ function ask({ title, text, label, okLabel, danger, required, value }) {
   ok.textContent = okLabel || "Confirm";
   ok.className = danger ? "danger" : "";
   return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok" ? input.value.trim() : null), {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok" ? (trim ? input.value.trim() : input.value) : null), {
       once: true,
     });
     // A dialog keeps its last return value: clear it, or Escape after an
@@ -151,7 +179,7 @@ let kept = [];
  * two are told apart. */
 async function probe() {
   try {
-    const res = await fetch(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
+    const res = await read(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
     signedOut = res.type === "opaqueredirect" || res.status === 401 || res.status === 403;
     return true;
   } catch {
@@ -176,7 +204,10 @@ function noteAnswer(res) {
 const NO_ANSWER = "There is no connection, and this device has no copy of this yet.";
 const NO_SIGNIN = "Your sign-in has run out. Reload to sign in again.";
 
-async function api(path, body) {
+/** Ask the platform: a read (GET) when there is no body, an action
+ * (POST) when there is. Exported for the tests, which run it against a
+ * stand-in network. */
+export async function api(path, body) {
   const init =
     body === undefined
       ? {}
@@ -187,7 +218,7 @@ async function api(path, body) {
         };
   let res;
   try {
-    res = await fetch(API + path, init);
+    res = body === undefined ? await read(API + path, init) : await fetch(API + path, init);
   } catch {
     // No answer and no copy. A sign-in that has run out answers with a
     // redirect to another site, which a fetch may not follow.
@@ -196,18 +227,42 @@ async function api(path, body) {
   }
   if (body === undefined) noteAnswer(res);
   let data = null;
-  let read = true;
+  // (Not named `read`: that is the shared read this function calls.)
+  let parsed = true;
   try {
     data = await res.json();
   } catch {
-    read = false;
+    parsed = false;
     if (res.status === 401 || res.status === 403) signedOut = true;
   }
   if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
   // Every read answers with JSON. Something else (an empty answer, a
   // page from something in between) is no answer, and saying so here
   // keeps each screen from tripping over it in its own way.
-  if (body === undefined && (!read || data === null)) throw new Error("the answer could not be read");
+  if (body === undefined && (!parsed || data === null)) throw new Error("the answer could not be read");
+  return data;
+}
+
+/** The shared push routes are served by the aggregator through the
+ * console's same-origin dashboard relay, outside the edge-local API. */
+async function sharedPushApi(path, body) {
+  const init =
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-PM-Console": "1" },
+          body: JSON.stringify(body),
+        };
+  const res = await fetch(`/api/push/${path}`, init);
+  if (body === undefined) noteAnswer(res);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error("the shared push service returned an unreadable answer");
+  }
+  if (!res.ok) throw new Error(data?.error || `shared push service answered ${res.status}`);
   return data;
 }
 
@@ -215,7 +270,7 @@ async function api(path, body) {
 async function loadDoc(name) {
   let res;
   try {
-    res = await fetch(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
+    res = await read(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
   } catch {
     await probe();
     throw new Error(signedOut ? NO_SIGNIN : NO_ANSWER);
@@ -676,27 +731,47 @@ function viewNow() {
       stat(b.counts.blocked ?? 0, "blocked", "more/queue"),
       stat(finished ? finished.tiles[0].n : "–", "done in 24h", "now/done"),
     ),
+    h("p", { class: "meta" }, NOW_COUNTS_SOURCE, " ", h("a", { href: "/queue" }, "Aggregator /queue — what its counts mean"), "."),
+    h(
+      "p",
+      { class: "meta" },
+      NEEDS_SET_SOURCE,
+      " ",
+      h("a", { href: "/attention" }, "Aggregator Needs you — what its count means"),
+      ".",
+    ),
     ...notices(c),
     h("h2", {}, "In progress"),
     ...(sharedNow ? [h("p", { class: "meta" }, sharedGoalSaid(sharedNow, b.now.length))] : []),
     ...(b.now.length ? b.now.map((t) => taskCard(t, steer(t), sharedNow)) : [empty("No task is claimed right now.")]),
   ];
   if (s.moving.length) {
-    out.push(
-      h("h2", {}, "Agent sessions moving"),
-      ...s.moving.map((m) =>
-        card(
-          h("h3", {}, m.title || "(untitled session)"),
-          h(
-            "p",
-            { class: "meta" },
-            [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
-              .filter(Boolean)
-              .join(" · "),
-          ),
+    const sessionCard = (m) =>
+      card(
+        h("h3", {}, m.title || "(untitled session)"),
+        h(
+          "p",
+          { class: "meta" },
+          [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
+            .filter(Boolean)
+            .join(" · "),
         ),
-      ),
-    );
+      );
+    out.push(h("h2", {}, "Agent sessions moving"));
+    // Sessions from more than one machine (#13491): the section says
+    // which machine each runs on, so they are shown by machine. One
+    // machine reporting carries no by-machine shape and shows as before.
+    if (Array.isArray(s.machines) && s.machines.length > 1) {
+      const named = new Set(s.machines.map((x) => x.name));
+      for (const machine of s.machines) {
+        const own = s.moving.filter((m) => m.machine === machine.name);
+        if (own.length) out.push(h("h3", {}, `On ${machine.name}`), ...own.map(sessionCard));
+      }
+      const rest = s.moving.filter((m) => !named.has(m.machine));
+      if (rest.length) out.push(...rest.map(sessionCard));
+    } else {
+      out.push(...s.moving.map(sessionCard));
+    }
   }
   const blocked = blockedSaid(b.blockedKinds ?? b.blockedWhy);
   if ((b.counts.blocked ?? 0) > 0 && blocked.length) {
@@ -1070,6 +1145,16 @@ export function recommendedSets(open) {
   return { sets, questions };
 }
 
+// Source definitions for the Now and Needs screens (#14063): what each
+// count on this page counts, and how it differs from the aggregator's
+// counts of the same name. Exported so tests pin the wording.
+export const NOW_COUNTS_SOURCE =
+  "Fleet queue tasks (queue-broker state): claimed is in progress, queued is next, blocked is blocked. " +
+  "Same words as the aggregator's board-derived work-item counts, different source.";
+export const NEEDS_SET_SOURCE =
+  "The console's need-you set: open decision questions plus hands, reviews, and escalated items from the needs-Drew census and waiting sessions. " +
+  "Different from the aggregator's NEEDS USER intake queue.";
+
 function needCounts() {
   const c = docs.core || {};
   const census = c.census || { hands: [], reviews: [], other: [] };
@@ -1091,6 +1176,35 @@ let shown = 12;
 const pending = new Map();
 /** Choices ticked on a many-answer question, kept across redraws. */
 const picks = new Map();
+/** Exact submitted words, until the platform or durable outbox accepts
+ * the answer. A refused send must not turn reopening or a same-tab
+ * reload into retyping. Storage is recovery only, never a send queue. */
+const ANSWER_DRAFTS_KEY = "pm-console.answer-drafts.v1";
+const answerDrafts = readAnswerDrafts();
+
+function readAnswerDrafts() {
+  const drafts = new Map();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(ANSWER_DRAFTS_KEY));
+    if (saved?.version !== 1 || !Array.isArray(saved.drafts)) return drafts;
+    for (const entry of saved.drafts) {
+      if (Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string")
+        drafts.set(entry[0], { text: entry[1] });
+    }
+  } catch {
+    // Storage may be unavailable, full or left over from a broken page.
+    // The in-page map still protects the person's submitted words.
+  }
+  return drafts;
+}
+
+function saveAnswerDrafts() {
+  try {
+    sessionStorage.setItem(ANSWER_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [...answerDrafts].map(([key, draft]) => [key, draft.text]) }));
+  } catch {
+    // Do not turn a storage failure into an answer failure.
+  }
+}
 
 /** Answer after a short pause, so a slip of the thumb can be undone. */
 function later(key, label, send) {
@@ -1117,6 +1231,7 @@ function flushPending() {
 }
 
 async function sendAnswer(kind, args, key, said) {
+  const draft = answerDrafts.get(key);
   // Out of the list while it is on its way, whatever is read meanwhile.
   sendingAnswers.add(key);
   let out;
@@ -1141,6 +1256,12 @@ async function sendAnswer(kind, args, key, said) {
     else if (out.state === "kept") toast(out.note);
     else if (said) toast(said);
     picks.delete(key);
+    // An older send must not erase words submitted while it was away,
+    // even if the person submitted the same words twice.
+    if (answerDrafts.get(key) === draft) {
+      answerDrafts.delete(key);
+      saveAnswerDrafts();
+    }
     if (docs.questions?.questions) {
       const open = docs.questions.questions.open.filter((q) => `${q.set}|${q.ledger}|${q.qid}` !== key);
       docs.questions.questions.total = open.length;
@@ -1230,8 +1351,12 @@ function questionCard(q) {
         {
           class: "small ghost",
           onclick: async () => {
-            const text = await ask({ title: "Your own answer", text: q.q, label: "Answer", okLabel: "Send", required: true });
-            if (text) sendAnswer("question.answer", { ...id, text }, key, "Answer sent");
+            const text = await ask({ title: "Your own answer", text: q.q, label: "Answer", okLabel: "Send", required: true, value: answerDrafts.get(key)?.text, trim: false });
+            if (text?.trim()) {
+              answerDrafts.set(key, { text });
+              saveAnswerDrafts();
+              sendAnswer("question.answer", { ...id, text }, key, "Answer sent");
+            }
           },
         },
         "Write an answer",
@@ -1245,12 +1370,69 @@ function questionCard(q) {
   );
 }
 
+/** One discovered question, as the Worker stores it (#13491): its
+ * text, and its ruling when it has one — an open one says what
+ * answering it offers. */
+function discoveredQuestionLine(q) {
+  if (q.resolution) {
+    if (q.resolution.kind === "answered") {
+      const labels = q.resolution.optionLabels?.length
+        ? q.resolution.optionLabels.join(", ")
+        : (q.resolution.optionLabel ?? q.resolution.optionId ?? "");
+      return `${q.question} — answered${labels ? `: ${labels}` : ""}`;
+    }
+    if (q.resolution.kind === "deferred") return `${q.question} — deferred`;
+    return `${q.question} — more information requested`;
+  }
+  const recommended = (q.recommendedOptionIds || [])
+    .map((id) => q.options.find((o) => o.id === id)?.label)
+    .filter(Boolean);
+  return (
+    `${q.question} — open · ${q.options.length} option${q.options.length === 1 ? "" : "s"}` +
+    (recommended.length ? ` · recommended: ${recommended.join(", ")}` : "")
+  );
+}
+
+/** The decision sets the edge discovered at the decision-events
+ * Worker itself (#13491): there even while the laptop is away.
+ * A set whose definitions the Worker holds shows its questions
+ * under its activity line; answering them still comes with the
+ * laptop, and the section's note says so. */
+function questionSetsNodes(doc) {
+  const found = doc.questionSets;
+  if (!found || !Array.isArray(found.sets) || !found.sets.length) return [];
+  const nodes = [h("h3", {}, "Decision sets, read at the edge"), h("p", { class: "meta" }, found.note || "")];
+  for (const s of found.sets) {
+    nodes.push(
+      h(
+        "p",
+        { class: "meta" },
+        `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
+          (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
+      ),
+    );
+    if (s.definitions) {
+      nodes.push(h("p", {}, s.definitions.title));
+      for (const item of s.definitions.items) {
+        for (const q of item.questions) {
+          nodes.push(h("p", { class: "meta" }, discoveredQuestionLine(q)));
+        }
+      }
+    } else if (s.definitionsError) {
+      nodes.push(h("p", { class: "meta" }, "Its questions could not be read."));
+    }
+  }
+  return [card(...nodes)];
+}
+
 function viewQuestions() {
   const doc = docs.questions;
   if (!doc) return [empty("Loading the questions…")];
   const all = doc.questions?.open || [];
   const out = [...notices(doc)];
-  if (!all.length) return [...out, empty("No open questions.")];
+  const discovered = questionSetsNodes(doc);
+  if (!all.length) return [...out, ...discovered, empty("No open questions.")];
+  out.push(...discovered);
   // Every recommendation at once: the fleet put these with an answer it
   // recommends, and one word from the owner takes them all. Done a set
   // at a time, as accepting one set is, so whatever cannot go now is
@@ -1421,6 +1603,14 @@ function viewNeeds(sub) {
       seg("questions", "Questions", counts.questions),
       seg("other", "Escalated", counts.other),
     ),
+    h(
+      "p",
+      { class: "meta" },
+      NEEDS_SET_SOURCE,
+      " ",
+      h("a", { href: "/attention" }, "Aggregator Needs you — what its count means"),
+      ".",
+    ),
     ...notices(docs.core).slice(0, 2),
   ];
   // The three lists read from GitHub's labels: said when they are not whole.
@@ -1452,6 +1642,11 @@ const STATUS = {
 let draft = "";
 /** What he says he is sending: kept while he moves about the app. */
 let askIntent = "task";
+/** His choices for the next one he sends (ask-options.js): as he finds
+ * them, now and critical; back to that once it has gone. */
+let askState = askForm();
+/** Whether the folded-away choices are open. */
+let askFold = false;
 
 /** The kinds of thing the owner can send, as the platform takes them
  * (ASK_INTENTS in src/work.ts), each with its own words: the button
@@ -1490,13 +1685,16 @@ export function askKind(intent) {
   return ASK_KINDS.find((kind) => kind.intent === intent) || ASK_KINDS[0];
 }
 
-/** What is sent with a prompt: the words, and the kind where it is not
- * simply something to do (so that one is sent as it always was).
+/** What is sent with a prompt: the words, the kind where it is not
+ * simply something to do, and his choices where they are not as he
+ * found them (askChoices), so a plain send is sent as it always was.
  * @param {string} text
- * @param {unknown} intent */
-export function askArgs(text, intent) {
+ * @param {unknown} intent
+ * @param {Record<string, unknown>} [choices]
+ * @returns {Record<string, unknown>} */
+export function askArgs(text, intent, choices = {}) {
   const kind = askKind(intent).intent;
-  return { text: text.trim(), ...(kind === "task" ? {} : { intent: kind }) };
+  return { text: text.trim(), ...(kind === "task" ? {} : { intent: kind }), ...choices };
 }
 
 /** An enroll command as the provisioning form mints it, read back:
@@ -1525,12 +1723,157 @@ export function enrollCommand(text) {
   };
 }
 
-/** What he is told when it has gone.
+/** What he is told when it has gone: the issue, and where its task
+ * stands (in the queue, and where; waiting for what he named; or not in
+ * yet, and why).
  * @param {unknown} intent
- * @param {{ issue: number, queued?: boolean, note?: string }} result */
+ * @param {{ issue: number, queued?: boolean, note?: string | null, priority?: number, waiting?: boolean, held?: string }} result */
 export function askSent(intent, result) {
-  if (result.queued) return `${askKind(intent).sent} as #${result.issue}; first in the queue`;
-  return `Filed as #${result.issue}.${result.note ? ` ${result.note}` : ""}`;
+  const sent = `${askKind(intent).sent} as #${result.issue}`;
+  if (!result.queued) {
+    const why = String(result.note || "").replace(/^filed, not queued: /, "");
+    return why ? `${sent}; not in the queue yet: ${why}` : `${sent}; not in the queue yet`;
+  }
+  // Filed, with its task held for a machine to put in the queue.
+  if (result.held) return `${sent}; a machine puts it in the queue when one is back (${result.held})`;
+  const where =
+    result.priority && result.priority > 10 ? `in the queue at priority ${result.priority}` : "first in the queue";
+  if (result.waiting === true) return `${sent}; waiting for what you named, then ${where}`;
+  // Named things to wait for, and its task was already under way.
+  if (result.waiting === false) return `${sent}; ${where}, already under way, so not waiting for what you named`;
+  return `${sent}; ${where}`;
+}
+
+/** His choices under the box: how soon and how much it matters, and the
+ * day it is wanted by, in sight; what it waits for, a note and names of
+ * his own folded away. Choosing redraws (keeping what is typed); typing
+ * in the fold does not, so the box he is in keeps its place. */
+export function askChoicesView(box) {
+  const keep = () => {
+    draft = box.value;
+  };
+  const pick = (label, key, list) =>
+    h(
+      "div",
+      { class: "choice" },
+      h("span", { class: "choice-label", id: `ask-${key}` }, label),
+      h(
+        "div",
+        { class: "seg", role: "group", "aria-labelledby": `ask-${key}` },
+        ...list.map((x) =>
+          h(
+            "button",
+            {
+              "aria-pressed": String(askState[key] === x.id),
+              onclick: () => {
+                keep();
+                askState[key] = x.id;
+                draw();
+              },
+            },
+            x.label,
+          ),
+        ),
+      ),
+    );
+  const due = h("input", {
+    id: "ask-due",
+    type: "date",
+    value: askState.due,
+    oninput: (e) => {
+      askState.due = e.target.value;
+    },
+  });
+  const text = (id, rows, key, placeholder) => {
+    const t = h("textarea", {
+      id,
+      rows,
+      placeholder,
+      oninput: (e) => {
+        askState[key] = e.target.value;
+      },
+    });
+    t.value = askState[key];
+    return t;
+  };
+  const names = askState.names.map((pair, i) =>
+    h(
+      "div",
+      { class: "row name-row" },
+      h("input", {
+        type: "text",
+        placeholder: "name",
+        "aria-label": `Name ${i + 1}`,
+        value: pair[0],
+        maxlength: 40,
+        autocapitalize: "none",
+        spellcheck: false,
+        oninput: (e) => {
+          pair[0] = e.target.value;
+        },
+      }),
+      h("input", {
+        type: "text",
+        placeholder: "value",
+        "aria-label": `Value ${i + 1}`,
+        value: pair[1],
+        maxlength: 200,
+        oninput: (e) => {
+          pair[1] = e.target.value;
+        },
+      }),
+      h(
+        "button",
+        {
+          class: "ghost small",
+          "aria-label": `Remove name ${i + 1}`,
+          onclick: () => {
+            keep();
+            askState.names.splice(i, 1);
+            if (!askState.names.length) askState.names.push(["", ""]);
+            draw();
+          },
+        },
+        "✕",
+      ),
+    ),
+  );
+  const set = askMoreSet(askState);
+  return [
+    pick("How soon", "urgency", URGENCIES),
+    pick("How much it matters", "importance", IMPORTANCES),
+    h("div", { class: "choice" }, h("label", { class: "choice-label", for: "ask-due" }, "Wanted by"), due),
+    h(
+      "details",
+      {
+        class: "fold",
+        open: askFold,
+        ontoggle: (e) => {
+          askFold = e.target.open;
+        },
+      },
+      h("summary", {}, `More: what it waits for, a note, names${set ? ` · ${set} set` : ""}`),
+      h("label", { for: "ask-blockers" }, "Waits for"),
+      text("ask-blockers", 2, "blockers", "One per line: #123, PR #45, owner/repo#6, task 6789, or a link"),
+      h("label", { for: "ask-note" }, "Note for whoever takes it"),
+      text("ask-note", 2, "note", "Anything they should know"),
+      h("span", { class: "choice-label" }, "Names and values"),
+      ...names,
+      h(
+        "button",
+        {
+          class: "ghost small",
+          onclick: () => {
+            keep();
+            askState.names.push(["", ""]);
+            draw();
+          },
+        },
+        "Add a name",
+      ),
+    ),
+    h("p", { class: "meta where" }, askWhere(askState)),
+  ];
 }
 
 function viewAsk(sub) {
@@ -1591,9 +1934,16 @@ function viewAsk(sub) {
       onclick: async (e) => {
         const text = box.value.trim();
         if (!text) return toast("Write what you want first", true);
-        const r = await act("ask.send", askArgs(text, kind.intent), (x) => askSent(kind.intent, x), e.target);
+        const chosen = askChoices(askState);
+        if ("problem" in chosen) {
+          askFold = askFold || askMoreSet(askState) > 0;
+          return toast(chosen.problem, true);
+        }
+        const r = await act("ask.send", askArgs(text, kind.intent, chosen.args), (x) => askSent(kind.intent, x), e.target);
         if (r) {
           draft = "";
+          askState = askForm();
+          askFold = false;
           draw();
         }
       },
@@ -1622,7 +1972,7 @@ function viewAsk(sub) {
   );
   const asks = docs.core.asks || [];
   return [
-    h("div", { class: "card composer" }, kinds, box, h("div", { class: "row end" }, mic, send)),
+    h("div", { class: "card composer" }, kinds, box, ...askChoicesView(box), h("div", { class: "row end" }, mic, send)),
     ...notices(docs.core).slice(0, 1),
     h("h2", {}, "What you have asked"),
     ...(asks.length
@@ -1776,11 +2126,11 @@ function viewLook(sub) {
     draw();
   };
   const tab = (name, label) => h("button", { "aria-pressed": String(which === name), onclick: () => go(`more/look/${name}`) }, label);
-  const out = [h("div", { class: "seg wrap", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
+  const out = [h("div", { class: "seg", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
   const steps = (label, list, name) =>
     h(
       "div",
-      { class: "seg wrap", role: "group", "aria-label": label },
+      { class: "seg", role: "group", "aria-label": label },
       ...list.map(([id, said]) => h("button", { "aria-pressed": String(s[name] === id), onclick: () => set({ [name]: id }) }, said)),
     );
   // Something of everything, to see a choice on: text, small print, the
@@ -1803,7 +2153,7 @@ function viewLook(sub) {
     out.push(
       h(
         "div",
-        { class: "seg wrap", role: "group", "aria-label": "Which theme is shown" },
+        { class: "seg", role: "group", "aria-label": "Which theme is shown" },
         h("button", { "aria-pressed": pressed(s.follow), onclick: () => set({ follow: true }) }, "Follow the system"),
         h("button", { "aria-pressed": pressed(!s.follow), onclick: () => set({ follow: false, theme: Look.themeFor(s, dark) }) }, "One theme"),
       ),
@@ -1823,7 +2173,7 @@ function viewLook(sub) {
           label,
         );
       out.push(
-        h("div", { class: "seg wrap", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
+        h("div", { class: "seg", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
       );
     }
     for (const [group, title, note] of Look.THEME_GROUPS) {
@@ -1898,6 +2248,39 @@ export function deviceLabel(agent = navigator.userAgent) {
   return (m ? m[1] : agent).trim().slice(0, 60);
 }
 
+const PUSH_DEVICE_ID_KEY = "pm-push-device-id";
+const PUSH_DEVICE_ID = /^[A-Za-z0-9_-]{8,32}$/;
+
+/** Remember the linked native app identity passed by LinkActivity. The
+ * id identifies this phone; it is not the phone's read-only bearer token. */
+export function rememberPushDeviceId(search, storage) {
+  const params = new URLSearchParams(search || "");
+  const handedOff = params.get("pm_device_id");
+  if (handedOff && PUSH_DEVICE_ID.test(handedOff)) storage.setItem(PUSH_DEVICE_ID_KEY, handedOff);
+  const saved = storage.getItem(PUSH_DEVICE_ID_KEY);
+  return saved && PUSH_DEVICE_ID.test(saved) ? saved : null;
+}
+
+function startupPushDeviceId() {
+  try {
+    const search = typeof location === "undefined" ? "" : location.search;
+    const id = rememberPushDeviceId(search, localStorage);
+    if (id && new URLSearchParams(search).has("pm_device_id") && typeof history !== "undefined") {
+      const params = new URLSearchParams(search);
+      params.delete("pm_device_id");
+      const query = params.toString();
+      history.replaceState(
+        history.state,
+        "",
+        `${location.pathname}${query ? `?${query}` : ""}${location.hash}`,
+      );
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 /** A short mark for a push address: how this device tells whether the
  * sender of notifications still has it, without the address going
  * anywhere. The same as endpointMark in src/push.ts. */
@@ -1961,13 +2344,14 @@ export function deliveryNote(last, now = Date.now()) {
 /** Notifications that are on for this device stay on: nothing is asked,
  * because the owner already said yes on this device. A device where
  * they are off is left alone. */
-async function keepSubscribed() {
+export async function keepSubscribed() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
+  const deviceId = startupPushDeviceId();
   const reg = await navigator.serviceWorker.getRegistration("/console/");
   let sub = reg ? await reg.pushManager.getSubscription() : null;
   if (!sub) return;
-  const status = await api("push");
+  const status = await sharedPushApi("status");
   const key = sub.options?.applicationServerKey;
   const state = subscriptionState(key ? b64url(new Uint8Array(key)) : "", await endpointMark(sub.endpoint), status);
   if (state === "keep") return;
@@ -1975,7 +2359,13 @@ async function keepSubscribed() {
     await sub.unsubscribe();
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(status.key) });
   }
-  await api("act", { kind: "push.on", args: { subscription: sub.toJSON(), label: deviceLabel() } });
+  await sharedPushApi("subscriptions", {
+    ...sub.toJSON(),
+    client: deviceId ? "android-app" : "browser",
+    ...(deviceId ? { deviceId } : {}),
+    label: deviceLabel(),
+    userAgent: navigator.userAgent,
+  });
 }
 
 function keyBytes(b64) {
@@ -2519,6 +2909,18 @@ export function runSaid(run, now = Date.now()) {
   return [state, ago(run.at, now), String(run.commit || "").slice(0, 7), run.byHand ? "started by hand" : null].filter(Boolean).join(" · ");
 }
 
+/** The stores the migration workflow can run against (#14256), as its
+ * own choices name them; `stand-in` is the CI proof, not a store. */
+export const MIGRATABLE_STORES = new Set(["fleet-queue", "fleet-platform", "fleet-mirror", "voice-line-ledger"]);
+
+/** A store's last migration run, in a line (#14256): none yet, or the
+ * run as runSaid says it, with a failure said as a failure. */
+export function migrationSaid(run, now = Date.now()) {
+  if (!run) return { text: "No migration has been run from here yet.", tone: "" };
+  const said = runSaid(run, now);
+  return run.failed ? { text: `Last migration failed: ${said}`, tone: "warn" } : { text: `Last migration: ${said}`, tone: "" };
+}
+
 /** What is being served, in a sentence, from the edge's health answer:
  * which commit Cloudflare serves, and whether the laptop runs the same. */
 export function servingSaid(health) {
@@ -2536,7 +2938,7 @@ export function servingSaid(health) {
 async function viewReleases() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -2607,13 +3009,17 @@ const REFUSED_SAID = {
   "ask.send": "sending a prompt",
   "ask.reply": "replying on a prompt",
   "ask.close": "closing a prompt",
+  "prompt.enqueue": "filing a prompt's task in the queue",
   "issue.comment": "commenting on an issue",
   "need.comment": "commenting on something that needs you",
   "hands.done": "marking something for your hands done",
   "issue.rank": "ranking an issue",
   "task.move": "moving a task",
+  "task.cancel": "cancelling a task",
+  "task.unblock": "unblocking a task",
   "pr.merge": "merging",
   "deploy.start": "starting a deploy",
+  "store.migrate": "starting a store migration",
   "intake.send": "filing a note, a bug or a change",
   "read.board": "reading the board",
   "read.prs": "reading the pull requests",
@@ -2623,6 +3029,7 @@ const REFUSED_SAID = {
   "read.done": "reading what was finished",
   "read.agents": "reading the agents list",
   "read.pipeline": "reading the unread instructions",
+  "read.questionSets": "reading the question sets",
 };
 
 /** What the edge says of doing the core itself, read from its public
@@ -2658,13 +3065,23 @@ export function awayState(health) {
   };
 }
 
+/** What the Cloudflare screen says of where the repository-described
+ * configuration was last applied from (#13495): the latest successful
+ * apply's source, commit and completion time, or that provenance is
+ * unavailable when no successful apply is on record. The run's page is
+ * linked from the screen itself, beside this line. */
+export function applySaid(apply, now = Date.now()) {
+  if (!apply) return "Apply provenance is unavailable: no successful apply is on record.";
+  return `Last applied from ${apply.source}, at commit ${String(apply.commit).slice(0, 12)}, ${ago(apply.at, now)}.`;
+}
+
 /** Cloudflare: whether it does the core itself, what that covers, how
  * its own reads are going, and the switch. The switch can be turned off
  * because it is what puts two of the owner's tokens in the Worker. */
 async function viewAway() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -2677,6 +3094,15 @@ async function viewAway() {
         h("p", { class: "meta" }, "It is not being served from Cloudflare right now, so this is the laptop doing everything."),
       ),
     ];
+  }
+  // The last successful apply's provenance, read from the workflow's
+  // runs: a read that dispatches nothing. Unreadable says so by itself
+  // and leaves the rest of the screen as it was.
+  let provenance = null;
+  try {
+    provenance = await api("cloudflare-apply");
+  } catch {
+    provenance = null;
   }
   const flip = async (e) => {
     const done = await act(
@@ -2713,6 +3139,14 @@ async function viewAway() {
       ),
       checked,
       s.on && s.checkedAt ? h("p", { class: "meta" }, `Tried ${ago(new Date(s.checkedAt).toISOString())}.`) : null,
+      provenance
+        ? h(
+            "p",
+            { class: "meta" },
+            applySaid(provenance.apply),
+            provenance.apply ? [" ", ext(provenance.apply.url, "See the run")] : null,
+          )
+        : h("p", { class: "meta" }, "Apply provenance could not be read."),
       s.refused.length > 0
         ? h(
             "p",
@@ -2769,6 +3203,7 @@ const CAN_SAID = {
   "task.unblock": "unblock a task",
   "pr.merge": "merge",
   "deploy.start": "start a deploy",
+  "store.migrate": "start a store migration",
   "intake.send": "file a note, a bug or a change",
   "question.answer": "record an answer",
   "question.defer": "hand a question back",
@@ -2833,6 +3268,51 @@ export function differsSaid(d) {
   return `For ${what} it says ${show(d.machine)}, and main says ${show(d.platform)}. Cloudflare goes by this machine's until it runs main's${why}.`;
 }
 
+/** The settings the owner may change from the app (src/settings.ts's
+ * OWNER_CHANGEABLE): Cloudflare refuses any other name, so no other is
+ * offered as if it could be changed. */
+export const OWNER_CHANGEABLE = ["promptLabel", "needsRepos"];
+
+/** A setting's value in words: a list said as one, nothing as "nothing". */
+const settingValue = (value) => {
+  if (Array.isArray(value)) return value.length ? listed(value.map(String)) : "none";
+  return value === null || value === undefined || value === "" ? "nothing" : String(value);
+};
+
+/** One of the platform's settings as the Machines screen says it
+ * (#14956): what it is, the value in force, whose it is and since when,
+ * main's beside a change of the owner's, and whether the owner may
+ * change it from here. A setting only main decides is said as main's,
+ * with nothing to press. */
+export function settingSaid(s, now = Date.now()) {
+  const name = typeof s?.name === "string" ? s.name : "";
+  const what = Object.hasOwn(SETTING_SAID, name) ? SETTING_SAID[name] : name || "a setting";
+  const changed = s?.source === "owner";
+  const when = changed && typeof s.since === "number" ? ago(new Date(s.since).toISOString(), now) : "";
+  const whose = changed
+    ? `Yours: changed ${when || "earlier"}${typeof s.by === "string" && s.by ? ` by ${s.by}` : ""}.`
+    : s?.source === "machine"
+      ? "The machine's: Cloudflare goes by the list it reports until it runs main's."
+      : "Main's.";
+  return {
+    name,
+    what: capital(what),
+    value: settingValue(s?.value),
+    whose,
+    main: changed ? `Main says ${settingValue(s.repository)}.` : null,
+    changeable: OWNER_CHANGEABLE.includes(name),
+    changed,
+  };
+}
+
+/** What the owner typed for a list of repositories, as the list: owner/name
+ * entries separated by commas, spaces or lines. */
+export function reposTyped(text) {
+  return String(text ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+}
+
 /** One machine as the Machines screen says it: whether it is
  * reporting, what it runs, and what only it reports and does. What the
  * platform does itself (`platform`, null when nothing is in front of
@@ -2847,6 +3327,15 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
   const when = machine.seen === null ? "" : ago(new Date(machine.seen).toISOString(), now);
   const version = machine.version ? String(machine.version).slice(0, 7) : "";
   const cloud = serving ? String(serving).slice(0, 7) : "";
+  const otherCommit = version && cloud && version !== cloud ? `Cloudflare runs ${cloud}: the two are on different code.` : "";
+  // The edge says how long the machine's code has differed from
+  // Cloudflare's by the tree it runs, once that has lasted long
+  // enough to say (#13833): a machine mid-update is never named.
+  const divergedMs = Number.isFinite(machine.treeDivergedFor) ? machine.treeDivergedFor : null;
+  const otherTree =
+    divergedMs === null
+      ? ""
+      : `It has run other code than Cloudflare for ${divergedMs < 5400_000 ? `${Math.round(divergedMs / 60_000)} min` : `${Math.round(divergedMs / 3600_000)} h`}.`;
   return {
     name: machine.name,
     reporting: machine.seen !== null && !machine.quiet,
@@ -2856,10 +3345,21 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
     does: words((machine.actions || []).filter((kind) => !done.has(kind)), CAN_SAID),
     // A console older than this screen does not say what it can do.
     said: (machine.actions || []).length + (machine.sections || []).length > 0,
-    otherCode: version && cloud && version !== cloud ? `Cloudflare runs ${cloud}: the two are on different code.` : "",
+    otherCode: [otherCommit, otherTree].filter(Boolean).join(" "),
     // The platform's settings it runs with others of, each in a sentence.
     differs: (Array.isArray(machine.differs) ? machine.differs : []).map(differsSaid),
+    settings: settingsTakenSaid(machine.settingsRev, platform?.settingsRev),
   };
+}
+
+/** Whether a machine runs with the owner's latest change to the
+ * settings, in a sentence; empty when it does, or when the owner has
+ * changed none (#14957). Until it has, Cloudflare goes by the change
+ * all the same: a machine is told it with its next report. */
+export function settingsTakenSaid(machineRev, platformRev) {
+  if (!Number.isSafeInteger(platformRev) || platformRev < 1 || machineRev === platformRev) return "";
+  if (!Number.isSafeInteger(machineRev)) return "Its console is older than changing the settings from here: it runs with its own.";
+  return "It has not taken your latest change to the settings yet: it will with its next report.";
 }
 
 /** What the Machines screen shows that can change with nothing else
@@ -2870,7 +3370,9 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
  * no longer what it was drawn from. */
 export function machinesMark(m, now = Date.now()) {
   return JSON.stringify({
-    platform: m?.platform ? [m.platform.primary, m.platform.refused, m.platform.actions.length, m.platform.sections.length] : null,
+    platform: m?.platform
+      ? [m.platform.primary, m.platform.refused, m.platform.actions.length, m.platform.sections.length, m.platform.settingsRev ?? null]
+      : null,
     machines: (m?.machines || []).map((x) => [
       x.name,
       x.quiet,
@@ -2878,7 +3380,11 @@ export function machinesMark(m, now = Date.now()) {
       (x.actions || []).length,
       (x.sections || []).length,
       x.quiet && x.seen ? Math.floor((now - x.seen) / 60_000) : 0,
+      // How long it has run other code than Cloudflare, by the minute:
+      // the saying appears, and grows, while nothing else changes.
+      x.treeDivergedFor ? Math.floor(x.treeDivergedFor / 60_000) : 0,
       Array.isArray(x.differs) ? x.differs : [],
+      x.settingsRev ?? null,
     ]),
     // Who each waits for is drawn too, and changes while it waits.
     held: (m?.held || []).map((item) => [item.id, item.waits ?? ""]),
@@ -2897,6 +3403,63 @@ export function heldWaitsSaid(waits) {
   return typeof waits === "string" && Object.hasOwn(said, waits) ? said[waits] : "";
 }
 
+/** The enrollment code last minted on this screen, while it lasts
+ * (#13492): kept apart from the drawing, which is redone as machines
+ * report, so the code stays in view until it is used or runs out. */
+let enrollMinted = null;
+
+/** What the Machines screen says of a minted enrollment code: the code,
+ * the minutes it has left (at least one), and the settings to start the
+ * second machine's console with. Null when there is none, or it ran out. */
+export function enrollSaid(minted, origin, now = Date.now()) {
+  if (!minted || typeof minted.code !== "string") return null;
+  const until = Date.parse(minted.expiresAt);
+  if (!Number.isFinite(until) || until <= now) return null;
+  return {
+    code: minted.code,
+    minutes: Math.max(1, Math.ceil((until - now) / 60_000)),
+    settings: `PM_CONSOLE_EDGE_URL=${origin} PM_CONSOLE_ENROLL_CODE=${minted.code}`,
+  };
+}
+
+/** Remove one machine: its key stops being taken (#13492). */
+async function removeMachine(machine, button) {
+  const sure = await ask({
+    title: `Remove ${machine.name || "this machine"}?`,
+    text: "Its reports are turned away from now, and nothing more is sent to it. What it reported stays until another machine reports the same. To have it back, enroll it again with a new code.",
+    okLabel: "Remove",
+    danger: true,
+  });
+  if (sure === null) return;
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`${API}machines/${encodeURIComponent(machine.kid)}`, {
+      method: "DELETE",
+      headers: { "X-PM-Console": "1" },
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
+    toast(`Removed ${machine.name || "the machine"}`);
+    draw();
+  } catch (error) {
+    toast(`Could not remove it: ${error.message}`, true);
+    if (button) button.disabled = false;
+  }
+}
+
+/** Mint a code for another machine to enroll its key with (#13492). */
+async function mintEnrollCode(button) {
+  if (button) button.disabled = true;
+  try {
+    const got = await api("machines/enroll-code", {});
+    enrollMinted = { code: got.code, expiresAt: got.expiresAt };
+    draw();
+  } catch (error) {
+    toast(`Could not make a code: ${error.message}`, true);
+    if (button) button.disabled = false;
+  }
+}
+
 /** Machines: the platform's own part, each machine that reports and
  * what only it can do, and what waits to be done. */
 async function viewMachines() {
@@ -2904,7 +3467,7 @@ async function viewMachines() {
   // may read; without it (no connection) a machine's is said alone.
   const [m, health] = await Promise.all([
     api("machines"),
-    fetch("/console/health", { cache: "no-store" })
+    read("/console/health", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null),
   ]);
@@ -2947,6 +3510,7 @@ async function viewMachines() {
       platform?.refused?.length ? h("p", { class: "why" }, `Turned away lately for ${listed(platform.refused.map((kind) => REFUSED_SAID[kind] || String(kind)))}: a machine does that for now.`) : null,
       platform === null ? null : h("div", { class: "row end" }, h("button", { class: "small ghost", onclick: () => go("more/away") }, "What it does")),
     ),
+    ...platformSettingsPart(platform),
     h("h2", {}, `Machines (${m.machines.length})`),
   ];
   if (m.machines.length === 0) out.push(card(h("p", { class: "meta" }, "No machine has reported yet.")));
@@ -2956,7 +3520,14 @@ async function viewMachines() {
       card(
         h("div", { class: "row" }, chip(s.reporting ? "reporting" : "away", s.reporting ? "good" : "warn")),
         h("h3", {}, s.name),
+        machine.kid ? h("p", { class: "meta" }, `Key ${machine.kid}${machine.enrolled ? " · enrolled with a code" : ""}`) : null,
+        machine.kid && machine.enrolled && machine.seen === null
+          ? h("p", { class: "meta" }, "Enrolled, and has not reported yet.")
+          : null,
+        ...held.filter((item) => machine.kid && item.forKid === machine.kid).map((item) =>
+          h("p", { class: "meta" }, `Waiting here: ${Outbox.sayOf(item.kind, item.args)}`)),
         h("p", { class: "meta" }, [s.state, s.version ? `Running ${s.version}.` : "", s.otherCode].filter(Boolean).join(" ")),
+        s.settings ? h("p", { class: "why" }, s.settings) : null,
         s.differs.length
           ? h(
               "details",
@@ -2975,6 +3546,13 @@ async function viewMachines() {
                   ? h("details", {}, h("summary", {}, `Only it can do ${s.does.length} thing${s.does.length === 1 ? "" : "s"}`), h("ul", { class: "plain" }, s.does.map((what) => h("li", {}, what))))
                   : h("p", { class: "meta" }, "Nothing is left that only it can do."),
               ],
+        m.served === "edge" && machine.kid
+          ? h(
+              "div",
+              { class: "row end" },
+              h("button", { class: "small ghost", onclick: (e) => removeMachine(machine, e.target) }, "Remove"),
+            )
+          : null,
       ),
     );
   }
@@ -2985,22 +3563,98 @@ async function viewMachines() {
       card(
         h("h3", {}, Outbox.sayOf(item.kind, item.args)),
         h("p", { class: "meta" }, `${item.who} · ${ago(item.at)}`),
+        item.forKid ? h("p", { class: "meta" }, `For ${item.for || "a machine"} · key ${item.forKid}`) : null,
         heldWaitsSaid(item.waits) ? h("p", { class: "meta" }, heldWaitsSaid(item.waits)) : null,
         h("div", { class: "row end" }, h("button", { class: "small ghost", onclick: (e) => takeBack(item, e) }, "Take back")),
       ),
     );
   }
+  // A code is used once: when a machine joins the list after it was
+  // minted, it was used, and the way to mint another is shown again.
+  if (enrollMinted && enrollMinted.machines === undefined) enrollMinted.machines = m.machines.length;
+  else if (enrollMinted && m.machines.length > enrollMinted.machines) enrollMinted = null;
+  const minted = enrollSaid(enrollMinted, location.origin);
+  if (minted === null) enrollMinted = null;
   out.push(
     h("h2", {}, "More than one"),
     card(
       h(
         "p",
         { class: "meta" },
-        "One machine can be connected today: the one the tunnel leads to, whose key is the only one Cloudflare takes reports under. Connecting others, each under its own key and with what it can do, is not built yet.",
+        "Each enrolled machine reports under its own key. Actions go only to a machine that says it can do them. The tunnel machine can be asked directly; other machines take their waiting actions with their next report.",
       ),
+      m.served !== "edge"
+        ? h("p", { class: "meta" }, "Another machine is enrolled through Cloudflare: open the app at its Cloudflare address to add one.")
+        : minted === null
+          ? h(
+              "div",
+              { class: "row end" },
+              h("button", { class: "small", onclick: (e) => mintEnrollCode(e.target) }, "Enroll another machine"),
+            )
+          : [
+              h("p", {}, h("b", {}, "Code: "), h("code", {}, minted.code), ` · used once, for ${minted.minutes} more minute${minted.minutes === 1 ? "" : "s"}.`),
+              h("p", { class: "meta" }, "Start the console on the other machine with these settings. It enrolls its key with the code, then reports under it, and shows here by its name:"),
+              h("pre", {}, minted.settings),
+            ],
     ),
   );
   return out;
+}
+
+/** The Machines screen's Platform settings: each setting in force, from
+ * where and since when, and for the ones the owner may change, a way to
+ * change it and, once changed, to put it back to main's. A change is
+ * made from the revision the screen was drawn at: if the settings were
+ * changed meanwhile somewhere else, Cloudflare refuses it and the
+ * screen is drawn again from what they are now. */
+function platformSettingsPart(platform) {
+  if (!platform || !Array.isArray(platform.settings)) return [];
+  const rev = Number.isSafeInteger(platform.settingsRev) ? platform.settingsRev : undefined;
+  const change = async (entry, said, e) => {
+    const list = entry.name === "needsRepos";
+    const value = await ask({
+      title: `Change ${said.what.toLowerCase()}`,
+      text: list
+        ? "Each repository as owner/name, separated by commas or spaces. Cloudflare goes by this list from now on, until you put it back to main's."
+        : "Cloudflare goes by this label from now on, until you put it back to main's.",
+      label: list ? "Repositories" : "Label",
+      okLabel: "Change",
+      required: true,
+      value: list ? (Array.isArray(entry.value) ? entry.value.join(", ") : "") : String(entry.value ?? ""),
+    });
+    if (value === null || value === "") return;
+    await act("settings.set", { name: entry.name, value: list ? reposTyped(value) : value, baseRev: rev }, `${said.what} changed`, e.target);
+    draw();
+  };
+  const putBack = async (entry, said, e) => {
+    const sure = await ask({
+      title: `Put ${said.what.toLowerCase()} back to main's?`,
+      text: `${said.main} Cloudflare goes by that again from now on.`,
+      okLabel: "Put back",
+    });
+    if (sure === null) return;
+    await act("settings.clear", { name: entry.name, baseRev: rev }, `${said.what} is main's again`, e.target);
+    draw();
+  };
+  return [
+    h("h2", {}, "Platform settings"),
+    ...platform.settings.map((entry) => {
+      const said = settingSaid(entry);
+      return card(
+        h("h3", {}, said.what),
+        h("p", {}, said.value),
+        h("p", { class: "meta" }, [said.whose, said.main].filter(Boolean).join(" ")),
+        said.changeable
+          ? h(
+              "div",
+              { class: "row end" },
+              said.changed ? h("button", { class: "small ghost", onclick: (e) => putBack(entry, said, e) }, "Put back to main's") : null,
+              h("button", { class: "small", onclick: (e) => change(entry, said, e) }, "Change"),
+            )
+          : null,
+      );
+    }),
+  ];
 }
 
 const GROUP_SAID = { platform: "The platform", fleet: "Fleet", data: "Data", id: "id", lab: "Lab" };
@@ -3009,6 +3663,18 @@ const GROUP_SAID = { platform: "The platform", fleet: "Fleet", data: "Data", id:
  * deploy went, and whether that needs looking at. */
 export function workerSaid(w, now = Date.now()) {
   if (w.state !== "in service") return { text: "Not deployed.", tone: "" };
+  // The edge's own last asking (#13494 step 3) is fresher than any
+  // deploy record: a Worker that did not answer it is said as that,
+  // and one that answered names the commit it is running.
+  if (w.check && !w.check.answering) {
+    return { text: `It did not answer the edge's check ${ago(new Date(w.check.askedAt).toISOString(), now)}.`, tone: "warn" };
+  }
+  if (w.check?.answering && w.check.commit) {
+    return {
+      text: `Answering: the edge asked ${ago(new Date(w.check.askedAt).toISOString(), now)}, and it named ${w.check.commit.slice(0, 7)} as the commit it runs.`,
+      tone: "good",
+    };
+  }
   if (w.deploy !== "actions") return { text: "In service. Deployed by hand, from a machine.", tone: "warn" };
   const run = w.run;
   if (!run) return { text: "In service. Deployed from Actions; it has not run on main yet.", tone: "" };
@@ -3032,6 +3698,51 @@ export function workerSaid(w, now = Date.now()) {
   return { text: `In service. A deploy of ${commit} is ${run.state.replace("_", " ")}, started ${when}.`, tone: "" };
 }
 
+/** One store token's line on the Platform screen: when it runs out and
+ * whether that needs looking at. Only its name and its date are ever
+ * known here, never the token. */
+export function tokenSaid(t, now = Date.now()) {
+  const day = typeof t.expiresAt === "string" ? t.expiresAt.slice(0, 10) : "";
+  const left = day ? Math.floor((Date.parse(t.expiresAt) - now) / 86_400_000) : 0;
+  switch (t.state) {
+    case "expired":
+      return { text: `Ran out on ${day}. What uses it cannot reach its store until it is rotated.`, tone: "warn" };
+    case "soon":
+      return { text: `Runs out on ${day}, in ${left <= 0 ? "less than a day" : left === 1 ? "1 day" : `${left} days`}. Rotate it before then.`, tone: "warn" };
+    case "fine":
+      return { text: `Runs out on ${day}.`, tone: "good" };
+    case "none":
+      return { text: "Carries no date: it does not run out by itself.", tone: "" };
+    default:
+      return { text: "Could not be read from here, so when it runs out is not known.", tone: "" };
+  }
+}
+
+/** One store's line on the Platform screen (#14254): whether it
+ * answered this asking, and what it said — its size, the rows in the
+ * tables the app reads, and its schema version. A store that did not
+ * answer is said as that, with the error plainly; nothing of an
+ * earlier asking is shown for it. */
+export function storeSaid(s) {
+  if (!s.answers) return { text: `Not answering: ${s.error || "the store could not be asked"}.`, tone: "warn", lines: [] };
+  const size =
+    typeof s.sizeBytes === "number"
+      ? s.sizeBytes < 1024
+        ? `${s.sizeBytes} B`
+        : s.sizeBytes < 1024 * 1024
+          ? `${(s.sizeBytes / 1024).toFixed(1)} KiB`
+          : `${(s.sizeBytes / (1024 * 1024)).toFixed(1)} MiB`
+      : "not said";
+  const lines = Object.entries(s.rows || {}).map(
+    ([table, n]) => `${table}: ${typeof n === "number" ? n.toLocaleString("en-US") : "not counted"}`,
+  );
+  return {
+    text: `Answers. Size ${size}. Schema version ${s.liveSchemaVersion ?? "not recorded"}.`,
+    tone: "good",
+    lines,
+  };
+}
+
 /** The counts the Platform screen opens with. */
 export function platformCounts(workers) {
   const live = workers.filter((w) => w.state === "in service");
@@ -3049,7 +3760,44 @@ export function platformCounts(workers) {
  * how its last deploy went; and what joining the one platform means
  * for each that has not yet. */
 async function viewPlatform() {
-  const p = await api(freshly("platform"));
+  // When the store tokens run out is a machine's to read; with none
+  // reporting, the Workers still show.
+  const [p, held, live, migrations] = await Promise.all([
+    api(freshly("platform")),
+    api("tokens").catch((error) => ({ error: error.message })),
+    api(freshly("stores")).catch((error) => ({ error: error.message })),
+    api(freshly("store-migrations")).catch((error) => ({ error: error.message })),
+  ]);
+  // Each store's last migration run, and a way to start one (#14256):
+  // the run goes to GitHub's migration workflow, which alone reads the
+  // store's token. A real store needs its name typed back.
+  const migrated = migrations?.runs && typeof migrations.runs === "object" ? migrations.runs : {};
+  const migrationLine = (store) => {
+    if (migrations?.error) return h("p", { class: "why" }, `Its last migration could not be read: ${migrations.error}`);
+    const run = migrated[store];
+    const said = migrationSaid(run);
+    return h("p", { class: said.tone === "warn" ? "why" : "meta" }, run?.url ? ext(run.url, said.text) : said.text);
+  };
+  const migrate = (store) => async (e) => {
+    const typed = await ask({
+      title: `Migrate ${store}?`,
+      text: "GitHub applies the shared-schema migrations to this store. Migrations already applied are skipped, and a failed migration stops the run and shows here as failed.",
+      label: `Type ${store} to confirm`,
+      required: true,
+      okLabel: "Migrate",
+      danger: true,
+    });
+    if (typed === null) return;
+    act("store.migrate", { store, confirm_store: typed }, "Migration started", e.target);
+  };
+  const proof = async (e) => {
+    const yes = await ask({
+      title: "Run the migration proof?",
+      text: "GitHub runs the migration tests, applies the migrations twice to a throwaway store, and checks that a broken migration fails. No real store is touched.",
+      okLabel: "Run it",
+    });
+    if (yes !== null) act("store.migrate", { store: "stand-in" }, "Migration proof started", e.target);
+  };
   const workers = Array.isArray(p.workers) ? p.workers : [];
   const n = platformCounts(workers);
   const repo = `https://github.com/${me.repo || "developing-today/code"}`;
@@ -3066,10 +3814,67 @@ async function viewPlatform() {
         { class: "meta" },
         "One platform means each of these is deployed from Actions with a check and a way back, and is seen and managed from here. This list is the repository's own, and changes with a merge.",
       ),
-      p.checked ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`) : null,
+      p.checksAt
+        ? h("p", { class: "meta" }, `The edge last asked each of them ${ago(p.checksAt)}: which are in service below is what answered.`)
+        : p.checked
+          ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`)
+          : null,
       p.malformed ? h("p", { class: "why" }, `${p.malformed} entr${p.malformed === 1 ? "y" : "ies"} in the list could not be read and ${p.malformed === 1 ? "is" : "are"} not shown.`) : null,
     ),
   ];
+  const stores = Array.isArray(live?.stores) ? live.stores : [];
+  out.push(h("h2", {}, `Stores${stores.length ? ` (${stores.length})` : ""}`));
+  out.push(
+    card(
+      h("h3", {}, "Migration proof"),
+      h("p", { class: "meta" }, "The stand-in run proves the migrations against a throwaway store before any real store is migrated."),
+      migrationLine("stand-in"),
+      h("div", { class: "row end" }, h("button", { class: "small ghost", onclick: proof }, "Run the proof")),
+    ),
+  );
+  if (live?.error) out.push(card(h("p", { class: "why" }, `The stores could not be asked: ${live.error}`)));
+  if (!live?.error && stores.length === 0) out.push(card(h("p", { class: "meta" }, "The list of stores names none.")));
+  if (live?.malformed) {
+    out.push(
+      card(
+        h(
+          "p",
+          { class: "why" },
+          `${live.malformed} entr${live.malformed === 1 ? "y" : "ies"} in the list of stores could not be read and ${live.malformed === 1 ? "is" : "are"} not shown.`,
+        ),
+      ),
+    );
+  }
+  for (const s of stores) {
+    const said = storeSaid(s);
+    out.push(
+      card(
+        h("div", { class: "row" }, chip(s.answers ? "answers" : "not answering", said.tone)),
+        h("h3", {}, s.title),
+        h("p", {}, s.does),
+        h("p", { class: said.tone === "warn" ? "why" : "meta" }, said.text),
+        ...said.lines.map((line) => h("p", { class: "meta" }, line)),
+        h("p", { class: "meta" }, `Used by ${(s.usedBy || []).join(", ")}.`),
+        ...(MIGRATABLE_STORES.has(s.name)
+          ? [migrationLine(s.name), h("div", { class: "row end" }, h("button", { class: "small ghost", onclick: migrate(s.name) }, "Migrate"))]
+          : []),
+      ),
+    );
+  }
+  const tokens = Array.isArray(held?.tokens) ? held.tokens : [];
+  out.push(h("h2", {}, `Store tokens${tokens.length ? ` (${tokens.length})` : ""}`));
+  if (held?.error) out.push(card(h("p", { class: "why" }, `When the store tokens run out could not be read: ${held.error}`)));
+  for (const t of tokens) {
+    const s = tokenSaid(t);
+    out.push(
+      card(
+        h("div", { class: "row" }, chip(t.state === "fine" ? "in date" : t.state === "soon" ? "runs out soon" : t.state === "expired" ? "ran out" : t.state === "none" ? "no date" : "not read", s.tone)),
+        h("h3", {}, t.name),
+        h("p", { class: "meta" }, `Used by ${(t.stores || []).join(", ")}.`),
+        h("p", { class: s.tone === "warn" ? "why" : "meta" }, s.text),
+      ),
+    );
+  }
   for (const group of Object.keys(GROUP_SAID)) {
     const rows = workers.filter((w) => w.group === group);
     if (rows.length === 0) continue;
@@ -3111,6 +3916,91 @@ export function keptGroups(entries) {
   ].filter((g) => g.entries.length > 0);
 }
 
+/** Read every screen once, so the device has a copy of each. One at a
+ * time, and unhurried: some of it is searched for. Says how many could
+ * not be read; `step(i, n)` is told as each one starts. */
+async function keepEveryScreen(step = () => {}) {
+  const caps = await api("roadmaps").catch(() => []);
+  const reads = everyRead(caps, me.edge);
+  let failed = 0;
+  for (const [i, path] of reads.entries()) {
+    step(i, reads.length);
+    await api(path).catch(() => failed++);
+    if (offline) break;
+    await new Promise((resolve) => setTimeout(resolve, path.startsWith("roadmap?") ? 1200 : 150));
+  }
+  await read("/console/health", { cache: "no-store" }).catch(() => failed++);
+  return failed;
+}
+
+/** Where this browser notes when it last kept every screen unasked. */
+const KEPT_ALL_KEY = "pm-console-kept-all";
+
+/** After a sign-in, on Wi-Fi or a cable, keep a copy of every screen in
+ * the background, so a screen never visited still has one when the
+ * connection goes (#13501). Once in a while, not on every page load;
+ * never on a metered connection; and only once this browser keeps
+ * copies at all (the worker has taken the page). Quiet: nothing is
+ * said unless the owner asks, on More, On this device. */
+async function keepAllInBackground() {
+  if (!navigator.serviceWorker?.controller || offline || signedOut) return;
+  if (!unmetered(navigator.connection)) return;
+  let last = null;
+  try {
+    last = localStorage.getItem(KEPT_ALL_KEY);
+  } catch {
+    return;
+  }
+  if (!keepAllDue(last)) return;
+  // After the first screen has been drawn and read, not in its way.
+  await new Promise((resolve) => setTimeout(resolve, 30_000));
+  if (offline || signedOut || document.visibilityState !== "visible" || !unmetered(navigator.connection)) return;
+  const failed = await keepEveryScreen();
+  // Kept whole, it is not kept again for a while. Part-way, it is tried
+  // again on the next load.
+  if (failed === 0 && !offline) {
+    try {
+      localStorage.setItem(KEPT_ALL_KEY, String(Date.now()));
+    } catch {
+      // Nowhere to note it: it is kept again on the next load.
+    }
+  }
+}
+
+/** Whether the connection is one to read every screen on unasked: one
+ * the browser says is Wi-Fi or a cable, or, where it does not say which,
+ * a fast one. A metered one, one the owner asked to save data on, and
+ * one the browser says nothing of (Safari, Firefox) are left alone: the
+ * owner can still keep every screen by hand (#13501). */
+export function unmetered(connection) {
+  if (!connection || connection.saveData === true) return false;
+  const type = typeof connection.type === "string" ? connection.type : "unknown";
+  if (["wifi", "ethernet", "wimax"].includes(type)) return true;
+  if (type !== "unknown") return false;
+  return connection.effectiveType === "4g";
+}
+
+/** Whether this browser can send what is kept while the app itself
+ * is closed: Chrome's Background Sync. Without it, what is kept while
+ * there is no connection goes when the app is open and the connection
+ * is back — a closed app sends when it is next opened (#13501). */
+export function sendsWhileClosed(win) {
+  return typeof win?.SyncManager === "function";
+}
+
+/** How long a copy of every screen kept unasked stands before it is
+ * kept again unasked. */
+export const KEEP_ALL_EVERY_MS = 12 * 60 * 60_000;
+
+/** Whether every screen is due to be kept unasked: never yet on this
+ * browser, or not for a while. A time that cannot be read, or one ahead
+ * of the clock, is taken as never. */
+export function keepAllDue(last, now = Date.now()) {
+  const at = Number(last);
+  if (last === null || last === undefined || last === "" || !Number.isFinite(at) || at > now) return true;
+  return now - at >= KEEP_ALL_EVERY_MS;
+}
+
 /** Everything the app's screens read, by the address each asks for it
  * under: what "keep a copy of every screen" fetches. What is read only
  * for one item when it is opened (a question's background, a pull
@@ -3128,6 +4018,7 @@ export function everyRead(caps, edge) {
     ...["blocked", "queued", "claimed", "parked"].map((status) => `queue?status=${status}&q=`),
     "releases",
     "platform",
+    "tokens",
     "messages?limit=15",
     "push",
     "devices",
@@ -3204,20 +4095,13 @@ async function viewDevice() {
     toast("Forgotten. It keeps again from the next thing you look at.");
   };
   // Before a flight: read every screen once, so the device has a copy
-  // of each. One at a time, and unhurried: some of it is searched for.
+  // of each.
   const keepAll = async (e) => {
     const button = e.target;
     button.disabled = true;
-    const caps = await api("roadmaps").catch(() => []);
-    const reads = everyRead(caps, me.edge);
-    let failed = 0;
-    for (const [i, path] of reads.entries()) {
-      button.textContent = `${i + 1} of ${reads.length}…`;
-      await api(path).catch(() => failed++);
-      if (offline) break;
-      await new Promise((resolve) => setTimeout(resolve, path.startsWith("roadmap?") ? 1200 : 150));
-    }
-    await fetch("/console/health", { cache: "no-store" }).catch(() => failed++);
+    const failed = await keepEveryScreen((i, n) => {
+      button.textContent = `${i + 1} of ${n}…`;
+    });
     button.textContent = "Keep a copy of every screen now";
     button.disabled = false;
     toast(
@@ -3229,6 +4113,13 @@ async function viewDevice() {
       offline || failed > 0,
     );
   };
+  // How what is kept gets sent, said as this browser does it: Chrome
+  // sends with the app closed; the others send when the app is open
+  // and the connection is back, a closed app on its next opening
+  // (#13501).
+  const sentSaid = sendsWhileClosed(window)
+    ? "sent by itself when the connection is back, whether or not the app is open"
+    : "sent when the app is open and the connection is back; while the app is closed it waits, and goes when the app is next opened";
   return [
     card(
       h("h3", {}, signedOut ? "Signed out" : offline ? "No connection" : "Connected"),
@@ -3238,8 +4129,8 @@ async function viewDevice() {
         signedOut
           ? "The sign-in has run out. What you see is what this device last saw; what you do is kept here until you sign in again."
           : offline
-            ? "What you see is what this device last saw. What you do is kept here and sent by itself when the connection is back, whether or not the app is open."
-            : "What you do is sent at once. With no connection it is kept here, and sent by itself when the connection is back.",
+            ? `What you see is what this device last saw. What you do is kept here and ${sentSaid}.`
+            : `What you do is sent at once. With no connection it is kept here, and ${sentSaid}.`,
       ),
       !outbox ? h("p", { class: "why" }, "This browser will not let the app keep anything: with no connection, what you do here cannot be kept.") : null,
       signedOut
@@ -3259,6 +4150,11 @@ async function viewDevice() {
       ),
       h("p", { class: "meta" }, "What sets the connection up or carries a secret (notifications, phones, sign-in, the Cloudflare switch) is never kept: it needs a connection."),
       h(
+        "p",
+        { class: "meta" },
+        "What you did that has not been sent, and the copies of what you saw, are sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The app's own files are kept as they are — they are the app itself, the same for everyone. Sealing does not hold against code running in the app itself.",
+      ),
+      h(
         "div",
         { class: "row end" },
         h("button", { class: "ghost", onclick: forget }, "Forget what it last saw"),
@@ -3275,20 +4171,7 @@ async function viewSignin() {
   } catch (error) {
     return [empty(`The sign-in settings could not be read just now: ${error.message}`)];
   }
-  const copy = (text) =>
-    h(
-      "button",
-      {
-        class: "small ghost",
-        onclick: () =>
-          navigator.clipboard.writeText(text).then(
-            () => toast("Copied"),
-            () => toast("Could not copy. Select the text and copy it.", true),
-          ),
-      },
-      "Copy",
-    );
-  const value = (text) => h("div", { class: "row" }, h("code", { class: "wrap" }, text), copy(text));
+  const value = (text) => h("div", { class: "row" }, h("code", { class: "wrap" }, text), copyButton(text, "Copy", "small ghost"));
   const id = h("input", { type: "text", placeholder: "Client ID", autocomplete: "off", autocapitalize: "none", spellcheck: false });
   const secret = h("input", { type: "password", placeholder: "Client secret", autocomplete: "off" });
   const send = async (e) => {
@@ -4045,19 +4928,6 @@ async function viewAgents(sub) {
   // nor this console can show it again. That is the property, not a
   // courtesy: the bridge keeps only the value's hash.
   const showOnce = (title, note, value, command) => {
-    const copy = (what, label) =>
-      h(
-        "button",
-        {
-          class: "small",
-          onclick: () =>
-            navigator.clipboard
-              .writeText(what)
-              .then(() => toast("Copied"))
-              .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
-        },
-        label,
-      );
     const node = card(
       h("h3", {}, title),
       h("p", { class: "why" }, note),
@@ -4066,8 +4936,8 @@ async function viewAgents(sub) {
       h(
         "div",
         { class: "row end" },
-        copy(value, "Copy the value"),
-        command ? copy(command, "Copy the command") : null,
+        copyButton(value, "Copy the value"),
+        command ? copyButton(command, "Copy the command") : null,
         h("button", { class: "small ghost", onclick: () => node.remove() }, "Hide it"),
       ),
     );
@@ -4256,19 +5126,6 @@ async function viewAgents(sub) {
         if (parsed.groups.length) pGroups.value = parsed.groups.join(", ");
         if (parsed.notesIdentity) pNotes.value = parsed.notesIdentity;
       }
-      const copyShared = (what, label) =>
-        h(
-          "button",
-          {
-            class: "small",
-            onclick: () =>
-              navigator.clipboard
-                .writeText(what)
-                .then(() => toast("Copied"))
-                .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
-          },
-          label,
-        );
       handed = card(
         h("h3", {}, "An enroll command was shared to this phone"),
         h(
@@ -4282,13 +5139,80 @@ async function viewAgents(sub) {
         h(
           "div",
           { class: "row end" },
-          parsed ? copyShared(parsed.token, "Copy the token") : null,
-          copyShared(shared, "Copy the command"),
+          parsed ? copyButton(parsed.token, "Copy the token") : null,
+          copyButton(shared, "Copy the command"),
           h("button", { class: "small ghost", onclick: () => handed.remove() }, "Hide it"),
         ),
       );
     }
   }
+  // ---- wake hooks (#14544) ---------------------------------------------
+  // The bridge wakes an address's reader through its hook. The list
+  // is the bridge's own view of a hook — address, kind, host, whether
+  // it holds a token — never the token or the path. Setting and
+  // removing go through the wake-hooks API the retired bridge page
+  // used; this screen is its owner surface now.
+  let hooks = null;
+  try {
+    const got = await api("wake-hooks");
+    if (Array.isArray(got)) hooks = got;
+  } catch {
+    hooks = null;
+  }
+  const hookRow = (hk) =>
+    card(
+      h("div", { class: "row" }, h("h3", {}, hk.address), chip(hk.kind, "good")),
+      h("p", { class: "meta" }, `${hk.host} · ${hk.has_token ? "with a token" : "no token"} · added ${ago(hk.added) || hk.added}`),
+      h(
+        "div",
+        { class: "row end" },
+        h(
+          "button",
+          {
+            class: "small ghost",
+            onclick: async (e) => {
+              const yes = await ask({
+                title: `Remove the wake hook for ${hk.address}?`,
+                text: "Messages for that address stop waking its reader; they wait for its next poll instead.",
+                okLabel: "Remove",
+                danger: true,
+              });
+              if (yes !== null) act("agent.wake-hook-remove", { address: hk.address }, `Removed the wake hook for ${hk.address}`, e.target);
+            },
+          },
+          "Remove",
+        ),
+      ),
+    );
+  const wAddress = h("input", { type: "text", "aria-label": "Wake hook address", placeholder: "agent:<name>, channel:claude or channel:chatgpt" });
+  const wUrl = h("input", { type: "url", "aria-label": "Wake hook URL", placeholder: "https://… the URL the bridge calls" });
+  const wToken = h("input", { type: "password", "aria-label": "Wake hook token", placeholder: "token, if the URL needs one (a routine's fire URL does)" });
+  const newHook = card(
+    h("h3", {}, "Set a wake hook"),
+    h("p", { class: "meta" }, "One hook per address; setting one for an address replaces it. The token is sent to the bridge and never shown again."),
+    wAddress,
+    wUrl,
+    wToken,
+    h(
+      "div",
+      { class: "row end" },
+      h(
+        "button",
+        {
+          onclick: (e) => {
+            const address = wAddress.value.trim();
+            const url = wUrl.value.trim();
+            if (!address) return toast("Name the address first", true);
+            if (!url) return toast("Give the hook's URL first", true);
+            const args = { address, url };
+            if (wToken.value) args.token = wToken.value;
+            act("agent.wake-hook-set", args, `Wake hook set for ${address}`, e.target);
+          },
+        },
+        "Set hook",
+      ),
+    ),
+  );
   return [
     ...notices(docs.ops, ["agents"]),
     handed,
@@ -4296,6 +5220,10 @@ async function viewAgents(sub) {
     h("h2", {}, `Agents (${roster.length})`),
     directory === null ? empty("The unified directory could not be read just now; the fleet roster is shown, without credential state.") : null,
     ...roster.map(agentCard),
+    h("h2", {}, "Wake hooks"),
+    newHook,
+    hooks === null ? empty("The wake hooks could not be read just now.") : null,
+    ...(hooks ?? []).map(hookRow),
     h("h2", {}, "Provisioning"),
     newAgent,
     newCredential,
@@ -4411,6 +5339,7 @@ const app = {
   act,
   go,
   toast,
+  copyButton,
   empty,
   ago,
   sheet,
@@ -4741,6 +5670,9 @@ if (typeof document !== "undefined" && view) {
     .then((m) => {
       me = m;
       connectLive();
+      // Signed in: a copy of every screen, in the background, where the
+      // connection allows it.
+      keepAllInBackground().catch(() => {});
     })
     .catch(() => {});
   // The worker shows notifications, keeps the app and what it last saw

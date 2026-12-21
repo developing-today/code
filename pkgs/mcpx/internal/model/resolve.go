@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -200,6 +201,8 @@ func (r *profileRouter) generateProfile(ctx context.Context, name string, profil
 		}
 	}
 	var failures []string
+	attempted := false
+	var lastErr error
 	for _, entry := range profile.Models {
 		provider, modelID := SplitModelID(strings.TrimSpace(entry))
 		if provider == "" || modelID == "" {
@@ -221,6 +224,7 @@ func (r *profileRouter) generateProfile(ctx context.Context, name string, profil
 		if profile.Budget > 0 && (call.MaxTokens <= 0 || call.MaxTokens > profile.Budget) {
 			call.MaxTokens = profile.Budget
 		}
+		attempted = true
 		resp, callErr := p.Generate(callCtx, call)
 		cancel()
 		if callErr == nil && strings.TrimSpace(resp.Text) != "" {
@@ -239,13 +243,36 @@ func (r *profileRouter) generateProfile(ctx context.Context, name string, profil
 		if callErr == nil {
 			callErr = fmt.Errorf("provider returned empty output")
 		}
+		lastErr = callErr
 		failures = append(failures, fmt.Sprintf("%s: %v", entry, callErr))
+	}
+	// Exhaustion classification (script-generate contract section 6):
+	// typed attempt failures are preserved, never flattened into
+	// ErrUnavailable by classifying from the failure text. An expired
+	// overall deadline is a timeout; a chain that reached at least one
+	// provider reports that provider's last failure; ErrUnavailable is
+	// only for a chain no configured backend could be attempted on.
+	if err := ctx.Err(); err != nil {
+		return Response{}, fmt.Errorf("model: profile %q exhausted (%s): %w", name, strings.Join(failures, "; "), err)
+	}
+	if attempted {
+		return Response{}, fmt.Errorf("model: profile %q exhausted (%s): %w", name, strings.Join(failures, "; "), lastErr)
 	}
 	return Response{}, fmt.Errorf("model: profile %q exhausted (%s): %w", name, strings.Join(failures, "; "), ErrUnavailable)
 }
 
 func (r *profileRouter) provider(name string) (Provider, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "auto" {
+		p, err := r.resolveAuto()
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			return nil, fmt.Errorf("model: provider auto has no configured provider or sampling path: %w", ErrUnavailable)
+		}
+		return p, nil
+	}
 	if name == "sampling" {
 		if r.cfg.Sampler == nil {
 			return nil, fmt.Errorf("model: provider sampling: %w", ErrUnavailable)
@@ -273,21 +300,86 @@ func (r *profileRouter) provider(name string) (Provider, error) {
 	if !configured {
 		return nil, fmt.Errorf("model: provider %s is not configured: %w", name, ErrUnavailable)
 	}
-	base := settings.BaseURL
-	if base == "" {
-		base = defaultBaseURLs[name]
-	}
-	if base == "" {
+	if settings.BaseURL == "" && defaultBaseURLs[name] == "" {
 		return nil, fmt.Errorf("model: provider %s has no baseURL: %w", name, ErrUnavailable)
 	}
-	key := ""
-	if settings.APIKeyEnv != "" {
-		key = r.lookup(settings.APIKeyEnv)
-		if key == "" {
-			return nil, fmt.Errorf("model: provider %s API key variable %q is unset: %w", name, settings.APIKeyEnv, ErrUnavailable)
+	if settings.APIKeyEnv != "" && r.lookup(settings.APIKeyEnv) == "" {
+		return nil, fmt.Errorf("model: provider %s API key variable %q is unset: %w", name, settings.APIKeyEnv, ErrUnavailable)
+	}
+	return configuredWithSettings(r.cfg, name, settings, r.lookup), nil
+}
+
+// resolveAuto keeps the profile router's auto path aligned with Resolve's
+// standalone auto behavior while also considering explicitly configured
+// keyed providers. An explicit model.default provider wins when it has keyed
+// settings; otherwise a single configured keyed provider is unambiguous.
+func (r *profileRouter) resolveAuto() (Provider, error) {
+	if r.cfg.BaseURL != "" || (r.cfg.APIKeyEnv != "" && r.lookup(r.cfg.APIKeyEnv) != "") {
+		return resolveAuto(r.cfg, r.lookup)
+	}
+
+	defaultProvider, _ := SplitModelID(strings.TrimSpace(r.cfg.DefaultModel))
+	if defaultProvider != "" {
+		if settings, ok := r.keyedProvider(defaultProvider); ok && providerSettingsConfigured(settings, r.lookup) {
+			if settings.BaseURL == "" && defaultBaseURLs[strings.ToLower(defaultProvider)] == "" {
+				return nil, fmt.Errorf("model: provider %s has no baseURL: %w", defaultProvider, ErrUnavailable)
+			}
+			return configuredWithSettings(r.cfg, defaultProvider, settings, r.lookup), nil
 		}
 	}
-	return NewOpenAIProvider(name, base, key, r.cfg.Timeout), nil
+
+	var configuredProviders []string
+	for name, settings := range r.keyed {
+		if providerSettingsConfigured(settings, r.lookup) {
+			configuredProviders = append(configuredProviders, name)
+		}
+	}
+	switch len(configuredProviders) {
+	case 1:
+		name := configuredProviders[0]
+		settings, _ := r.keyedProvider(name)
+		if settings.BaseURL == "" && defaultBaseURLs[strings.ToLower(name)] == "" {
+			return nil, fmt.Errorf("model: provider %s has no baseURL: %w", name, ErrUnavailable)
+		}
+		return configuredWithSettings(r.cfg, name, settings, r.lookup), nil
+	case 0:
+		if r.cfg.Sampler != nil {
+			return NewSamplingProvider(r.cfg.Sampler), nil
+		}
+		return nil, nil
+	default:
+		sort.Strings(configuredProviders)
+		return nil, fmt.Errorf("model: provider auto has multiple configured keyed providers (%s); set model.default to select one: %w", strings.Join(configuredProviders, ", "), ErrUnavailable)
+	}
+}
+
+func (r *profileRouter) keyedProvider(name string) (providerSettings, bool) {
+	for key, settings := range r.keyed {
+		if strings.EqualFold(key, name) {
+			return settings, true
+		}
+	}
+	return providerSettings{}, false
+}
+
+func providerSettingsConfigured(settings providerSettings, lookup func(string) string) bool {
+	return settings.BaseURL != "" || (settings.APIKeyEnv != "" && lookup(settings.APIKeyEnv) != "")
+}
+
+func configuredWithSettings(cfg Config, name string, settings providerSettings, lookup func(string) string) Provider {
+	key := ""
+	if settings.APIKeyEnv != "" {
+		key = lookup(settings.APIKeyEnv)
+	}
+	base := settings.BaseURL
+	if base == "" {
+		base = defaultBaseURLs[strings.ToLower(name)]
+	}
+	p := NewOpenAIProvider(strings.ToLower(name), base, key, cfg.Timeout)
+	if prefix, _ := SplitModelID(cfg.DefaultModel); prefix == "" || strings.EqualFold(prefix, name) {
+		p.defaultModel = ModelID(cfg.DefaultModel)
+	}
+	return p
 }
 
 func resolveAuto(cfg Config, lookup func(string) string) (Provider, error) {
@@ -321,15 +413,5 @@ func resolveAuto(cfg Config, lookup func(string) string) (Provider, error) {
 // configured builds the OpenAI-compatible backend for a named provider,
 // honouring model.baseURL and model.apiKeyEnv.
 func configured(cfg Config, name string, lookup func(string) string) Provider {
-	base := cfg.BaseURL
-	if base == "" {
-		base = defaultBaseURLs[name]
-	}
-	key := ""
-	if cfg.APIKeyEnv != "" {
-		key = lookup(cfg.APIKeyEnv)
-	}
-	p := NewOpenAIProvider(name, base, key, cfg.Timeout)
-	p.defaultModel = ModelID(cfg.DefaultModel)
-	return p
+	return configuredWithSettings(cfg, name, providerSettings{BaseURL: cfg.BaseURL, APIKeyEnv: cfg.APIKeyEnv}, lookup)
 }

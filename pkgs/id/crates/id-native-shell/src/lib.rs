@@ -29,15 +29,24 @@
 //! projection. The #12657 step-2c widget renderer ([`widget`])
 //! presents validated `widget/1` surfaces as placed control
 //! entities beside it; shells without it keep the widget document's
-//! text projection.
+//! text projection. The first end-user application surface
+//! (#15022, graphical-client design #5782 §3) is the world
+//! directory ([`directory`]): the host's public world list ordered
+//! pinned/recent/discovered, keyboard navigation into per-world
+//! sessions that coexist, and the accessible text table the
+//! graphical list renders line for line.
 
 pub mod audio;
+pub mod commands;
+pub mod directory;
 pub mod events;
 pub mod form;
+pub mod offline_working_set;
 pub mod providers;
 pub mod render;
 pub mod scene;
 mod session;
+pub mod tag_suggestions;
 pub mod widget;
 
 pub use providers::{
@@ -45,8 +54,9 @@ pub use providers::{
     LocalAuditEntry, LocalBounds, NotifyExecutor, ProviderAdapter, notify_needs_resync,
 };
 pub use session::{
-    ServerUpdate, SessionState, SessionView, join_frame, run_session, run_session_with_providers,
-    semantic_diff_text,
+    ServerUpdate, SessionState, SessionView, join_frame, join_frame_with_module_identity,
+    run_session, run_session_with_module_identity, run_session_with_providers,
+    run_session_with_providers_and_module_identity, semantic_diff_text,
 };
 
 use id::world_presentation::WorldSurface;

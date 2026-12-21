@@ -20,12 +20,16 @@
 // #9082 adopts the browser request-batch profile. A divergent step has
 // its own indexeddb expectation, checked against the real engine and
 // the independent model. The public browser app need not enable it.
+//
+// The same engine pass also drives the production web wiring
+// (#14774 slice 4 / #16808 remainder): `pkgs/id/web`'s DraftStore
+// over this adapter — see the draftStore probe in the driver.
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { stripTypeScriptTypes } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -169,10 +173,14 @@ function findChromium(): string {
 
 function startServer(): Promise<{ base: string; close: () => void }> {
   const adapterJs = stripTypeScriptTypes(readFileSync(join(PACKAGE_DIR, "src", "indexeddb_store.ts"), "utf8"));
-  const driverJs = stripTypeScriptTypes(readFileSync(join(PACKAGE_DIR, "test", "browser_driver.ts"), "utf8")).replace(
-    "../src/indexeddb_store.ts",
-    "/src/indexeddb_store.js",
-  );
+  // The production web wiring (#16808): pkgs/id/web's DraftStore,
+  // served with its adapter import rewritten to the adapter URL.
+  const draftStoreJs = stripTypeScriptTypes(
+    readFileSync(join(PACKAGE_DIR, "..", "web", "src", "draft-store.ts"), "utf8"),
+  ).replace("../../browser/src/indexeddb_store", "/src/indexeddb_store.js");
+  const driverJs = stripTypeScriptTypes(readFileSync(join(PACKAGE_DIR, "test", "browser_driver.ts"), "utf8"))
+    .replace("../src/indexeddb_store.ts", "/src/indexeddb_store.js")
+    .replace("../../web/src/draft-store.ts", "/web/draft-store.js");
   const server = createServer((request, response) => {
     if (request.url === "/") {
       response.setHeader("content-type", "text/html");
@@ -180,6 +188,9 @@ function startServer(): Promise<{ base: string; close: () => void }> {
     } else if (request.url === "/src/indexeddb_store.js") {
       response.setHeader("content-type", "text/javascript");
       response.end(adapterJs);
+    } else if (request.url === "/web/draft-store.js") {
+      response.setHeader("content-type", "text/javascript");
+      response.end(draftStoreJs);
     } else if (request.url === "/test/browser_driver.js") {
       response.setHeader("content-type", "text/javascript");
       response.end(driverJs);
@@ -343,6 +354,73 @@ async function runInEngine(base: string): Promise<any> {
   }
 }
 
+if ((process.env.ID_INDEXEDDB_ENGINE ?? "chromium") === "chromium") {
+  test("indexeddb conformance: two same-origin tabs commit one immutable batch", { timeout: 180_000 }, async () => {
+    const server = await startServer();
+    try {
+      const { cdp, process: child, userDataDir } = await launchChromium();
+      try {
+        async function openTab() {
+          const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+          const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+          await cdp.send("Page.enable", {}, sessionId);
+          const loaded = cdp.waitEvent("Page.loadEventFired", sessionId);
+          await cdp.send("Page.navigate", { url: `${server.base}/` }, sessionId);
+          await loaded;
+          return { targetId, sessionId };
+        }
+        const first = await openTab();
+        const second = await openTab();
+        assert.notEqual(first.targetId, second.targetId);
+        async function evaluate(sessionId: string, expression: string) {
+          const response = await cdp.send("Runtime.evaluate", {
+            expression, awaitPromise: true, returnByValue: true,
+          }, sessionId);
+          assert.equal(response.exceptionDetails, undefined, JSON.stringify(response.exceptionDetails));
+          return response.result.value;
+        }
+        const setup = `(async () => {
+          const { IndexedDbStore } = await import("/src/indexeddb_store.js");
+          globalThis.tabStore = await IndexedDbStore.open("id-two-tab-batch", ["notes", "tags"]);
+          return location.origin;
+        })()`;
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, setup),
+          evaluate(second.sessionId, setup),
+        ]), [server.base, server.base]);
+        const batch = [
+          { namespace: "notes", id: "note", value: "initial" },
+          { namespace: "tags", id: "tag", value: "initial" },
+        ];
+        const commit = (id: string, value: string) =>
+          `tabStore.commitBatch(${JSON.stringify(id)}, ${JSON.stringify(batch.map((write) => ({ ...write, value })))})`;
+        const read = "Promise.all([tabStore.scan('notes'), tabStore.scan('tags')])";
+        const initial = [[["note", "initial"]], [["tag", "initial"]]];
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, commit("shared", "initial")),
+          evaluate(second.sessionId, commit("shared", "initial")),
+        ]), ["committed", "committed"]);
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, read), evaluate(second.sessionId, read),
+        ]), [initial, initial]);
+
+        assert.equal(await evaluate(first.sessionId, commit("later", "updated")), "committed");
+        assert.equal(await evaluate(second.sessionId, commit("shared", "initial")), "committed");
+        const updated = [[["note", "updated"]], [["tag", "updated"]]];
+        assert.deepEqual(await Promise.all([
+          evaluate(first.sessionId, read), evaluate(second.sessionId, read),
+        ]), [updated, updated]);
+      } finally {
+        cdp.close();
+        child.kill("SIGKILL");
+        rmSync(userDataDir, { recursive: true, force: true });
+      }
+    } finally {
+      server.close();
+    }
+  });
+}
+
 // ----------------------------------------------------------------
 
 test("the shared fixture declares the adopted request-batch profile exactly once", () => {
@@ -350,15 +428,7 @@ test("the shared fixture declares the adopted request-batch profile exactly once
   assert.deepEqual(reports, [EXPECTED_REPORT]);
 });
 
-test("indexeddb conformance: shared vectors + engine probes in Chromium", { timeout: 180_000 }, async () => {
-  const server = await startServer();
-  let result: any;
-  try {
-    result = await runInEngine(server.base);
-  } finally {
-    server.close();
-  }
-
+function assertSharedObservations(result: any): void {
   // Determinism: the script runs twice, traces identical.
   assert.deepEqual(result.traceRun2, result.traceRun1, "the vector script must be deterministic across runs");
 
@@ -424,6 +494,54 @@ test("indexeddb conformance: shared vectors + engine probes in Chromium", { time
   // The verdict: the adapter's emitted report is exactly the
   // adopted declaration independently pinned by the shared fixture.
   assert.deepEqual(result.report, EXPECTED_REPORT);
+}
+
+// Keep the default system-Chromium check dependency-free. When explicitly
+// selected, use the pinned runners from id/e2e rather than a second lockfile.
+const requestedEngine = process.env.ID_INDEXEDDB_ENGINE ?? "chromium";
+if (!["chromium", "firefox", "webkit", "cross-engine"].includes(requestedEngine)) {
+  throw new Error("ID_INDEXEDDB_ENGINE must be chromium, firefox, webkit or cross-engine");
+}
+const alternateEngines = requestedEngine === "cross-engine" ? ["firefox", "webkit"]
+  : requestedEngine === "chromium" ? [] : [requestedEngine];
+
+for (const engine of alternateEngines) {
+  test("indexeddb conformance: shared vectors in " + engine, { timeout: 180_000 }, async () => {
+    const requireE2e = createRequire(join(PACKAGE_DIR, "..", "e2e", "package.json"));
+    const browser = await requireE2e("@playwright/test")[engine].launch();
+    try {
+      const server = await startServer();
+      try {
+        const page = await browser.newPage();
+        await page.goto(server.base);
+        const result = await page.evaluate(
+          "(async () => (await import('/test/browser_driver.js')).observeVectors("
+            + JSON.stringify(FIXTURE) + "))()",
+        );
+        assertSharedObservations(result);
+        console.log(JSON.stringify({
+          engine, version: browser.version(), userAgent: result.engine,
+          vectorCount: result.traceRun1.length,
+        }));
+      } finally {
+        server.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+if (requestedEngine === "chromium") test("indexeddb conformance: shared vectors + engine probes in Chromium", { timeout: 180_000 }, async () => {
+  const server = await startServer();
+  let result: any;
+  try {
+    result = await runInEngine(server.base);
+  } finally {
+    server.close();
+  }
+
+  assertSharedObservations(result);
 
   // Engine probes (the issue's named evaluation areas).
   assert.equal(
@@ -442,6 +560,14 @@ test("indexeddb conformance: shared vectors + engine probes in Chromium", { time
       ],
     ],
   });
+  // Oracle: concurrent submissions share one immutable operation ID;
+  // both complete, both namespaces agree, and replay cannot overwrite
+  // a later operation (which distinguishes dedupe from repeated puts).
+  assert.deepEqual(result.probes.concurrentBatch, {
+    outcomes: ["committed", "committed"],
+    afterConcurrent: [[["note", "initial"]], [["tag", "initial"]]],
+    afterReplay: [[["note", "later"]], [["tag", "later"]]],
+  });
   assert.equal(result.probes.reopenValue, "persisted-value");
   assert.deepEqual(result.probes.upgrade, {
     preserved: "v1-data",
@@ -455,6 +581,22 @@ test("indexeddb conformance: shared vectors + engine probes in Chromium", { time
     "refused:unsupported-capability",
     "the internal operation-ID store must not be openable as a user namespace",
   );
+
+  // Web wiring (#14774 slice 4 / #16808 remainder): the production
+  // DraftStore over this adapter, in the real engine — an offline
+  // draft writes through the store layer, reads back, survives a
+  // close/reopen of the production database, syncs only over its
+  // base version, and clears.
+  const draftDoc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "offline" }] }] };
+  const expectedDraft = { name: "a.md", baseHash: "hash-a", doc: draftDoc, updatedAt: 1000 };
+  assert.deepEqual(result.probes.draftStore, {
+    loaded: expectedDraft,
+    listed: ["a.md", "b.md"],
+    decisions: { matching: "sync", diverged: "conflict", missing: "conflict", absent: "none" },
+    reopened: expectedDraft,
+    afterClear: null,
+    remaining: ["b.md"],
+  });
 
   // The evidence record: engine, verdict, probes.
   console.log(JSON.stringify({ engine: result.engine, report: result.report, probes: result.probes }, null, 2));

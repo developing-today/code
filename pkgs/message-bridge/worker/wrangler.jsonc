@@ -20,7 +20,11 @@
     "WORKERS_DEV_URL": "https://message-bridge.developing-today.workers.dev",
     // Where the owner link (/p/<token>) redirects: the PM console's
     // Messages surface, the bridge's only website since #14378.
-    "CONSOLE_URL": "https://pm.security.cab/console/#more/messages"
+    "CONSOLE_URL": "https://pm.security.cab/console/#more/messages",
+    // The /version stamp (#15793): cloudflare.config.ts stamps the
+    // deployed commit at build time; this default keeps an unstamped
+    // local deploy honest.
+    "VERSION": "unknown"
   },
   // Secrets (uploaded by deploy.mjs from Bitwarden, never in this file):
   //   ACCESS_TOKEN   the owner's path token: /mcp (Claude), /p and /api
@@ -30,5 +34,11 @@
   "durable_objects": {
     "bindings": [{ "name": "MESSAGES", "class_name": "MessageStore" }]
   },
+  // Bridge state backup (#14951): the scheduled export of the whole
+  // MessageStore lands in this bucket (backup.js). The cron is the
+  // daily run; POST /api/<token>/backup-export is the same run on
+  // demand, and backup-import restores an export into a namespace.
+  "r2_buckets": [{ "binding": "BRIDGE_BACKUP", "bucket_name": "message-bridge-backup" }],
+  "triggers": { "crons": ["17 8 * * *"] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MessageStore"] }]
 }

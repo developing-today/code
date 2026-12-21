@@ -33,21 +33,31 @@ concurrency:
   group: fleet-rust-tests-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   fleet-rust-tests:
     name: "basic: fleet Rust workspace tests"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Contract — wiring matches registry, policy, and toolchain pin (#8941)
         run: |
           bash .github/scripts/check-fleet-rust-tests.sh
           bash .github/scripts/check-fleet-rust-tests.test.sh
+          bash .github/scripts/check-root-rustup-toolchain.test.sh
 
       - name: Install Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal
 
+      - name: Check ID rustup toolchain provenance (#25429)
+        run: bash .github/scripts/check-root-rustup-toolchain.sh
+
       - name: Test the fleet Rust workspace
         run: cargo +1.99.1 test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked
+
+      - name: Test the Fleet SSH CA crate (#21760)
+        run: cargo +1.99.1 test --manifest-path pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml --all-targets --locked

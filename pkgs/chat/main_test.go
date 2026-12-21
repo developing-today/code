@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/ssh"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/ssh"
 )
 
 func TestRunServerTreatsShutdownAsCleanStop(t *testing.T) {
@@ -77,7 +77,7 @@ func (r *recordingModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return r, nil
 }
 
-func (r *recordingModel) View() string { return "" }
+func (r *recordingModel) View() tea.View { return tea.NewView("") }
 
 // recordingApp returns an app whose only program records what send()
 // broadcasts, plus the channel to observe it on.
@@ -100,8 +100,8 @@ func recordingApp(t *testing.T) (*app, chan tea.Msg) {
 	return a, rec.msgs
 }
 
-func enterKey() tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyEnter}
+func enterKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyEnter}
 }
 
 // drainChatMsgs collects broadcast chatMsgs for a short window.
@@ -409,7 +409,7 @@ func TestSelfSendFromUpdateIsDeliveredOnceInOrderWithoutBlocking(t *testing.T) {
 		m.textarea.SetValue(text)
 		updated := make(chan tea.Model, 1)
 		go func() {
-			model, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			model, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			updated <- model
 		}()
 		select {

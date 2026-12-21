@@ -33,7 +33,11 @@ _spec.loader.exec_module(placement)
 REGISTRY = HERE.parent / "doc" / "fleet-machine-registry.yaml"
 NOW = datetime(2026, 11, 22, 19, 30, 0, tzinfo=timezone.utc)
 FRESH = "2026-11-22T19:20:00Z"  # 10 minutes before NOW: inside 2 cadences
-STALE = "2026-11-22T18:59:59Z"  # 30 minutes + 1 second before NOW: stale
+# One second past the watchdog's own staleness window (two cadences), so
+# the fixture follows the cadence instead of pinning an old one.
+STALE = (NOW - timedelta(seconds=placement.watchdog.STALE_AFTER_SECONDS + 1)).strftime(
+    "%Y-%m-%dT%H:%M:%SZ"
+)
 
 
 def health(status, last_seen=FRESH, failed=()):
@@ -226,6 +230,47 @@ class MainTests(unittest.TestCase):
         self.assertEqual(out["machines"][0]["view"], "left")
         self.assertEqual(out["placeable"], [])
 
+    def test_select_json_chooses_first_eligible_machine_from_pool(self):
+        healthy = self._full_record()
+        healthy["id"] = "healthy-1"
+        healthy["health"] = health("healthy")
+        healthy["health"]["checks"]["reported_at"] = "2026-11-22T19:20:00Z"
+        healthy["health"]["checks"]["last_queue_job"] = {
+            "state": "unknown",
+            "reason": "idle",
+        }
+        degraded = self._full_record()
+        degraded["id"] = "degraded-1"
+        degraded["health"] = health("degraded", failed=("load_headroom",))
+        degraded["health"]["checks"]["reported_at"] = "2026-11-22T19:20:00Z"
+        degraded["health"]["checks"]["last_queue_job"] = {
+            "state": "unknown",
+            "reason": "idle",
+        }
+        path = self._registry_file({"machines": [degraded, healthy]})
+
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = placement.main(
+                [
+                    path,
+                    "--now",
+                    "2026-11-22T19:30:00Z",
+                    "--require",
+                    "queue_worker",
+                    "--select",
+                    "--json",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["selected"]["id"], "healthy-1")
+        self.assertEqual(out["selected"]["tier"], 1)
+        self.assertEqual(out["placeable"], ["healthy-1", "degraded-1"])
+
     def test_invalid_registry_is_refused(self):
         path = self._registry_file({"machines": [{"id": "x"}]})
         self.assertEqual(placement.main([path]), 1)
@@ -254,8 +299,9 @@ class CommittedRegistryTests(unittest.TestCase):
 
     Self-adjusting: whatever the watchdog last wrote, reading at
     last_seen + 1 minute must reproduce the recorded status (or `left`
-    when the machine has never been seen), and last_seen + 31 minutes
-    must read as left. Oracle: §1.5's staleness rule.
+    when the machine has never been seen), and one minute past the
+    watchdog's staleness window (two cadences) must read as left.
+    Oracle: §1.5's staleness rule.
     """
 
     def test_committed_registry_view_matches_its_cache(self):
@@ -271,7 +317,10 @@ class CommittedRegistryTests(unittest.TestCase):
             return
         fresh_view = placement.machine_view(rec, last_seen + timedelta(minutes=1))
         self.assertEqual(fresh_view["view"], health_block["status"])
-        stale_view = placement.machine_view(rec, last_seen + timedelta(minutes=31))
+        stale_after = timedelta(seconds=placement.watchdog.STALE_AFTER_SECONDS)
+        stale_view = placement.machine_view(
+            rec, last_seen + stale_after + timedelta(minutes=1)
+        )
         self.assertEqual(stale_view["view"], "left")
         self.assertFalse(stale_view["eligible"])
 

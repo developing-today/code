@@ -1,0 +1,14 @@
+=== ISSUE 12458 ===
+TITLE: epic(pm-stack): maintenance
+STATE: open  ID: 6539683961
+LABELS: priority/low, epic, app/pm-stack, kind/tracker, epic/pm-stack-maintenance
+ASSIGNEES: 
+BODY:
+Per-project maintenance home for pm-stack. Keep recurring implementation, reliability, documentation, and hygiene follow-ups here rather than the repo-wide daily maintenance epic. #1184 is at the 100-child limit, so this issue intentionally has no native parent for now. The `epic` label is the Project #4 orchestrator auto-add gate; do not write Project fields directly.
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:30:32Z developing-today-fleet[bot]: ## Triage verdict (queue task 22211, 2026-11-24)  **Not resolved — standing tracker, stays open by design.** This issue is the per-project maintenance home for pm-stack; it is not a completable work item, and nothing in 
+2026-11-26T23:20:38Z developing-today-fleet[bot]: Triage verdict (oc-code-01, 2026-11-26): canonical maintenance tracker; keep OPEN by design. Fresh read confirms its scope remains the per-project maintenance home, with the 100-child parent-cap exception documented. The
+2026-11-27T01:49:51Z developing-today-fleet[bot]: ## Maintenance tracker update (queue task #25847, 2026-11-27)  The 2026-11-26 inventory above is superseded by new scoped work. The epic-labeled set now has 13 work issues (9 open, 4 closed); #12479 is a closed duplicate
+2026-11-29T14:29:52Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** standing per-project maintenance epic for pm-stack — OPEN BY DESIGN. The body records why it has no native parent (#
+--- BLOCKED_BY ---

@@ -55,6 +55,8 @@ mod gh;
 mod actions;
 #[cfg(feature = "commander")]
 mod commander;
+#[cfg(feature = "deploy")]
+mod deploy_cmd;
 #[cfg(any(
     feature = "commander",
     feature = "http",
@@ -67,23 +69,56 @@ mod gh_cache;
 #[cfg(feature = "gh")]
 mod gh_closure;
 #[cfg(feature = "gh")]
+mod gh_content_ledger;
+#[cfg(feature = "gh")]
+mod gh_content_throttle;
+#[cfg(feature = "gh")]
 mod gh_guard;
 #[cfg(feature = "gh")]
 mod gh_metadata;
 #[cfg(feature = "gh")]
 mod gh_sync;
+#[cfg(feature = "host")]
+mod host;
 #[cfg(feature = "http")]
 mod http;
+#[cfg(feature = "id")]
+mod id_key;
+#[cfg(feature = "id")]
+mod id_postcard;
+#[cfg(feature = "id")]
+mod id_proxy;
+#[cfg(feature = "id")]
+mod id_serve;
+#[cfg(feature = "id")]
+mod id_stream;
 mod invocation_ledger;
+#[cfg(feature = "kv")]
+mod kv;
 #[cfg(feature = "laptop")]
 mod laptop;
+#[cfg(feature = "mcp-serve")]
+mod mcp;
+#[cfg(feature = "release")]
+mod release_cli;
+#[cfg(feature = "remote")]
+mod remote;
 mod session_state;
 #[cfg(feature = "ssh")]
 mod ssh;
+#[cfg(feature = "tools")]
+mod tools;
 
 #[allow(dead_code)]
 // the derivation runs in build.rs (which includes this module by path); the binary itself consumes only the baked FLEET_DERIVED_VERSION value, plus these unit tests
 mod derived_version;
+
+// The version core (derivation v2, #25900): the tag-version algebra of
+// the landed spec. The deploy engine that drives it lands in later
+// series items (#25901/#25902); here `fleet version` / `fleet
+// capabilities` report the core's analysis of this build's own
+// derived version.
+mod version_core;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SOURCE_REV: &str = env!("FLEET_SOURCE_REV");
@@ -127,6 +162,18 @@ fn compiled_capabilities() -> CapabilitySet {
     if cfg!(feature = "orgs") {
         caps.insert(Capability::Orgs);
     }
+    if cfg!(feature = "kv") {
+        caps.insert(Capability::Kv);
+    }
+    if cfg!(feature = "deploy") {
+        caps.insert(Capability::Deploy);
+    }
+    if cfg!(feature = "mcp-serve") {
+        caps.insert(Capability::McpServe);
+    }
+    if cfg!(feature = "remote") {
+        caps.insert(Capability::Remote);
+    }
     if cfg!(feature = "dispatch-test") {
         caps.insert(Capability::DispatchTest);
     }
@@ -162,6 +209,12 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "actions") {
         caps.insert(Capability::Actions);
+    }
+    if cfg!(feature = "id") {
+        caps.insert(Capability::Id);
+    }
+    if cfg!(feature = "tools") {
+        caps.insert(Capability::Tools);
     }
     caps
 }
@@ -325,6 +378,10 @@ fn print_version(surface: &Surface, invoked_as: &str) {
         None => println!("Build: {build}"),
     }
     println!("Derived version: {DERIVED_VERSION}");
+    match version_core::analyze_version(DERIVED_VERSION) {
+        Some(analysis) => println!("Version core: {}", analysis.summary()),
+        None => println!("Version core: unparseable under the version algebra"),
+    }
     println!("Source rev: {SOURCE_REV}");
     println!("Enabled capabilities: {}", format_caps(&surface.usable()));
 }
@@ -356,12 +413,36 @@ fn print_capabilities(surface: &Surface, invoked_as: &str) {
             "name": build,
             "version": VERSION,
             "derived_version": DERIVED_VERSION,
+            "version_core": version_core::analyze_version(DERIVED_VERSION).map(|a| {
+                serde_json::json!({
+                    "kind": match a.kind {
+                        version_core::VersionKind::Clean => "clean",
+                        version_core::VersionKind::MintedPrerelease => "minted-prerelease",
+                        version_core::VersionKind::DerivedPrerelease => "derived-prerelease",
+                    },
+                    "core": a.core.to_string(),
+                    "counter": a.counter,
+                    "branch": a.branch,
+                    "sha": a.sha,
+                    "actor": a.actor,
+                    "datetime": a.datetime,
+                    "run": a.run,
+                    "attempt": a.attempt,
+                    "dirty": a.dirty,
+                })
+            }),
             "source_rev": SOURCE_REV,
             "invoked_as": invoked_as,
             "profile": surface.profile.map(|v| v.name()),
         },
         "capabilities": surface.usable().iter().map(|c| c.id()).collect::<Vec<_>>(),
         "compiled_capabilities": surface.compiled.iter().map(|c| c.id()).collect::<Vec<_>>(),
+        "compatibility_contracts": fleet_registry::compatibility_contracts_for(
+            fleet_registry::DOMAINS
+                .iter()
+                .find(|d| d.name == "laptop-agent")
+                .is_some_and(|d| surface.domain_state(d) == CapState::Available),
+        ),
         "domains": domains,
     });
     println!(
@@ -422,7 +503,14 @@ fn help_text(surface: &Surface) -> String {
     out.push_str(
         "  session bind   Validate and persist an explicit or inherited session identity\n",
     );
-    out.push_str("  version        Print version, enabled capabilities, and source rev\n");
+    out.push_str(
+        "  version        Print version, enabled capabilities, and source rev (or query lines)\n",
+    );
+    out.push_str("  pre-release    Mint -dev.N+meta prerelease tags only (spec §7.2)\n");
+    out.push_str("  release        Promote or release verified units with atomic tags + ledger\n");
+    out.push_str(
+        "  build          Stamp derived local build version (R-PRE-5; no local compile)\n",
+    );
     out.push_str("  capabilities   Print the registry and this build's capabilities as JSON\n");
     out.push_str("  help [domain]  Show this help, or one domain's help\n\n");
     out.push_str("A domain this invocation cannot use answers with a stub and exit code 69.\n");
@@ -454,6 +542,9 @@ fn print_domain_help(surface: &Surface, d: &Domain) {
             "agent" => "included in this build (options: fleet agent --help)",
             "shell" => "included in this build (options: fleet shell --help)",
             "gh" => "included in this build",
+            "opencode" | "openchamber" | "mcpx" => {
+                "included in this build (options: fleet <tool> endpoint --help)"
+            }
             "laptop-agent" => "included in this build",
             "serve" => {
                 "included in this build (queue-broker, secrets-broker, search and proxy roles)"
@@ -517,14 +608,21 @@ fn required_capability(d: &Domain, args: &[String]) -> Result<Capability, i32> {
             let sub = args.first().map(|s| s.as_str());
             match sub {
                 Some("serve") => Ok(Capability::ProxyServe),
-                Some("connect") | Some("init") | Some("ssh") | Some("get") | Some("put") => {
-                    Ok(Capability::ProxyConnect)
-                }
+                Some("connect") | Some("init") | Some("ssh") | Some("get") | Some("put")
+                | Some("copy") => Ok(Capability::ProxyConnect),
                 Some("splice") => Ok(Capability::ProxyRawSplice),
                 _ => Err(usage_error(
-                    "'fleet proxy' needs a command: serve, connect, init, ssh, splice, get, or put",
+                    "'fleet proxy' needs a command: serve, connect, init, ssh, splice, get, put, or copy",
                 )),
             }
+        }
+        // #10390 S1: the shared pass-1 adapter verbs on the existing
+        // id domain need the tools capability, not the iroh key surface.
+        "id" if args
+            .first()
+            .is_some_and(|a| matches!(a.as_str(), "endpoint" | "raw")) =>
+        {
+            Ok(Capability::Tools)
         }
         _ => Ok(d.primary),
     }
@@ -910,6 +1008,17 @@ fn run_domain_with_initializer(
     {
         return fleet_agent::run_shell(&surface.config, args);
     }
+    // The kv domain's own parser answers `fleet kv --help`, usage
+    // errors and the --force-blob refusal before session resolution, so
+    // a malformed command line touches nothing (code#13314) — the
+    // same carve-out the actions domain gets above.
+    #[cfg(feature = "kv")]
+    if d.name == "kv"
+        && surface.cap_state(Capability::Kv, d.name) == CapState::Available
+        && let Some(code) = kv::preflight(args)
+    {
+        return code;
+    }
     // Domain help is registry data: always available, even where the
     // domain itself is not (§3).
     if wants_domain_help(d, args) {
@@ -1057,6 +1166,12 @@ fn run_domain_with_initializer(
             if d.name == "laptop" {
                 return laptop::run(&surface.config, args);
             }
+            // developing-today/code#14716: host resolution and
+            // selection over the #13717 forms, through fleet-pool.
+            #[cfg(feature = "host")]
+            if d.name == "host" {
+                return host::run(args);
+            }
             // #13774: the actions domain runs for real — live exec
             // sessions inside Actions runners (seat + agent + put).
             #[cfg(feature = "actions")]
@@ -1073,6 +1188,60 @@ fn run_domain_with_initializer(
             #[cfg(feature = "orgs")]
             if d.name == "orgs" {
                 return fleet_orgs::run(&surface.config, args);
+            }
+            #[cfg(feature = "kv")]
+            if d.name == "kv" {
+                return kv::run(args);
+            }
+            #[cfg(feature = "deploy")]
+            if d.name == "deploy" {
+                return deploy_cmd::run(args);
+            }
+            // Design #10405 D1, slice S1: fleet itself as a stdio MCP
+            // server over this invocation's effective domain set; its
+            // default mode registers into mcpx (#10393 D1, slice S1).
+            #[cfg(feature = "mcp-serve")]
+            if d.name == "mcp" {
+                let tools = mcp::tools_for(
+                    fleet_registry::DOMAINS
+                        .iter()
+                        .filter(|domain| surface.domain_state(domain) == CapState::Available),
+                );
+                return mcp::run(
+                    args,
+                    tools,
+                    invoked_as,
+                    surface.config.mcpx.endpoint.as_deref(),
+                );
+            }
+            // Design #10393 D3, slice S2: named remotes.
+            #[cfg(feature = "remote")]
+            if d.name == "remote" {
+                return remote::run(&surface.config, args);
+            }
+            // code#15430 (design #10391 §4.1): the id domain runs
+            // for real — session key lifecycle + stamping. Slice 2
+            // (#15434, design §4.2) adds the `fleet id proxy` entry
+            // point; mode 1 is live and mode 2 currently fails closed.
+            // Slice 5 (#15399, design §4.5) adds the `fleet id
+            // serve-ws` conversion + WebSocket serving socket.
+            // Every other id verb remains on the slice-1 key surface.
+            // #10390 S1: the pass-1 tool adapters — `fleet opencode`,
+            // `openchamber`, `mcpx`, and the `endpoint`/`raw` verbs on
+            // `fleet id` — share one endpoint/raw surface.
+            #[cfg(feature = "tools")]
+            if let Some(tool) = tools::tool_for_domain(d.name)
+                && (d.name != "id" || args.first().is_some_and(|a| tools::is_adapter_verb(a)))
+            {
+                return tools::run(&surface.config, tool, args);
+            }
+            #[cfg(feature = "id")]
+            if d.name == "id" {
+                return match args.first().map(|s| s.as_str()) {
+                    Some("proxy") => id_proxy::run(args),
+                    Some("serve-ws") => id_serve::run(args),
+                    _ => id_key::run(args),
+                };
             }
             // The bridge domain runs for real: fleet mailboxes on the
             // message bridge (central send/agents/log/pipeline/
@@ -1323,6 +1492,29 @@ fn run_proxy(surface: &Surface, args: &[String]) -> i32 {
                 }
             };
             match fleet_proxy::files::run_put(&parsed, config, &client, &capabilities) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("fleet: {e}");
+                    e.exit_code()
+                }
+            }
+        }
+        Some("copy") => {
+            if args[1..]
+                .iter()
+                .any(|a| matches!(a.as_str(), "--help" | "-h"))
+            {
+                println!("{}", fleet_proxy::copy::COPY_USAGE);
+                return EXIT_OK;
+            }
+            let parsed = match fleet_proxy::copy::CopyArgs::parse(&args[1..]) {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("fleet: {e}");
+                    return e.exit_code();
+                }
+            };
+            match fleet_proxy::copy::run_copy(&parsed, config, &client, &capabilities) {
                 Ok(code) => code,
                 Err(e) => {
                     eprintln!("fleet: {e}");
@@ -1638,6 +1830,19 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
                 args.get(1).map(|s| s.as_str()).unwrap_or("")
             )),
         },
+        // Design #10393 D4, slice S3: run a subcommand on remotes.
+        Some(flag) if flag == "--on" || flag.starts_with("--on=") => {
+            let d = domain("remote").expect("the remote domain is registered");
+            let state = surface.domain_state(d);
+            if state != CapState::Available {
+                return stub(surface, "remote", &state, invoked_as);
+            }
+            #[cfg(feature = "remote")]
+            let code = remote::run_on(&surface.config, args);
+            #[cfg(not(feature = "remote"))]
+            let code = EXIT_UNAVAILABLE;
+            code
+        }
         Some("--version") | Some("-V") => {
             if let Some(code) = reject_extra_args(args) {
                 return code;
@@ -1651,11 +1856,49 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
                 println!("{VERSION_USAGE}");
                 return EXIT_OK;
             }
-            if let Some(code) = reject_extra_args(args) {
-                return code;
+            if args.len() > 1 {
+                #[cfg(feature = "release")]
+                return release_cli::run_version_v2(&args[1..]);
+                #[cfg(not(feature = "release"))]
+                return reject_extra_args(args).unwrap_or(EXIT_UNAVAILABLE);
             }
             print_version(surface, invoked_as);
             EXIT_OK
+        }
+        Some("pre-release") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_prerelease(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!(
+                    "fleet pre-release: unavailable in this build (missing 'release' feature)"
+                );
+                EXIT_UNAVAILABLE
+            }
+        }
+        Some("release") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_release(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet release: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
+        }
+        Some("build") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_build(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet build: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
         }
         Some("capabilities") => {
             if is_help_only_tail(&args[1..]) {
@@ -1670,6 +1913,12 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
         }
         Some("init") => cmd_init(surface, &args[1..], invoked_as),
         Some("session") => session_state::run(&args[1..]),
+        // code#16577: the git credential helper over the gh
+        // rotation — a root built-in like `session`, not a domain:
+        // git invokes it directly as the credential helper, and the
+        // rotation it walks is the gh domain's own.
+        #[cfg(feature = "gh")]
+        Some("git-credential") => gh::run_git_credential(&surface.config, &args[1..]),
         Some(name) => match resolve_domain(name) {
             Some(d) => run_domain(surface, d, &args[1..], invoked_as),
             None => usage_error(&format!("unrecognized subcommand '{name}'")),
@@ -1792,6 +2041,52 @@ mod tests {
             serve,
             &args(&["queue-broker", "--bind", "--help"])
         ));
+    }
+
+    #[test]
+    fn capabilities_marker_tracks_laptop_agent_availability() {
+        // developing-today/code#16088: the Python selector execs the binary
+        // only on marker AND an available laptop-agent domain.
+        assert_eq!(
+            fleet_registry::compatibility_contracts_for(true),
+            &[fleet_registry::LAPTOP_AGENT_PYTHON_CLI_CONTRACT]
+        );
+        assert!(fleet_registry::compatibility_contracts_for(false).is_empty());
+
+        let full = Surface::new(None, fleet_config::Config::default());
+        let laptop_agent = fleet_registry::DOMAINS
+            .iter()
+            .find(|d| d.name == "laptop-agent")
+            .expect("laptop-agent domain exists");
+        let full_available = full.domain_state(laptop_agent) == CapState::Available;
+        let expected: &[&str] = if cfg!(feature = "laptop-agent") {
+            &[fleet_registry::LAPTOP_AGENT_PYTHON_CLI_CONTRACT]
+        } else {
+            &[]
+        };
+        assert_eq!(
+            fleet_registry::compatibility_contracts_for(full_available),
+            expected,
+            "full build advertises exactly when it compiled the domain in"
+        );
+
+        // A narrowed profile must never advertise: availability alone is
+        // not sufficient, and narrowing removes it.
+        let serve = Surface::new(
+            Some(fleet_registry::Variant::Serve),
+            fleet_config::Config::default(),
+        );
+        assert_ne!(
+            serve.domain_state(laptop_agent),
+            CapState::Available,
+            "serve profile narrows the laptop-agent client surface away"
+        );
+        assert!(
+            fleet_registry::compatibility_contracts_for(
+                serve.domain_state(laptop_agent) == CapState::Available
+            )
+            .is_empty()
+        );
     }
 
     #[cfg(feature = "search-serve")]

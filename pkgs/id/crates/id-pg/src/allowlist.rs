@@ -6,9 +6,11 @@
 //! — and, by the §6 collapse rule, indistinguishable from a column
 //! that does not exist at all: both are `field_unsupported`.
 //!
-//! Registration and owner configuration (#13758) will construct these
-//! values after checking them against the live endpoint; until then
-//! they are built directly in the shapes the design specifies.
+//! Registration and owner configuration (#13758, `registration.rs`)
+//! checks these values, with the rest of the endpoint configuration,
+//! against the live endpoint before any query runs.
+
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -35,18 +37,29 @@ pub const RESERVED_PARAM_NAMES: &[&str] = &[
 /// underscore, not starting with a digit). Anything else would be
 /// interpolated raw into a path or a query value.
 pub fn is_plain_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let [first, rest @ ..] = name.as_bytes() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || *first == b'_')
+        && rest.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 /// Whether `name` may be used as a filter or order column: a plain
 /// identifier that is not a reserved PostgREST parameter name.
 pub fn is_usable_field_name(name: &str) -> bool {
-    is_plain_identifier(name) && !RESERVED_PARAM_NAMES.contains(&name)
+    is_plain_identifier(name)
+        && !matches!(
+            name,
+            "select"
+                | "order"
+                | "limit"
+                | "offset"
+                | "or"
+                | "and"
+                | "not"
+                | "columns"
+                | "on_conflict"
+        )
 }
 
 /// One declared column of a collection.
@@ -104,6 +117,10 @@ impl CollectionAllowlist {
     ///   become query-parameter keys, so a name containing `,`, `(`,
     ///   `)`, `"`, or whitespace would change the shape of the
     ///   `select` list the source parses;
+    /// - an empty `unique_key` — the key is the tiebreak that makes
+    ///   every ordering total; with no key there is no stable
+    ///   ordering, so keyset pagination cannot keep its contract
+    ///   (#14795);
     /// - a `unique_key` entry that is not one of the declared
     ///   columns — the key is appended to every ordering and rendered
     ///   into the `order` parameter and the keyset `or` group.
@@ -118,6 +135,7 @@ impl CollectionAllowlist {
                 self.relation
             ));
         }
+        let mut declared = HashSet::with_capacity(self.columns.len());
         for column in &self.columns {
             if !is_usable_field_name(&column.name) {
                 return Err(format!(
@@ -125,9 +143,17 @@ impl CollectionAllowlist {
                     column.name
                 ));
             }
+            declared.insert(column.name.as_str());
+        }
+        if self.unique_key.is_empty() {
+            return Err(
+                "unique_key is empty: a collection needs a declared unique key \
+                 so its ordering is total and keyset pagination is stable"
+                    .to_string(),
+            );
         }
         for key in &self.unique_key {
-            if !self.is_declared(key) {
+            if !declared.contains(key.as_str()) {
                 return Err(format!("unique_key entry {key:?} is not a declared column"));
             }
         }
@@ -221,9 +247,31 @@ mod tests {
     }
 
     #[test]
+    fn validate_refuses_empty_unique_key() {
+        // Oracle: #14795 — keyset pagination is only stable when the
+        // effective ordering is total, and the unique key is the
+        // tiebreak that makes it total.
+        let mut collection = collection();
+        collection.unique_key = vec![];
+        assert!(collection.validate().unwrap_err().contains("unique_key"));
+    }
+
+    #[test]
     fn validate_refuses_undeclared_unique_key_entry() {
         let mut collection = collection();
         collection.unique_key = vec!["missing".to_string()];
         assert!(collection.validate().unwrap_err().contains("missing"));
+    }
+
+    #[test]
+    fn reserved_param_match_stays_in_sync_with_constant_slice() {
+        for &reserved in RESERVED_PARAM_NAMES {
+            assert!(is_plain_identifier(reserved));
+            assert!(!is_usable_field_name(reserved));
+        }
+        assert!(is_usable_field_name("_created_at_2"));
+        assert!(!is_plain_identifier(""));
+        assert!(!is_plain_identifier("9lives"));
+        assert!(!is_plain_identifier("café"));
     }
 }

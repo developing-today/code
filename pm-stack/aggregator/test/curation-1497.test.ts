@@ -77,6 +77,24 @@ const DECISIONS: Record<string, "primary" | "dropdown"> = {
   // and new pages do not take primary slots without one. Its unread
   // badge rides the nav bar itself (design #9539 §4), not a bar slot.
   chat: "dropdown",
+  // Post-#1497 addition (#14084 S1, 2026-11-25): the needs-user list
+  // enters at dropdown tier — no curation ruling promotes it, and new
+  // pages do not take primary slots without one.
+  "needs-user": "dropdown",
+  // Post-#1497 addition (#12351, 2026-11-29): the C7 project-space
+  // landings and the reports timeline enter at dropdown tier — no
+  // curation ruling promotes them, and new pages do not take primary
+  // slots without one.
+  spaces: "dropdown",
+  timeline: "dropdown",
+  // Post-#1497 addition (#18557, 2026-12-02): the grounded read-only
+  // ask surface enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  ask: "dropdown",
+  // Post-#1497 addition (#2072 slice 3, 2026-12-03): the outcomes
+  // rollup page enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  outcomes: "dropdown",
 };
 
 describe("the #1497 decision table is applied to the manifest", () => {

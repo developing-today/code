@@ -1,5 +1,7 @@
 // H2 of #9086 (issue #14260): the SSO relying-party identity_link
-// table + link/unlink API.
+// table + link/unlink API. The final section is the #15024
+// regression suite: audit-insert failure injection proving the
+// state change and its audit event are atomic.
 //
 // Oracle: doc/2026-11-24T04-50-00Z_design_sso-relying-party-9086
 // section 4.3 (link table home + semantics: link ceremony, last-door
@@ -107,9 +109,9 @@ test("migration 0002 creates identity_link + identity_link_event with the sectio
   const version = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(version.value, "2");
-  const cols = (t: string) =>
-    (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((r) => r.name);
+  // 0002 set "2"; later migrations (0003, #15538) move it on.
+  assert.ok(Number(version.value) >= 2);
+  const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((r) => r.name);
   assert.deepEqual(cols("identity_link"), [
     "link_id",
     "account_id",
@@ -160,10 +162,10 @@ test("link ceremony: session + new-door proof links a door; resolve finds the ac
 
 test("link refusals: bad door, unknown account, foreign or superseded actor binding, duplicate", () => {
   const { db, sql, seq } = setup();
-  assert.deepEqual(
-    linkDoor(sql, SESSION, { door: "carrier-pigeon", providerSub: "x" }, deps(seq, T0)),
-    { ok: false, reason: "bad_door" },
-  );
+  assert.deepEqual(linkDoor(sql, SESSION, { door: "carrier-pigeon", providerSub: "x" }, deps(seq, T0)), {
+    ok: false,
+    reason: "bad_door",
+  });
   assert.deepEqual(
     linkDoor(
       sql,
@@ -175,26 +177,21 @@ test("link refusals: bad door, unknown account, foreign or superseded actor bind
   );
   // A binding of ANOTHER account performs no ceremony here.
   assert.deepEqual(
-    linkDoor(
-      sql,
-      { accountId: ACCOUNT, bindingId: BINDING2 },
-      { door: "github", providerSub: "x" },
-      deps(seq, T0),
-    ),
+    linkDoor(sql, { accountId: ACCOUNT, bindingId: BINDING2 }, { door: "github", providerSub: "x" }, deps(seq, T0)),
     { ok: false, reason: "actor_not_account_binding" },
   );
   // Nor does the account's own binding once superseded.
   db.prepare("UPDATE binding SET status = 'superseded' WHERE binding_id = ?").run(BINDING2);
-  assert.deepEqual(
-    linkDoor(sql, SESSION2, { door: "github", providerSub: "x" }, deps(seq, T0)),
-    { ok: false, reason: "actor_not_account_binding" },
-  );
+  assert.deepEqual(linkDoor(sql, SESSION2, { door: "github", providerSub: "x" }, deps(seq, T0)), {
+    ok: false,
+    reason: "actor_not_account_binding",
+  });
   const first = linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0));
   assert.equal(first.ok, true);
-  assert.deepEqual(
-    linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T1)),
-    { ok: false, reason: "already_linked" },
-  );
+  assert.deepEqual(linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T1)), {
+    ok: false,
+    reason: "already_linked",
+  });
   // Refusals wrote nothing: exactly one link row, one event.
   assert.equal(listIdentityLinks(sql, ACCOUNT).length, 1);
   assert.equal(events(db).length, 1);
@@ -277,10 +274,10 @@ test("a door-identity belongs to one account ever, even after unlink", () => {
   linkDoor(sql, SESSION, { door: "google", providerSub: "go-7" }, deps(seq, T0));
   linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0));
   unlinkDoor(sql, SESSION, "google", deps(seq, T1));
-  assert.deepEqual(
-    linkDoor(sql, SESSION2, { door: "google", providerSub: "go-7" }, deps(seq, T2)),
-    { ok: false, reason: "door_identity_claimed" },
-  );
+  assert.deepEqual(linkDoor(sql, SESSION2, { door: "google", providerSub: "go-7" }, deps(seq, T2)), {
+    ok: false,
+    reason: "door_identity_claimed",
+  });
 });
 
 test("relink after unlink reactivates the retained history row", () => {
@@ -332,4 +329,167 @@ test("DB continuity: tenant rows are untouched across a relink", () => {
   });
   assert.equal(swap.ok, true);
   assert.deepEqual(snapshot(), before, "no tenant row changed across the relink");
+});
+
+// ---------------------------------------------------------------------
+// #15024: identity state and its audit event are atomic. The seam
+// wrapper below injects failures on identity_link_event inserts —
+// the exact failure the issue reproduced, where linkDoor threw but
+// the link had already committed with no audit row, and a retry
+// then refused with already_linked so the gap could never heal.
+// ---------------------------------------------------------------------
+
+/** Wrap a seam so event inserts throw per a script over the
+ * insert attempts seen through this wrapper (1-based). */
+function failEventInserts(inner: IdentityLinkSql, failOn: (attempt: number) => boolean): IdentityLinkSql {
+  let attempts = 0;
+  return {
+    exec(query: string, ...params: (string | null)[]) {
+      if (/^\s*INSERT\s+INTO\s+identity_link_event/i.test(query)) {
+        attempts += 1;
+        if (failOn(attempts)) throw new Error("injected audit insert failure");
+      }
+      return inner.exec(query, ...params);
+    },
+  };
+}
+
+test("atomicity: a failed audit insert on link leaves no mutation; the retry links with audit", () => {
+  const { db, sql, seq } = setup();
+  const badSql = failEventInserts(sql, () => true);
+  assert.throws(
+    () => linkDoor(badSql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0)),
+    /injected audit insert failure/,
+  );
+  // Nothing committed: the door does not resolve, no link row
+  // (not even a history row), no audit event.
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), null);
+  assert.equal(listIdentityLinks(sql, ACCOUNT).length, 0);
+  assert.equal(events(db).length, 0);
+  // The retry performs the full audited operation — it does NOT
+  // trip over an unaudited row as already_linked.
+  const retry = linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T1));
+  assert.equal(retry.ok, true);
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), ACCOUNT);
+  assert.deepEqual(
+    events(db).map((e) => `${e.action}:${e.door}`),
+    ["linked:github"],
+  );
+});
+
+test("atomicity: a failed audit insert on relink leaves the history row unlinked; the retry reactivates", () => {
+  const { db, sql, seq } = setup();
+  linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0));
+  linkDoor(sql, SESSION, { door: "google", providerSub: "go-7" }, deps(seq, T0));
+  unlinkDoor(sql, SESSION, "github", deps(seq, T1));
+  const badSql = failEventInserts(sql, () => true);
+  assert.throws(
+    () => linkDoor(badSql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T2)),
+    /injected audit insert failure/,
+  );
+  // The reactivation rolled back: the retained row still carries
+  // its unlink, the door still does not resolve, no new event.
+  const row = listIdentityLinks(sql, ACCOUNT).find((l) => l.door === "github")!;
+  assert.equal(row.unlinkedAt, T1);
+  assert.equal(row.linkedAt, T0);
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), null);
+  assert.equal(events(db).length, 3);
+  const retry = linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T2));
+  assert.equal(retry.ok, true);
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), ACCOUNT);
+  assert.equal(events(db).length, 4);
+});
+
+test("atomicity: a failed audit insert on unlink leaves the door active; the retry unlinks with audit", () => {
+  const { db, sql, seq } = setup();
+  linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0));
+  linkDoor(sql, SESSION, { door: "google", providerSub: "go-7" }, deps(seq, T0));
+  const badSql = failEventInserts(sql, () => true);
+  assert.throws(() => unlinkDoor(badSql, SESSION, "github", deps(seq, T1)), /injected audit/);
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), ACCOUNT);
+  assert.equal(listIdentityLinks(sql, ACCOUNT).find((l) => l.door === "github")!.unlinkedAt, null);
+  assert.equal(events(db).length, 2);
+  const retry = unlinkDoor(sql, SESSION, "github", deps(seq, T1));
+  assert.equal(retry.ok, true);
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), null);
+  assert.equal(events(db).length, 3);
+});
+
+test("atomicity: a failed audit insert on the replacement's link aborts the swap untouched", () => {
+  const { db, sql, seq } = setup();
+  linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0));
+  const badSql = failEventInserts(sql, () => true);
+  assert.throws(
+    () =>
+      unlinkDoor(badSql, SESSION, "github", deps(seq, T1), {
+        door: "google",
+        providerSub: "go-7",
+      }),
+    /injected audit insert failure/,
+  );
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), ACCOUNT);
+  assert.equal(resolveAccountIdByDoor(sql, "google", "go-7"), null);
+  assert.equal(listIdentityLinks(sql, ACCOUNT).length, 1);
+  assert.equal(events(db).length, 1);
+});
+
+test("atomicity: a failed audit insert on the unlink event rolls back the whole swap, replacement included", () => {
+  const { db, sql, seq } = setup();
+  linkDoor(sql, SESSION, { door: "github", providerSub: "gh-42" }, deps(seq, T0));
+  // Fail only the swap's SECOND event insert: the replacement's
+  // link (row + event) has already succeeded inside the operation
+  // when the unlink's audit insert fails — the pre-fix code left
+  // exactly that partially applied swap behind.
+  const badSql = failEventInserts(sql, (attempt) => attempt === 2);
+  assert.throws(
+    () =>
+      unlinkDoor(badSql, SESSION, "github", deps(seq, T1), {
+        door: "google",
+        providerSub: "go-7",
+      }),
+    /injected audit insert failure/,
+  );
+  // The whole swap rolled back: the old door is still the active
+  // door, the replacement row is gone entirely, and the audit log
+  // holds only the original link event — no event claims a link
+  // that does not exist.
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), ACCOUNT);
+  assert.equal(resolveAccountIdByDoor(sql, "google", "go-7"), null);
+  assert.equal(listIdentityLinks(sql, ACCOUNT).length, 1);
+  assert.deepEqual(
+    events(db).map((e) => `${e.action}:${e.door}`),
+    ["linked:github"],
+  );
+  // The retry performs the complete audited swap.
+  const retry = unlinkDoor(sql, SESSION, "github", deps(seq, T2), {
+    door: "google",
+    providerSub: "go-7",
+  });
+  assert.equal(retry.ok, true);
+  assert.equal(resolveAccountIdByDoor(sql, "github", "gh-42"), null);
+  assert.equal(resolveAccountIdByDoor(sql, "google", "go-7"), ACCOUNT);
+  assert.deepEqual(
+    events(db).map((e) => `${e.action}:${e.door}`),
+    ["linked:github", "linked:google", "unlinked:github"],
+  );
+});
+
+test("bad_door and empty providerSub fail closed before acquiring SQL locks or querying", () => {
+  let execCalls = 0;
+  const countingSql: IdentityLinkSql = {
+    exec() {
+      execCalls++;
+      return { toArray: () => [] };
+    },
+  };
+  assert.deepEqual(linkDoor(countingSql, SESSION, { door: "unknown", providerSub: "sub" }), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.deepEqual(unlinkDoor(countingSql, SESSION, "unknown"), {
+    ok: false,
+    reason: "bad_door",
+  });
+  assert.equal(resolveAccountIdByDoor(countingSql, "github", ""), null);
+  assert.equal(execCalls, 0);
 });

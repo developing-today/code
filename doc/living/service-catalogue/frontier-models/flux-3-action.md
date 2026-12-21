@@ -1,0 +1,10 @@
+# FLUX 3 Action
+
+- **Org:** Black Forest Labs (BFL)
+- **Group:** frontier-models
+- **What it is:** A 7B-parameter open-weight "World Action Model" from the FLUX image/video lab: it takes camera frames, robot state and a text instruction and jointly predicts future video and the next chunk of robot actions. Released September 23, 2026, derived from the FLUX 3 multimodal backbone (announced July 2026, >95% video pretraining tokens).
+- **Offerings:** Weights on Hugging Face (base checkpoint plus DROID/Franka and SO-101 policies) under the FLUX Kommunity License v1.0; training/inference code in the `flux-action` GitHub repo (Apache-2.0); LeRobot integration and Jetson edge deployment support. No hosted Action API has been announced.
+- **Free / trial / eval:** Weights are free to download; the Kommunity License allows non-commercial use, and commercial use only for companies under $5M annual revenue — larger companies need a commercial license from BFL.
+- **Value today:** Mixed — technically impressive: 42.92% on NVIDIA's RoboLab-120, top of the public open-model leaderboard at release, at under half the parameters of the previous leader (Cosmos3-Nano-Policy, 16B). But practical value is trimmed by the revenue-capped license, a hefty ~69 GB GPU-memory footprint on the leaderboard listing, and benchmark numbers that were BFL-supplied before NVIDIA's leaderboard updated.
+- **Watch / caveats:** License is the big one — read the Kommunity terms before building a product on it. Real-robot validation at launch covered a small set of simple pick-and-place tasks; drone/game/computer-use results are early experiments. The model outputs joint targets with no built-in velocity/force/workspace limits — your stack must enforce safety limits.
+- **Sources:** https://venturebeat.com/infrastructure/black-forest-labs-debuts-flux-3-action-an-open-weights-ai-robotics-model-that-tops-the-leaderboard-at-half-the-size-of-its-competition ; https://rits.shanghai.nyu.edu/ai/black-forest-labs-releases-flux-3-action-an-open-weight-robot-model/ ; https://www.deeplearning.ai/the-batch/video-models-steer-robots

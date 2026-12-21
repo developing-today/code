@@ -32,7 +32,14 @@
  *   - Every link and unlink writes an `identity_link_event` audit
  *     row (actor binding + timestamp) in the same operation
  *     (design §§4.3, 4.8: no unaudited identity-state change).
- *     Refusals change nothing and write nothing.
+ *     Refusals change nothing and write nothing. "Same operation"
+ *     is literal (#15024): the state change and its audit row
+ *     commit in one transaction on the SQL seam (see `atomically`
+ *     below), so a failed audit insert leaves no unaudited
+ *     identity mutation behind and the caller can simply retry
+ *     the operation — a retry after a failed link performs the
+ *     full audited link instead of reporting `already_linked`
+ *     for a change that was never audited.
  *
  * DB continuity (design §4.3): tenant access keys off
  * `account_id`/`binding_id`, never off a door. Nothing in this
@@ -56,9 +63,11 @@
  *     uses (the object's SQLite storage locally; the E6 store
  *     adapter is where a Turso-over-HTTP handle plugs in). Like
  *     the TenantOpsDO, this module relies on the caller's
- *     serialisation (the tenancy object's gate) rather than
- *     opening its own transactions: check-then-write sequences
- *     here must run inside that gate.
+ *     serialisation (the tenancy object's gate) for interleaving
+ *     BETWEEN operations: check-then-write sequences here must
+ *     run inside that gate. Within one operation, atomicity is
+ *     the module's own job (#15024): the mutation and its audit
+ *     event commit together or not at all.
  */
 
 export const DOORS = ["github", "google", "microsoft", "devtoday"] as const;
@@ -68,10 +77,54 @@ const DOOR_SET: ReadonlySet<string> = new Set(DOORS);
 
 /** The minimal SQL surface (DO SqlStorage shape; see header). */
 export interface IdentityLinkSql {
-  exec(
-    query: string,
-    ...params: (string | null)[]
-  ): { toArray(): Record<string, unknown>[] };
+  exec(query: string, ...params: (string | null)[]): { toArray(): Record<string, unknown>[] };
+  /**
+   * Optional native atomic block (a Durable Object caller backs
+   * this with `storage.transactionSync`; a Turso adapter with its
+   * own transaction call). When a seam provides it, `atomically`
+   * prefers it; otherwise the module drives
+   * BEGIN IMMEDIATE / COMMIT / ROLLBACK through `exec`, which is
+   * the plain-SQLite path the tests exercise.
+   */
+  transaction?<T>(fn: () => T): T;
+}
+
+/** Seams with an atomic block already open. The mark makes
+ * `atomically` re-entrant: `unlinkDoor`'s replacement swap calls
+ * `linkDoor` inside the swap's block, and the inner call must
+ * join the outer transaction, never open a nested one. */
+const seamsInTransaction = new WeakSet<object>();
+
+/**
+ * Run `fn` atomically on the seam (#15024): every write it makes
+ * commits, or — if any write throws, in particular the audit
+ * event insert — none of them does, and the error propagates.
+ * This is what makes the ceremony's "no unaudited identity-state
+ * change" rule survive persistence failures, for a whole
+ * replacement swap as much as for a single link or unlink.
+ */
+function atomically<T>(sql: IdentityLinkSql, fn: () => T): T {
+  if (seamsInTransaction.has(sql)) return fn();
+  seamsInTransaction.add(sql);
+  try {
+    if (typeof sql.transaction === "function") return sql.transaction(fn);
+    sql.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      sql.exec("COMMIT");
+      return out;
+    } catch (err) {
+      // A failed rollback must not mask the original error.
+      try {
+        sql.exec("ROLLBACK");
+      } catch {
+        // The original error is the one the caller needs.
+      }
+      throw err;
+    }
+  } finally {
+    seamsInTransaction.delete(sql);
+  }
 }
 
 /** An authenticated session on an account, resolved by the caller
@@ -107,9 +160,7 @@ export type LinkDenyReason =
   | "link_not_active"
   | "last_door_guard";
 
-export type LinkResult =
-  | { ok: true; link: IdentityLinkRow }
-  | { ok: false; reason: LinkDenyReason };
+export type LinkResult = { ok: true; link: IdentityLinkRow } | { ok: false; reason: LinkDenyReason };
 
 export type UnlinkResult =
   | { ok: true; unlinked: IdentityLinkRow; replacement: IdentityLinkRow | null }
@@ -152,14 +203,10 @@ function toRow(raw: LinkRowRaw): IdentityLinkRow {
   };
 }
 
-function findLinkByDoorIdentity(
-  sql: IdentityLinkSql,
-  door: string,
-  providerSub: string,
-): IdentityLinkRow | null {
+function findLinkByDoorIdentity(sql: IdentityLinkSql, door: string, providerSub: string): IdentityLinkRow | null {
   const rows = sql
     .exec(
-      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE door = ? AND provider_sub = ?",
+      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE door = ? AND provider_sub = ? LIMIT 1",
       door,
       providerSub,
     )
@@ -167,14 +214,10 @@ function findLinkByDoorIdentity(
   return rows.length === 0 ? null : toRow(rows[0]!);
 }
 
-function findActiveLink(
-  sql: IdentityLinkSql,
-  accountId: string,
-  door: string,
-): IdentityLinkRow | null {
+function findActiveLink(sql: IdentityLinkSql, accountId: string, door: string): IdentityLinkRow | null {
   const rows = sql
     .exec(
-      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? AND door = ? AND unlinked_at IS NULL",
+      "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? AND door = ? AND unlinked_at IS NULL LIMIT 1",
       accountId,
       door,
     )
@@ -182,33 +225,25 @@ function findActiveLink(
   return rows.length === 0 ? null : toRow(rows[0]!);
 }
 
-function countActiveLinks(sql: IdentityLinkSql, accountId: string): number {
+function hasMultipleActiveLinks(sql: IdentityLinkSql, accountId: string): boolean {
   const rows = sql
-    .exec(
-      "SELECT COUNT(*) AS n FROM identity_link WHERE account_id = ? AND unlinked_at IS NULL",
-      accountId,
-    )
-    .toArray() as { n: number }[];
-  return rows[0]!.n;
+    .exec("SELECT 1 FROM identity_link WHERE account_id = ? AND unlinked_at IS NULL LIMIT 2", accountId)
+    .toArray();
+  return rows.length > 1;
 }
 
 function accountExists(sql: IdentityLinkSql, accountId: string): boolean {
-  const rows = sql
-    .exec("SELECT account_id FROM account WHERE account_id = ?", accountId)
-    .toArray();
+  const rows = sql.exec("SELECT 1 FROM account WHERE account_id = ? LIMIT 1", accountId).toArray();
   return rows.length > 0;
 }
 
 /** The ceremony's actor check: the session's binding must be the
  * account's own ACTIVE binding (a superseded or foreign binding
  * performs no identity-state change). */
-function actorIsAccountBinding(
-  sql: IdentityLinkSql,
-  session: LinkSession,
-): boolean {
+function actorIsAccountBinding(sql: IdentityLinkSql, session: LinkSession): boolean {
   const rows = sql
     .exec(
-      "SELECT binding_id FROM binding WHERE binding_id = ? AND account_id = ? AND status = 'active'",
+      "SELECT 1 FROM binding WHERE binding_id = ? AND account_id = ? AND status = 'active' LIMIT 1",
       session.bindingId,
       session.accountId,
     )
@@ -241,23 +276,21 @@ function writeEvent(
  * `identity_link` lookup. Only ACTIVE links resolve: an unlinked
  * door stops opening the account immediately (design §4.3).
  */
-export function resolveAccountIdByDoor(
-  sql: IdentityLinkSql,
-  door: string,
-  providerSub: string,
-): string | null {
-  if (!DOOR_SET.has(door)) return null;
-  const link = findLinkByDoorIdentity(sql, door, providerSub);
-  if (link === null || link.unlinkedAt !== null) return null;
-  return link.accountId;
+export function resolveAccountIdByDoor(sql: IdentityLinkSql, door: string, providerSub: string): string | null {
+  if (!DOOR_SET.has(door) || !providerSub) return null;
+  const rows = sql
+    .exec(
+      "SELECT account_id FROM identity_link WHERE door = ? AND provider_sub = ? AND unlinked_at IS NULL LIMIT 1",
+      door,
+      providerSub,
+    )
+    .toArray() as { account_id: string }[];
+  return rows.length === 0 ? null : rows[0]!.account_id;
 }
 
 /** All of an account's link rows, active and historical, oldest
  * first. History rows are retained while the account lives. */
-export function listIdentityLinks(
-  sql: IdentityLinkSql,
-  accountId: string,
-): IdentityLinkRow[] {
+export function listIdentityLinks(sql: IdentityLinkSql, accountId: string): IdentityLinkRow[] {
   const rows = sql
     .exec(
       "SELECT link_id, account_id, door, provider_sub, linked_at, linked_by, unlinked_at FROM identity_link WHERE account_id = ? ORDER BY linked_at, link_id",
@@ -279,15 +312,22 @@ export function linkDoor(
   deps: IdentityLinkDeps = {},
 ): LinkResult {
   if (!DOOR_SET.has(proof.door)) return { ok: false, reason: "bad_door" };
-  if (!accountExists(sql, session.accountId))
-    return { ok: false, reason: "account_not_found" };
-  if (!actorIsAccountBinding(sql, session))
-    return { ok: false, reason: "actor_not_account_binding" };
+  return atomically(sql, () => linkDoorWithin(sql, session, proof, deps));
+}
+
+function linkDoorWithin(
+  sql: IdentityLinkSql,
+  session: LinkSession,
+  proof: DoorProof,
+  deps: IdentityLinkDeps,
+): LinkResult {
+  if (!DOOR_SET.has(proof.door)) return { ok: false, reason: "bad_door" };
+  if (!accountExists(sql, session.accountId)) return { ok: false, reason: "account_not_found" };
+  if (!actorIsAccountBinding(sql, session)) return { ok: false, reason: "actor_not_account_binding" };
 
   const existing = findLinkByDoorIdentity(sql, proof.door, proof.providerSub);
   if (existing !== null) {
-    if (existing.accountId !== session.accountId)
-      return { ok: false, reason: "door_identity_claimed" };
+    if (existing.accountId !== session.accountId) return { ok: false, reason: "door_identity_claimed" };
     if (existing.unlinkedAt === null) return { ok: false, reason: "already_linked" };
     // Re-link of the account's own door: reactivate the retained
     // history row (the UNIQUE spans history; no second row exists).
@@ -346,18 +386,26 @@ export function unlinkDoor(
   replacement?: DoorProof,
 ): UnlinkResult {
   if (!DOOR_SET.has(door)) return { ok: false, reason: "bad_door" };
-  if (!accountExists(sql, session.accountId))
-    return { ok: false, reason: "account_not_found" };
-  if (!actorIsAccountBinding(sql, session))
-    return { ok: false, reason: "actor_not_account_binding" };
+  return atomically(sql, () => unlinkDoorWithin(sql, session, door, deps, replacement));
+}
+
+function unlinkDoorWithin(
+  sql: IdentityLinkSql,
+  session: LinkSession,
+  door: string,
+  deps: IdentityLinkDeps,
+  replacement?: DoorProof,
+): UnlinkResult {
+  if (!DOOR_SET.has(door)) return { ok: false, reason: "bad_door" };
+  if (!accountExists(sql, session.accountId)) return { ok: false, reason: "account_not_found" };
+  if (!actorIsAccountBinding(sql, session)) return { ok: false, reason: "actor_not_account_binding" };
 
   const active = findActiveLink(sql, session.accountId, door);
   if (active === null) return { ok: false, reason: "link_not_active" };
 
   let replacementLink: IdentityLinkRow | null = null;
   if (replacement === undefined) {
-    if (countActiveLinks(sql, session.accountId) <= 1)
-      return { ok: false, reason: "last_door_guard" };
+    if (!hasMultipleActiveLinks(sql, session.accountId)) return { ok: false, reason: "last_door_guard" };
   } else {
     // A supplied replacement is linked first, whatever the active
     // count: the caller asked for one atomic swap, and a refused
@@ -368,11 +416,7 @@ export function unlinkDoor(
   }
 
   const at = nowOf(deps);
-  sql.exec(
-    "UPDATE identity_link SET unlinked_at = ? WHERE link_id = ?",
-    at,
-    active.linkId,
-  );
+  sql.exec("UPDATE identity_link SET unlinked_at = ? WHERE link_id = ?", at, active.linkId);
   const unlinked: IdentityLinkRow = { ...active, unlinkedAt: at };
   writeEvent(sql, deps, unlinked, "unlinked", session.bindingId, at);
   return { ok: true, unlinked, replacement: replacementLink };

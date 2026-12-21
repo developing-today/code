@@ -1,0 +1,19 @@
+=== ISSUE 12821 ===
+TITLE: id(phase-14): shells v2 slice 5 — conformance suite extension to the v2 shells (#6297)
+STATE: open  ID: 6551554688
+LABELS: kind/test, priority/normal, epic/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+Follow-on slice 5 of the More shells v2 outline ([#6297](https://github.com/developing-today/code/issues/6297); record `doc/2026-11-23T03-17-14Z_design_more_shells_v2/`, PR #12816).
+
+Extend the one conformance suite (v1 slice #10931) to the v2 shells — native GA targets and the TUI: one command runs every shell's recorded session and behavioral completion checks, so 'passes the suite' means the same thing on every ladder rung. Blocked by #10931 and v2 slices 1–2.
+
+--- COMMENTS (last 4) ---
+2026-11-24T18:39:33Z dezren39: ## Triage verdict — queue task 22257 (coverage reconciliation pass 2, 2026-11-24, lane oc-code-07)  **Verdict: genuine but still dependency-blocked; no routable slice.**  Verified fresh (2026-11-24 ~12:40 CST):  - **Issu
+2026-11-24T18:51:00Z dezren39: <!-- agent-note:v1 agent=code-h lane=code-h state=triaged task=23623 --> Triage verdict — queue task 23623 (coverage reconciliation pass 2, 2026-11-24, lane code-h).  Verified fresh 2026-11-24 ~18:45Z:  - **#12821 OPEN**
+2026-11-26T18:16:33Z dezren39: Claimed by lane 11, 2026-11-26 18:25 UTC. #10931 and #12817 are closed, and the TUI's recorded sessions landed in #15673. I'm adding the TUI's entry, with its statement and fresh session, to `shell-suite.v1.json`, so the
+2026-11-26T18:36:42Z dezren39: Merged in PR #15691 (squash 246e77c67): `shell-suite.v1.json` now has five shells, and the TUI entry carries its fresh recorded session. The shipped-suite tests pass with all five recorded (remote run 45874634666).  This
+--- BLOCKED_BY ---
+10931 closed id(phase-14): shells v1 slice 5 — conformance-suite packaging for v1 shells (#6296)
+12817 closed id(phase-14): shells v2 slice 1 — second native target on the shared frame layer (#6297)
+12818 open id(phase-14): shells v2 slice 2 — TUI client feature completion on the shell contract (#6297)

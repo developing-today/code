@@ -723,6 +723,7 @@ fn validate_args(manifest: &ProviderManifest, args: &serde_json::Value) -> Resul
                         ArgumentType::String => value.is_string(),
                         ArgumentType::UnsignedInteger => value.is_u64(),
                         ArgumentType::Object => value.is_object(),
+                        ArgumentType::Array => value.is_array(),
                     };
                     if !kind_ok {
                         return Err(CapError::bad_args_with("arg_type_mismatch"));
@@ -920,7 +921,7 @@ mod tests {
         assert_eq!(first.parameters["provider_version"], 3);
         assert!(first.parameters["args_digest"].is_string());
         assert!(!first.parameters.to_string().contains("notes/readme.txt"));
-        assert!(!first.correlation_id.is_empty());
+        assert_ne!(first.correlation_id, "");
     }
 
     #[test]

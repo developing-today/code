@@ -49,9 +49,29 @@ where the owner can see it stuck in the pipeline.";
 
 /// Labels that hold an issue (FDR-0012): a person set them on purpose.
 pub const HOLD_LABELS: [&str; 3] = ["held", "user/owned", "do-not-auto-edit"];
+/// The repo the standing hard-stop set belongs to (#20592).
+pub const HARD_STOP_REPO: &str = "developing-today/code";
+/// Standing hard-stop issues in `HARD_STOP_REPO` (#20592): the epic
+/// containers (#1233, #1234, #1334, #1149) and the owner-held /
+/// blocked issues (#1657, #1658, #16842, #1187, #2072, #5060, #2179,
+/// #3989, #12229, #17070, #16006) that no intake rung may serve as a
+/// work candidate. One shared list: `kept_out` is the single rule the
+/// ranking (`candidates`, used by the refill and priority rungs) and
+/// the hand-out recheck both go through, so the rungs cannot drift
+/// apart. #3989's slices are kept out by the same rule once they are
+/// added here; slices carrying tracker/hold labels are already out.
+pub const HARD_STOP_ISSUES: [u64; 15] = [
+    1149, 1187, 1233, 1234, 1334, 16006, 1657, 1658, 2072, 2179, 3989, 5060, 12229, 16842, 17070,
+];
 /// Labels on an issue that indexes other work and is not itself a
-/// piece of work to hand out.
-pub const NOT_WORK_LABELS: [&str; 1] = ["kind/tracker"];
+/// piece of work to hand out. `meta/epic` (#20600) marks an
+/// epic/programme container: it coordinates other work, exactly like
+/// a tracker, and its remainder is typically gated on owner design
+/// decisions — serving it as an ordinary candidate wastes a lane.
+/// Epic containers also carry an `epic/*` label; `kept_out` treats
+/// that prefix the same way, so a container labelled only with its
+/// programme label is kept out too.
+pub const NOT_WORK_LABELS: [&str; 2] = ["kind/tracker", "meta/epic"];
 /// How an issue body marks a hands item
 /// (`<!-- hands:v1 kind=... action="..." -->`).
 pub const HANDS_MARKER: &str = "<!-- hands:v1 ";
@@ -65,14 +85,12 @@ pub const BUSY_LABELS: [&str; 5] = [
 ];
 /// Labels an agent put on work it parked on the owner. Not holds.
 pub const OWNER_PARK_LABELS: [&str; 2] = ["user/escalated", "status/blocked"];
-/// The label queries the priority rung makes, soonest first.
-pub const RANKED_LABELS: [&str; 5] = [
-    "expedite",
-    "priority/critical",
-    "now",
-    "priority/high",
-    "next",
-];
+/// The label queries the priority rung makes, soonest first: every
+/// label in the intake total order (`shortlist::LABEL_RANKS`), in
+/// rank order — the full ratified band set, the singleton gate
+/// labels, and the legacy bands under their re-judged equivalents
+/// (#16863). One table drives the queries, the ranking and the
+/// shortlist hand-out, so the paths cannot drift apart again.
 
 /// The lease, in seconds, that a queue claim taken by `next`
 /// carries. Agent work runs one to three hours between the claim
@@ -192,9 +210,17 @@ const MAX_PAGES_PER_RANK: usize = 5;
 /// Why an issue, as GitHub returns it, may not be handed to an agent;
 /// None when it may. One rule for the ranking and for the recheck
 /// before a hand-out.
-fn kept_out(issue: &Value) -> Option<&'static str> {
+fn kept_out(issue: &Value, repo: &str) -> Option<&'static str> {
     if issue.get("pull_request").is_some() {
         return Some("it is a pull request");
+    }
+    if repo == HARD_STOP_REPO
+        && issue
+            .get("number")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| HARD_STOP_ISSUES.contains(&n))
+    {
+        return Some("it is a standing hard-stop issue");
     }
     let labels = label_names(issue);
     if labels.iter().any(|l| HOLD_LABELS.contains(&l.as_str())) {
@@ -205,6 +231,9 @@ fn kept_out(issue: &Value) -> Option<&'static str> {
     }
     if labels.iter().any(|l| NOT_WORK_LABELS.contains(&l.as_str())) {
         return Some("it is a tracker");
+    }
+    if labels.iter().any(|l| l.starts_with("epic/")) {
+        return Some("it is an epic container");
     }
     // A hands item waits on a person's hands (FDR-0013): no agent can
     // do it, so no agent is handed it.
@@ -218,15 +247,19 @@ fn kept_out(issue: &Value) -> Option<&'static str> {
     None
 }
 
-/// Open issues worth doing next in `repo`, soonest first: by label
-/// rank, then oldest. Pull requests, held issues and issues someone is
-/// already on are left out. Owner parks are kept.
+/// Open issues worth doing next in `repo`, in the intake total
+/// order (`shortlist::LABEL_RANKS`): by label rank, then oldest —
+/// the per-label queries ask for creation order ascending and the
+/// collected set is sorted (rank, issue number), which is the same
+/// order, as the table's doc explains. Pull requests, held issues
+/// and issues someone is already on are left out. Owner parks are
+/// kept.
 pub fn candidates(world: &dyn World, repo: &str, want: usize) -> Result<Vec<Entry>, String> {
     let mut found: Vec<Entry> = Vec::new();
     let mut answered = false;
     let mut last_error = String::new();
     let mut route = first_route(world);
-    for label in RANKED_LABELS {
+    for (label, _) in shortlist::LABEL_RANKS {
         for page_number in 1..=MAX_PAGES_PER_RANK {
             if found.len() >= want {
                 break;
@@ -254,7 +287,7 @@ pub fn candidates(world: &dyn World, repo: &str, want: usize) -> Result<Vec<Entr
                 let Some(number) = issue.get("number").and_then(Value::as_u64) else {
                     continue;
                 };
-                if kept_out(issue).is_some() || found.iter().any(|e| e.issue == number) {
+                if kept_out(issue, repo).is_some() || found.iter().any(|e| e.issue == number) {
                     continue;
                 }
                 let labels = label_names(issue);
@@ -312,7 +345,7 @@ pub fn recheck(world: &dyn World, entry: &Entry) -> Recheck {
     if issue.get("state").and_then(Value::as_str) != Some("open") {
         return Recheck::Gone("it is closed");
     }
-    if let Some(why) = kept_out(&issue) {
+    if let Some(why) = kept_out(&issue, &entry.repo) {
         return Recheck::Gone(why);
     }
     let labels = label_names(&issue);
@@ -576,11 +609,36 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
         .unwrap_or(shortlist::DEFAULT_LOW_WATER);
     let now = world.now();
     // What the caller chose is carried into every follow-up command,
-    // so the next step reads the same list, repo and profile.
+    // so the next step reads the same list, repo and profile — and,
+    // just as much, the caller's pickup restrictions (#22065): the
+    // claim filter, queue and pool selection, the platform and model
+    // stamps, and every rung the caller disabled. A continuation that
+    // dropped those would silently widen the next pickup into an
+    // unfiltered claim or re-enable a rung the caller turned off.
+    // `--remaining-budget-minutes` is the one deliberate exception: it
+    // is a snapshot of the time left when THIS run started, so copying
+    // it into a later run's command would state a budget that run does
+    // not have; the later caller passes its own.
     let mut carried = String::new();
-    for flag in ["--repo", "--shortlist", "--profile"] {
+    for flag in [
+        "--repo",
+        "--shortlist",
+        "--profile",
+        "--filter",
+        "--queue",
+        "--pool",
+        "--platform",
+        "--model-provider",
+        "--model-id",
+        "--model-variant",
+    ] {
         if let Some(value) = a.last(flag) {
             carried.push_str(&format!(" {flag} {}", crate::shell::sh_quote(&value)));
+        }
+    }
+    for flag in ["--no-push", "--no-queue", "--no-shortlist", "--no-priority"] {
+        if a.has(flag) {
+            carried.push_str(&format!(" {flag}"));
         }
     }
     let again = format!("fleet agent next --agent {agent} --lane {lane}{carried}");
@@ -665,13 +723,38 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
             "--remaining-budget-minutes",
             "--filter",
             "--queue",
-            "--model-provider",
-            "--model-id",
-            "--model-variant",
         ] {
             if let Some(v) = a.last(flag) {
                 claim.push(flag.to_string());
                 claim.push(v);
+            }
+        }
+        // #4919: the claim's model stamp. Explicit --model-* flags
+        // are the caller's own stamp and win as given; with none,
+        // the stamp recorded in the agent's profile at enrolment
+        // supplies the whole stamp (provider/model/variant travel
+        // together, as the queue's claim requires). Before this, a
+        // lane that did not repeat the flags on every run claimed
+        // unstamped — claim_variant stayed NULL on its rows and the
+        // completion-telemetry derive had no effort to propagate.
+        let explicit_stamp = ["--model-provider", "--model-id", "--model-variant"]
+            .iter()
+            .any(|f| a.last(f).is_some());
+        if explicit_stamp {
+            for flag in ["--model-provider", "--model-id", "--model-variant"] {
+                if let Some(v) = a.last(flag) {
+                    claim.push(flag.to_string());
+                    claim.push(v);
+                }
+            }
+        } else if let Some(stamp) = profile.as_ref().and_then(|p| p.model.as_ref()) {
+            claim.push("--model-provider".to_string());
+            claim.push(stamp.provider.clone());
+            claim.push("--model-id".to_string());
+            claim.push(stamp.model.clone());
+            if let Some(variant) = &stamp.variant {
+                claim.push("--model-variant".to_string());
+                claim.push(variant.clone());
             }
         }
         // A claim changes the queue: it is given time to finish.

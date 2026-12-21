@@ -29,6 +29,16 @@ git clone -q "$tmp/origin.git" "$tmp/clone"
 export PM_GIT_SYNC_REPO="$tmp/clone"
 export PM_GIT_SYNC_QUARANTINE="$tmp/quarantine"
 
+# 0. A distinct registered worktree on main is reported in this cycle.
+git -C "$tmp/clone" worktree add --force -q "$tmp/main-holder" main
+out="$(bash "$sync" 2>&1)" || fail "main-holder alert case exited non-zero: $out"
+printf '%s\n' "$out" | grep -Fq "ALERT (#8170) registered worktree holds main: $tmp/main-holder" ||
+  fail "no main-holder alert in sync output: $out"
+# Sync advances main, so the deliberately shared branch leaves this test-only
+# worktree dirty. Force-remove only this disposable fixture before the suite
+# checks branch switching; the trap removes the rest of the temporary clone.
+git -C "$tmp/clone" worktree remove --force "$tmp/main-holder"
+
 # 1. Untracked files (top level and nested, with a space) are moved aside;
 #    ignored files stay; the pull lands.
 echo ledger >"$tmp/clone/advocate-ledger.md"

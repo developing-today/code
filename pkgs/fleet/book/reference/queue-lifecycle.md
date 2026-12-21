@@ -1,6 +1,6 @@
 # fleet queue: lifecycle verbs
 
-The lifecycle verbs move a claimed task through its life: attribution (`lane`, `bind`), lease care (`heartbeat`, `checkpoint`), waiting (`park`, `wake`, `block`, `unblock`, `dep-recheck`, `quarantine-recheck`, `repair`), and the terminal/revival verbs (`cancel`, `revive`, `fail`, `complete`, `verify-disposition`).
+The lifecycle verbs move a claimed task through its life: attribution (`lane`, `bind`), lease care (`heartbeat`, `checkpoint`), waiting (`park`, `wake`, `block`, `unblock`, `dep-recheck`, `quarantine-recheck`, `time-recheck`, `repair`, `resolution-backfill`), and the terminal/revival verbs (`cancel`, `revive`, `fail`, `complete`, `verify-disposition`).
 
 Shared rules, stated in [fleet queue: core verbs](queue-core.md) and not repeated in full here: the global exit-code vocabulary (0 ok, 1 gate/not-found, 2 usage, 3 transport/401, 4 broker store failure, 5 no-claim/no-row, 6 fallback switch); the `--worker` default `repo-worker-code`; the `--lane` resolution (flag → env `REPO_QUEUE_LANE` → null, broker checks worker alone); and `--progress` / `--progress-file` mutual exclusion.
 
@@ -66,14 +66,14 @@ $ fleet queue bind 19479 --worker repo-worker-code --session-id ses_01J9EXAMPLE0
 usage: repo-queue heartbeat <task-id> [--worker <id>] [--lane <id>] [--extend-seconds <n>] [--progress <p>] [--progress-file <f>]
 ```
 
-| Flag                     | Argument        | Default                          | Meaning                                                                              |
-| ------------------------ | --------------- | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `<task-id>` (positional) | task id         | required                         | The claimed task whose lease to refresh.                                             |
-| `--worker`               | worker id       | `repo-worker-code`               | Holder identity.                                                                     |
-| `--lane`                 | lane id         | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                   |
-| `--extend-seconds`       | integer seconds | 900 (15 min)                     | Minimum renewal window from now. Range 1..=86400, exit 2 outside.                    |
-| `--progress`             | text/JSON       | unset                            | Progress value merged into the row. Mutually exclusive with `--progress-file`.       |
-| `--progress-file`        | file path       | unset                            | File whose text is read as the progress value. Mutually exclusive with `--progress`. |
+| Flag                     | Argument        | Default                          | Meaning                                                                                                  |
+| ------------------------ | --------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `<task-id>` (positional) | task id         | required                         | The claimed task whose lease to refresh.                                                                 |
+| `--worker`               | worker id       | `repo-worker-code`               | Holder identity.                                                                                         |
+| `--lane`                 | lane id         | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                                       |
+| `--extend-seconds`       | integer seconds | 900 (15 min)                     | Minimum renewal window from now. Range 1..=86400, exit 2 outside.                                        |
+| `--progress`             | JSON object     | unset                            | JSON object merged into the row. Mutually exclusive with `--progress-file`.                              |
+| `--progress-file`        | file path       | unset                            | File whose text must be a JSON object, used as the progress value. Mutually exclusive with `--progress`. |
 
 **Behaviour.** The Turso broker keeps the later of the current deadline and `now + extend_seconds`. It writes the resulting deadline to the task and its lease in one SQLite statement and refreshes `heartbeat_at`, including on an early heartbeat. A changed claim observed during renewal returns exit 5. Brokers built before [#13553](https://github.com/developing-today/code/issues/13553) replace the deadline with `now + extend_seconds` and can shorten a longer lease. Check the serving broker revision when interpreting older observations. `--progress`/`--progress-file` optionally merge a progress value into the row. Heartbeat goes through the fallback-switch path: a primary-store failure switches the work to the GitHub fallback, exit 6 (see [the fallback queue](queue-fallback.md)). Prints the row + `mode_line`.
 
@@ -90,14 +90,14 @@ $ fleet queue heartbeat 19479 --worker repo-worker-code --lane code-a
 usage: repo-queue checkpoint <task-id> [--worker <id>] [--lane <id>] [--stage <s>] [--progress <p>] [--progress-file <f>]
 ```
 
-| Flag                     | Argument   | Default                          | Meaning                                                                              |
-| ------------------------ | ---------- | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `<task-id>` (positional) | task id    | required                         | The claimed task to checkpoint.                                                      |
-| `--worker`               | worker id  | `repo-worker-code`               | Holder identity.                                                                     |
-| `--lane`                 | lane id    | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                   |
-| `--stage`                | stage name | **required**                     | The checkpoint stage. Missing → exit 2.                                              |
-| `--progress`             | text/JSON  | unset                            | Progress value merged into the row. Mutually exclusive with `--progress-file`.       |
-| `--progress-file`        | file path  | unset                            | File whose text is read as the progress value. Mutually exclusive with `--progress`. |
+| Flag                     | Argument    | Default                          | Meaning                                                                                                  |
+| ------------------------ | ----------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `<task-id>` (positional) | task id     | required                         | The claimed task to checkpoint.                                                                          |
+| `--worker`               | worker id   | `repo-worker-code`               | Holder identity.                                                                                         |
+| `--lane`                 | lane id     | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                                       |
+| `--stage`                | stage name  | **required**                     | The checkpoint stage. Missing → exit 2.                                                                  |
+| `--progress`             | JSON object | unset                            | JSON object merged into the row. Mutually exclusive with `--progress-file`.                              |
+| `--progress-file`        | file path   | unset                            | File whose text must be a JSON object, used as the progress value. Mutually exclusive with `--progress`. |
 
 **Behaviour.** Records progress + stage without touching the lease. The broker (`/checkpoint`) merges the progress (default `{}`) into the task row with `progress.last_checkpoint = {stage, at}` stamped in; upserts the per-worker KV row `checkpoints(worker_id, 'task:<id>') = {stage, progress, at}`; writes a `checkpoint` event. Fallback-switch path, like heartbeat: a primary-store failure switches, exit 6. Prints row + `mode_line`.
 
@@ -124,8 +124,8 @@ usage: repo-queue park <task-id> [--worker <id>] [--lane <id>] --reason <text> [
 | `--reason`                  | text                                              | **required**                                                   | Why the task is parked. Missing → exit 2.                                                                                                                                                                      |
 | `--delay-seconds`           | integer seconds                                   | broker default 1200 when neither delay nor not-before is given | Relative wait. Range 1..=604800 (7 days); 0 is rejected by design — "a park that waits zero seconds is a requeue, and a requeue already has its own verb (`release`)". Mutually exclusive with `--not-before`. |
 | `--not-before`              | RFC 3339 timestamp                                | unset                                                          | Absolute wake time; must be non-empty and ≤366 days in the future. Mutually exclusive with `--delay-seconds`.                                                                                                  |
-| `--progress`                | text/JSON                                         | unset                                                          | Progress merged into the row; may carry `ready_condition` (see Behaviour). Mutually exclusive with `--progress-file`.                                                                                          |
-| `--progress-file`           | file path                                         | unset                                                          | File whose text is read as the progress value.                                                                                                                                                                 |
+| `--progress`                | JSON object                                       | unset                                                          | Progress merged into the row; may carry `ready_condition` (see Behaviour). Mutually exclusive with `--progress-file`.                                                                                          |
+| `--progress-file`           | file path                                         | unset                                                          | File whose text must be a JSON object, used as the progress value.                                                                                                                                             |
 | `--ready-condition`         | JSON object                                       | derived (see Behaviour)                                        | What "done waiting" means. Non-JSON → exit 2; non-object JSON → exit 2.                                                                                                                                        |
 | `--execution`               | execution id                                      | unset                                                          | Folded into an execution record `{lane, lane_id?, session_id, fallback_reason?}`.                                                                                                                              |
 | `--required-budget-minutes` | integer minutes                                   | broker-derived for capacity waits (see Behaviour)              | The minimum remaining shift budget a future claimer must declare. Non-positive values record no requirement.                                                                                                   |
@@ -141,6 +141,9 @@ usage: repo-queue park <task-id> [--worker <id>] [--lane <id>] --reason <text> [
 - **`--required-budget-minutes`:** for a `capacity` wait the broker defaults it from the packet's `timebox_minutes` when the flag is absent.
 - **Person-wait guard (FDR-0013):** a park whose ready-condition kind is `person_answer`, or whose reason text names the owner as the release, is refused client-side (exit 2, before broker contact) unless it is a valid hands item; a valid hands item is stamped into `progress.hands = {kind, action}`. See the full guard under `block` below.
 - Park stamps `last_checked_at = now`, resets `check_outcome`, and the **park revalidation sweeper** later records `check_outcome` ∈ `confirmed` (condition unmet; park untouched), `released` (condition met → status `queued`, `not_before` null, `park_released` event), or `stale` (cannot verify).
+- **Revalidation mode (#16006):** the scheduled sweep runs LIVE by default — a satisfied broker-condition park (`task_terminal`, `task_status`, `event_seen`) is released to `queued` with a `park_released` event. Pass `observe_only=true` for a non-mutating observe cycle (releases logged as `would_release`). The home-manager sweeper opts out by writing `observe` to `~/.config/queue-broker/revalidator-mode`; an absent file (or `enabled`) keeps the live default. `person_answer` parks never release via the sweeper — they still require the person's `/wake`.
+- **Live verification, 2026-11-28 (lane oc-code-08, #16006 criterion 4):** manual live `/sweep {"revalidate":true,"observe_only":false,"min_age_seconds":86400,"limit":40}` (expire/prune/dep/quarantine riders off; those run on their own timers) against the deployed broker. Observe pass first: 163 checked → 21 `would_release`, 0 mutations. Live passes: 63 checked → 5 `released` (tasks 24407, 25348, 25428, 25539, 25461 — every one from the observe `would_release` set). Within minutes 24407/25539 were claimed, 25348/25461 reached done, and 25428 was claimed then re-parked with a new wait: resumed work, not stranded rows. Parked census 319 → 306 across the run; every departure is attributed (5 sweeper releases, 1 external claim, other-lane dispositions in the window; 7 new parks by other lanes). The sweep mutated no unrelated row. Caveats: the laptop's installed `fleet-queue-sweeper` generation still sends explicit `observe_only=true` (mode file absent, pre-#16006 script) — the scheduled 05:17 path goes live on the next home-manager switch, deliberately not run from this lane. Four satisfied parks (23023, 21693, 23789, 21659) remain parked with freshly stamped `last_checked_at` and await the next live cycle.
+- **Follow-up census, 2026-11-28 (lane code-g, #16006 criterion 4):** read-only observe `/sweep {"expire":false,"revalidate":true,"observe_only":true,"min_age_seconds":86400,"limit":40,"dep_recheck":false}` → 2 checked, both `stale`, 0 mutations. The four parks named above as awaiting the next live cycle have all moved without a second live sweep: 23789 was released by the oc-code-08 live run and is now done (lane code-h; `progress.park_revalidation.outcome=released at 2026-11-28T03:41:46Z`); 21693 is claimed by lane code-j (lease to 08:11Z); 23023 and 21659 remain parked with active lanes (oc-code-04, `not_before` 06:37Z; oc-code-02, S5a+S5b landed as PR #16433). Installed `fleet-queue-sweeper` generation verified still pre-#16006 (defaults `mode="observe"`, mode file absent) — the scheduled 05:17 path goes live on the next home-manager switch, a hands step deliberately not run from this lane.
 - Output: row (or `{task, lane_ledger[, follow_on_task_id]}`); a park closes the session binding window on the timeline.
 
 Exit codes: 0 parked · 2 usage / missing `--reason` / both delay flags / bad ready-condition / person-wait refusal · 3 transport · 4 broker store failure · 5 no matching claimed row.
@@ -184,8 +187,8 @@ usage: repo-queue block <task-id> [--worker <id>] [--lane <id>] --reason-class <
 | `--lane`                 | lane id                                           | env `REPO_QUEUE_LANE`, else null | Holder lane check.                                                                                                   |
 | `--reason-class`         | class name                                        | **required**                     | Free-form block class (contrast `fail`, whose `--reason-class` is a closed enum). Missing → exit 2.                  |
 | `--blocker`              | text                                              | **required**                     | What blocks the task. Missing → exit 2.                                                                              |
-| `--progress`             | text/JSON                                         | unset                            | Progress merged into the row. Mutually exclusive with `--progress-file`.                                             |
-| `--progress-file`        | file path                                         | unset                            | File whose text is read as the progress value.                                                                       |
+| `--progress`             | JSON object                                       | unset                            | Progress merged into the row. Mutually exclusive with `--progress-file`.                                             |
+| `--progress-file`        | file path                                         | unset                            | File whose text must be a JSON object, used as the progress value.                                                   |
 | `--ledger-id`            | id                                                | unset                            | Needs-drew payload: the PM ledger id (see Behaviour).                                                                |
 | `--question`             | text                                              | unset                            | Needs-drew payload: the question for the owner. A hands item's `--action` serves as the question when none is given. |
 | `--context`              | text                                              | unset                            | Needs-drew payload: optional context.                                                                                |
@@ -200,13 +203,13 @@ usage: repo-queue block <task-id> [--worker <id>] [--lane <id>] --reason-class <
 | `--hands`                | `physical\|interactive-login\|payment\|signature` | unset                            | Hands kind for a valid person-wait (FDR-0013); must come with `--action`.                                            |
 | `--action`               | text                                              | unset                            | One sentence a person can do in five minutes: a single line of ≤200 chars that must not itself ask for a decision.   |
 
-**Behaviour.** Sets status `blocked`; the row keeps its claim identity in progress/ledger terms but is out of the claimable pool until unblocked, dep-cleared, or TTL-expired. Output: the row, exit 0. (The claim path also uses `/block` internally with reason-class `fallback_held` for the double-serve guard — see [core verbs](queue-core.md).) After a `/block`, the broker fire-and-forget raises the needs-drew alert for an escalated block, mirroring the client's own raise.
+**Behaviour.** Sets status `blocked`; the row keeps its claim identity in progress/ledger terms but is out of the claimable pool until unblocked, dep-cleared, or TTL-expired. Output: the row, exit 0. (The claim path also uses `/block` internally with reason-class `fallback_held` for the double-serve guard — see [core verbs](queue-core.md).) After a `/block`, the broker fire-and-forget raises the needs-user alert for an escalated block (alert key `needs-user:<ledger-id>`, renamed from `needs-drew:` by #13507 A3), mirroring the client's own raise.
 
 **Typed dependency blocks.** The parsed deps array sent to the broker is `[{kind:"pr"|"issue", repo, number} | {kind:"ci", repo, run_id} | {kind:"task", task_id}]` — never a prose block the broker cannot watch. The deps are stored on the task row in the **`blocked_deps`** column (TEXT, JSON) — the state the task calls `dep_blocked` when `blocked_deps` is non-empty — alongside `dep_recheck_seconds`, `dep_next_recheck_at`, and `dep_blocked_until`. The broker watches these deps and releases the task itself when they clear, or when the max TTL expires. Production cadence: the broker's sweep fires the dep recheck every minute; the `dep-recheck` verb is the manual trigger.
 
-**Person-wait guard (FDR-0013).** A block whose reason class is one of `escalated-to-user`, `drew_decision`, `person-answer`, or whose blocker text contains an owner-wait phrase ("awaiting drew", "needs the owner", "owner decision", "waiting for the owner", … — an 18-phrase list), waits on a person and is **refused** (exit 2, before broker contact) unless it is a hands item: `--hands physical|interactive-login|payment|signature` **and** `--action "<one sentence a person can do in five minutes>"`. The refusal text tells the worker a choice is theirs to make. Passing `--hands`/`--action` on a block that does _not_ wait on a person is also an error. A valid hands item is stamped `progress.hands`. The same guard applies to `park`.
+**Person-wait guard (FDR-0013).** A block whose reason class is one of `escalated-to-user`, `drew_decision`, `user_decision`, `person-answer`, or whose blocker text contains an owner-wait phrase ("awaiting drew", "needs the owner", "owner decision", "waiting for the owner", … — an 18-phrase list), waits on a person and is **refused** (exit 2, before broker contact) unless it is a hands item: `--hands physical|interactive-login|payment|signature` **and** `--action "<one sentence a person can do in five minutes>"`. The refusal text tells the worker a choice is theirs to make. Passing `--hands`/`--action` on a block that does _not_ wait on a person is also an error. A valid hands item is stamped `progress.hands`. (`user_decision` is the role-term successor of `drew_decision`, #13507 A4: both classes are recognised while stored rows still carry the old one.) The same guard applies to `park`.
 
-**Needs-drew payload.** Only for `--reason-class escalated-to-user` **with** `--ledger-id` and `--question`. Then the client stamps `progress.needs_drew.ledger_id`, sends a `needs_drew {ledger_id, question, context?, options, links}` object in the `/block` body, and _after the block lands_ posts the alert to the PM aggregator's alerts-intake (token resolved by name through fleet-secrets; value never printed). A failed alert post only warns on stderr — the block already succeeded and the verb still exits 0. Without ledger-id + question, an escalated block behaves exactly as before.
+**Needs-user payload (dual-key).** Only for `--reason-class escalated-to-user` **with** `--ledger-id` and `--question`. Then the client stamps the ledger id under both `progress.needs_user.ledger_id` and the legacy `progress.needs_drew.ledger_id`, and sends the payload object in the `/block` body under both keys — `needs_user {ledger_id, question, context?, options, links}` is the written key now (#13507 A1), `needs_drew` rides along for pre-rename brokers, and a receiving broker reads `needs_user` first — and _after the block lands_ posts the alert to the PM aggregator's alerts-intake (token resolved by name through fleet-secrets; value never printed). A failed alert post only warns on stderr — the block already succeeded and the verb still exits 0. Without ledger-id + question, an escalated block behaves exactly as before.
 
 Exit codes: 0 blocked · 2 usage / missing `--reason-class` or `--blocker` / bad dep ref / bad options/links shape / person-wait refusal / hands flags on a non-person block · 3 transport · 4 broker store failure · 5 no matching claimed row.
 
@@ -284,6 +287,21 @@ $ fleet queue quarantine-recheck
 {"checked": 3, "requeued": 1, "still_quarantined": 2}
 ```
 
+## fleet queue time-recheck
+
+```text
+usage: repo-queue time-recheck [--task <id>] [--limit <n>]
+```
+
+| Flag      | Argument | Default               | Meaning                                            |
+| --------- | -------- | --------------------- | -------------------------------------------------- |
+| `--task`  | task id  | unset                 | Force one task's recheck instead of a full pass.   |
+| `--limit` | integer  | no documented default | Pass size limit; forwarded verbatim to the broker. |
+
+**Behaviour.** Runs the broker's time recheck pass now, or forces one blocked task's recheck with `--task`. The pass requeues blocked rows whose `{"kind": "time"}` ready condition has lapsed — the tasks `park` and `block` set aside until a time. Production cadence is the broker sweep's; this is the manual trigger (#14212). Output: the pass result row as JSON.
+
+Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure.
+
 ## fleet queue repair
 
 ```text
@@ -310,27 +328,42 @@ $ fleet queue repair 19481 --dry-run
 {"task_id": 19481, "outcome": "dry_run", "defects": ["..."], "repairs": [{"field": "payload.dedupe", "action": "stamped checked_at/basis by re-performing the dedupe check live"}], "dry_run": true, "status": "blocked", "status_after": "queued"}
 ```
 
+## fleet queue resolution-backfill
+
+```text
+usage: repo-queue resolution-backfill
+```
+
+Takes no arguments; any positional or flag is a usage error (exit 2).
+
+**Behaviour.** Runs the terminal-resolution backfill for #14170 Q2 (broker route `/resolution-backfill`) and prints the broker's report as JSON: the terminal census, the rows it proved, and the rows it left unresolved. It writes a verdict only where existing result data, or a unique dedupe twin, evidences it, so a row with no such evidence stays unresolved. The backfill is idempotent: a second run writes nothing new.
+
+Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure.
+
 ## fleet queue cancel
 
 ```text
-usage: repo-queue cancel <task-id> [--worker <id>] [--reason <text>]
+usage: repo-queue cancel <task-id> [--worker <id>] --reason <text> --resolution <name> [--substatus <name>] [--ref <target>]
 ```
 
-| Flag                     | Argument  | Default             | Meaning                                                                                                              |
-| ------------------------ | --------- | ------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `<task-id>` (positional) | task id   | required            | The task to cancel.                                                                                                  |
-| `--worker`               | worker id | **`fleet-monitor`** | Caller identity. Note: cancel is a monitor close-out verb — its worker default is NOT the global `repo-worker-code`. |
-| `--reason`               | text      | **required**        | Why the task will never be worked. Missing → exit 2. Recorded as `result.cancel_reason`.                             |
+| Flag                     | Argument  | Default             | Meaning                                                                                                                                    |
+| ------------------------ | --------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<task-id>` (positional) | task id   | required            | The task to cancel.                                                                                                                        |
+| `--worker`               | worker id | **`fleet-monitor`** | Caller identity. Note: cancel is a monitor close-out verb — its worker default is NOT the global `repo-worker-code`.                       |
+| `--reason`               | text      | **required**        | Why the task will never be worked. Recorded as `result.cancel_reason`; required for rejection resolutions.                                 |
+| `--resolution`           | name      | **required**        | A redirection (`duplicate`, `superseded`, `split_out`) or rejection (`wontfix`, `obsolete`, `invalid`). Success resolutions cannot cancel. |
+| `--substatus`            | name      | unset               | Taxonomy refinement for the selected resolution; the broker checks it against the resolution registry.                                     |
+| `--ref`                  | target    | unset               | Required for redirections; names the successor task, issue, or PR.                                                                         |
 
-**Behaviour.** For a task that will never be worked (issue closed, self-assigned elsewhere, superseded). Sets status `cancelled`, clears worker/lease, deletes the lease row, records `result.reason_class = "cancelled"` + `result.cancel_reason`, writes a `cancelled` event. The original function only accepted `queued` or `parked` rows. Output: the row; cancel closes the timeline binding window.
+**Behaviour.** For a task that will never be worked (issue closed, self-assigned elsewhere, superseded). Sets status `cancelled`, clears worker/lease, deletes the lease row, records the resolution columns and legacy `result.cancel_reason`, and writes a `cancelled` event. A rejection requires a reason; a redirection requires a reference. Output: the row; cancel closes the timeline binding window. `revive` clears all resolution columns and puts their prior values in the `revived` history detail.
 
 Help: the usage writes `--reason` bare — it is **required** (exit 2 without it) — and its description names cancel's `--worker` default: `fleet-monitor`, not `repo-worker-code`.
 
 Exit codes: 0 cancelled · 2 usage / missing `--reason` · 3 transport · 4 broker store failure · 5 no matching row.
 
 ```text
-$ fleet queue cancel 19481 --reason "issue closed as duplicate; superseded by task 19482"
-{"id": 19481, "status": "cancelled", "result": {"reason_class": "cancelled", "cancel_reason": "issue closed as duplicate; superseded by task 19482"}}
+$ fleet queue cancel 19481 --reason "duplicate of surviving queue task" --resolution duplicate --ref task:19482
+{"id": 19481, "status": "cancelled", "resolution": "duplicate", "resolution_category": "redirection", "resolution_ref": "task:19482"}
 ```
 
 ## fleet queue revive
@@ -384,7 +417,7 @@ $ fleet queue fail 19479 --worker repo-worker-code --lane code-a --error "packet
 ## fleet queue complete
 
 ```text
-usage: repo-queue complete <task-id> [--worker <id>] [--lane <id>] [--result <json>] [--result-file <f>] [--telemetry <json>] [--execution <id>] [--queue <name>]
+usage: repo-queue complete <task-id> [--worker <id>] [--lane <id>] [--result <json>] [--result-file <f>] [--telemetry <json>] [--execution <id>] [--resolution <name>] [--substatus <name>] [--reason <text>] [--ref <target>]
 ```
 
 | Flag                     | Argument     | Default                                | Meaning                                                                                                                                                                                                                           |
@@ -396,9 +429,12 @@ usage: repo-queue complete <task-id> [--worker <id>] [--lane <id>] [--result <js
 | `--result-file`          | file path    | unset                                  | File containing the result object. When both are given, `--result-file` is read after and **wins** over `--result`.                                                                                                               |
 | `--telemetry`            | JSON object  | unset                                  | Telemetry whose keys must be a subset of the four fields `pool, model, effort, cost_usd` — unknown fields die exit 2 listing the allowed set. Values are merged into the result only for fields the result doesn't already carry. |
 | `--execution`            | execution id | unset                                  | Folded into `result.execution = {lane, session_id, fallback: bool, fallback_reason?, assigned?}` when the result doesn't already carry an `execution` key, and also sent as the body's `execution`.                               |
-| `--queue`                | queue name   | parsed, **never used**                 | Dead flag — see discrepancy note.                                                                                                                                                                                                 |
+| `--resolution`           | name         | `done`                                 | Success resolution; accepted values are `done`, `already_solved`, and `answered`.                                                                                                                                                 |
+| `--substatus`            | name         | `unverified` for `done`                | Taxonomy refinement. A verified disposition readback overrides this with `verified`; callers cannot claim `verified` without that readback.                                                                                       |
+| `--reason`               | text         | unset                                  | Required for rejection resolutions; included for resolution-bearing completion records.                                                                                                                                           |
+| `--ref`                  | target       | unset                                  | Required for redirection resolutions; names the successor task, issue, or PR.                                                                                                                                                     |
 
-**Behaviour.** Terminal `done`, via POST `/complete` on the fallback-switch path (a primary-store failure switches, exit 6). Output: row or `{task, lane_ledger[, follow_on_task_id]}` — a triage completion can spawn a follow-on task whose id rides the envelope. Completion closes the timeline binding window.
+**Behaviour.** Terminal `done`, via POST `/complete` on the fallback-switch path (a primary-store failure switches, exit 6). Output: row or `{task, lane_ledger[, follow_on_task_id]}` — a triage completion can spawn a follow-on task whose id rides the envelope. One exception (#27045): when the triage completion's verified disposition already records a `follow_up` successor, no fix-family clone is made from the triage key — the broker emits `triage_follow_on_skipped` with reason `disposition records a follow_up successor` instead, because the clone would carry the triage packet's scope and could only fail the fix-class evidence gate. Completion closes the timeline binding window.
 
 Client-side completion dressing (all fail-soft, explicit caller values win):
 
@@ -413,7 +449,7 @@ Client-side completion dressing (all fail-soft, explicit caller values win):
 
 The gate is pure (no network): it parses the record, checks freshness (≤ **1800 s** old by default; >300 s in the future is unreadable clock skew), checks it describes the task's issue, checks the verdict against the readback, checks every PR the completion result links (`pr`/`pr_url`/`merged_pr` fields) appears in the readback, and checks any follow-up. **Every rejection leaves the task claimed** and names the defect ("…; the task remains claimed"). The five verdicts and their per-verdict rules are specified under `verify-disposition` below.
 
-Help: `complete` takes no `--queue` flag — an earlier dead `--queue` (parsed but never read by the source) was removed from the parser and the usage (#13174).
+The task row exposes `resolution`, `resolution_category`, `resolution_substatus`, `resolution_reason`, `resolution_ref`, `resolved_by`, and `resolved_at`. Legacy terminal rows are backfilled only when their results prove a verdict; ambiguous rows remain NULL. The `resolution-backfill` broker verb reports the terminal census and counts inferred by each proof rule.
 
 Exit codes: 0 completed · 1 disposition gate rejection (task remains claimed) · 2 usage / non-object result / unknown telemetry field · 3 transport · 4 broker store failure · 5 no matching claimed row · 6 fallback switch.
 
@@ -490,3 +526,110 @@ inventory, so `fleet queue --help` shows it.
 
 Exit codes: 0 success · 2 usage (including a missing or unresolvable
 priority).
+
+## fleet queue resume-update
+
+```text
+usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag              | Argument   | Default                           | Meaning                                                                                                                                             |
+| ----------------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<task-id>`       | task id    | required                          | The live task whose resume hint changes. Terminal tasks are refused.                                                                                |
+| `--session`       | session id | unset                             | The new `resume_session_id` hint (trimmed; must be non-empty). Mutually exclusive with `--clear`.                                                   |
+| `--clear`         | —          | off                               | Clear the hint (store NULL — no hint, the ordinary claim path).                                                                                     |
+| `--worker`        | worker id  | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session` | session id | unset                             | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.     |
+| `--operator`      | —          | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                                 |
+| `--reason`        | text       | unset                             | Why the hint changed; recorded in the audit event. Required on the operator path.                                                                   |
+
+**Behaviour.** Calls the broker's `POST /resume-update` (#9178 §1
+criterion 2, update half; the enqueue half landed with the storage
+and claim-wire slices). The broker authorizes the caller as the
+task creator (the actor on the task's `enqueued` event), the
+currently bound worker or session, or a reasoned operator action,
+and refuses everyone else — the refusal is itself recorded as a
+`resume_update_refused` event. A successful change updates the
+row's `resume_session_id` under a compare-and-swap guard and
+records a `resume_updated` event carrying actor, prior value, new
+value, reason, and the authorizing path. Setting the value the row
+already carries is a no-op (`changed: false`, no event). Prints
+the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including a blank/non-string
+`--session`, `--session` with `--clear`, a terminal task, an
+unauthorized caller, or a concurrent change to retry).
+
+## fleet queue manual-only-update
+
+```text
+usage: repo-queue manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag              | Argument   | Default                           | Meaning                                                                                                                                             |
+| ----------------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<task-id>`       | task id    | required                          | The live task whose `manual_only` flag changes. Terminal tasks are refused.                                                                         |
+| `--set`           | —          | off                               | Mark the task manual-only: automatic pick paths skip it; it can still be claimed by id. Mutually exclusive with `--clear`.                          |
+| `--clear`         | —          | off                               | Clear the flag: the task returns to the automatic pick paths.                                                                                       |
+| `--worker`        | worker id  | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session` | session id | unset                             | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.     |
+| `--operator`      | —          | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                                 |
+| `--reason`        | text       | unset                             | Why the flag changed; recorded in the audit event. Required on the operator path.                                                                   |
+
+**Behaviour.** Calls the broker's `POST /manual-only-update`
+(#9178 §4 criterion 1, update half; #16666). Enqueue could already
+set the flag and both automatic pick paths honor it, but this is
+the first production path that changes it on a live task — the
+§4 migration's parked-for-manual conversions run through it. The
+broker authorizes the caller as the task creator (the actor on
+the task's `enqueued` event), the currently bound worker or
+session, or a reasoned operator action, and refuses everyone
+else — the refusal is itself recorded as a
+`manual_only_update_refused` event. A successful change updates
+the row's `manual_only` under a compare-and-swap guard and
+records a `manual_only_updated` event carrying actor, prior
+value, new value, reason, and the authorizing path. Setting the
+value the row already carries is a no-op (`changed: false`, no
+event). Prints the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including `--set` with
+`--clear`, neither flag, a terminal task, an unauthorized
+caller, or a concurrent change to retry).
+
+## fleet queue lane-share
+
+```text
+usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>] [--summary]
+```
+
+| Flag        | Argument   | Default       | Meaning                                                                                                                      |
+| ----------- | ---------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--from`    | YYYY-MM-DD | from `--days` | First day of the inclusive measurement range. Must be passed together with `--through`.                                      |
+| `--through` | YYYY-MM-DD | today (UTC)   | Last day of the inclusive measurement range. Must be passed together with `--from`.                                          |
+| `--days`    | count      | 8             | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
+| `--out`     | path       | unset         | Also write the printed document to this file — the daily producer's `lane-share.json`.                                       |
+| `--summary` | flag       | unset         | Print one readout-ready 7-day share line instead of the JSON document; `--out` still writes the JSON document.               |
+
+**Behaviour.** Calls the broker's `POST /lane-share-rows`
+(#1657), which starts from every terminal task in the range and
+left-joins the lane ledger (`repo_task_lane_ledger`, #1654), so
+tasks without an assignment record stay visible as `unrecorded`
+exclusions. The client maps the rows into the pure lane-share
+tally (`fleet-queue::lane_share`) and prints the
+`lane-share.json` document: per-day tallies fleet-wide and per
+queue (assignments by lane, fallbacks by reason, exclusions by
+reason — every tally reconciles, `opencode + direct + excluded
+== total`), the rolling 7-day executed share
+(`opencode / (opencode + direct)`; excluded rows are reported
+alongside, never in the denominator), the dates on which the
+below-floor alert fires (rolling share under 50% on two
+consecutive days, exactly once per streak), and the latest
+day's rolling share as the headline. With `--summary`, stdout is
+one human-readable line for the inclusive 7-day window ending at
+`--through` (or today); it includes executed counts and exclusions,
+and says `unmeasured` when no task executed in that window. When
+combined with `--out`, the file remains the full JSON report.
+
+Exit codes: 0 success · 1 output write failure · 2 usage
+(including only one of `--from`/`--through`, or a `--days`
+below 1) · 3 broker path unavailable.

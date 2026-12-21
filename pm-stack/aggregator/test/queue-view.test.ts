@@ -133,6 +133,113 @@ describe("buildQueueView (#1160)", () => {
     expect(view.inProgress[0].area).toBe("PM stack");
   });
 
+  test("recognizes the colon spelling of the active Project label", () => {
+    const ref = "developing-today/code#101";
+    const view = buildQueueView({
+      board: [],
+      pool: [poolItem({ ref, title: "Colon label work", labels: ["status:in-progress"] })],
+      items: new Map(),
+      orchestration: null,
+      now: NOW,
+    });
+
+    expect(view.inProgress.map((item) => item.ref)).toEqual([ref]);
+  });
+
+  test("reconciles inferred orchestration refs with board rows and keeps its horizon rationale", () => {
+    const ref = "developing-today/code#102";
+    const title =
+      "Blocked work https://github.com/developing-today/code/issues/102 needs https://github.com/developing-today/code/issues/111";
+    const blocked = buildQueueView({
+      board: [boardItem({ title: "Blocked board card", status: "blocked", links: [{ ref, relation: "tracks" }] })],
+      pool: [],
+      items: new Map(),
+      orchestration: section([task(title, "blocked", "tomorrow", { horizonWhy: "picked for tomorrow" })]),
+      now: NOW,
+    });
+    const next = buildQueueView({
+      board: [
+        boardItem({
+          title: "Queued board card",
+          status: "in-flight",
+          orchStatus: "queued",
+          links: [{ ref, relation: "tracks" }],
+        }),
+      ],
+      pool: [],
+      items: new Map(),
+      orchestration: section([task(title, "queued", "tomorrow", { horizonWhy: "picked for tomorrow" })]),
+      now: NOW,
+    });
+
+    expect(blocked.blocked).toHaveLength(1);
+    expect(blocked.blocked[0]).toMatchObject({
+      id: `gh:${ref}`,
+      ref,
+      repo: "developing-today/code",
+      horizon: "tomorrow",
+      why: "picked for tomorrow",
+    });
+    expect(next.nextUp).toHaveLength(1);
+    expect(next.nextUp[0]).toMatchObject({
+      id: `gh:${ref}`,
+      ref,
+      repo: "developing-today/code",
+      horizon: "tomorrow",
+      why: "picked for tomorrow",
+    });
+  });
+
+  test("excludes closed Project work and resolves only known terminal blockers", () => {
+    const closed = "developing-today/code#103";
+    const closedBlocked = "developing-today/code#108";
+    const unknown = "developing-today/code#104";
+    const resolvedOnly = "developing-today/code#105";
+    const merged = "developing-today/code#106";
+    const openWithUnknown = "developing-today/code#107";
+    const orchestrationWithUnknown = "developing-today/code#109";
+    const view = buildQueueView({
+      board: [],
+      pool: [
+        poolItem({ ref: closed, title: "Closed active", status: "In Progress", state: "closed" }),
+        poolItem({ ref: closedBlocked, title: "Closed blocked", status: "Blocked", state: "closed" }),
+        poolItem({ ref: merged, title: "Merged queued", status: "Todo", state: "merged" }),
+        poolItem({ ref: resolvedOnly, title: "Resolved blocker only", status: "Blocked", blockedBy: [closed, merged] }),
+        poolItem({
+          ref: openWithUnknown,
+          title: "Unknown blocker remains",
+          status: "Blocked",
+          blockedBy: [closed, merged, unknown],
+        }),
+      ],
+      items: new Map(),
+      orchestration: section([
+        task("Only resolved dependency", "blocked", "today", {
+          ref: "developing-today/code#110",
+          blockedBy: [
+            { task: "Closed prerequisite", ref: closed, status: "in-progress" },
+            { task: "Merged prerequisite", ref: merged, status: "in-progress" },
+          ],
+        }),
+        task("Unknown dependency remains", "blocked", "today", {
+          ref: orchestrationWithUnknown,
+          blockedBy: [
+            { task: "Closed prerequisite", ref: closed, status: "in-progress" },
+            { task: "Merged prerequisite", ref: merged, status: "in-progress" },
+            { task: "Unobserved prerequisite", ref: unknown, status: "in-progress" },
+          ],
+        }),
+      ]),
+      now: NOW,
+    });
+
+    expect(view.inProgress.map((item) => item.ref)).not.toContain(closed);
+    expect(view.nextUp.map((item) => item.ref)).not.toContain(merged);
+    expect(view.blocked.map((item) => item.ref)).toEqual([openWithUnknown, orchestrationWithUnknown]);
+    expect(view.blocked[0].blockedBy).toEqual([unknown]);
+    expect(view.blocked[1].blockedBy).toEqual(["Unobserved prerequisite (in-progress)"]);
+  });
+
   test("includes blockers from Project edges and orchestration with holder and age", () => {
     const ref = "developing-today/code#11";
     const view = buildQueueView({
@@ -403,5 +510,64 @@ describe("buildQueueView reconciled in-progress parity (#1162)", () => {
       orchestration: null,
     });
     expect(row?.disagreement).toEqual(shared[0]?.disagreement);
+  });
+
+  test("a board card linking an issue and its open PR yields one canonical issue row (#14063)", () => {
+    const issueRef = "developing-today/code#100";
+    const prRef = "developing-today/code#101";
+    const items = new Map<string, GhItem>([
+      [
+        issueRef,
+        {
+          ref: issueRef,
+          kind: "issue",
+          url: "https://github.com/developing-today/code/issues/100",
+          title: "Tracked issue",
+          state: "open",
+          labels: [],
+          author: "agent",
+          updatedAt: recent,
+        },
+      ],
+      [
+        prRef,
+        {
+          ref: prRef,
+          kind: "pr",
+          url: "https://github.com/developing-today/code/pull/101",
+          title: "PR for issue",
+          state: "open",
+          labels: [],
+          author: "agent",
+          updatedAt: recent,
+        },
+      ],
+    ]);
+    // PR link listed first: the canonical identity is still the issue.
+    const board = [
+      boardItem({
+        title: "Card with issue and PR",
+        status: "in-flight",
+        source: "orchestrator",
+        orchStatus: "in-progress",
+        links: [
+          { ref: prRef, relation: "implements" },
+          { ref: issueRef, relation: "implements" },
+        ],
+      }),
+    ];
+    const reconciled = reconciledInProgress({ pool: [], board, items, orchestration: null });
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0].ref).toBe(issueRef);
+    expect(reconciled[0].signals).toEqual(["active-session", "open-pr"]);
+  });
+
+  test("queue and overview subtitles name their board-derived source and cross-link the console (#14063)", () => {
+    const view = buildQueueView({ board: [], pool: [], items: new Map(), orchestration: null, now: NOW });
+    const body = renderQueueBody(view);
+    expect(body).toContain("Board-derived work items");
+    expect(body).toContain("not fleet queue tasks");
+    expect(body).toContain('href="/console/#now"');
+    expect(body).toContain("Console Now — what its counts mean");
   });
 });

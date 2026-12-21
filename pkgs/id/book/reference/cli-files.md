@@ -39,6 +39,7 @@ Behaviour notes:
 - With `--content`, the single positional argument is the stored name, not a path. Supplying zero or more than one name fails with `--content requires exactly one name argument`. The `--help` summary line for `--content` states the requirement ("Read content from stdin instead of file paths (requires exactly one name argument)"); an earlier summary line omitted it (discrepancy CLI-14, resolved). The requirement is also stated in the field documentation and enforced by the handler.
 - With no files and no stdin input, `put` fails with `no files provided`.
 - When several files are stored and some fail, the failures are collected into one aggregated error, `some puts failed:` followed by the individual failures, and the command exits 1.
+- Local file and stdin uploads stream through disk-backed temporary staging (`open_store_at`, `add_path_temp` with `ImportMode::TryReference`/`Copy`, and `add_reader_persistent` in `crates/id-cli/src/commands/put.rs`) instead of buffering entire files into RAM.
 
 Worked example (toy data):
 
@@ -69,6 +70,7 @@ Behaviour notes:
 
 - `SOURCE` is a single file path, or `-` for stdin. The content is stored by hash only, with no named tag — the single-source form of `put --hash-only`.
 - `put-hash` takes no remote-node positional: its one argument is always the source.
+- Both file paths and stdin (`-`) stream through disk-backed staging (`open_store_at`, `add_path_temp`, `add_reader_persistent`) in bounded memory rather than buffering the full input in RAM.
 
 Worked example (toy data):
 

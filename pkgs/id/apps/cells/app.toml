@@ -1,0 +1,21 @@
+[app]
+id = "cells"
+name = "Cells"
+version = "0.1.0"
+description = "Conway's Game of Life (B3/S23 Moore-8 dead-exterior) cellular automaton."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/cells"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/cells-web.wasm"
+purity = "pure"
+permissions = []

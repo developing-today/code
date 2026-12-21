@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: precise state record — the server side landed via PRs #2711/#8512/#12869; the client OAuth half is deferred by a recorded 2026-11-27 decision; #1926 is closed.
+PRIORITY VALIDATION: priority/normal verified present (added by today's prioritization sweep) and CORRECT under the label doctrine — ordinary sound feature work, the default band. Exactly one band.
+FIXES I APPLIED: none needed.
+REMAINS: the deferred client OAuth half, on its recorded schedule; no Drewry decision needed.

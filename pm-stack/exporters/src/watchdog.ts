@@ -32,7 +32,6 @@
 
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { homedir } from "node:os";
 import {
   coerceHealth,
   decide,
@@ -99,6 +98,59 @@ async function fetchJson(url: string, timeoutMs: number, init?: RequestInit): Pr
   }
 }
 
+/** True iff `url` parses and its origin (scheme + host + port, as
+ *  normalized by the URL parser) is exactly the allowlist `origin`'s
+ *  origin. Prefix matching is NOT origin matching (#10630):
+ *  `https://fixture.invalid.attacker.invalid/login` starts with the
+ *  string `https://fixture.invalid` but is a different origin, and
+ *  userinfo (`https://fixture.invalid@evil.invalid/`) parses to yet
+ *  another host. Unparseable input never matches. */
+export function urlMatchesOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** True iff `url` is on any of the allowlist origins. */
+export function urlMatchesAnyOrigin(url: string, origins: string[]): boolean {
+  return origins.some((o) => urlMatchesOrigin(url, o));
+}
+
+/** True iff `url` is the `base` URL or extends it on the SAME origin
+ *  with a path at or below the base path (query/fragment may differ).
+ *  Used to recognize the tab rung 3 opened for the login URL after
+ *  redirects within the login flow; a lookalike origin or a sibling
+ *  path never matches. Unparseable input never matches. */
+export function urlExtendsUrl(url: string, base: string): boolean {
+  try {
+    const u = new URL(url);
+    const b = new URL(base);
+    return (
+      u.origin === b.origin &&
+      (u.pathname === b.pathname || u.pathname.startsWith(b.pathname.endsWith("/") ? b.pathname : `${b.pathname}/`))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Cookie-domain boundary match (#10630): a cookie belongs to an
+ *  allowlist host iff its domain (leading dot stripped) equals the
+ *  host, is a parent domain of the host at a DNS-label boundary, or
+ *  is a subdomain of the host at a DNS-label boundary (the two
+ *  directions the watchdog has always accepted). Bare `endsWith`
+ *  also matches `attackerfixture.invalid` against host
+ *  `fixture.invalid` — a same-named attacker domain — so the dot
+ *  boundary is required. Comparison is case-insensitive (DNS is). */
+export function cookieDomainMatchesHost(cookieDomain: string, host: string): boolean {
+  const d = cookieDomain.replace(/^\./, "").toLowerCase();
+  const h = host.toLowerCase();
+  if (!d || !h) return false;
+  return h === d || h.endsWith(`.${d}`) || d.endsWith(`.${h}`);
+}
+
 /** Cookie NAMES present on any of the adapter's origins, via the CDP
  *  browser websocket. Values are never read into this process: the
  *  protocol reply is reduced to a name set before anything is kept. */
@@ -139,9 +191,7 @@ async function cdpCookieNames(port: number, origins: string[], timeoutMs = 5000)
           if (
             origins.some((o) => {
               try {
-                return (
-                  new URL(o).hostname.endsWith(c.domain.replace(/^\./, "")) || c.domain.endsWith(new URL(o).hostname)
-                );
+                return cookieDomainMatchesHost(c.domain, new URL(o).hostname);
               } catch {
                 return false;
               }
@@ -180,7 +230,7 @@ export function pickAllowlistTarget(targets: CdpTarget[], origins: string[]): Cd
         (t.type === undefined || t.type === "page") &&
         typeof t.webSocketDebuggerUrl === "string" &&
         t.webSocketDebuggerUrl.length > 0 &&
-        origins.some((o) => (t.url ?? "").startsWith(o)),
+        urlMatchesAnyOrigin(t.url ?? "", origins),
     ) ?? null
   );
 }
@@ -316,7 +366,7 @@ export function productionEffects(env: Record<string, string | undefined> = proc
         if (adapter.origins.length > 0) {
           const target = pickAllowlistTarget(targets, adapter.origins);
           if (!target) {
-            const anyOpen = targets.some((t) => adapter.origins.some((o) => (t.url ?? "").startsWith(o)));
+            const anyOpen = targets.some((t) => urlMatchesAnyOrigin(t.url ?? "", adapter.origins));
             return {
               ok: false,
               wedged: false,
@@ -373,7 +423,7 @@ export function productionEffects(env: Record<string, string | undefined> = proc
         return { outcome: "skipped", detail: "adapter declares no CDP port or login URL" };
       if (!liveRepairs)
         return { outcome: "skipped", detail: "live repairs not enabled (QUOTA_WATCHDOG_LIVE_REPAIRS != 1)" };
-      const originOk = adapter.origins.some((o) => adapter.loginUrl!.startsWith(o));
+      const originOk = urlMatchesAnyOrigin(adapter.loginUrl!, adapter.origins);
       if (!originOk)
         return { outcome: "failed", detail: "login URL is outside the adapter origin allowlist — refusing" };
       let targetId: string | null = null;
@@ -391,7 +441,7 @@ export function productionEffects(env: Record<string, string | undefined> = proc
           title?: string;
         }[];
         const tab =
-          targets.find((t) => t.id === targetId) ?? targets.find((t) => (t.url ?? "").startsWith(adapter.loginUrl!));
+          targets.find((t) => t.id === targetId) ?? targets.find((t) => urlExtendsUrl(t.url ?? "", adapter.loginUrl!));
         const where = `${tab?.url ?? ""} ${tab?.title ?? ""}`;
         const marker = adapter.challengeMarkers.find((m) => where.toLowerCase().includes(m.toLowerCase()));
         if (marker) {
@@ -803,19 +853,39 @@ function argValue(args: string[], flag: string): string | undefined {
   return i >= 0 ? args[i + 1] : undefined;
 }
 
+/** HOME for a default path, per the #5762 home-resolution contract (#8220):
+ * an unset or empty HOME is an error naming what needed it, never
+ * os.homedir's silent passwd fallback; a set HOME is returned unchanged. */
+function requireHome(remedy: string, env: Record<string, string | undefined>): string {
+  const home = env.HOME;
+  if (home === undefined || home.trim() === "") {
+    throw new Error(
+      `HOME is ${home === undefined ? "unset" : "empty"}, so a default watchdog path cannot be derived; ` +
+        `set HOME or ${remedy} (home-resolution contract #5762: no passwd fallback)`,
+    );
+  }
+  return home;
+}
+
 export async function main(
   args: string[] = process.argv.slice(2),
   env: Record<string, string | undefined> = process.env,
 ): Promise<number> {
-  const home = homedir();
-  const stateDir = join(home, ".local", "state", "pm-aggregator");
+  // Defaults under HOME resolve lazily (#8220): flags and overrides never need it.
+  const stateDir = () =>
+    join(
+      requireHome("pass --state-file, --history-file and --heartbeat-file", env),
+      ".local",
+      "state",
+      "pm-aggregator",
+    );
   const adaptersDir =
     argValue(args, "--adapters-dir") ??
     env.QUOTA_WATCHDOG_ADAPTERS_DIR ??
-    join(home, ".config", "quota-watchdog", "adapters");
-  const stateFile = argValue(args, "--state-file") ?? join(stateDir, "quota-watchdog-state.json");
-  const historyFile = argValue(args, "--history-file") ?? join(stateDir, "quota-watchdog-history.jsonl");
-  const heartbeatFile = argValue(args, "--heartbeat-file") ?? join(stateDir, "quota-gatherer-heartbeat.json");
+    join(requireHome("set QUOTA_WATCHDOG_ADAPTERS_DIR", env), ".config", "quota-watchdog", "adapters");
+  const stateFile = argValue(args, "--state-file") ?? join(stateDir(), "quota-watchdog-state.json");
+  const historyFile = argValue(args, "--history-file") ?? join(stateDir(), "quota-watchdog-history.jsonl");
+  const heartbeatFile = argValue(args, "--heartbeat-file") ?? join(stateDir(), "quota-gatherer-heartbeat.json");
   const effects = productionEffects(env);
   const { errors } = await runTick({
     adaptersDir,

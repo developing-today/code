@@ -8,13 +8,14 @@
 // route_attempt ledger with session_id NULL (the zero-session proof).
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 const binDir = path.dirname(fileURLToPath(import.meta.url));
@@ -33,22 +34,24 @@ const freePort = () =>
 const makeLeaf = (name, expectedKey) => {
   const leaf = {
     name,
-    mode: "ok", // ok | rate | rate-body-reset | auth | sse-rate | delayed-sse-rate | stream-break | late-sse-rate | delayed-stream | big-first-event | preface-flood
+    mode: "ok", // ok | rate | rate-body-reset | auth | sse-rate | delayed-sse-rate | stream-break | late-sse-rate | delayed-stream | big-first-event | preface-flood | huge-body | huge-body-chunked
     last: null,
     hits: 0,
     server: null,
     port: 0,
   };
   leaf.server = createServer((req, res) => {
-    let raw = "";
-    req.on("data", (d) => (raw += d));
+    const chunks = [];
+    req.on("data", (d) => chunks.push(d));
     req.on("end", () => {
+      const rawBytes = Buffer.concat(chunks);
+      const raw = rawBytes.toString("utf8");
       leaf.hits++;
       let body = {};
       try {
         body = JSON.parse(raw || "{}");
       } catch {}
-      leaf.last = { headers: req.headers, body, url: req.url };
+      leaf.last = { headers: req.headers, body, raw: rawBytes, url: req.url };
       if (leaf.mode === "slow") return;
       const bearerOk = req.headers.authorization === `Bearer ${expectedKey}`;
       const googOk = req.headers["x-goog-api-key"] === expectedKey;
@@ -274,6 +277,13 @@ const makeLeaf = (name, expectedKey) => {
         res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length });
         return res.end(audio);
       }
+      if (req.url.includes("/accounts/test/ai/run/")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        if (typeof body.audio === "string")
+          return res.end(JSON.stringify({ result: { text: `transcribed-by-${name}` } }));
+        if (typeof body.prompt === "string")
+          return res.end(JSON.stringify({ result: { audio: Buffer.from(`audio-by-${name}`).toString("base64") } }));
+      }
       if (body.stream) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const chunk = (delta, usage) =>
@@ -377,6 +387,36 @@ const makeLeaf = (name, expectedKey) => {
         );
         return res.end("data: [DONE]\n\n");
       }
+      if (leaf.mode === "huge-body") {
+        // A valid completion whose body exceeds the leaf-body cap,
+        // with an honest content-length (#16398).
+        const big = JSON.stringify({
+          id: "chatcmpl-x",
+          object: "chat.completion",
+          created: 1,
+          model: body.model,
+          choices: [
+            {
+              index: 0,
+              finish_reason: "stop",
+              message: { role: "assistant", content: "x".repeat(8192) },
+            },
+          ],
+        });
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(big),
+        });
+        return res.end(big);
+      }
+      if (leaf.mode === "huge-body-chunked") {
+        // An over-cap body with NO content-length, dribbled in
+        // chunks: only a streaming byte cap can stop it (#16398).
+        res.writeHead(200, { "content-type": "application/json" });
+        const piece = "x".repeat(1024);
+        for (let i = 0; i < 8; i++) res.write(piece);
+        return res.end();
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
         JSON.stringify({
@@ -422,7 +462,11 @@ const startProxy = async (arg = {}) => {
   const timeout =
     typeof arg === "string" ? arg : String(arg.timeoutMs ?? "15000");
   const leafTimeout = typeof arg === "object" ? arg.leafTimeoutMs : undefined;
+  const leafBodyMax =
+    typeof arg === "object" ? arg.leafBodyMaxBytes : undefined;
   const pinnedNow = arg && typeof arg === "object" ? arg.nowMs : undefined;
+  const systemdActivation =
+    arg && typeof arg === "object" && arg.systemdActivation === true;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "route-proxy-test-"));
   const leafA = await makeLeaf("LEAF-A", "key-a");
   const leafB = await makeLeaf("LEAF-B", "key-b");
@@ -437,6 +481,15 @@ const startProxy = async (arg = {}) => {
   db.prepare(
     "INSERT INTO credential (integration_id, label, value, active) VALUES (?,?,?,1)",
   ).run("leafB", "test", JSON.stringify({ key: "key-b", type: "api_key" }));
+  for (const integrationId of arg.credentials || []) {
+    db.prepare(
+      "INSERT INTO credential (integration_id, label, value, active) VALUES (?,?,?,1)",
+    ).run(
+      integrationId,
+      "test-fake",
+      JSON.stringify({ key: "fake-test-key", type: "api_key" }),
+    );
+  }
   // leafNoCred's only credential row is INACTIVE (active = 0), so its
   // credential lookup comes back empty (#3228 fixture).
   db.prepare(
@@ -549,7 +602,10 @@ const startProxy = async (arg = {}) => {
   },
   "model_designations": {
     "m-desig-dec": { "purposes": ["decision"] },
-    "m-desig-chat": { "purposes": ["chat"] }
+    "m-desig-chat": { "purposes": ["chat"] },
+    "m-vis": { "purposes": ["chat"], "capabilities": ["visual"] },
+    "m-vis2": { "purposes": ["chat"], "capabilities": ["visual"] },
+    "m-text": { "purposes": ["chat"], "capabilities": [] }
   },
   "experimental": {
     "provider_routes": {
@@ -572,6 +628,9 @@ const startProxy = async (arg = {}) => {
       "bad-days-string": { "daysOfWeek": "fri", "start": "00:00", "end": "23:59", "timezone": "UTC" },
       "bad-days-name": { "daysOfWeek": ["wed", "funday"], "start": "00:00", "end": "23:59", "timezone": "UTC" },
       "full-day-names": { "daysOfWeek": ["Wednesday"], "start": "00:00", "end": "23:59", "timezone": "UTC" },
+      "offpeak-x": { "daysOfWeek": ["mon", "tue", "wed", "thu", "fri"], "start": "04:00", "end": "06:00", "timezone": "UTC", "class": "off-peak" },
+      "preburn-overlap": { "daysOfWeek": ["wed"], "start": "02:00", "end": "03:00", "timezone": "UTC", "class": "preburn" },
+      "badclass-x": { "daysOfWeek": ["mon"], "start": "00:00", "end": "23:59", "timezone": "UTC", "class": "spicy" },
     },
     "model_routes": {
       "t-ordered": { "selection": "ordered", "targets": ["leafA/m-a", "leafB/m-b"] },
@@ -596,6 +655,9 @@ const startProxy = async (arg = {}) => {
       "t-window-bad-days-string": { "selection": "ordered", "targets": [ { "model": "leafA/m-a", "window": "bad-days-string" }, "leafB/m-b" ] },
       "t-window-bad-days-name": { "selection": "ordered", "targets": [ { "model": "leafA/m-a", "window": "bad-days-name" }, "leafB/m-b" ] },
       "t-window-full-day-names": { "selection": "ordered", "targets": [ { "model": "leafA/m-a", "window": "full-day-names" }, "leafB/m-b" ] },
+      "t-window-bound": { "selection": "ordered", "windows": ["peak"], "targets": [ { "model": "leafA/m-a", "window": "peak" }, "leafB/m-b" ] },
+      "t-window-bound-multi": { "selection": "ordered", "windows": ["peak", "offpeak-x"], "targets": [ { "model": "leafA/m-a", "window": "offpeak-x" }, "leafB/m-b" ] },
+      "t-window-badclass": { "selection": "ordered", "targets": [ { "model": "leafA/m-a", "window": "badclass-x" }, "leafB/m-b" ] },
       "t-group": { "selection": "ordered", "targets": ["grp-ordered/m-g"] },
       "t-group-rr": { "selection": "ordered", "targets": ["grp-rr/m-g"] },
       "t-group-weighted": { "selection": "ordered", "targets": ["grp-weighted/m-g"] },
@@ -617,6 +679,10 @@ const startProxy = async (arg = {}) => {
       "t-speak": { "purpose": "speak", "selection": "ordered", "targets": ["leafA/m-a", "leafB/m-b"] },
       "t-guard": { "purpose": "guard", "selection": "ordered", "targets": ["leafA/m-a", "leafB/m-b"] },
       "t-chat-desig": { "selection": "ordered", "targets": ["leafA/m-desig-dec", "leafB/m-b"] },
+      "t-vision": { "selection": "ordered", "targets": ["leafA/m-text", "leafB/m-vis"] },
+      "t-vision-text-only": { "selection": "ordered", "targets": ["leafA/m-text"] },
+      "t-vision-nested": { "selection": "ordered", "targets": ["opencode-route/t-vision"] },
+      "t-vision-failover": { "selection": "ordered", "targets": ["leafA/m-vis", "leafA/m-text", "leafB/m-vis2"] },
       "t-metered": { "selection": "ordered", "targets": ["leafFree/m-free", "leafPaid/m-free"] },
       "t-metered-only": { "selection": "ordered", "targets": ["leafFree/m-free"] },
       "t-metered-groups": { "selection": "ordered", "targets": ["leafFree/m-free", "leafFree/m-free2", "leafPaid/m-free"] },
@@ -625,26 +691,102 @@ const startProxy = async (arg = {}) => {
 }`,
   );
 
-  const port = await freePort();
+  let activationSocket;
+  let activationFd;
+  let port;
+  if (systemdActivation) {
+    activationSocket = net.createServer();
+    await new Promise((resolve, reject) => {
+      activationSocket.once("error", reject);
+      activationSocket.listen(0, "127.0.0.1", resolve);
+    });
+    port = activationSocket.address().port;
+    activationFd = activationSocket._handle.fd;
+  } else {
+    port = await freePort();
+  }
+  const fetchLogPath = path.join(tmp, "fetch-calls.jsonl");
+  const fetchStubPath = path.join(tmp, "fetch-stub.mjs");
+  if (arg.stubFetch) {
+    fs.writeFileSync(
+      fetchStubPath,
+      `import fs from "node:fs";
+let calls = 0;
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === "string" ? input : input.url;
+  const body = JSON.parse(init.body || "{}");
+  calls++;
+  fs.appendFileSync(
+    process.env.OPENCODE_ROUTE_PROXY_TEST_FETCH_LOG,
+    JSON.stringify({ url, model: body.model }) + "\\n",
+  );
+  const status = calls % 2 === 1 ? 503 : 200;
+  const result = {
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 1,
+    model: body.model,
+    choices: [
+      {
+        index: 0,
+        finish_reason: "stop",
+        message: { role: "assistant", content: "stubbed" },
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+  return new Response(JSON.stringify(result), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+};\n`,
+    );
+  }
   const env = {
     ...process.env,
     HOME: tmp,
     OPENCODE_ROUTE_PROXY_PORT: String(port),
-    OPENCODE_ROUTE_PROXY_CONFIG: configPath,
+    OPENCODE_ROUTE_PROXY_CONFIG: arg.configPath || configPath,
+    OPENCODE_ROUTE_PROXY_TEST_FETCH_LOG: fetchLogPath,
     OPENCODE_ROUTE_PROXY_DB: dbPath,
     OPENCODE_ROUTE_PROXY_TIMEOUT_MS: timeout,
     ...(leafTimeout !== undefined
       ? { OPENCODE_ROUTE_PROXY_LEAF_TIMEOUT_MS: String(leafTimeout) }
       : {}),
+    ...(leafBodyMax !== undefined
+      ? { OPENCODE_ROUTE_PROXY_LEAF_BODY_MAX_BYTES: String(leafBodyMax) }
+      : {}),
     ...(pinnedNow
       ? { OPENCODE_ROUTE_PROXY_NOW_MS: String(pinnedNow) }
       : {}),
   };
+  delete env.LISTEN_FDS;
+  delete env.LISTEN_PID;
+  const proxyPath = path.join(binDir, "opencode-route-proxy.mjs");
+  const childArgs = systemdActivation
+    ? [
+        "--input-type=module",
+        "-e",
+        `process.env.LISTEN_PID = String(process.pid); await import(${JSON.stringify(pathToFileURL(proxyPath).href)});`,
+      ]
+    : arg.stubFetch
+      ? ["--import", fetchStubPath, proxyPath]
+      : [proxyPath];
+  if (systemdActivation) env.LISTEN_FDS = "1";
   const child = spawn(
     process.execPath,
-    [path.join(binDir, "opencode-route-proxy.mjs")],
-    { env, stdio: ["ignore", "pipe", "pipe"] },
+    childArgs,
+    {
+      env,
+      stdio: systemdActivation
+        ? ["ignore", "pipe", "pipe", activationFd]
+        : ["ignore", "pipe", "pipe"],
+    },
   );
+  if (systemdActivation) {
+    await once(child, "spawn");
+    await new Promise((resolve) => activationSocket.close(resolve));
+  }
   let log = "";
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
@@ -675,10 +817,71 @@ const startProxy = async (arg = {}) => {
     });
   const cleanup = async () => {
     child.kill("SIGKILL");
+    if (activationSocket?.listening) {
+      await new Promise((resolve) => activationSocket.close(resolve));
+    }
     leafA.server.close();
     leafB.server.close();
   };
-  return { base, post, attempts, leafA, leafB, cleanup, dbPath, log: () => log };
+  const fetchCalls = () =>
+    fs.existsSync(fetchLogPath)
+      ? fs
+          .readFileSync(fetchLogPath, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+  return {
+    base,
+    post,
+    attempts,
+    leafA,
+    leafB,
+    cleanup,
+    dbPath,
+    log: () => log,
+    fetchCalls,
+  };
+};
+
+// Isolated Cloudflare Workers AI fixture. The descriptors and native model
+// IDs exist only in this temp config; the live model/pool policy is untouched.
+const configureCloudflareAudio = (p) => {
+  const configPath = path.join(path.dirname(p.dbPath), "opencode.jsonc");
+  let config = fs.readFileSync(configPath, "utf8");
+  const providerEnd = '  },\n  "model_designations": {';
+  assert.ok(config.includes(providerEnd), "fixture provider insertion point exists");
+  config = config.replace(providerEnd, `    "cloudflareA": {
+      "instanceOf": "leafA",
+      "options": { "endpoints": {
+        "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
+        "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
+      } },
+      "models": {
+        "whisper": { "id": "@cf/openai/whisper-large-v3-turbo" },
+        "melotts": { "id": "@cf/myshell-ai/melotts" }
+      }
+    },
+    "cloudflareB": {
+      "instanceOf": "leafB",
+      "options": { "apiKey": "key-b", "endpoints": {
+        "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
+        "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
+      } },
+      "models": {
+        "whisper": { "id": "@cf/openai/whisper-large-v3-turbo" },
+        "melotts": { "id": "@cf/myshell-ai/melotts" }
+      }
+    },
+  },
+  "model_designations": {`);
+  const routeMarker = '      "t-transcribe": { "purpose": "transcribe"';
+  assert.ok(config.includes(routeMarker), "fixture route insertion point exists");
+  config = config.replace(routeMarker, `      "t-cf-transcribe": { "purpose": "transcribe", "selection": "ordered", "targets": ["cloudflareA/whisper", "cloudflareB/whisper"] },
+      "t-cf-speak": { "purpose": "speak", "selection": "ordered", "targets": ["cloudflareA/melotts", "cloudflareB/melotts"] },
+${routeMarker}`);
+  fs.writeFileSync(configPath, config);
 };
 
 const MSGS = [
@@ -721,6 +924,46 @@ test("configured deadline aborts a slow leaf", async () => {
     assert.ok(Date.now() - start < 3000, "deadline did not abort the slow leaf promptly");
     assert.equal(p.leafA.hits, 1);
     assert.equal(p.attempts()[0].outcome, "timeout");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("a held ledger costs a request at most the ledger busy timeout, then recording resumes (#20507)", async () => {
+  // Oracle: the attempt ledger is best-effort. Another writer holding the
+  // store may cost a completion the ledger's short busy timeout (250 ms by
+  // default), never the readers' 5 s, and the proxy keeps serving; once the
+  // writer lets go, attempts are recorded again on the same process.
+  const p = await startProxy();
+  try {
+    const call = async () => {
+      const res = await p.post({ model: "opencode-route/t-variant", messages: MSGS });
+      assert.equal(res.status, 200);
+      await res.text();
+    };
+    await call();
+    assert.equal((await waitForAttempts(p, 1)).length, 1);
+
+    const holder = new DatabaseSync(p.dbPath);
+    holder.exec("PRAGMA busy_timeout = 0");
+    holder.exec("BEGIN IMMEDIATE");
+    let elapsed;
+    try {
+      const start = Date.now();
+      await call();
+      const health = await fetch(`${p.base}/health`);
+      assert.equal(health.status, 200);
+      elapsed = Date.now() - start;
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    assert.ok(elapsed < 2500, `a held ledger stalled the proxy for ${elapsed} ms`);
+    // The held write was dropped, not queued behind the lock.
+    assert.equal(p.attempts().length, 1);
+
+    await call();
+    assert.equal((await waitForAttempts(p, 2)).length, 2);
   } finally {
     await p.cleanup();
   }
@@ -772,6 +1015,23 @@ test("health and model list are served locally", async () => {
   }
 });
 
+test(
+  "systemd LISTEN_FDS accepts on the inherited fd 3 listener (oracle: /health returns 200)",
+  async () => {
+    const p = await startProxy({ systemdActivation: true });
+    try {
+      const response = await fetch(`${p.base}/health`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        ok: true,
+        service: "opencode-route-proxy",
+      });
+    } finally {
+      await p.cleanup();
+    }
+  },
+);
+
 test("ordered route serves from the first leaf, messages verbatim", async () => {
   const p = await startProxy();
   try {
@@ -811,6 +1071,47 @@ test("429 on the first leaf fails over; both attempts recorded", async () => {
     assert.equal(rows[0].session_id, null);
     assert.equal(rows[1].outcome, "success");
     assert.equal(rows[1].session_id, null);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("over-cap leaf body with a declared length fails over; both attempts recorded (#16398)", async () => {
+  const p = await startProxy({ leafBodyMaxBytes: "1024" });
+  try {
+    p.leafA.mode = "huge-body";
+    const res = await p.post({ model: "opencode-route/t-ordered", messages: MSGS });
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.choices[0].message.content, "LEAF-B");
+    const rows = await waitForAttempts(p, 2);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].outcome, "failure");
+    assert.equal(rows[0].error_tag, "ProviderInternal");
+    assert.match(rows[0].error_message, /exceeds the 1024-byte cap/);
+    assert.equal(rows[0].failed_over_to, "leafB/m-b");
+    assert.equal(rows[0].session_id, null);
+    assert.equal(rows[1].outcome, "success");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("over-cap leaf body streamed without a length fails over (#16398)", async () => {
+  const p = await startProxy({ leafBodyMaxBytes: "1024" });
+  try {
+    p.leafA.mode = "huge-body-chunked";
+    const res = await p.post({ model: "opencode-route/t-ordered", messages: MSGS });
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.choices[0].message.content, "LEAF-B");
+    const rows = await waitForAttempts(p, 2);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].outcome, "failure");
+    assert.equal(rows[0].error_tag, "ProviderInternal");
+    assert.match(rows[0].error_message, /exceeds the 1024-byte cap/);
+    assert.equal(rows[0].failed_over_to, "leafB/m-b");
+    assert.equal(rows[1].outcome, "success");
   } finally {
     await p.cleanup();
   }
@@ -1453,6 +1754,85 @@ test("empty-shell openai block resolves the built-in endpoint default", async ()
   }
 });
 
+test(
+  "canonical config resolves GPT plan groups to concrete providers and endpoints offline",
+  async () => {
+    const configPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      for (const [routeId, modelId] of [
+        ["luna-plan", "gpt-6-luna"],
+        ["sol-plan", "gpt-6.1-sol"],
+        ["terra-plan", "gpt-6.1-terra"],
+      ]) {
+        const res = await p.post({
+          model: `opencode-route/${routeId}`,
+          messages: MSGS,
+        });
+        assert.equal(res.status, 200, await res.text());
+        const rows = p.attempts().filter((row) => row.route_id === routeId);
+        assert.deepEqual(
+          rows.map(({ provider_id, model_id }) => [provider_id, model_id]),
+          [["_openai.alt", modelId], ["_openai.main", modelId]],
+        );
+        assert.deepEqual(
+          p.fetchCalls()
+            .filter((call) => call.model === modelId)
+            .map((call) => call.url),
+          [
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions",
+          ],
+        );
+      }
+    } finally {
+      await p.cleanup();
+    }
+  },
+);
+
+test(
+  "canonical-config validation rejects a broken OpenAI plan group offline",
+  async () => {
+    const canonicalPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const canonical = fs.readFileSync(canonicalPath, "utf8");
+    const groupMembers = '"providers": ["_openai.alt", "_openai.main"]';
+    assert.equal(canonical.split(groupMembers).length - 1, 1);
+    const broken = canonical.replace(
+      groupMembers,
+      '"providers": ["missing-provider"]',
+    );
+    const tmp = fs.mkdtempSync(
+      path.join(os.tmpdir(), "route-proxy-broken-canonical-"),
+    );
+    const configPath = path.join(tmp, "opencode.jsonc");
+    fs.writeFileSync(configPath, broken);
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      const res = await p.post({
+        model: "opencode-route/luna-plan",
+        messages: MSGS,
+      });
+      assert.equal(res.status, 502);
+      const json = await res.json();
+      assert.match(json.error.message, /no credentialed members/);
+      assert.deepEqual(p.attempts(), []);
+      assert.deepEqual(p.fetchCalls(), []);
+    } finally {
+      await p.cleanup();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
 test("credential-less leaves are skipped in a walk (#3228)", async () => {
   const p = await startProxy();
   try {
@@ -1586,6 +1966,152 @@ test("config load names invalid windows instead of silently evaluating them", as
     assert.ok(log.includes("bad-days-string") && log.includes('daysOfWeek="fri"'), `log names a string daysOfWeek:\n${log}`);
     assert.ok(log.includes("bad-days-name") && log.includes("funday"), `log names a bad weekday:\n${log}`);
     assert.ok(!log.includes('model_route_windows["full-day-names"]'), `full weekday names are valid:\n${log}`);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+// ------------------------------------------------- #9378 stage 2: window context on route_attempt
+
+// Read the newest attempt's recorded window context.
+const latestWindowRow = (dbPath) => {
+  const db = new DatabaseSync(dbPath);
+  const row = db
+    .prepare(
+      "SELECT provider_id, window_names, window_class, holiday, priority_band FROM route_attempt ORDER BY id DESC LIMIT 1",
+    )
+    .get();
+  db.close();
+  return { ...row };
+};
+
+test("route_attempt carries window context, flipping with the window switch (#9378)", async () => {
+  // 2026-11-04 is a Wednesday. 02:30 UTC is inside the peak window;
+  // 05:00 UTC is off-peak for the bound route (peak ended at 04:00).
+  const p = await startProxy({ nowMs: Date.UTC(2026, 10, 4, 2, 30) });
+  try {
+    const peak = await p.post({ model: "opencode-route/t-window-bound", messages: MSGS });
+    assert.equal(peak.status, 200);
+    assert.equal((await peak.json()).choices[0].message.content, "LEAF-A");
+    assert.deepEqual(latestWindowRow(p.dbPath), {
+      provider_id: "leafA",
+      window_names: "peak",
+      window_class: "peak",
+      holiday: "unknown",
+      priority_band: "interactive",
+    });
+  } finally {
+    await p.cleanup();
+  }
+  const q = await startProxy({ nowMs: Date.UTC(2026, 10, 4, 5, 0) });
+  try {
+    const off = await q.post({ model: "opencode-route/t-window-bound", messages: MSGS });
+    assert.equal(off.status, 200);
+    assert.equal((await off.json()).choices[0].message.content, "LEAF-B");
+    assert.deepEqual(latestWindowRow(q.dbPath), {
+      provider_id: "leafB",
+      window_names: "",
+      window_class: "neutral",
+      holiday: "unknown",
+      priority_band: "interactive",
+    });
+  } finally {
+    await q.cleanup();
+  }
+});
+
+test("unbound routes see every window; peak outranks preburn (#9378)", async () => {
+  const p = await startProxy({ nowMs: Date.UTC(2026, 10, 4, 2, 30) });
+  try {
+    const res = await p.post({ model: "opencode-route/t-window", messages: MSGS });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).choices[0].message.content, "LEAF-A");
+    // Unbound: every defined window counts. At Wed 02:30 UTC the
+    // full-day fixture window and the preburn overlap join peak;
+    // absent classes record as the peak default.
+    assert.deepEqual(latestWindowRow(p.dbPath), {
+      provider_id: "leafA",
+      window_names: "peak,full-day-names,preburn-overlap",
+      window_class: "peak",
+      holiday: "unknown",
+      priority_band: "interactive",
+    });
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("off-peak class records on its own window (#9378)", async () => {
+  const p = await startProxy({ nowMs: Date.UTC(2026, 10, 4, 5, 0) });
+  try {
+    const res = await p.post({ model: "opencode-route/t-window-bound-multi", messages: MSGS });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).choices[0].message.content, "LEAF-A");
+    assert.deepEqual(latestWindowRow(p.dbPath), {
+      provider_id: "leafA",
+      window_names: "offpeak-x",
+      window_class: "off-peak",
+      holiday: "unknown",
+      priority_band: "interactive",
+    });
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("unknown window class warns but still gates (#9378)", async () => {
+  // 2026-11-02 is a Monday; badclass-x covers the whole day.
+  const p = await startProxy({ nowMs: Date.UTC(2026, 10, 2, 12, 0) });
+  try {
+    const res = await p.post({ model: "opencode-route/t-window-badclass", messages: MSGS });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).choices[0].message.content, "LEAF-A");
+    let log = "";
+    for (let i = 0; i < 20; i++) {
+      log = p.log();
+      if (log.includes("badclass-x") && log.includes("unknown class")) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(
+      log.includes("badclass-x") && log.includes("unknown class"),
+      `log names the bad class:\n${log}`,
+    );
+    // The recording-label typo records as the peak default; the gate
+    // still follows the window's time rule.
+    assert.deepEqual(latestWindowRow(p.dbPath), {
+      provider_id: "leafA",
+      window_names: "badclass-x",
+      window_class: "peak",
+      holiday: "unknown",
+      priority_band: "interactive",
+    });
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("a walled leg stays walled across a window switch (#9378 G2)", async () => {
+  const now = Date.UTC(2026, 10, 4, 2, 30); // Wednesday, inside peak
+  const p = await startProxy({ nowMs: now });
+  try {
+    seedQuotaFailure(p.dbPath, {
+      provider: "leafA",
+      model: "m-a",
+      atMs: now - 60_000,
+      retryAfterMs: 3_600_000,
+    });
+    const res = await p.post({ model: "opencode-route/t-window-bound", messages: MSGS });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).choices[0].message.content, "LEAF-B");
+    assert.equal(p.leafA.hits, 0, "the walled peak lead must not be attempted");
+    // The failover attempt still carries the peak switch state.
+    assert.deepEqual(latestWindowRow(p.dbPath), {
+      provider_id: "leafB",
+      window_names: "peak",
+      window_class: "peak",
+      holiday: "unknown",
+      priority_band: "interactive",
+    });
   } finally {
     await p.cleanup();
   }
@@ -2532,6 +3058,83 @@ test("runtime designations filter leaves at dispatch (#13675 P2)", async () => {
   }
 });
 
+const IMAGE_MSGS = [
+  { role: "user", content: [
+    { type: "text", text: "what is in this picture?" },
+    { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
+  ] },
+];
+const PDF_MSGS = [
+  { role: "user", content: [
+    { type: "text", text: "summarize this document" },
+    { type: "file", file: { filename: "report.pdf", file_data: "data:application/pdf;base64,JVBERi0=" } },
+  ] },
+];
+
+test("request-side gating: an image request skips non-visual legs, a text request does not (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    const img = await p.post({ model: "opencode-route/t-vision", messages: IMAGE_MSGS });
+    assert.equal(img.status, 200);
+    assert.equal((await img.json()).choices[0].message.content, "LEAF-B");
+    assert.equal(p.leafA.hits, 0);
+    assert.equal(p.leafB.hits, 1);
+    const txt = await p.post({ model: "opencode-route/t-vision", messages: MSGS });
+    assert.equal(txt.status, 200);
+    assert.equal((await txt.json()).choices[0].message.content, "LEAF-A");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("request-side gating holds across a nested-route (class-fallback) boundary (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    const img = await p.post({ model: "opencode-route/t-vision-nested", messages: IMAGE_MSGS });
+    assert.equal(img.status, 200);
+    assert.equal((await img.json()).choices[0].message.content, "LEAF-B");
+    assert.equal(p.leafA.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("request-side gating fails closed with the named no-capable-leg error (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    const img = await p.post({ model: "opencode-route/t-vision-text-only", messages: IMAGE_MSGS });
+    assert.equal(img.status, 502);
+    assert.match(await img.text(), /no-capable-leg for required capabilities \[visual\]/);
+    assert.equal(p.leafA.hits, 0);
+    // A visual-only leg does not cover a PDF request either: the
+    // required set is a superset check, not a single-capability one.
+    const pdf = await p.post({ model: "opencode-route/t-vision", messages: PDF_MSGS });
+    assert.equal(pdf.status, 502);
+    assert.match(await pdf.text(), /no-capable-leg for required capabilities \[pdf\]/);
+    assert.equal(p.leafB.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("failover stays inside the capability set (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const img = await p.post({ model: "opencode-route/t-vision-failover", messages: IMAGE_MSGS });
+    assert.equal(img.status, 200);
+    assert.equal((await img.json()).choices[0].message.content, "LEAF-B");
+    // leafA was tried once (the failing visual leg); the non-visual
+    // m-text leg on the same server was never attempted.
+    assert.equal(p.leafA.hits, 1);
+    assert.equal(p.leafB.hits, 1);
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => r.model_id), ["m-vis", "m-vis2"]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
 test("embeddings serve a single string via the OpenAI default (#13675 P2)", async () => {
   const p = await startProxy();
   try {
@@ -2686,6 +3289,337 @@ test("speech relays leaf audio bytes with the leaf content-type (#13675 P2)", as
   } finally {
     await p.cleanup();
   }
+});
+
+// Oracle: only the model changes at the provider boundary; failover uses
+// each leaf's own identity, never the caller's pool or the prior leaf.
+test("audio leaf model: speech preserves JSON fields across failover", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const payload = {
+      model: "opencode-route/t-speak", input: "say opencode-route/t-speak",
+      voice: "alloy", speed: 0.75, response_format: "wav",
+      extra: { model: "leave this nested model alone", values: [0, false, "音"] },
+    };
+    const res = await postPurpose(p, "/v1/audio/speech", payload);
+    assert.equal(res.status, 200);
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), "audio-by-LEAF-B");
+    assert.deepEqual(p.leafA.last.body, { ...payload, model: "m-a" });
+    assert.deepEqual(p.leafB.last.body, { ...payload, model: "m-b" });
+    assert.equal(payload.model, "opencode-route/t-speak");
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.model_id, r.outcome]), [["m-a", "failure"], ["m-b", "success"]]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI transcription maps native request and normalizes response", async () => {
+  // Oracle: a synthetic Cloudflare REST endpoint must receive the exact uploaded
+  // file bytes as Workers AI base64 input and return the OpenAI route text shape.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    const audio = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    const boundary = "cloudflare-whisper";
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-cf-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-A" });
+    assert.deepEqual(p.leafA.last.body, {
+      audio: audio.toString("base64"),
+      language: "en",
+    });
+    assert.match(p.leafA.last.url, /@cf\/openai\/whisper-large-v3-turbo$/);
+    assert.equal(p.leafA.last.headers["content-type"], "application/json");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI MeloTTS maps prompt and returns MP3 bytes", async () => {
+  // Oracle: the route returns the binary audio represented by the synthetic
+  // Workers AI result, with the MP3 content type expected by speech clients.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    const res = await postPurpose(p, "/v1/audio/speech", {
+      model: "opencode-route/t-cf-speak",
+      input: "hello from the route",
+      voice: "alloy",
+      response_format: "mp3",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "audio/mpeg");
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), "audio-by-LEAF-A");
+    assert.deepEqual(p.leafA.last.body, { prompt: "hello from the route" });
+    assert.match(p.leafA.last.url, /@cf\/myshell-ai\/melotts$/);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI retryable failure advances with audio preserved", async () => {
+  // Oracle: route_attempt records the failed Cloudflare door followed by the
+  // successful next door, and both receive identical audio bytes.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    p.leafA.mode = "rate";
+    const audio = Buffer.from(Array.from({ length: 512 }, (_, i) => (i * 29) % 256));
+    const boundary = "cloudflare-failover";
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-cf-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-B" });
+    assert.equal(p.leafA.last.body.audio, audio.toString("base64"));
+    assert.equal(p.leafB.last.body.audio, audio.toString("base64"));
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.provider_id, r.outcome]), [
+      ["cloudflareA", "failure"],
+      ["cloudflareB", "success"],
+    ]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: multipart preserves binary bytes across failover", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const boundary = "audio.boundary+test";
+    const model = "opencode-route/t-transcribe";
+    // Generated byte corpus includes every octet, invalid UTF-8, and fake
+    // model headers within the file. None are form fields or may be rewritten.
+    const audio = Buffer.concat([
+      Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
+      Buffer.from(`\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`),
+    ]);
+    const before = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n${model}\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`),
+    ]);
+    const after = Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--${boundary}--\r\n`);
+    const original = Buffer.concat([before, Buffer.from(model), after]);
+    const snapshot = Buffer.from(original);
+    const contentType = `multipart/form-data; boundary="${boundary}"`;
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST", headers: { "content-type": contentType }, body: original,
+    });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).text, "transcribed-by-LEAF-B");
+    for (const [leaf, id] of [[p.leafA, "m-a"], [p.leafB, "m-b"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([before, Buffer.from(id), after]));
+      assert.equal(leaf.last.headers["content-type"], contentType);
+    }
+    assert.deepEqual(original, snapshot);
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.model_id, r.outcome]), [["m-a", "failure"], ["m-b", "success"]]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: model-first multipart uses native ids and ignores delimiter prefixes", async () => {
+  const p = await startProxy();
+  try {
+    // The HTTP seam's config is a fixture; exercise catalog alias -> native id.
+    const configPath = path.join(path.dirname(p.dbPath), "opencode.jsonc");
+    const config = fs.readFileSync(configPath, "utf8")
+      .replace('"m-a": { "variants":', '"m-a": { "id": "native-whisper-A", "variants":')
+      .replace('"m-b": {}, "m-g": {}', '"m-b": { "id": "native-whisper-B" }, "m-g": {}');
+    fs.writeFileSync(configPath, config);
+    p.leafA.mode = "rate";
+    const boundary = "model-first";
+    const suffix = Buffer.concat([
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model"\r\nContent-Type: audio/wav\r\n\r\n`),
+      Buffer.from(Array.from({ length: 1024 }, (_, i) => (i * 73 + 19) % 256)),
+      Buffer.from(`\r\n--${boundary}NOT-A-BOUNDARY\r\nname="model"\r\n\r\nopencode-route/t-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const prefix = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`);
+    const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST", headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, body: original,
+    });
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+    for (const [leaf, id] of [[p.leafA, "native-whisper-A"], [p.leafB, "native-whisper-B"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([prefix, Buffer.from(id), suffix]));
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: query-only routing inserts a native model field on each attempt", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const original = Buffer.from('--b\r\nContent-Disposition: form-data; name="file"; filename="model"\r\n\r\n\u0000\u00ffaudio\r\n--b--\r\n');
+    const prefix = original.subarray(0, original.length - Buffer.byteLength("--b--\r\n"));
+    const res = await fetch(`${p.base}/v1/audio/transcriptions?model=opencode-route/t-transcribe`, {
+      method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body: original,
+    });
+    assert.equal(res.status, 200, await res.text());
+    for (const [leaf, id] of [[p.leafA, "m-a"], [p.leafB, "m-b"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([
+        prefix, Buffer.from(`--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n${id}\r\n--b--\r\n`),
+      ]));
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: generated multipart invariant changes only the model span", async () => {
+  const p = await startProxy();
+  try {
+    // Deterministic generated corpus. Oracle: concatenate the original byte
+    // spans around the known model span with the fixture leaf id, independent
+    // of the production multipart parser. Every case includes all octet values.
+    let seed = 9801;
+    const boundaries = ["simple", "audio.+(test)_?=:x", "long-boundary-0123456789"];
+    for (let n = 0; n < 24; n++) {
+      const boundary = boundaries[n % boundaries.length];
+      const bytes = Buffer.alloc(256 + n * 7);
+      for (let i = 0; i < bytes.length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        bytes[i] = i < 256 ? (i + n * 17) % 256 : seed >>> 24;
+      }
+      const file = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model"; note="escaped\\\"; name=model;"\r\nContent-Type: audio/wav\r\n\r\n`),
+        bytes,
+        Buffer.from(`\r\n--${boundary}fake\r\n--${boundary}--fake\r\nname="model"\r\n\r\nopencode-route/t-transcribe\r\n`),
+      ]);
+      const prompt = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n音 opencode-route/t-transcribe\r\n`);
+      const others = [file, prompt];
+      const position = Math.floor(n / boundaries.length) % 3;
+      const prefix = Buffer.concat([
+        ...others.slice(0, position),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`),
+      ]);
+      const suffix = Buffer.concat([
+        Buffer.from("\r\n"), ...others.slice(position), Buffer.from(`--${boundary}--\r\n`),
+      ]);
+      const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
+      const snapshot = Buffer.from(original);
+      const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+        method: "POST", headers: { "content-type": `multipart/form-data; note="; boundary=bogus;"; boundary="${boundary}"` }, body: original,
+      });
+      assert.equal(res.status, 200, `case ${n}: ${await res.text()}`);
+      assert.deepEqual(p.leafA.last.raw, Buffer.concat([prefix, Buffer.from("m-a"), suffix]), `case ${n}`);
+      assert.deepEqual(original, snapshot, `input mutation, case ${n}`);
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: malformed or ambiguous multipart never reaches providers", async () => {
+  const p = await startProxy();
+  try {
+    const modelPart = 'Content-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-transcribe';
+    const bodies = [
+      '--b\r\nContent-Disposition: form-data; name="file"; filename="model"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      `--b\r\n${modelPart}\r\n--b\r\n${modelPart}\r\n--b--\r\n`,
+      `--b\r\n${modelPart}\r\n--bNOT-CLOSED`,
+      '--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="prompt"; note="; name=model;"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="model"; name="prompt"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="model"\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+    ];
+    for (const body of bodies) {
+      const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+        method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body,
+      });
+      assert.equal(res.status, 400, await res.text());
+    }
+    for (const contentType of [
+      "multipart/form-data; boundary=b; boundary=different",
+      'multipart/form-data; boundary="unterminated',
+      "multipart/form-data",
+    ]) {
+      const res = await fetch(`${p.base}/v1/audio/transcriptions?model=opencode-route/t-transcribe`, {
+        method: "POST", headers: { "content-type": contentType }, body: `--b\r\n${modelPart}\r\n--b--\r\n`,
+      });
+      assert.equal(res.status, 400, await res.text());
+    }
+    assert.equal(p.leafA.hits, 0);
+    assert.equal(p.leafB.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+// Oracle: exact synthetic PCM frames and multipart wire bytes, not the VAD implementation.
+function vadWav(pcm) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28);
+  h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+function vadFrames(n, value = 0) {
+  const b = Buffer.alloc(n * 640);
+  for (let i = 0; i < b.length; i += 2) b.writeInt16LE(value, i);
+  return b;
+}
+function vadForm(audio, model) {
+  return Buffer.concat([
+    Buffer.from('--vad\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
+    audio,
+    Buffer.from(`\r\n--vad\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n--vad\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--vad--\r\n`),
+  ]);
+}
+test('WAV preprocessing: trims once before failover, preserves voiced samples and form fields', async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = 'rate';
+    const voice = vadFrames(8, 8000);
+    const original = vadWav(Buffer.concat([vadFrames(20), voice, vadFrames(20)]));
+    const expected = vadWav(Buffer.concat([vadFrames(5), voice, vadFrames(5)]));
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=vad' },
+      body: vadForm(original, 'opencode-route/t-transcribe'),
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(p.leafA.last.raw, vadForm(expected, 'm-a'));
+    assert.deepEqual(p.leafB.last.raw, vadForm(expected, 'm-b'));
+    assert.equal((await waitForAttempts(p, 2)).length, 2);
+  } finally { await p.cleanup(); }
+});
+test('WAV preprocessing: all silence makes zero provider calls', async () => {
+  const p = await startProxy();
+  try {
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=vad' },
+      body: vadForm(vadWav(vadFrames(20)), 'opencode-route/t-transcribe'),
+    });
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /no speech detected/);
+    assert.equal(p.leafA.hits, 0); assert.equal(p.leafB.hits, 0);
+  } finally { await p.cleanup(); }
 });
 
 test("guard serves chat-shaped calls through the guard pool only (#13675 P2)", async () => {

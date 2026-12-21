@@ -5,12 +5,19 @@
 //   2. It keeps a copy of the app's own files and of the last answer to
 //      everything the app reads, so the app opens and shows what it
 //      last saw with no connection. The network is always asked first:
-//      a copy is only shown when the network gives no answer.
+//      a copy is only shown when the network gives no answer. And
+//      when there is no copy either — the app never kept on this
+//      device, opened with no connection — the worker answers the
+//      page itself, with a small offline page of its own.
 //   3. It sends what the owner did while offline (outbox.js) when the
 //      connection is back, if the app is not open to do it itself.
 //
 // Nothing here is written with a secret in it: what is kept is what the
-// app showed, and what the owner did.
+// app showed, and what the owner did. What the app read — the kept
+// screen copies — is sealed at rest under the device key (outbox.js,
+// #13501), as what the owner did is: a copy of this browser's cache
+// taken elsewhere reads as ciphertext. The app's own files are kept
+// as they are: they are the app itself, the same for everyone.
 self.importScripts("/console/outbox.js");
 
 const KEPT = "pm-console-v1";
@@ -39,6 +46,18 @@ async function filesToKeep() {
     return [...new Set([PAGE, LIST, ...named])];
   } catch {
     return [PAGE];
+  }
+}
+/** Every file the list names, as paths, or null when the list cannot
+ * be read: then nothing kept can be told apart, and nothing is pruned. */
+async function listedPaths() {
+  try {
+    const res = await self.fetch(LIST, { cache: "no-store", redirect: "manual" });
+    if (!res.ok) return null;
+    const list = await res.json();
+    return new Set((list.files ?? []).map((f) => `/console/${f.path}`));
+  } catch {
+    return null;
   }
 }
 /** How long the network is waited for before a copy is shown instead.
@@ -75,6 +94,28 @@ self.addEventListener("activate", (event) => {
         }
       } catch {
         // An older copy that cannot be cleared is only space.
+      }
+      // What an older build kept that this one no longer knows — a
+      // file the list has since dropped, say — goes too: a new build
+      // replaces what is kept; it does not pile onto it. The page,
+      // the list itself and what the app read stay: they are the
+      // offline copy, refreshed as the network answers. When the
+      // list cannot be read (no connection, say) nothing is pruned:
+      // what this build wants cannot be told from what it dropped.
+      try {
+        const listed = await listedPaths();
+        if (listed) {
+          const cache = await self.caches.open(KEPT);
+          for (const request of await cache.keys()) {
+            const path = new URL(request.url).pathname;
+            if (path === PAGE || path === LIST || listed.has(path)) continue;
+            if (EXTRAS.includes(path) || path.startsWith("/icons/")) continue;
+            if (path.startsWith("/console/api/") || path === "/console/health" || path.startsWith("/console/__seen__/")) continue;
+            await cache.delete(request);
+          }
+        }
+      } catch {
+        // What cannot be cleared is only space.
       }
       await self.clients.claim();
     })(),
@@ -125,6 +166,71 @@ async function stamped(res, extra) {
 
 const after = (ms) => new Promise((resolve) => self.setTimeout(() => resolve(null), ms));
 
+/** The device key the kept screen copies are sealed with (#13501):
+ * the same non-extractable key that seals the outbox, asked for once.
+ * Null where this browser has no WebCrypto or no database to keep the
+ * key in: the copies are then kept as they were, never lost for want
+ * of a key. */
+let keyAsked = null;
+const sealingKey = () =>
+  (keyAsked ??= Promise.resolve()
+    .then(() => self.PMOutbox.deviceKey())
+    .catch(() => null));
+
+/** A nonce as it rides in a header: base64, in chunks a long one
+ * cannot overflow. */
+const b64Of = (bytes) => {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += btoa(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
+  return out;
+};
+const bytesOf = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** A copy of a read, sealed under the device key: its headers stay
+ * out (they say when it was kept and what it answers, not what it
+ * says), its body is ciphertext, marked as sealed with its nonce.
+ * With no key, or when sealing itself fails, the copy is kept as it
+ * was rather than not kept. */
+async function sealCopy(res, extra) {
+  const marked = await stamped(res, extra);
+  const key = await sealingKey();
+  if (!key) return marked;
+  try {
+    const { iv, data } = await self.PMOutbox.sealBytes(await marked.arrayBuffer(), key);
+    const headers = new Headers(marked.headers);
+    headers.set("x-pm-sealed", "1");
+    headers.set("x-pm-iv", b64Of(new Uint8Array(iv)));
+    // The ciphertext is not the body's length, and is not encoded as it was.
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    return new Response(data, { status: marked.status, statusText: marked.statusText, headers });
+  } catch {
+    return marked;
+  }
+}
+
+/** A kept copy opened again. One kept before sealing stands as it
+ * is — a copy, read as it was written — and is sealed the next time
+ * the network's answer replaces it. One that will not open (a key
+ * changed, a copy tampered with) is no copy: null, never misread. */
+async function openCopy(copy) {
+  if (copy.headers.get("x-pm-sealed") !== "1") return copy;
+  try {
+    const key = await sealingKey();
+    const plain = await self.PMOutbox.unsealBytes(
+      { iv: bytesOf(copy.headers.get("x-pm-iv") ?? ""), data: await copy.arrayBuffer() },
+      key,
+    );
+    if (!plain) return null;
+    const headers = new Headers(copy.headers);
+    headers.delete("x-pm-sealed");
+    headers.delete("x-pm-iv");
+    return new Response(plain, { status: copy.status, statusText: copy.statusText, headers });
+  } catch {
+    return null;
+  }
+}
+
 /** The network first; the copy when the network gives no answer, or is
  * too slow to wait for. An answer that is not a plain success (a
  * refusal, a way to the sign-in, an error) is passed on as it is and
@@ -144,7 +250,7 @@ function answer(request, kind) {
       const cache = await opened;
       if (!cache) return res;
       if (res.status === 200) {
-        const copy = kind === "read" ? await stamped(res.clone(), { "x-pm-kept-at": String(Date.now()) }) : res.clone();
+        const copy = kind === "read" ? await sealCopy(res.clone(), { "x-pm-kept-at": String(Date.now()) }) : res.clone();
         await cache.put(key, copy);
       } else if (res.status === 304 && kind === "read") {
         // The app's own copy is current, and so is the one kept here:
@@ -160,7 +266,9 @@ function answer(request, kind) {
   const kept = async () => {
     try {
       const cache = await opened;
-      const copy = await cache?.match(key);
+      const raw = await cache?.match(key);
+      if (!raw) return null;
+      const copy = await openCopy(raw);
       if (!copy) return null;
       if (kind !== "read") return copy;
       // As current as it was last said to be, which may be later than
@@ -188,7 +296,13 @@ function answer(request, kind) {
     if (first?.res) return first.res;
     const copy = await kept();
     if (copy) return copy;
-    // No copy to show: the network's answer, however long it takes, or its failure.
+    // No copy to show: the network's answer, however long it takes.
+    // For the page, a network that gives no answer at all gets the
+    // worker's own offline page instead of the browser's error: the
+    // owner is told what happened and given the way back. A read or
+    // a file is left to fail as it does — the app answers for those
+    // itself, and a made-up answer could be mistaken for the server's.
+    if (kind === "page") return fromNetwork.catch(() => offlinePage());
     return fromNetwork;
   })();
   return {
@@ -199,6 +313,17 @@ function answer(request, kind) {
       () => {},
     ),
   };
+}
+
+/** The page for the one case the copies cannot cover: the app was
+ * never kept on this device and there is no connection. Small and
+ * whole in itself — nothing it names could be fetched either — and
+ * never kept: it is not the app, only word that the app is not here. */
+function offlinePage() {
+  return new Response(
+    "<!doctype html><title>No connection</title><h1>No connection</h1><p>The app has not been kept on this device yet, and there is no connection to fetch it with. Connect once and open the app; from then on it opens from this device.</p><p><a href=\"/console/\">Try the app again</a></p>",
+    { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+  );
 }
 
 self.addEventListener("fetch", (event) => {

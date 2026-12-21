@@ -130,46 +130,96 @@ impl Default for HotnessThresholds {
 }
 
 /// Evaluate one window of samples (oldest first) against the §2 bands.
+///
+/// Scans the window in a single pass for queue growth and both latency
+/// bands, and guards against vacuous `Critical` alerts when `samples` is
+/// empty or has fewer than two points for trend evaluation.
 #[must_use]
 pub fn evaluate(samples: &[HotnessSample], thresholds: &HotnessThresholds) -> HotnessReport {
-    let mut fired: Vec<FiredSignal> = Vec::new();
-    if samples.len() >= thresholds.min_samples {
-        if let Some(band) = queue_growth_band(samples) {
-            fired.push(FiredSignal {
-                signal: HotnessSignal::QueueGrowth,
-                band,
-            });
+    if samples.is_empty() || samples.len() < thresholds.min_samples {
+        return HotnessReport {
+            band: HotnessBand::Healthy,
+            fired: Vec::new(),
+            samples: samples.len(),
+        };
+    }
+
+    let mut monotonic_queue = samples.len() >= 2;
+    let mut cmd_all_warn = true;
+    let mut cmd_all_crit = true;
+    let mut journal_all_warn = true;
+    let mut journal_all_crit = true;
+    let mut prev_queue: Option<u64> = None;
+
+    for sample in samples {
+        if let Some(prev) = prev_queue {
+            monotonic_queue &= sample.queue_depth > prev;
         }
-        if let Some(band) = sustained_latency_band(
-            samples,
-            |sample| sample.command_p95_us,
-            thresholds.command_latency_warning_us,
-            thresholds.command_latency_critical_us,
-        ) {
-            fired.push(FiredSignal {
-                signal: HotnessSignal::CommandLatency,
-                band,
-            });
+        prev_queue = Some(sample.queue_depth);
+
+        match sample.command_p95_us {
+            Some(p95) => {
+                cmd_all_warn &= p95 >= thresholds.command_latency_warning_us;
+                cmd_all_crit &= p95 >= thresholds.command_latency_critical_us;
+            }
+            None => {
+                cmd_all_warn = false;
+                cmd_all_crit = false;
+            }
         }
-        if let Some(band) = sustained_latency_band(
-            samples,
-            |sample| sample.journal_p95_us,
-            thresholds.journal_latency_warning_us,
-            thresholds.journal_latency_critical_us,
-        ) {
-            fired.push(FiredSignal {
-                signal: HotnessSignal::JournalLatency,
-                band,
-            });
-        }
-        if let Some(band) = command_rate_band(samples, thresholds) {
-            fired.push(FiredSignal {
-                signal: HotnessSignal::CommandRate,
-                band,
-            });
+
+        match sample.journal_p95_us {
+            Some(p95) => {
+                journal_all_warn &= p95 >= thresholds.journal_latency_warning_us;
+                journal_all_crit &= p95 >= thresholds.journal_latency_critical_us;
+            }
+            None => {
+                journal_all_warn = false;
+                journal_all_crit = false;
+            }
         }
     }
-    fired.sort_by_key(|fired| std::cmp::Reverse(fired.band));
+
+    let mut fired: Vec<FiredSignal> = Vec::with_capacity(4);
+    let queue_band = if monotonic_queue {
+        Some(HotnessBand::Critical)
+    } else if samples.len() >= 2
+        && samples
+            .last()
+            .zip(samples.first())
+            .is_some_and(|(last, first)| last.queue_depth > first.queue_depth)
+    {
+        Some(HotnessBand::Warning)
+    } else {
+        None
+    };
+    if let Some(band) = queue_band {
+        fired.push(FiredSignal {
+            signal: HotnessSignal::QueueGrowth,
+            band,
+        });
+    }
+    if let Some(band) = latency_band_from_flags(cmd_all_warn, cmd_all_crit) {
+        fired.push(FiredSignal {
+            signal: HotnessSignal::CommandLatency,
+            band,
+        });
+    }
+    if let Some(band) = latency_band_from_flags(journal_all_warn, journal_all_crit) {
+        fired.push(FiredSignal {
+            signal: HotnessSignal::JournalLatency,
+            band,
+        });
+    }
+    if let Some(band) = command_rate_band(samples, thresholds) {
+        fired.push(FiredSignal {
+            signal: HotnessSignal::CommandRate,
+            band,
+        });
+    }
+    if fired.len() > 1 {
+        fired.sort_by_key(|fired| std::cmp::Reverse(fired.band));
+    }
     HotnessReport {
         band: fired
             .first()
@@ -179,40 +229,7 @@ pub fn evaluate(samples: &[HotnessSample], thresholds: &HotnessThresholds) -> Ho
     }
 }
 
-/// Queue growth (§2): monotonic growth over the window is critical;
-/// any net growth across it is a warning. Flat or shrinking is healthy.
-fn queue_growth_band(samples: &[HotnessSample]) -> Option<HotnessBand> {
-    let first = samples.first()?.queue_depth;
-    let last = samples.last()?.queue_depth;
-    if samples
-        .windows(2)
-        .all(|pair| pair[1].queue_depth > pair[0].queue_depth)
-    {
-        return Some(HotnessBand::Critical);
-    }
-    if last > first {
-        return Some(HotnessBand::Warning);
-    }
-    None
-}
-
-/// A latency band fires only when the p95 holds at or past the bound in
-/// *every* sample — that is what makes it sustained rather than a spike.
-fn sustained_latency_band(
-    samples: &[HotnessSample],
-    p95: impl Fn(&HotnessSample) -> Option<u64>,
-    warning_us: u64,
-    critical_us: u64,
-) -> Option<HotnessBand> {
-    let mut all_warning = true;
-    let mut all_critical = true;
-    for sample in samples {
-        let Some(p95) = p95(sample) else {
-            return None;
-        };
-        all_warning &= p95 >= warning_us;
-        all_critical &= p95 >= critical_us;
-    }
+const fn latency_band_from_flags(all_warning: bool, all_critical: bool) -> Option<HotnessBand> {
     if all_critical {
         Some(HotnessBand::Critical)
     } else if all_warning {
@@ -295,7 +312,7 @@ mod tests {
         ];
         let report = evaluate(&samples, &HotnessThresholds::default());
         assert_eq!(report.band, HotnessBand::Healthy);
-        assert!(report.fired.is_empty());
+        assert_eq!(report.fired, [] as [FiredSignal; 0]);
     }
 
     #[test]
@@ -354,7 +371,46 @@ mod tests {
         ];
         let report = evaluate(&samples, &HotnessThresholds::default());
         assert_eq!(report.band, HotnessBand::Healthy);
-        assert!(report.fired.is_empty());
+        assert_eq!(report.fired, [] as [FiredSignal; 0]);
         assert_eq!(report.samples, 2);
+    }
+
+    #[test]
+    fn degenerate_min_samples_zero_or_one_never_vacuously_fires_critical() {
+        let zero_min = HotnessThresholds {
+            min_samples: 0,
+            ..HotnessThresholds::default()
+        };
+        let empty = evaluate(&[], &zero_min);
+        assert_eq!(empty.band, HotnessBand::Healthy);
+        assert!(empty.fired.is_empty());
+
+        let one_min = HotnessThresholds {
+            min_samples: 1,
+            ..HotnessThresholds::default()
+        };
+        let single = evaluate(&[sample(0, 10, 0, Some(100), Some(100))], &one_min);
+        assert_eq!(single.band, HotnessBand::Healthy);
+        assert!(single.fired.is_empty());
+    }
+
+    #[test]
+    fn mixed_warning_and_critical_signals_sort_worst_first_in_single_pass() {
+        let samples = vec![
+            sample(0, 100, 1, Some(12_000), Some(15_000)),
+            sample(60_000, 200, 5, Some(15_000), Some(12_000)),
+            sample(120_000, 300, 3, Some(20_000), Some(11_000)),
+        ];
+        let report = evaluate(&samples, &HotnessThresholds::default());
+        assert_eq!(report.band, HotnessBand::Critical);
+        assert_eq!(report.fired.first().map(|s| s.signal), Some(HotnessSignal::JournalLatency));
+        assert!(report.fired.contains(&FiredSignal {
+            signal: HotnessSignal::CommandLatency,
+            band: HotnessBand::Warning,
+        }));
+        assert!(report.fired.contains(&FiredSignal {
+            signal: HotnessSignal::QueueGrowth,
+            band: HotnessBand::Warning,
+        }));
     }
 }

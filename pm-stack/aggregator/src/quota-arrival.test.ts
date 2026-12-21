@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  arrivalSubjectKey,
+  buildArrivalLedgerRows,
   buildArrivalRecords,
+  deriveArrivalRecords,
+  PREDICTION_LEDGER_SOURCE,
   scoreArrivalPrediction,
   validateArrivalRecord,
   type ArrivalPredictionRecord,
@@ -297,5 +301,75 @@ describe("scoreArrivalPrediction (§3)", () => {
   test("open predictions are unscored, never assumed", () => {
     const s = scoreArrivalPrediction(predicted(), null);
     expect(s.scored).toBe(false);
+  });
+});
+
+describe("deriveArrivalRecords (the live-wiring derivation)", () => {
+  test("one issuance per distinct pool, in first-seen order, duplicates derived once", () => {
+    const recs = deriveArrivalRecords({
+      pools: ["pool-b", "pool-a", "pool-b", ""],
+      detectorFindings: [],
+      issuedAt: ISSUED,
+      previous: new Map(),
+    });
+    expect(recs.map((r) => r.subject.pool)).toEqual(["pool-b", "pool-a"]);
+    expect(recs.every((r) => r.state === "no_basis")).toBe(true);
+    expect(recs.every((r) => r.supersedes === null)).toBe(true);
+  });
+
+  test("the supersedes chain links each pool to its own previous record only", () => {
+    const recs = deriveArrivalRecords({
+      pools: ["pool-a", "pool-b"],
+      detectorFindings: [planChange(T0), planChange(T0 + 10 * DAY), planChange(T0 + 25 * DAY)],
+      issuedAt: ISSUED,
+      previous: new Map([[arrivalSubjectKey("pool-a"), "c4:model_plan_arrival:pool-a:none:1"]]),
+    });
+    const a = recs.find((r) => r.subject.pool === "pool-a");
+    const b = recs.find((r) => r.subject.pool === "pool-b");
+    expect(a?.state).toBe("predicted");
+    expect(a?.supersedes).toBe("c4:model_plan_arrival:pool-a:none:1");
+    expect(b?.state).toBe("no_basis");
+    expect(b?.supersedes).toBeNull();
+  });
+
+  test("a recorded vendor cadence for one pool does not leak into another pool's record", () => {
+    const cadence = {
+      periodMs: 30 * DAY,
+      spreadMs: 5 * DAY,
+      lastArrivalAt: iso(T0),
+      recordedIn: "doc/example-cadence.md",
+      samples: 4,
+    };
+    const recs = deriveArrivalRecords({
+      pools: ["pool-a", "pool-b"],
+      detectorFindings: [],
+      vendorCadences: new Map([["pool-b", cadence]]),
+      issuedAt: ISSUED,
+      previous: new Map(),
+    });
+    expect(recs.find((r) => r.subject.pool === "pool-a")?.state).toBe("no_basis");
+    const b = recs.find((r) => r.subject.pool === "pool-b");
+    expect(b?.state).toBe("predicted");
+    expect(b?.basis.name).toBe("vendor_cadence");
+  });
+});
+
+describe("buildArrivalLedgerRows", () => {
+  test("rows mirror under the quota-prediction source with the record verbatim as payload", () => {
+    const predicted = buildArrivalRecords({
+      ...baseInput,
+      detectorFindings: [planChange(T0), planChange(T0 + 10 * DAY), planChange(T0 + 25 * DAY)],
+    });
+    const honesty = buildArrivalRecords(baseInput);
+    const rows = buildArrivalLedgerRows([...predicted, ...honesty], ISSUED);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].source).toBe(PREDICTION_LEDGER_SOURCE);
+    expect(rows[0].id).toBe(predicted[0].id);
+    expect(rows[0].ts).toBe(ISSUED);
+    expect(rows[0].resets).toBe(predicted[0].prediction?.latest ?? null);
+    expect(rows[0].payload).toEqual({ ...predicted[0] });
+    // Honesty records publish no range: resets is null, never a speculative date.
+    expect(rows[1].resets).toBeNull();
+    expect(rows[1].plan).toBeNull();
   });
 });

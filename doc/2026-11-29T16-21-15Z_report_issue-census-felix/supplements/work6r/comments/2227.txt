@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete implementation record (PRs #14175/#14176 and hatch PRs #17/#18 landed the fleet side); the calendar gate is documented in-thread.
+GAPS: carried no status/* label at all despite active work.
+FIXES I APPLIED: added status/in-progress (oc-code-04 is actively working the OpenClaw side; a Felix lane stood down today to avoid collision).
+REMAINS: the OpenClaw-side landing, then the calendar verification owned by hatch#13 (warn-log review + enforce flip due ~2026-11-30).

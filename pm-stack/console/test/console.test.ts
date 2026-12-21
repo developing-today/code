@@ -28,7 +28,18 @@ import {
 } from "../src/auth.ts";
 import { type Config, ConfigError, type Issuer, readConfig } from "../src/config.ts";
 import { HOLDABLE, subjectOf } from "../src/edge-proto.ts";
-import { manageable, OpError, Ops, parseUnitFiles, parseUnits, type Run, triagePacket } from "../src/ops.ts";
+import { filingOptions } from "../src/filing.ts";
+import {
+  type Fetch,
+  manageable,
+  OpError,
+  Ops,
+  parseUnitFiles,
+  parseUnits,
+  type Run,
+  triagePacket,
+} from "../src/ops.ts";
+import { promptPacket } from "../src/work.ts";
 import { assetLinks, type Deps, handle, releaseSaid } from "../src/server.ts";
 
 const NOW = 1_800_000_000_000;
@@ -221,6 +232,10 @@ describe("who is the owner", () => {
     new Request("https://pm.security.cab/console/api/me", {
       headers: { host: "pm.security.cab", "cf-ray": "1", ...headers },
     });
+  const tailnet = (headers: Record<string, string> = {}) =>
+    new Request("https://amd-6.raptor-pumpkinseed.ts.net/console/api/me", {
+      headers: { host: "amd-6.raptor-pumpkinseed.ts.net:443", ...headers },
+    });
   // The tunnel connects from this machine, so an edge request's peer is loopback too.
   const at = (keys: { fetchImpl: ReturnType<typeof keyServer>["fetchImpl"] }) => ({
     fetchImpl: keys.fetchImpl,
@@ -279,6 +294,23 @@ describe("who is the owner", () => {
       sub: "",
     });
     expect(() => authorize({ common_name: "other.devices.central" }, "cloudflare-access", cfg)).toThrow(AuthError);
+  });
+
+  test("Tailscale Serve identifies only a configured owner on its loopback proxy", async () => {
+    expect(await identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).toEqual({
+      via: "tailscale-serve",
+      email: OWNER,
+    });
+    await expect(
+      identify(tailnet({ "Tailscale-User-Login": "guest@example.net" }), cfg, { peer: "127.0.0.1" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(identify(edge({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "100.99.113.103" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet(), cfg, { peer: "127.0.0.1" })).rejects.toThrow(/sign-in required/);
   });
 
   test("only a connection from this machine that crossed no proxy is local", async () => {
@@ -604,6 +636,75 @@ describe("operations", () => {
     expect(packets.length).toBe(filed);
   });
 
+  // What he chose when he sent it, handed to the machine with the held
+  // task: checked again, filed where he said, and left waiting for what
+  // he named by one guarded change once the fleet binary has filed it.
+  // The oracles: the packet the queue's own command was handed, and the
+  // statements the queue store was sent.
+  test("a held prompt is filed as he chose, waits for what he named, and a choice that is none is refused", async () => {
+    const packets: unknown[] = [];
+    const run: Run = async (argv) => {
+      if (argv[1] === "queue" && argv[2] === "enqueue") packets.push(JSON.parse(readFileSync(argv[3], "utf8")));
+      return { code: 0, stdout: argv[1] === "secrets" ? "token\n" : "", stderr: "" };
+    };
+    const sent: { sql: string; args: unknown[] }[] = [];
+    const store: Fetch = async (_url, init) => {
+      const requests = (
+        JSON.parse(init.body as string).requests as { stmt?: { sql: string; args: { value?: string }[] } }[]
+      )
+        .filter((r) => r.stmt)
+        .map((r) => ({ sql: r.stmt?.sql ?? "", args: (r.stmt?.args ?? []).map((a) => a.value) }));
+      sent.push(...requests);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: requests.map(() => ({
+            type: "ok",
+            response: { result: { cols: [], rows: [], affected_row_count: 1 } },
+          })),
+        }),
+      };
+    };
+    const table = actions(new Ops(CFG, run, store), {} as never);
+    const chosen = {
+      urgency: "today",
+      importance: "high",
+      due: "2026-12-01",
+      blockers: ["#12", "PR #45"],
+      note: "after the docs",
+      metadata: { area: "join" },
+    };
+    const held = { issue: 201, text: "Check the join slice", at: "2026-11-22T12:00:00Z" };
+    await expect(table["prompt.enqueue"].run({ ...held, ...chosen })).resolves.toEqual({ issue: 201, queued: true });
+    expect(packets).toEqual([
+      promptPacket(CFG.repo, CFG.queue, 201, held.text, held.at, "task", filingOptions(chosen, CFG.repo)),
+    ]);
+    expect((packets[0] as { priority: number }).priority).toBe(30);
+    expect(sent.map((st) => st.sql.split(" ").slice(0, 3).join(" "))).toEqual([
+      "UPDATE tasks SET",
+      "INSERT INTO events",
+    ]);
+    expect(sent[0].args.slice(-2)).toEqual([CFG.queue, `repo-health:v1:triage:${CFG.repo}:issue:201`]);
+    expect(
+      JSON.parse(String(sent[0].args[2])).map((d: { kind: string; number: number }) => [d.kind, d.number]),
+    ).toEqual([
+      ["issue", 12],
+      ["pr", 45],
+    ]);
+    // Nothing named to wait for: the store is not written at all.
+    sent.length = 0;
+    await table["prompt.enqueue"].run({ ...held, urgency: "later" });
+    expect((packets.at(-1) as { priority: number }).priority).toBe(40);
+    expect(sent).toEqual([]);
+    // A choice that is none of them is refused, and nothing is filed for it.
+    const filed = packets.length;
+    for (const odd of [{ urgency: "soon" }, { importance: 1 }, { due: "tomorrow" }, { blockers: ["x"] }, { note: 5 }]) {
+      await expect(table["prompt.enqueue"].run({ ...held, ...odd })).rejects.toThrow(OpError);
+    }
+    expect(packets.length).toBe(filed);
+  });
+
   test("the queue is read with bound parameters and never written", async () => {
     const r = recorder(() => "secret-token\n");
     const sent: { url: string; body: { requests: { stmt?: { sql: string; args: unknown[] } }[] }; auth: string }[] = [];
@@ -638,6 +739,67 @@ describe("operations", () => {
     await ops.queueCounts();
     expect(r.calls.length).toBe(1); // the token is fetched once
     await expect(ops.queueList("done", "", "")).rejects.toThrow(/status/);
+  });
+
+  test("the Queue screen's counts and page are one store request", async () => {
+    // Oracle: the store's own pipeline shape. The two reads one screen
+    // makes are two execute requests inside one pipeline, not two
+    // pipelines: one HTTP ask, one token fetch. The answer keeps the
+    // {counts, tasks} shape the screen has always been given.
+    const bodies: string[] = [];
+    const r = recorder(() => "secret-token\n");
+    const ops = new Ops(CFG, r.run, async (_url, init) => {
+      bodies.push(String(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: [
+            {
+              type: "ok",
+              response: {
+                result: {
+                  cols: [{ name: "status" }, { name: "n" }],
+                  rows: [
+                    [
+                      { type: "text", value: "queued" },
+                      { type: "integer", value: "3" },
+                    ],
+                  ],
+                },
+              },
+            },
+            {
+              type: "ok",
+              response: {
+                result: {
+                  cols: [{ name: "id" }, { name: "title" }],
+                  rows: [
+                    [
+                      { type: "text", value: "7" },
+                      { type: "text", value: "t" },
+                    ],
+                  ],
+                },
+              },
+            },
+          ],
+        }),
+      };
+    });
+    expect(await ops.queuePage("queued", "", "10")).toEqual({
+      counts: { queued: 3 },
+      tasks: [{ id: "7", title: "t" }],
+    });
+    expect(bodies.length).toBe(1);
+    const sent = JSON.parse(bodies[0]) as { requests: { type: string; stmt?: { sql: string } }[] };
+    const executes = sent.requests.filter((x) => x.type === "execute");
+    expect(executes.length).toBe(2);
+    expect(executes[0].stmt!.sql).toContain("count(*) AS n");
+    expect(executes[1].stmt!.sql).toContain("title LIKE ?");
+    expect(r.calls.length).toBe(1); // one token fetch serves both reads
+    await expect(ops.queuePage("done", "", "")).rejects.toThrow(/status/);
+    expect(bodies.length).toBe(1); // a bad status never reaches the store
   });
 
   // Oracle: the store's own wire format (Hrana over HTTP, as Turso
@@ -770,24 +932,53 @@ describe("operations", () => {
     const r = recorder((argv) => {
       if (argv[2] === "send" && argv.includes("--broaden")) {
         return JSON.stringify({
-          batch: "b9", messages: [], unregistered: [], matched: 2, delivered: 1, recipients: ["felix-2"], remaining: 0,
+          batch: "b9",
+          messages: [],
+          unregistered: [],
+          matched: 2,
+          delivered: 1,
+          recipients: ["felix-2"],
+          remaining: 0,
         });
       }
       if (argv[2] === "send") {
         return JSON.stringify({
-          batch: "b9", messages: [], unregistered: [], matched: 2, delivered: 1, recipients: ["felix-1"], remaining: 1,
+          batch: "b9",
+          messages: [],
+          unregistered: [],
+          matched: 2,
+          delivered: 1,
+          recipients: ["felix-1"],
+          remaining: 1,
         });
       }
       if (argv[2] === "offer") {
         return JSON.stringify({
-          offer: { id: 7, batch: "b10", body: "take the next task", kind: "command", slots: 2, state: "open", claimed: 0, remaining: 2, claims: [] },
+          offer: {
+            id: 7,
+            batch: "b10",
+            body: "take the next task",
+            kind: "command",
+            slots: 2,
+            state: "open",
+            claimed: 0,
+            remaining: 2,
+            claims: [],
+          },
         });
       }
       if (argv[2] === "offers") {
         return JSON.stringify({
           offers: [
             {
-              id: 7, batch: "b10", body: "take the next task", kind: "command", slots: 2, state: "open", claimed: 1, remaining: 1,
+              id: 7,
+              batch: "b10",
+              body: "take the next task",
+              kind: "command",
+              slots: 2,
+              state: "open",
+              claimed: 1,
+              remaining: 1,
               claims: [{ agent: "felix-1", claimed_at: "2026-11-24T02:00:00Z", message_id: 42 }],
             },
           ],
@@ -800,7 +991,12 @@ describe("operations", () => {
 
     // Acceptance 1: agent:f* with limit 1 against two matching agents
     // shows matched 2 / delivered 1 and names the recipient.
-    const report = (await table["message.send"].run({ to: ["agent:f*"], text: "do the thing", command: true, limit: 1 })) as {
+    const report = (await table["message.send"].run({
+      to: ["agent:f*"],
+      text: "do the thing",
+      command: true,
+      limit: 1,
+    })) as {
       batch: string | null;
       matched: number;
       delivered: number;
@@ -836,14 +1032,31 @@ describe("operations", () => {
 
     // Acceptance 3 (console half): an offer posted from the composer,
     // and the offers list showing its claim with the claimant named.
-    const offer = (await table["message.offer"].run({ to: ["agent:f*"], text: "take the next task", command: true, slots: 2 })) as {
+    const offer = (await table["message.offer"].run({
+      to: ["agent:f*"],
+      text: "take the next task",
+      command: true,
+      slots: 2,
+    })) as {
       id: number;
       state: string;
     };
-    expect(r.calls.at(-1)?.argv).toEqual(["fleet", "bridge", "offer", "--to", "agent:f*", "--slots", "2", "--command", "-"]);
+    expect(r.calls.at(-1)?.argv).toEqual([
+      "fleet",
+      "bridge",
+      "offer",
+      "--to",
+      "agent:f*",
+      "--slots",
+      "2",
+      "--command",
+      "-",
+    ]);
     expect(r.calls.at(-1)?.stdin).toBe("take the next task");
     expect(offer).toMatchObject({ id: 7, state: "open" });
-    expect(table["message.offer"].audit({ to: ["agent:f*"], text: "take the next task", command: true, slots: 2 })).toEqual({
+    expect(
+      table["message.offer"].audit({ to: ["agent:f*"], text: "take the next task", command: true, slots: 2 }),
+    ).toEqual({
       to: ["agent:f*"],
       command: true,
       slots: 2,
@@ -1173,6 +1386,95 @@ describe("operations", () => {
     expect(subjectOf("agent.revoke-enroll", { agent: "new-1" })).toBe("enroll:new-1");
   });
 
+  test("wake hooks: listed, set from stdin JSON, and removed by address (#14544)", async () => {
+    // Oracle: the console drives `fleet bridge wake-hooks` — the list
+    // is the bridge's projection, a set's hook (token included) rides
+    // stdin and never an argument or the audit, and a remove posts
+    // the address alone. A set is never held (its token is a value);
+    // a remove is, like a revocation.
+    const r = recorder((argv) => {
+      if (argv[2] === "wake-hooks" && argv[3] === "--set") {
+        return JSON.stringify({
+          hook: {
+            address: "agent:felix",
+            kind: "webhook",
+            host: "hooks.example",
+            has_token: true,
+            added: "2026-11-24T00:00:00.000Z",
+          },
+        });
+      }
+      if (argv[2] === "wake-hooks" && argv[3] === "--remove") return JSON.stringify({ removed: true });
+      if (argv[2] === "wake-hooks") {
+        return JSON.stringify({
+          hooks: [
+            {
+              address: "agent:felix",
+              kind: "webhook",
+              host: "hooks.example",
+              has_token: true,
+              added: "2026-11-24T00:00:00.000Z",
+            },
+          ],
+        });
+      }
+      return "";
+    });
+    const ops = new Ops(CFG, r.run);
+    const table = actions(ops, {} as never);
+
+    expect(await ops.wakeHooks()).toEqual([
+      {
+        address: "agent:felix",
+        kind: "webhook",
+        host: "hooks.example",
+        has_token: true,
+        added: "2026-11-24T00:00:00.000Z",
+      },
+    ]);
+    expect(r.calls.at(-1)?.argv).toEqual(["fleet", "bridge", "wake-hooks"]);
+
+    const set = (await table["agent.wake-hook-set"].run({
+      address: "agent:felix",
+      url: "https://hooks.example/wake",
+      token: "hook-token-fixture",
+    })) as { hook: { address: string } };
+    expect(set.hook.address).toBe("agent:felix");
+    expect(r.calls.at(-1)?.argv).toEqual(["fleet", "bridge", "wake-hooks", "--set", "-"]);
+    expect(JSON.parse(r.calls.at(-1)?.stdin ?? "")).toEqual({
+      address: "agent:felix",
+      url: "https://hooks.example/wake",
+      token: "hook-token-fixture",
+    });
+    expect(
+      table["agent.wake-hook-set"].audit({
+        address: "agent:felix",
+        url: "https://hooks.example/wake",
+        token: "hook-token-fixture",
+      }),
+    ).toEqual({
+      address: "agent:felix",
+    });
+    expect(HOLDABLE.has("agent.wake-hook-set")).toBe(false);
+
+    const removed = (await table["agent.wake-hook-remove"].run({ address: "agent:felix" })) as { removed: boolean };
+    expect(removed.removed).toBe(true);
+    expect(r.calls.at(-1)?.argv).toEqual(["fleet", "bridge", "wake-hooks", "--remove", "--address", "agent:felix"]);
+    expect(HOLDABLE.has("agent.wake-hook-remove")).toBe(true);
+    expect(subjectOf("agent.wake-hook-remove", { address: "agent:felix" })).toBe("wake-hook:agent:felix");
+
+    // Bad shapes are refused before anything runs.
+    const calls = r.calls.length;
+    await expect(
+      table["agent.wake-hook-set"].run({ address: "drew", url: "https://hooks.example/wake" }),
+    ).rejects.toThrow(OpError);
+    await expect(
+      table["agent.wake-hook-set"].run({ address: "agent:felix", url: "http://hooks.example/wake" }),
+    ).rejects.toThrow(OpError);
+    await expect(table["agent.wake-hook-remove"].run({ address: "no way" })).rejects.toThrow(OpError);
+    expect(r.calls.length).toBe(calls);
+  });
+
   test("ranking an issue adds the new rank before it removes the others", async () => {
     const r = recorder((argv) =>
       argv.includes("repos/developing-today/code/issues/12279")
@@ -1304,14 +1606,17 @@ describe("operations", () => {
         max_attempts: 1000,
       },
     });
-    // The queue only takes priorities on its scale, and a more urgent
-    // rank never gets a later place than a less urgent one.
-    const scale = [10, 20, 30, 40, 50, 70, 90];
+    // The queue takes only priorities on the `fleet.queue` v1 profile
+    // steps, and each rank files at its band's exact profile value
+    // (#16858, #7030): expedite is the ratified 15 band — under
+    // critical (10), not tied with it — and `next` files at the
+    // ratified next-up band, 25.
+    const scale = [10, 15, 20, 25, 30, 40, 50, 70, 90];
     const order = (["expedite", "priority/critical", "now", "priority/high", "next", "none"] as const).map(
       (rank) => triagePacket("o/r", "q", 1, "t", rank, "2026-11-22T00:00:00Z").priority,
     );
     expect(order.every((p) => scale.includes(p))).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order).toEqual([15, 10, 20, 20, 25, 40]);
     expect(triagePacket("o/r", "q", 1, "x".repeat(400), "none", "t").title.length).toBe(180);
 
     // The issue exists either way: a failed enqueue is reported, not hidden and not thrown.
@@ -1553,6 +1858,7 @@ describe("HTTP surface", () => {
     const commit = "0123456789abcdef0123456789abcdef01234567";
     const tree = "89abcdef0123456789abcdef0123456789abcdef";
     expect(releaseSaid(`commit=${commit}\ntree=${tree}\n`)).toEqual({ commit, tree });
+    expect(releaseSaid(`commit=${commit}\ntree=${"A".repeat(40)}\n`)).toEqual({ commit, tree: null });
     expect(releaseSaid(`commit=${commit}\n`)).toEqual({ commit, tree: null });
     for (const text of [
       "",
@@ -1573,13 +1879,17 @@ describe("HTTP surface", () => {
     expect(await links.json()).toEqual(assetLinks(CFG));
     expect(assetLinks(CFG)[0]).toMatchObject({ target: { package_name: "today.developing.pmconsole" } });
     expect(assetLinks({ androidPackage: "p", androidFingerprints: [] })).toEqual([]);
-    // The health check says which commit this console was started from,
-    // where it knows: install.sh waits for it to answer as the release
-    // it has just put into service.
-    expect(await (await handle(get("/console/health"), d)).json()).toEqual({ ok: true, version: null });
+    // Health reports identities attached to the running release; tree is
+    // sourced from immutable .release metadata, not inferred from commit.
+    expect(await (await handle(get("/console/health"), d)).json()).toEqual({ ok: true, version: null, tree: null });
     expect(
-      await (await handle(get("/console/health"), { ...d, self: { name: "amd", version: "0123456789ab" } })).json(),
-    ).toEqual({ ok: true, version: "0123456789ab" });
+      await (
+        await handle(get("/console/health"), {
+          ...d,
+          self: { name: "amd", version: "0123456789ab", tree: "a".repeat(40) },
+        })
+      ).json(),
+    ).toEqual({ ok: true, version: "0123456789ab", tree: "a".repeat(40) });
     for (const path of [
       "/console/",
       "/console/app.js",
@@ -2176,7 +2486,15 @@ describe("HTTP surface", () => {
         ? JSON.stringify({ number: 1, html_url: "u", merged: true, sha: "s", labels: [] })
         : argv[1] === "bridge" && argv[2] === "send"
           ? // A send's answer is its match report (#14375).
-            JSON.stringify({ batch: "b1", messages: [], unregistered: [], matched: 1, delivered: 1, recipients: ["lane-1"], remaining: 0 })
+            JSON.stringify({
+              batch: "b1",
+              messages: [],
+              unregistered: [],
+              matched: 1,
+              delivered: 1,
+              recipients: ["lane-1"],
+              remaining: 0,
+            })
           : "",
     );
     const d = deps("owner", r);

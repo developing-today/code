@@ -92,6 +92,11 @@ fn expanduser(p: &str) -> String {
     p.to_string()
 }
 
+enum SideStores<'a> {
+    Discover(Option<&'a str>),
+    Disabled,
+}
+
 pub struct LocalBackend {
     db_path: String,
     con: Mutex<Connection>,
@@ -120,16 +125,29 @@ impl LocalBackend {
         vec_table: &str,
         trunc: usize,
     ) -> Result<LocalBackend> {
+        Self::open(db_path, vec_table, trunc, SideStores::Discover(vecdb_arg))
+    }
+
+    /// Open exactly one read-only publish database for the loopback service.
+    /// Labels and vectors must come from this file. Other local corpora and
+    /// CLI vector-store environment variables are outside this service scope.
+    pub fn open_publish_file(db_path: &str, vec_table: &str) -> Result<LocalBackend> {
+        Self::open(db_path, vec_table, 0, SideStores::Disabled)
+    }
+
+    fn open(
+        db_path: &str,
+        vec_table: &str,
+        trunc: usize,
+        side_stores: SideStores<'_>,
+    ) -> Result<LocalBackend> {
         if !Path::new(db_path).exists() {
             return Err(Error::fatal(format!(
                 "local backend: DB not found: {db_path}"
             )));
         }
-        let con = Connection::open_with_flags(
-            format!("file:{db_path}?mode=ro"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .map_err(|e| Error::backend(format!("local backend: open {db_path}: {e}")))?;
+        let con = Connection::open_with_flags(Path::new(db_path), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| Error::backend(format!("local backend: open {db_path}: {e}")))?;
         let mut be = LocalBackend {
             db_path: db_path.to_string(),
             con: Mutex::new(con),
@@ -143,9 +161,13 @@ impl LocalBackend {
             vec_sources: Vec::new(),
             matrix: Mutex::new(None),
         };
-        be.setup_views()?;
+        be.setup_views(matches!(side_stores, SideStores::Discover(_)))?;
         be.load_manifest_surface();
-        be.vec_sources = be.find_vec_sources(vecdb_arg)?;
+        be.vec_sources = match side_stores {
+            SideStores::Discover(vecdb_arg) => be.find_vec_sources(vecdb_arg)?,
+            SideStores::Disabled if be.tables("main")?.contains(vec_table) => vec![VecSource::Main],
+            SideStores::Disabled => Vec::new(),
+        };
         Ok(be)
     }
 
@@ -212,11 +234,12 @@ impl LocalBackend {
     }
 
     /// The Python's `_setup_views`.
-    fn setup_views(&mut self) -> Result<()> {
+    fn setup_views(&mut self, discover_side_stores: bool) -> Result<()> {
         let main_tables = self.tables("main")?;
         let mut aux: Option<String> = None;
-        if !main_tables.contains("session_labels")
-            || !self.cols("chunks", "main")?.contains("sensitivity")
+        if discover_side_stores
+            && (!main_tables.contains("session_labels")
+                || !self.cols("chunks", "main")?.contains("sensitivity"))
         {
             // Look for a publish copy beside the DB (newest first).
             let db_abs = std::fs::canonicalize(&self.db_path).unwrap_or_default();
@@ -609,6 +632,10 @@ impl SearchBackend for LocalBackend {
         "local"
     }
 
+    fn manifest(&self) -> crate::manifest::Manifest {
+        self.manifest.clone()
+    }
+
     fn vec_table(&self) -> &str {
         &self.vec_table
     }
@@ -622,6 +649,17 @@ impl SearchBackend for LocalBackend {
     }
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
+        // Corpus scoping (#16880) is enforced at shard selection in
+        // the fan-out; this single-store backend carries no
+        // per-corpus branch filter, so a scoped query fails closed
+        // here rather than serving unscoped results.
+        if !filters.corpora.is_empty() {
+            return Err(Error::fatal(
+                "corpus scoping is unavailable on the single-store backend: its branch \
+                 queries carry no per-corpus filter; corpus scopes are served by the \
+                 shard fan-out (#16880)",
+            ));
+        }
         let mut pools = BranchPools::default();
         if let Some(me) = &q.match_expr {
             let rows = self.execute(&fts_stmt(LOCAL_SHAPE, filters, me, q.pool))?;
@@ -638,7 +676,9 @@ impl SearchBackend for LocalBackend {
         if let Some(qvec) = &q.query_vector {
             let rows = self.execute(&local_allowed_stmt(LOCAL_SHAPE, filters))?;
             let allowed: HashSet<i64> = rows.iter().filter_map(|r| r.get_i64("cid")).collect();
-            let hits = self.vector_search(qvec, Some(&allowed), q.pool)?;
+            // #5774: shard_top_k / global_top_k bind the monolith's
+            // single-shard vector pool (see BranchQuery::vector_pool_limit).
+            let hits = self.vector_search(qvec, Some(&allowed), q.vector_pool_limit())?;
             pools.vector = hits
                 .into_iter()
                 .map(|(cid, sim)| BranchHit {
@@ -658,6 +698,14 @@ impl SearchBackend for LocalBackend {
         let args: Vec<Value> = ids.iter().map(|i| Value::Integer(*i)).collect();
         let rows = self.execute(&Stmt::new(sql, args))?;
         Ok(rows.iter().filter_map(detail_from_row).collect())
+    }
+
+    fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>> {
+        let rows = self.execute(&Stmt::new(
+            "SELECT id FROM chunks WHERE content_hash = ?1 ORDER BY id",
+            vec![Value::text(canonical_hash)],
+        ))?;
+        Ok(rows.iter().filter_map(|row| row.get_i64("id")).collect())
     }
 
     fn neighbors(&self, message_id: &str, chunk_idx: i64, n: i64) -> Result<Vec<NeighborRow>> {

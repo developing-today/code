@@ -1,0 +1,23 @@
+{
+  "pr": 1922,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1922",
+  "verdict": "audit:complete",
+  "spawning_issues": [1889],
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1889",
+  "reason": "The only changed file is subagent.ts, as required. Description adds directory inheritance; model/route inheritance with agent-configured-model precedence and explicit override; default depth5 and max_depth qualification; unprompted synthetic-turn completion/error delivery; and foreground/detached question-stall warning with record-and-continue guidance. The context hook additionally traverses parent/fork links, guards cycles and emits current depth/remaining nesting count; lookup failure safely omits the line. This implements all final acceptance bullets, not merely static default-depth wording.",
+  "acceptance_coverage": [
+    "Inheritance and precedence explicitly documented",
+    "Configured depth cap plus dynamic launching-session depth/remaining",
+    "Background success/error synthetic delivery without polling",
+    "Detached/foreground question-stall warning",
+    "Single required source-file scope"
+  ],
+  "test_evidence": "PR body and issue1889 final release note report17 targeted tests and typecheck passing; not rerun.",
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1922/files",
+    "https://github.com/developing-today-forks/opencode/issues/1889#issuecomment-6703848639"
+  ],
+  "remainder": [],
+  "uncertainty": "The earlier Desired text asks to confirm the actual effective child directory/model. This implementation explicitly says the result only confirms sessionID and documents the inheritance rule/agent override rather than returning concrete resolved values. Final acceptance criteria permit the description approach and specifically enumerate inheritance, so verdict is complete against final scope; parent may retain this narrower-vs-original-desire qualification. No new return-value functionality is claimed. No new dedicated dynamic-depth tests were included.",
+  "merge_commit_sha": "9c02ef62d1c8b91f54d2be7720c22f233e88860a"
+}

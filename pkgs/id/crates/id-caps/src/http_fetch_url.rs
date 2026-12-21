@@ -5,8 +5,92 @@
 //! every item here, so callers keep their `world_caps::` paths.
 
 use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
 
 use crate::world_caps::MAX_HTTP_FETCH_URL_BYTES;
+
+/// The most `http.fetch` sources one app may declare (#18746). A
+/// declaration is a disclosure surface, not a routing table: a
+/// program that needs more origins than this is asking an operator
+/// to review a directory, not a source set.
+pub const MAX_HTTP_FETCH_SOURCES: usize = 64;
+
+/// One source an app declares for `http.fetch` (#18746): the
+/// app-side half of the admission rule. The entry uses the operator
+/// allowlist's exact-match form — a host, optionally followed by
+/// `:port` — so the declared set and the allowlist intersect by the
+/// same [`http_fetch_entry_admits`] rule on both sides. The optional
+/// capture lifetime (world-clock milliseconds) states how long the
+/// app means a captured response to stay valid; it is disclosed on
+/// the grant notice (#18812) and enforced by `id-worlds` (#18888):
+/// a fetch of a URL whose standing capture is past its lifetime is
+/// refused with `http_fetch_capture_expired`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpFetchSource {
+    /// The declared entry: a host, optionally followed by `:port`,
+    /// in the allowlist's exact-match form.
+    pub entry: String,
+    /// How long a response captured from this source stays valid,
+    /// in milliseconds, if the app states one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_lifetime_ms: Option<u64>,
+}
+
+/// Check one declared `http.fetch` source entry (#18746) and return
+/// its canonical spelling: the normalized host, with `:port` when
+/// the entry names one. An entry is a host in the allowlist's form,
+/// never a URL: schemes, paths, credentials and wildcards are all
+/// refused, as is a port that is not a valid port number.
+///
+/// # Errors
+///
+/// Names the rule the entry breaks.
+pub fn validate_http_fetch_entry(entry: &str) -> Result<String> {
+    ensure!(
+        !entry.is_empty() && entry.len() <= MAX_HTTP_FETCH_URL_BYTES,
+        "http fetch source entry must be 1 to {MAX_HTTP_FETCH_URL_BYTES} bytes"
+    );
+    ensure!(
+        !entry.contains("://") && !entry.contains('/') && !entry.contains('@'),
+        "http fetch source entry must be a host with an optional port, not a url"
+    );
+    ensure!(
+        !entry.bytes().any(|byte| byte.is_ascii_whitespace()),
+        "http fetch source entry must not contain whitespace"
+    );
+    ensure!(
+        !entry.contains('*'),
+        "http fetch source entry must not contain a wildcard"
+    );
+    // A suffix on a hostname or bracketed IPv6 host declares a port:
+    // reject malformed declarations instead of silently admitting nothing.
+    // Do not mistake a colon inside a bare IPv6 spelling for a port.
+    if let Some((host, port)) = entry.rsplit_once(':') {
+        let host_shaped = host.ends_with(']') || !host.contains(':');
+        let port_shaped = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+        ensure!(
+            !host_shaped || (port_shaped && port.parse::<u16>().is_ok()),
+            "http fetch source entry port is not a valid port number"
+        );
+    }
+    let (host, port) = split_http_fetch_entry(entry);
+    let host = normalize_http_fetch_host(host);
+    ensure!(!host.is_empty(), "http fetch source entry must name a host");
+    Ok(match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
+}
+
+/// Whether one declared source (#18746) admits an `http.fetch` URL:
+/// the same exact-match rule the operator allowlist applies
+/// ([`http_fetch_entry_admits`]), so a fetch is admitted only when
+/// a declared source and an allowlist entry both admit it.
+#[must_use]
+pub fn http_fetch_source_admits(source: &HttpFetchSource, url: &str) -> bool {
+    http_fetch_entry_admits(&source.entry, url)
+}
 
 /// The canonical spelling of an `http.fetch` host for allowlist
 /// comparison: lowercase, with one trailing dot (the DNS root in

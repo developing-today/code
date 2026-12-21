@@ -1,5 +1,6 @@
 // #8864: read-only board-family projection over collector snapshots. No I/O.
 import { PROJECT_BOARDS } from "./board-registry.ts";
+import { esc } from "./esc.ts";
 import { isIsoDate, isRecord, isTimestampNotFuture } from "./validate.ts";
 
 export interface BoardEntry {
@@ -44,11 +45,15 @@ const nullableString = (v: unknown) => v === null || typeof v === "string";
 const dateValue = (v: unknown) =>
   v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && isIsoDate(v));
 export function isBoardSnapshot(v: unknown): v is BoardSnapshot {
+  return isBoardSnapshotAt(v, Date.now());
+}
+/** isBoardSnapshot with an explicit reference clock for `generatedAt`. */
+export function isBoardSnapshotAt(v: unknown, nowMs: number): v is BoardSnapshot {
   return (
     isRecord(v) &&
     (v.number === 4 || v.number === 5 || PROJECT_BOARDS.some((board) => board.url === v.url)) &&
     safeUrl(v.url) &&
-    isTimestampNotFuture(v.generatedAt) &&
+    isTimestampNotFuture(v.generatedAt, undefined, nowMs) &&
     Number.isInteger(v.totalItems) &&
     (v.totalItems as number) >= 0 &&
     Array.isArray(v.views) &&
@@ -144,13 +149,7 @@ export function boardFamilyPanels(snapshots: BoardSnapshot[]): BoardPanel[] {
     };
   });
 }
-const esc = (v: unknown) =>
-  String(v ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+
 export function renderDesignBoards(snapshots: BoardSnapshot[]): string {
   const panels = boardFamilyPanels(snapshots.filter(isBoardSnapshot));
   const card = (i: BoardEntry) =>

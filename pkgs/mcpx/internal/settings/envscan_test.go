@@ -102,12 +102,11 @@ func scanGoEnv(t *testing.T, root string) goEnvScan {
 			// of work on third-party code that reads no MCPX_ variable.
 			case ".git", "node_modules", "testdata", "vendor":
 				return fs.SkipDir
-			// Harnesses that run the mcpx binary rather than being part of
-			// it. They set MCPX_* for a daemon under test, which is the
-			// e2e harness's job done from a main package instead of a
-			// _test.go file -- the opposite direction from the contract,
-			// which is about what mcpx sets for children it starts.
-			case "conformance", "testsupport":
+			// Test harnesses that run the mcpx binary or isolate test
+			// processes rather than setting the environment of a child
+			// script. These writes belong to the harness, not the script
+			// environment contract.
+			case "conformance", "testsupport", "stateguard":
 				return fs.SkipDir
 			}
 			return nil
@@ -323,8 +322,11 @@ var (
 	// environment -- put(e, "MCPX_SESSION_ID", ...) -- unless it indexes
 	// something, in which case it is a lookup.
 	tsQuotedRE = regexp.MustCompile("\"(MCPX_[A-Z0-9_]+)\"|'(MCPX_[A-Z0-9_]+)'|`(MCPX_[A-Z0-9_]+)`")
+	// V2 session environment keys are written as unquoted object properties.
+	tsPropertySetRE = regexp.MustCompile(`\b(MCPX_[A-Z0-9_]+)\s*(?::|=)`)
 	// env.MCPX_FOO, process.env.MCPX_FOO, opts.env?.MCPX_FOO.
 	tsPropertyReadRE = regexp.MustCompile(`\benv\??\.(MCPX_[A-Z0-9_]+)`)
+	tsVariableDeclRE = regexp.MustCompile(`\b(?:const|let|var)\s+(MCPX_[A-Z0-9_]+)\b`)
 )
 
 // scanPluginEnv reads the plugin's TypeScript sources, not its tests or its
@@ -364,6 +366,19 @@ func scanPluginEnv(t *testing.T, root string) (sets, reads []envSite) {
 			}
 			for _, m := range tsPropertyReadRE.FindAllStringSubmatch(line, -1) {
 				reads = append(reads, envSite{name: m[1], file: rel, line: i + 1, how: "property"})
+			}
+			for _, m := range tsPropertySetRE.FindAllStringSubmatch(line, -1) {
+				declared := false
+				for _, d := range tsVariableDeclRE.FindAllStringSubmatch(line, -1) {
+					if d[1] == m[1] {
+						declared = true
+						break
+					}
+				}
+				if declared {
+					continue
+				}
+				sets = append(sets, envSite{name: m[1], file: rel, line: i + 1, how: "property set"})
 			}
 			for _, m := range tsQuotedRE.FindAllStringSubmatchIndex(line, -1) {
 				var n string

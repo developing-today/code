@@ -133,8 +133,7 @@ export interface GitHubCommentSurface {
  * same oversized threads. */
 export const MAX_COMMENT_PAGES = 10;
 
-/** One option of a project single-select field (the Status field
- * is the one the sync vocabulary sets). */
+/** One option of a project single-select field. */
 export interface ProjectFieldOption {
   id: string;
   name: string;
@@ -172,7 +171,8 @@ export interface GitHubProjectState {
 }
 
 /** The GitHub Projects seam for the sync door (#12591; design
- * §7.2): project-reconcile.sh's write set (item adds, Status sets)
+ * §7.2): project-reconcile.sh's write set (item adds, single-select
+ * field sets)
  * as typed surface calls executed over the rotation, replacing
  * per-call `gh project item-add` / `gh project item-edit`
  * invocations. Reads and writes alike go through the rotation's
@@ -333,13 +333,14 @@ export class FixtureGitHubWriter
   }
 
   /** Test seeding (not part of any door contract): record a
-   * project with a Status single-select field and, optionally,
-   * items already on it. Returns the recorded state snapshot. */
+   * project with a Status single-select field and optional extra
+   * single-select fields/items. Returns the recorded state snapshot. */
   seedProject(seed: {
     owner: string;
     number: number;
     projectId?: string;
     statusOptions?: string[];
+    singleSelectFields?: { name: string; options: string[] }[];
     items?: {
       repo: string;
       kind: "issue" | "pr";
@@ -351,11 +352,22 @@ export class FixtureGitHubWriter
       id: `opt_${seed.number}_${i}`,
       name,
     }));
+    const fields: ProjectSelectField[] = [
+      { id: `field_status_${seed.number}`, name: "Status", options },
+      ...(seed.singleSelectFields ?? []).map((field, fieldIndex) => ({
+        id: `field_${fieldIndex}_${seed.number}`,
+        name: field.name,
+        options: field.options.map((name, optionIndex) => ({
+          id: `opt_${fieldIndex}_${seed.number}_${optionIndex}`,
+          name,
+        })),
+      })),
+    ];
     const state: GitHubProjectState = {
       projectId: seed.projectId ?? `PVT_fixture_${seed.number}`,
       owner: seed.owner,
       number: seed.number,
-      fields: [{ id: `field_status_${seed.number}`, name: "Status", options }],
+      fields,
       items: (seed.items ?? []).map((item) => {
         this.projectItemCounter += 1;
         return {
@@ -451,6 +463,10 @@ interface CachedToken {
   expiresAtMs: number;
 }
 
+interface InstallationTokenRefusal {
+  refusalStatus: number;
+}
+
 /**
  * The hosted rotation point: creates issues/PRs with fleet App
  * installation tokens, failing over across the configured
@@ -505,7 +521,7 @@ export class AppRotationGitHubWriter
     return `${input}.${b64urlEncode(new Uint8Array(signature))}`;
   }
 
-  private async installationToken(installationId: number): Promise<string> {
+  private async installationToken(installationId: number): Promise<string | InstallationTokenRefusal> {
     const cached = this.tokens.get(installationId);
     if (cached && cached.expiresAtMs - this.now() > TOKEN_REFRESH_MARGIN_MS) {
       return cached.token;
@@ -520,24 +536,37 @@ export class AppRotationGitHubWriter
       },
     });
     if (res.status !== 201) {
+      const bodyText = await res.text().catch(() => "");
+      if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
+        return { refusalStatus: res.status };
+      }
       throw new FailClosed(
         502,
         "github_token_exchange_failed",
         `installation token exchange failed for installation ${installationId} (HTTP ${res.status})`,
       );
     }
-    const body = (await res.json()) as { token?: unknown; expires_at?: unknown };
-    if (typeof body.token !== "string" || typeof body.expires_at !== "string") {
+    let body: { token?: unknown; expires_at?: unknown };
+    try {
+      body = (await res.json()) as { token?: unknown; expires_at?: unknown };
+    } catch {
       throw new FailClosed(
         502,
         "github_token_exchange_failed",
         `installation token exchange returned a malformed body for installation ${installationId}`,
       );
     }
-    const expiresAtMs = Date.parse(body.expires_at);
+    const expiresAtMs = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;
+    if (typeof body.token !== "string" || body.token.trim() === "" || !Number.isFinite(expiresAtMs)) {
+      throw new FailClosed(
+        502,
+        "github_token_exchange_failed",
+        `installation token exchange returned a malformed body for installation ${installationId}`,
+      );
+    }
     this.tokens.set(installationId, {
       token: body.token,
-      expiresAtMs: Number.isNaN(expiresAtMs) ? 0 : expiresAtMs,
+      expiresAtMs,
     });
     return body.token;
   }
@@ -571,6 +600,10 @@ export class AppRotationGitHubWriter
     let lastStatus = 0;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        continue;
+      }
       const res = await this.fetchFn(`${GITHUB_API}${path}`, {
         method: "POST",
         headers: {
@@ -614,6 +647,10 @@ export class AppRotationGitHubWriter
     let lastStatus = 0;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        continue;
+      }
       const res = await this.fetchFn(url, {
         method: "GET",
         headers: {
@@ -735,6 +772,10 @@ export class AppRotationGitHubWriter
     let lastStatus = 0;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        continue;
+      }
       const res = await this.fetchFn(url, {
         method,
         headers: {
@@ -852,6 +893,10 @@ export class AppRotationGitHubWriter
     let lastStatus = 0;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        continue;
+      }
       const res = await this.fetchFn(`${GITHUB_API}/graphql`, {
         method: "POST",
         headers: {

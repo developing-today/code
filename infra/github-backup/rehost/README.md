@@ -37,6 +37,9 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   randomized delay on the laptop (after the 00:00 fetch, 01:30 R2
   bundles and 02:15 mirror sync; before the 04:10 freshness probe).
   Registry row in `doc/fleet-schedule-registry.md`.
+- **Credentials**: the publisher uses a dedicated Object Read & Write
+  R2 token scoped to `fleet-git-rehost` (`cloudflare.r2-rehost-*`). The
+  `supabase-backups` bundle token cannot write this bucket.
 - **Verification**: the freshness probe's `cloudflare_rehost`
   checker compares the HEAD oid in this Worker's live advertisement
   against the local mirror HEAD for each fleet repo — the copy is
@@ -65,8 +68,14 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
 
 ## Operations
 
-- Deploy the Worker: `worker/deploy.sh` (token from the vault by
-  name, via `pkgs/cf/wrangler-authed.py`). `--dry-run` validates.
+- Worker code deploys automatically from main when
+  `infra/github-backup/rehost/worker/` changes. The wrapper calls the
+  shared Cloudflare versions workflow, which stages at 0%, checks that
+  `/version` reports the merge SHA, and records the commit. Roll back by
+  dispatching `cf-worker-versions-release.yml` from main with
+  `worker=fleet-git-rehost`, `operation=rollback`, and the version id.
+- `worker/deploy.sh --dry-run` is available for local configuration
+  validation; direct production deploys from that script are disabled.
 - Publish once by hand (laptop, credentials via the wrapper):
   `systemd/run-rehost.sh`, or one repo:
   `python3 ../bin/rehost_publish.py --repo developing-today/fleet`.

@@ -440,15 +440,18 @@ test("installed, the worker has the app's own files, and one it cannot fetch doe
   expect(w.caches.kept()).toEqual([
     "/console/",
     "/console/app.js",
+    "/console/ask-options.js",
     "/console/charts.js",
     "/console/files.json",
     "/console/icon.svg",
     "/console/look.css",
     "/console/look.js",
     "/console/outbox.js",
+    "/console/pages/components.js",
     "/console/pages/index.js",
     "/console/pages/reports.js",
     "/console/pages/trends.js",
+    "/console/tailnet-fallback.js",
     "/console/themes.css",
     "/console/ui.js",
     "/icons/icon-192.png",
@@ -460,6 +463,25 @@ test("installed, the worker has the app's own files, and one it cannot fetch doe
   await w.caches.open("someone-elses");
   await w.fire("activate", {});
   expect(await w.caches.keys()).toEqual(["pm-console-v1", "someone-elses"]);
+});
+
+test("a new worker drops what an older build kept that this one no longer knows, and keeps the rest", async () => {
+  const w = worker([], { net: served });
+  await w.fire("install", {});
+  // A file an older build kept that the list no longer names, put
+  // there the way that build would have put it.
+  const cache = await w.caches.open("pm-console-v1");
+  await cache.put("/console/dropped.js", new Response("old code", { status: 200 }));
+  // And one of the app's reads, kept as reads are kept.
+  const read = w.get("/console/api/queue");
+  expect((await read.given)?.status).toBe(200);
+  await read.settled();
+  await w.fire("activate", {});
+  const kept = w.caches.kept();
+  expect(kept).not.toContain("/console/dropped.js");
+  expect(kept).toContain("/console/api/queue");
+  expect(kept).toContain("/console/");
+  expect(kept).toContain("/console/app.js");
 });
 
 test("the app opens with no connection, from the page as it was last fetched", async () => {
@@ -478,9 +500,16 @@ test("the app opens with no connection, from the page as it was last fetched", a
   await w.get("/console/app.js").settled();
   w.state.net = down;
   expect(await (await w.get("/console/app.js").given)?.text()).toBe("code");
-  // With nothing kept, no connection is no answer: the browser says so.
+  // With nothing kept and no connection, the page is the worker's own
+  // offline page: it says what happened, and it is not kept as though
+  // it were the app. A read in the same state is still no answer: the
+  // app answers for those itself.
   const bare = worker([], { net: down });
-  await expect(bare.get("/console/", { mode: "navigate" }).given).rejects.toThrow("Failed to fetch");
+  const offline = await bare.get("/console/", { mode: "navigate" }).given;
+  expect(offline?.status).toBe(503);
+  expect(await offline?.text()).toContain("No connection");
+  expect(bare.caches.kept()).toEqual([]);
+  await expect(bare.get("/console/api/queue").given).rejects.toThrow("Failed to fetch");
   // A way to the sign-in page is passed on, not answered from the copy:
   // the owner has to be able to sign in.
   w.state.net = () => new Response(null, { status: 302, headers: { location: "https://login.example/" } });
@@ -521,6 +550,70 @@ test("what the app read is kept, and shown with no connection, marked as the dev
   });
   // One area's copy is not another's.
   await expect(w.get("/console/api/roadmap?area=fleet").given).rejects.toThrow("Failed to fetch");
+});
+
+test("what the app read is kept sealed under the device key, and shown opened (#13501)", async () => {
+  const w = worker([], { net: () => json({ words: "the screen's own words" }, { etag: '"a"' }) });
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  (w.scope.PMOutbox as { deviceKey: unknown }).deviceKey = async () => key;
+  const live = await w.get("/console/api/doc/core").given;
+  // The network's answer goes to the app as it came: opened, unmarked as sealed.
+  expect(await live?.json()).toEqual({ words: "the screen's own words" });
+  expect(live?.headers.get("x-pm-sealed")).toBeNull();
+  await w.get("/console/api/doc/core").settled();
+  // At rest: the kept copy is marked sealed, and none of the words are in it.
+  const cache = await w.caches.open("pm-console-v1");
+  const raw = await cache.match("/console/api/doc/core");
+  expect(raw?.headers.get("x-pm-sealed")).toBe("1");
+  expect(raw?.headers.get("x-pm-iv")).toBeTruthy();
+  expect(await raw?.text()).not.toContain("screen's own words");
+  // Shown with no connection: opened whole, with what the app needs still on it.
+  w.state.net = down;
+  const kept = await w.get("/console/api/doc/core").given;
+  expect(await kept?.json()).toEqual({ words: "the screen's own words" });
+  expect([kept?.headers.get("x-pm-offline"), kept?.headers.get("x-pm-sealed"), kept?.headers.get("etag")]).toEqual([
+    "1",
+    null,
+    '"a"',
+  ]);
+  // A copy that will not open — tampered with in the store — is no
+  // copy: it is not misread, and the read fails as it would with none.
+  const tampered = new Response(new Uint8Array([7, 7, 7, 7]), {
+    headers: { "x-pm-sealed": "1", "x-pm-iv": raw?.headers.get("x-pm-iv") ?? "", "x-pm-kept-at": "1" },
+  });
+  await cache.put("/console/api/doc/core", tampered);
+  await expect(w.get("/console/api/doc/core").given).rejects.toThrow("Failed to fetch");
+});
+
+test("a copy kept before sealing still reads, and the app's own files are kept as they are", async () => {
+  const w = worker([], { net: () => json({ v: "plain" }) });
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  (w.scope.PMOutbox as { deviceKey: unknown }).deviceKey = async () => key;
+  // A read kept the old way, before this worker: plaintext in the cache.
+  const cache = await w.caches.open("pm-console-v1");
+  await cache.put(
+    "/console/api/doc/core",
+    new Response(JSON.stringify({ v: "kept before" }), {
+      headers: { "content-type": "application/json", "x-pm-kept-at": "123" },
+    }),
+  );
+  // One of the app's own files, fetched now: kept as it is, not sealed.
+  await w.get("/console/app.js").settled();
+  const file = await cache.match("/console/app.js");
+  expect(file?.headers.get("x-pm-sealed")).toBeNull();
+  w.state.net = down;
+  expect(await (await w.get("/console/api/doc/core").given)?.json()).toEqual({ v: "kept before" });
+  expect(await (await w.get("/console/app.js").given)?.text()).toBe(JSON.stringify({ v: "plain" }));
+});
+
+test("with no key to be had, what the app read is kept as it was, never lost for want of one", async () => {
+  const w = worker([], { net: () => json({ v: 1 }) });
+  (w.scope.PMOutbox as { deviceKey: unknown }).deviceKey = async () => null;
+  await w.get("/console/api/doc/core").settled();
+  const cache = await w.caches.open("pm-console-v1");
+  expect((await cache.match("/console/api/doc/core"))?.headers.get("x-pm-sealed")).toBeNull();
+  w.state.net = down;
+  expect(await (await w.get("/console/api/doc/core").given)?.json()).toEqual({ v: 1 });
 });
 
 test("an answer that says no is passed on as it is, never papered over with a copy", async () => {
@@ -688,15 +781,18 @@ test("asked to forget, the worker drops what the app read and keeps the app itse
     "/console/",
     "/console/app.css",
     "/console/app.js",
+    "/console/ask-options.js",
     "/console/charts.js",
     "/console/files.json",
     "/console/icon.svg",
     "/console/look.css",
     "/console/look.js",
     "/console/outbox.js",
+    "/console/pages/components.js",
     "/console/pages/index.js",
     "/console/pages/reports.js",
     "/console/pages/trends.js",
+    "/console/tailnet-fallback.js",
     "/console/themes.css",
     "/console/ui.js",
     "/icons/icon-192.png",
