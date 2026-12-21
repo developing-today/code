@@ -820,6 +820,38 @@ class SandboxVersionArgvTests(unittest.TestCase):
             )
             self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
 
+    def test_non_fleet_pins_come_from_bootstraps_authoritative_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bootstrap = root / "scripts" / "muse" / "bootstrap.sh"
+            bootstrap.parent.mkdir(parents=True)
+            bootstrap.write_text(
+                'FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-abc1234/fleet-x86_64-linux-musl}"\n'
+            )
+            rows = [
+                "binary\tversion\turl\tsha256\tformat\tversion_args",
+                f"tailscale\t1.104.7\thttps://example.test/tailscale.tgz\t{'a' * 64}\ttgz\t--version",
+                f"tailscaled\t1.104.7\thttps://example.test/tailscale.tgz\t{'a' * 64}\ttgz\t--version",
+                f"bws\t2.1.0\thttps://example.test/bws.zip\t{'b' * 64}\tzip\t--version",
+                f"restic\t0.20.0\thttps://example.test/restic.bz2\t{'c' * 64}\tbz2\tversion",
+                "op\t-\t-\t-\t-\t--version",
+            ]
+            (bootstrap.parent / "pinned-binaries.tsv").write_text(
+                "# comment ignored by bootstrap\n" + "\n".join(rows) + "\n"
+            )
+
+            pins = census.sandbox_pins(root)
+
+        self.assertEqual(
+            pins,
+            {
+                "fleet": "abc1234",
+                "tailscale": "1.104.7",
+                "bws": "2.1.0",
+                "restic": "0.20.0",
+            },
+        )
+
 
 class SnapshotBoundaryTests23977(unittest.TestCase):
     """#23977: output write unguarded; observe_workers ValueError
