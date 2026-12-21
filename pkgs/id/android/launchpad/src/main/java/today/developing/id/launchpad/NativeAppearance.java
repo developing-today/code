@@ -92,12 +92,13 @@ final class NativeAppearance {
     }
 
     static Palette resolvePalette(AppearanceChoice value, int uiMode) {
+        AppearanceChoice effective = value != null ? value : AppearanceChoice.DEFAULT;
         int night = uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return value.palette(night == Configuration.UI_MODE_NIGHT_YES);
+        return effective.palette(night == Configuration.UI_MODE_NIGHT_YES);
     }
 
     static int systemBarAppearance(Palette colors) {
-        return colors.light ? SYSTEM_BAR_MASK : 0;
+        return colors != null && colors.light ? SYSTEM_BAR_MASK : 0;
     }
 
     private static Palette palette(Activity host) {
@@ -109,6 +110,7 @@ final class NativeAppearance {
     }
 
     static void apply(Activity host) {
+        if (host == null) return;
         visible = new WeakReference<>(host);
         Palette colors = palette(host);
         View content = host.findViewById(android.R.id.content);
@@ -122,6 +124,7 @@ final class NativeAppearance {
     }
 
     static void applyRow(Activity host, View row) {
+        if (host == null || row == null) return;
         paint(row, palette(host));
     }
 
@@ -148,6 +151,7 @@ final class NativeAppearance {
     }
 
     private static Typeface face(String key, int style) {
+        if (key == null) return Typeface.defaultFromStyle(style);
         switch (key) {
             case "terminal": case "mono": return Typeface.create(Typeface.MONOSPACE, style);
             case "book": case "serif": return Typeface.create(Typeface.SERIF, style);
@@ -176,7 +180,7 @@ final class NativeAppearance {
             DisplayMetrics metrics = text.getResources().getDisplayMetrics();
             sp = Build.VERSION.SDK_INT >= 34
                     ? TypedValue.deriveDimension(TypedValue.COMPLEX_UNIT_SP, text.getTextSize(), metrics)
-                    : text.getTextSize() / metrics.scaledDensity;
+                    : (metrics.scaledDensity > 0f ? text.getTextSize() / metrics.scaledDensity : text.getTextSize());
             typeface = text.getTypeface();
             foreground = text.getCurrentTextColor();
             boolean label = !(text instanceof Button || text instanceof EditText);

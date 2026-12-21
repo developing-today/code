@@ -72,8 +72,10 @@ cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,co
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
 cp player/{boards,checklist,vault,replay}.css "$dest/player/"
+mkdir -p "$dest/player/locales/checklist"
+cp ../id/apps/checklist/locales/{catalogue.json,en-US.ftl,ar.example.ftl} "$dest/player/locales/checklist/"
 printf '%s\n' 'export { inspect } from "./src/run-evidence.mjs"' | node_modules/.bin/esbuild --bundle --format=esm --outfile="$dest/player/replay-inspect.mjs"
 if [[ -f player/replay-worker.mjs ]]; then
   cp player/replay-worker.mjs "$dest/player/"
