@@ -810,7 +810,7 @@ mod tests {
         assert_eq!(resolved.source, StackSource::Tier(StackTier::LocalOverride));
         assert_eq!(resolved.authority, "viewer-local");
         assert_eq!(resolved.target, LOCAL_TARGET);
-        assert_eq!(resolved.primary_candidate(), Some(&local_impl));
+        assert_eq!(resolved.primary_candidate(), Some(&local_bindings[0]));
     }
 
     /// Oracle: Unison-style pinned-hash build stays immutable at `v1` even when
