@@ -93,3 +93,8 @@ budget, even when they stop a visibility ray early.
 group budget for `scan_many` with the same validation and 16-observer
 limit. Each observer contributes its own cost even when their rays
 overlap; a valid empty group costs zero.
+
+`Fog.summarize_region(state, region)` tallies unseen, explored-only and
+visible cells in a nonempty half-open viewport. The rectangle must be
+wholly in bounds; it is not silently clipped. The supplied map is not
+changed and no observations or live vision are inferred.
