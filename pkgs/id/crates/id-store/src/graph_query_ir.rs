@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
+use id_core::canonical_cbor::{Value, decode_canonical, encode_canonical};
 use id_core::graph::cursor::{AssertionRef, Cursor, CursorError, Frontier, KeysetCursorV2};
 use id_core::graph::datalog::{DatalogError, DatalogLimits, Evaluation, Program, compile, evaluate_with_source};
 use id_core::graph::query::{
@@ -37,12 +38,21 @@ const SCOPE_DOMAIN: &str = "id graph query scope v1";
 const SECONDARY_SCOPE_DOMAIN: &str = "id graph secondary query scope v1";
 const JOIN_QUERY_DOMAIN: &str = "id graph join query ir v1";
 const JOIN_SCOPE_DOMAIN: &str = "id graph join scope v1";
+const SORT_QUERY_DOMAIN: &str = "id graph join sort query ir v1";
 const TYPE_TIME_DOMAIN: &str = "id graph type time ir v1";
 const AUTHOR_SEQ_DOMAIN: &str = "id graph author seq ir v1";
 const WILLOW_3D_DOMAIN: &str = "id graph willow 3d ir v1";
 
 const SOURCE_SEEK_EXCLUDED: u8 = 0;
 const SOURCE_SEEK_INCLUDED: u8 = 1;
+const SORTED_CURSOR_VERSION: u64 = 5;
+
+/// Default bounded cap on intermediate join rows (and sorted-mode buffer rows)
+/// evaluated by [`GraphJoinIR::execute`].
+pub const DEFAULT_MAX_INTERMEDIATE_ROWS: usize = 10_000;
+
+/// Hard ceiling callers cannot exceed when configuring [`GraphJoinIR::with_max_intermediate_rows`].
+pub const HARD_MAX_INTERMEDIATE_ROWS: usize = 100_000;
 
 /// A typed, single-pattern query lowered to the best available index order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +87,14 @@ pub enum QueryError {
         /// Index rows examined before stopping.
         scanned: u64,
     },
+    /// Evaluation produced more intermediate join rows (or sorted buffer rows)
+    /// than the configured bounded cap.
+    IntermediateRowsExceeded {
+        /// Intermediate or buffered rows observed before stopping.
+        rows: u64,
+        /// Configured cap that was exceeded.
+        limit: u64,
+    },
     /// The query or pattern shape is invalid.
     InvalidPattern(&'static str),
     /// A term or assertion payload could not be encoded or decoded.
@@ -95,6 +113,7 @@ impl QueryError {
             Self::CursorMismatch => "cursor_mismatch",
             Self::SnapshotChanged => "snapshot_changed",
             Self::BudgetExceeded { .. } => "budget_exceeded",
+            Self::IntermediateRowsExceeded { .. } => "intermediate_rows_exceeded",
             Self::InvalidPattern(_) => "invalid_pattern",
             Self::InvalidTermEncoding => "invalid_term_encoding",
             Self::Index(e) => e.class(),
@@ -113,6 +132,12 @@ impl std::fmt::Display for QueryError {
             Self::SnapshotChanged => f.write_str("graph index changed during query page"),
             Self::BudgetExceeded { scanned } => {
                 write!(f, "query stopped after {scanned} steps, over budget")
+            }
+            Self::IntermediateRowsExceeded { rows, limit } => {
+                write!(
+                    f,
+                    "query stopped after {rows} intermediate rows, exceeding cap of {limit}"
+                )
             }
             Self::InvalidPattern(why) => write!(f, "invalid query pattern: {why}"),
             Self::InvalidTermEncoding => f.write_str("term bytes failed canonical CBOR codec"),
@@ -1003,11 +1028,57 @@ struct CompiledJoinPattern {
     object: Option<Result<Vec<u8>, String>>,
 }
 
+/// Sort direction for explicit ordering on [`GraphJoinIR`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortDirection {
+    /// Ascending order over canonical CBOR term bytes.
+    Asc,
+    /// Descending order over canonical CBOR term bytes.
+    Desc,
+}
+
+impl SortDirection {
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Asc => 0,
+            Self::Desc => 1,
+        }
+    }
+}
+
+/// Optional deterministic sort specification for [`GraphJoinIR`].
+///
+/// Primary ordering compares the canonical CBOR bytes of `variable` in
+/// `direction`. Ties are broken deterministically in ascending order across
+/// all bound variables (`(variable_name, canonical_bytes)`) and finally across
+/// matched assertion identities `(graph, record, index, triple_digest)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct JoinSortSpec {
+    /// Bound variable name to sort by (primary sort key).
+    pub variable: String,
+    /// Sort direction for `variable`.
+    pub direction: SortDirection,
+}
+
+impl JoinSortSpec {
+    /// Constructs a new sort specification for `variable`.
+    #[must_use]
+    pub fn new(variable: impl Into<String>, direction: SortDirection) -> Self {
+        Self {
+            variable: variable.into(),
+            direction,
+        }
+    }
+}
+
 /// Multi-pattern conjunctive query lowered onto `GraphIndex` `SPO`/`POS`/`OSP` scans
 /// with `O(page)` tight-prefix DFS and `id-core` keyset [`Cursor`] seeking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphJoinIR {
     query: CoreQuery,
+    max_intermediate_rows: usize,
+    sort: Option<JoinSortSpec>,
 }
 
 impl GraphJoinIR {
@@ -1019,28 +1090,69 @@ impl GraphJoinIR {
     pub fn new(query: CoreQuery) -> Result<Self, QueryError> {
         if query.patterns.is_empty() { return Err(QueryError::InvalidPattern("a query needs a pattern")); }
         if query.patterns.len() > MAX_PATTERNS { return Err(QueryError::InvalidPattern("too many patterns")); }
-        if !query.projection.iter().all(|v| {
-            query.patterns.iter().any(|p| {
-                [&p.subject, &p.predicate, &p.object]
-                    .into_iter()
-                    .any(|pos| matches!(pos, Some(CoreTermPattern::Var(pv)) if pv == v))
-            })
-        }) {
+        if !query.projection.iter().all(|v| pattern_binds_var(&query.patterns, v.name())) {
             return Err(QueryError::InvalidPattern("projected variable is not in any pattern"));
         }
-        Ok(Self { query })
+        Ok(Self {
+            query,
+            max_intermediate_rows: DEFAULT_MAX_INTERMEDIATE_ROWS,
+            sort: None,
+        })
+    }
+
+    /// Sets the bounded cap on intermediate join rows (and sorted-mode buffer rows).
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::InvalidPattern`] when `max_rows` is zero or exceeds
+    /// [`HARD_MAX_INTERMEDIATE_ROWS`].
+    pub fn with_max_intermediate_rows(mut self, max_rows: usize) -> Result<Self, QueryError> {
+        if max_rows == 0 {
+            return Err(QueryError::InvalidPattern("max_intermediate_rows must be at least 1"));
+        }
+        if max_rows > HARD_MAX_INTERMEDIATE_ROWS {
+            return Err(QueryError::InvalidPattern("max_intermediate_rows exceeds hard cap"));
+        }
+        self.max_intermediate_rows = max_rows;
+        Ok(self)
+    }
+
+    /// Configures an explicit deterministic sort over a bound variable.
+    ///
+    /// Sorted execution materializes matches in a bounded buffer capped at
+    /// [`Self::max_intermediate_rows`], sorts with deterministic tie-breaking
+    /// across all bound variables and assertion identities, and paginates with
+    /// a snapshot- and sort-bound cursor.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::InvalidPattern`] when `sort.variable` is not bound in any pattern.
+    pub fn with_sort(mut self, sort: JoinSortSpec) -> Result<Self, QueryError> {
+        if !pattern_binds_var(&self.query.patterns, &sort.variable) {
+            return Err(QueryError::InvalidPattern("sort variable is not in any pattern"));
+        }
+        self.sort = Some(sort);
+        Ok(self)
     }
 
     /// Underlying [`id_core::graph::query::Query`].
     #[must_use]
     pub const fn query(&self) -> &CoreQuery { &self.query }
 
+    /// Configured bounded cap on intermediate join rows (and sorted-mode buffer rows).
+    #[must_use]
+    pub const fn max_intermediate_rows(&self) -> usize { self.max_intermediate_rows }
+
+    /// Configured optional deterministic sort specification.
+    #[must_use]
+    pub const fn sort(&self) -> Option<&JoinSortSpec> { self.sort.as_ref() }
+
     /// Executes one bounded page against `index` under `policy` and `profile`.
     ///
     /// # Errors
     ///
     /// [`QueryError`] on invalid limits, unauthorized graphs, expired/mismatched cursors,
-    /// step-budget exceedance, or term/index failure.
+    /// step-budget or intermediate-row exceedance, or term/index failure.
     pub fn execute(&self, index: &GraphIndex, policy: &dyn GraphReadPolicy, profile: &Profile) -> Result<CoreQueryPage, QueryError> {
         let limit_u32 = self.query.limit.unwrap_or(profile.page_default);
         if limit_u32 == 0 || limit_u32 > profile.row_ceiling {
@@ -1062,6 +1174,25 @@ impl GraphJoinIR {
         let scope = core_scope_hash(&readable);
         let digest = self.query.digest();
         let policy_epoch = policy.authority_generation();
+        let max_intermediate = u64::try_from(self.max_intermediate_rows).unwrap_or(u64::MAX);
+
+        if let Some(sort) = &self.sort {
+            return self.execute_sorted(
+                &session,
+                &compiled,
+                &proj,
+                &readable,
+                policy,
+                frontier,
+                scope,
+                digest,
+                policy_epoch,
+                limit,
+                profile.max_steps,
+                max_intermediate,
+                sort,
+            );
+        }
 
         let resume_bounds: Option<Vec<([u8; 32], Vec<u8>)>> = match &self.query.cursor {
             Some(cursor) => {
@@ -1099,7 +1230,8 @@ impl GraphJoinIR {
         let (mut rows, mut chosen, mut cost) = (Vec::with_capacity((limit + 1).min(128)), Vec::with_capacity(compiled.len()), ScanCost::default());
         let mut last_refs: Vec<Vec<(AssertionRef, [u8; 32])>> = Vec::with_capacity((limit + 1).min(128));
         let mut bindings = BTreeMap::new();
-        let _ = dfs_join(&session, &compiled, &proj, &readable, policy, resume_bounds.as_deref(), 0, resume_bounds.is_some(), &mut bindings, &mut chosen, &mut rows, &mut last_refs, limit, profile.max_steps, &mut cost)?;
+        let mut intermediate_rows = 0_u64;
+        let _ = dfs_join(&session, &compiled, &proj, &readable, policy, resume_bounds.as_deref(), 0, resume_bounds.is_some(), &mut bindings, &mut chosen, &mut rows, &mut last_refs, limit, profile.max_steps, max_intermediate, &mut intermediate_rows, &mut cost)?;
         let more = rows.len() > limit;
         if more { rows.truncate(limit); last_refs.truncate(limit); }
         let next_cursor = if more {
@@ -1131,6 +1263,186 @@ impl GraphJoinIR {
             snapshot: frontier,
         })
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_sorted(
+        &self,
+        session: &GraphReadSession<'_>,
+        compiled: &[CompiledJoinPattern],
+        proj: &[String],
+        readable: &[[u8; 32]],
+        policy: &dyn GraphReadPolicy,
+        frontier: Frontier,
+        scope: [u8; 32],
+        base_digest: [u8; 32],
+        policy_epoch: u64,
+        limit: usize,
+        max_steps: u64,
+        max_intermediate: u64,
+        sort: &JoinSortSpec,
+    ) -> Result<CoreQueryPage, QueryError> {
+        let sort_digest = sorted_query_digest(base_digest, sort);
+        let after_count = match &self.query.cursor {
+            Some(cursor) => {
+                decode_sorted_cursor(cursor.as_bytes(), sort_digest, frontier, policy_epoch, scope)?
+            }
+            None => 0,
+        };
+
+        let mut candidates = Vec::new();
+        let mut chosen = Vec::with_capacity(compiled.len());
+        let mut bindings = BTreeMap::new();
+        let mut cost = ScanCost::default();
+        let mut intermediate_rows = 0_u64;
+        dfs_join_collect(
+            session,
+            compiled,
+            proj,
+            readable,
+            policy,
+            0,
+            &mut bindings,
+            &mut chosen,
+            &mut candidates,
+            self.max_intermediate_rows,
+            max_steps,
+            max_intermediate,
+            &mut intermediate_rows,
+            &mut cost,
+            &sort.variable,
+        )?;
+
+        candidates.sort_by(|a, b| {
+            let primary = match sort.direction {
+                SortDirection::Asc => a.sort_key.cmp(&b.sort_key),
+                SortDirection::Desc => b.sort_key.cmp(&a.sort_key),
+            };
+            primary
+                .then_with(|| a.all_bindings.cmp(&b.all_bindings))
+                .then_with(|| a.matched_key.cmp(&b.matched_key))
+        });
+
+        let start = usize::try_from(after_count).map_err(|_| QueryError::CursorMismatch)?;
+        if self.query.cursor.is_some() && start >= candidates.len() {
+            return Err(QueryError::CursorMismatch);
+        }
+        let end = start.saturating_add(limit).min(candidates.len());
+        let more = end < candidates.len();
+        let rows: Vec<CoreRow> = candidates
+            .into_iter()
+            .skip(start)
+            .take(end.saturating_sub(start))
+            .map(|c| c.row)
+            .collect();
+        let next_cursor = if more {
+            let next_after = u64::try_from(end).map_err(|_| QueryError::CursorMismatch)?;
+            Some(encode_sorted_cursor(
+                frontier,
+                sort_digest,
+                policy_epoch,
+                scope,
+                next_after,
+            )?)
+        } else {
+            None
+        };
+        Ok(CoreQueryPage {
+            complete: !more,
+            cost: id_core::graph::query::Cost {
+                scanned: cost.scanned_rows,
+                returned: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            },
+            rows,
+            next_cursor,
+            snapshot: frontier,
+        })
+    }
+}
+
+fn pattern_binds_var(patterns: &[CoreTriplePattern], name: &str) -> bool {
+    patterns.iter().any(|p| {
+        [&p.subject, &p.predicate, &p.object]
+            .into_iter()
+            .any(|pos| matches!(pos, Some(CoreTermPattern::Var(pv)) if pv.name() == name))
+    })
+}
+
+fn sorted_query_digest(base_digest: [u8; 32], sort: &JoinSortSpec) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(SORT_QUERY_DOMAIN);
+    hasher.update(&base_digest);
+    let var_bytes = sort.variable.as_bytes();
+    hasher.update(&(var_bytes.len() as u64).to_be_bytes());
+    hasher.update(var_bytes);
+    hasher.update(&[sort.direction.tag()]);
+    *hasher.finalize().as_bytes()
+}
+
+fn encode_sorted_cursor(
+    frontier: Frontier,
+    sort_digest: [u8; 32],
+    policy_epoch: u64,
+    scope: [u8; 32],
+    after_count: u64,
+) -> Result<Cursor, QueryError> {
+    let bytes = encode_canonical(&Value::Array(vec![
+        Value::UInt(SORTED_CURSOR_VERSION),
+        Value::Bytes(frontier.0.to_vec()),
+        Value::Bytes(sort_digest.to_vec()),
+        Value::UInt(policy_epoch),
+        Value::Bytes(scope.to_vec()),
+        Value::UInt(after_count),
+    ]))
+    .map_err(|_| QueryError::InvalidTermEncoding)?;
+    Ok(Cursor::from_bytes(bytes))
+}
+
+fn decode_bytes32(value: &Value) -> Result<[u8; 32], QueryError> {
+    let Value::Bytes(bytes) = value else {
+        return Err(QueryError::CursorMismatch);
+    };
+    bytes.as_slice().try_into().map_err(|_| QueryError::CursorMismatch)
+}
+
+fn decode_sorted_cursor(
+    bytes: &[u8],
+    expected_sort_digest: [u8; 32],
+    expected_frontier: Frontier,
+    expected_policy_epoch: u64,
+    expected_scope: [u8; 32],
+) -> Result<u64, QueryError> {
+    let Value::Array(items) = decode_canonical(bytes).map_err(|_| QueryError::CursorMismatch)?
+    else {
+        return Err(QueryError::CursorMismatch);
+    };
+    if items.len() != 6 || items[0] != Value::UInt(SORTED_CURSOR_VERSION) {
+        return Err(QueryError::CursorMismatch);
+    }
+    let frontier = decode_bytes32(&items[1])?;
+    let sort_digest = decode_bytes32(&items[2])?;
+    let Value::UInt(policy_epoch) = items[3] else {
+        return Err(QueryError::CursorMismatch);
+    };
+    let scope = decode_bytes32(&items[4])?;
+    let Value::UInt(after_count) = items[5] else {
+        return Err(QueryError::CursorMismatch);
+    };
+    if after_count == 0 || sort_digest != expected_sort_digest {
+        return Err(QueryError::CursorMismatch);
+    }
+    if frontier != expected_frontier.0
+        || policy_epoch != expected_policy_epoch
+        || scope != expected_scope
+    {
+        return Err(QueryError::CursorExpired);
+    }
+    Ok(after_count)
+}
+
+struct SortedCandidate {
+    sort_key: Vec<u8>,
+    all_bindings: BTreeMap<String, Vec<u8>>,
+    matched_key: Vec<([u8; 32], [u8; 32], u32, [u8; 32])>,
+    row: CoreRow,
 }
 
 fn compile_join_pattern(p: &CoreTriplePattern) -> Result<CompiledJoinPattern, QueryError> {
@@ -1208,7 +1520,8 @@ fn dfs_join(
     session: &GraphReadSession<'_>, patterns: &[CompiledJoinPattern], projection: &[String],
     readable: &[[u8; 32]], policy: &dyn GraphReadPolicy, resume_bounds: Option<&[([u8; 32], Vec<u8>)]>,
     depth: usize, tight: bool, bindings: &mut BTreeMap<String, Vec<u8>>, chosen: &mut Vec<IndexedTriple>,
-    out: &mut Vec<CoreRow>, out_refs: &mut Vec<Vec<(AssertionRef, [u8; 32])>>, limit: usize, max_steps: u64, cost: &mut ScanCost,
+    out: &mut Vec<CoreRow>, out_refs: &mut Vec<Vec<(AssertionRef, [u8; 32])>>, limit: usize, max_steps: u64,
+    max_intermediate: u64, intermediate_rows: &mut u64, cost: &mut ScanCost,
 ) -> Result<bool, QueryError> {
     if depth == patterns.len() {
         let values = projection.iter().map(|n| CoreTerm::from_bytes(&bindings[n]).map_err(|_| QueryError::InvalidTermEncoding)).collect::<Result<Vec<_>, _>>()?;
@@ -1264,9 +1577,18 @@ fn dfs_join(
                 inserted.clear();
                 let matched = bind_join_pattern_undo(pattern, &triple, bindings, &mut inserted);
                 if matched {
+                    if !is_last {
+                        *intermediate_rows = intermediate_rows.saturating_add(1);
+                        if *intermediate_rows > max_intermediate {
+                            return Err(QueryError::IntermediateRowsExceeded {
+                                rows: *intermediate_rows,
+                                limit: max_intermediate,
+                            });
+                        }
+                    }
                     let child_tight = bound_key == Some(raw_key.as_slice());
                     chosen.push(triple);
-                    let res = dfs_join(session, patterns, projection, readable, policy, resume_bounds, depth + 1, child_tight, bindings, chosen, out, out_refs, limit, max_steps, cost);
+                    let res = dfs_join(session, patterns, projection, readable, policy, resume_bounds, depth + 1, child_tight, bindings, chosen, out, out_refs, limit, max_steps, max_intermediate, intermediate_rows, cost);
                     chosen.pop();
                     for key in inserted.drain(..) {
                         bindings.remove(&key);
@@ -1283,6 +1605,170 @@ fn dfs_join(
         }
     }
     Ok(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dfs_join_collect(
+    session: &GraphReadSession<'_>,
+    patterns: &[CompiledJoinPattern],
+    projection: &[String],
+    readable: &[[u8; 32]],
+    policy: &dyn GraphReadPolicy,
+    depth: usize,
+    bindings: &mut BTreeMap<String, Vec<u8>>,
+    chosen: &mut Vec<IndexedTriple>,
+    out: &mut Vec<SortedCandidate>,
+    max_candidates: usize,
+    max_steps: u64,
+    max_intermediate: u64,
+    intermediate_rows: &mut u64,
+    cost: &mut ScanCost,
+    sort_var: &str,
+) -> Result<(), QueryError> {
+    if depth == patterns.len() {
+        if out.len() >= max_candidates {
+            return Err(QueryError::IntermediateRowsExceeded {
+                rows: u64::try_from(out.len()).unwrap_or(u64::MAX).saturating_add(1),
+                limit: max_intermediate,
+            });
+        }
+        let sort_key = bindings
+            .get(sort_var)
+            .cloned()
+            .ok_or(QueryError::InvalidPattern("sort variable is not in any pattern"))?;
+        let values = projection
+            .iter()
+            .map(|n| {
+                let bytes = bindings
+                    .get(n)
+                    .ok_or(QueryError::InvalidPattern("projected variable is not in any pattern"))?;
+                CoreTerm::from_bytes(bytes).map_err(|_| QueryError::InvalidTermEncoding)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let matched = chosen
+            .iter()
+            .map(|t| Matched {
+                record: EnvelopeId::from_content_id(ContentId::new(
+                    HashProfile::RawBlake3_256,
+                    t.key.record,
+                )),
+                index: t.key.index,
+                source_record: None,
+            })
+            .collect();
+        let matched_key = chosen
+            .iter()
+            .map(|t| {
+                (
+                    t.graph,
+                    t.key.record,
+                    t.key.index,
+                    raw_triple_digest(&t.subject, &t.predicate, &t.object),
+                )
+            })
+            .collect();
+        out.push(SortedCandidate {
+            sort_key,
+            all_bindings: bindings.clone(),
+            matched_key,
+            row: CoreRow { values, matched },
+        });
+        return Ok(());
+    }
+    let pattern = &patterns[depth];
+    let single;
+    let graphs: &[[u8; 32]] = match pattern.graph {
+        Some(g) => {
+            if !policy.may_read(&LogicalGraphId::new(g)) {
+                return Ok(());
+            }
+            single = [g];
+            &single[..]
+        }
+        None => readable,
+    };
+    if graphs.is_empty() {
+        return Ok(());
+    }
+    let is_last = depth + 1 == patterns.len();
+
+    for &graph in graphs {
+        let (order, prefix) = plan(&pattern_for(pattern, graph, bindings));
+        let mut next_start: Option<Vec<u8>> = None;
+        let mut inserted: Vec<String> = Vec::with_capacity(3);
+        loop {
+            let lower = match next_start.as_deref() {
+                Some(lk) => Bound::Excluded(lk),
+                None => Bound::Included(prefix.as_slice()),
+            };
+            let rem = max_steps.saturating_sub(cost.scanned_rows);
+            let chunk_limit = usize::try_from(rem.saturating_add(1).clamp(1, 256)).unwrap_or(256);
+            let (pairs, more, seek_cost) = session.seek_after(order, &prefix, lower, chunk_limit)?;
+            let retracted_rows =
+                seek_cost.scanned_rows.saturating_sub(pairs.len() as u64 + u64::from(more));
+            cost.scanned_rows = cost.scanned_rows.saturating_add(retracted_rows);
+            cost.scanned_bytes = cost.scanned_bytes.saturating_add(seek_cost.scanned_bytes);
+            if cost.scanned_rows > max_steps {
+                return Err(QueryError::BudgetExceeded {
+                    scanned: cost.scanned_rows,
+                });
+            }
+            let last_key = pairs.last().map(|(k, _)| k.clone());
+            for (_, triple) in pairs {
+                cost.scanned_rows = cost.scanned_rows.saturating_add(1);
+                if cost.scanned_rows > max_steps {
+                    return Err(QueryError::BudgetExceeded {
+                        scanned: cost.scanned_rows,
+                    });
+                }
+                inserted.clear();
+                let matched = bind_join_pattern_undo(pattern, &triple, bindings, &mut inserted);
+                if matched {
+                    if !is_last {
+                        *intermediate_rows = intermediate_rows.saturating_add(1);
+                        if *intermediate_rows > max_intermediate {
+                            return Err(QueryError::IntermediateRowsExceeded {
+                                rows: *intermediate_rows,
+                                limit: max_intermediate,
+                            });
+                        }
+                    }
+                    chosen.push(triple);
+                    let res = dfs_join_collect(
+                        session,
+                        patterns,
+                        projection,
+                        readable,
+                        policy,
+                        depth + 1,
+                        bindings,
+                        chosen,
+                        out,
+                        max_candidates,
+                        max_steps,
+                        max_intermediate,
+                        intermediate_rows,
+                        cost,
+                        sort_var,
+                    );
+                    chosen.pop();
+                    for key in inserted.drain(..) {
+                        bindings.remove(&key);
+                    }
+                    res?;
+                } else {
+                    for key in inserted.drain(..) {
+                        bindings.remove(&key);
+                    }
+                }
+            }
+            if !more || last_key.is_none() {
+                break;
+            }
+            next_start = last_key;
+        }
+    }
+    Ok(())
 }
 
 /// Evaluates an [`id_core::graph::query::Query`] directly over [`GraphIndex`] using
@@ -1879,5 +2365,501 @@ mod regression_tests {
         drop(session);
         drop(index2);
         let _ = std::fs::remove_file(path2);
+    }
+
+    /// M8 (#27690): intermediate-row cap is separate from `profile.max_steps`,
+    /// rejects 0 and values above `HARD_MAX_INTERMEDIATE_ROWS`, and fails cleanly
+    /// with `IntermediateRowsExceeded` on the exact boundary.
+    ///
+    /// Oracle: exact count of matched non-final pattern rows (fanout tree).
+    #[test]
+    fn graph_join_ir_intermediate_row_cap_validation_and_exhaustion() {
+        let g1 = [7u8; 32];
+        let path = tmp_path("inter-cap");
+        let index = GraphIndex::open(&path).unwrap();
+        let mut rows = Vec::new();
+        // 5 nodes at depth 0: (r, p1, m_i), each linking to 3 leaves: (m_i, p2, l_ij)
+        for i in 0u8..5 {
+            rows.push(idx(i + 1, 0, g1, "r", "p1", &format!("m{i}")));
+            for j in 0u8..3 {
+                rows.push(idx(
+                    50 + i * 3 + j,
+                    0,
+                    g1,
+                    &format!("m{i}"),
+                    "p2",
+                    &format!("l{i}_{j}"),
+                ));
+            }
+        }
+        index.rebuild(rows).unwrap();
+
+        let a = Variable::new("a").unwrap();
+        let b = Variable::new("b").unwrap();
+        let q = CoreQuery {
+            patterns: vec![
+                TriplePattern {
+                    graph: Some(LogicalGraphId::new(g1)),
+                    subject: Some(TermPattern::Exact(term("r"))),
+                    predicate: Some(TermPattern::Exact(term("p1"))),
+                    object: Some(TermPattern::Var(a.clone())),
+                },
+                TriplePattern {
+                    graph: Some(LogicalGraphId::new(g1)),
+                    subject: Some(TermPattern::Var(a)),
+                    predicate: Some(TermPattern::Exact(term("p2"))),
+                    object: Some(TermPattern::Var(b.clone())),
+                },
+            ],
+            projection: vec![b],
+            limit: Some(100),
+            cursor: None,
+        };
+        let pol = Pol(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
+
+        // Bounds validation
+        assert!(matches!(
+            GraphJoinIR::new(q.clone())
+                .unwrap()
+                .with_max_intermediate_rows(0),
+            Err(QueryError::InvalidPattern(_))
+        ));
+        assert!(matches!(
+            GraphJoinIR::new(q.clone())
+                .unwrap()
+                .with_max_intermediate_rows(super::HARD_MAX_INTERMEDIATE_ROWS + 1),
+            Err(QueryError::InvalidPattern(_))
+        ));
+
+        // Exact boundary: 5 intermediate matches at depth 0; cap=5 succeeds, cap=4 fails.
+        let ok_page = GraphJoinIR::new(q.clone())
+            .unwrap()
+            .with_max_intermediate_rows(5)
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap();
+        assert_eq!(ok_page.rows.len(), 15);
+        assert!(ok_page.complete);
+
+        let err = GraphJoinIR::new(q)
+            .unwrap()
+            .with_max_intermediate_rows(4)
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL);
+        assert!(matches!(
+            err,
+            Err(QueryError::IntermediateRowsExceeded { rows: 5, limit: 4 })
+        ));
+        assert_eq!(err.unwrap_err().class(), "intermediate_rows_exceeded");
+
+        drop(index);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// M8 (#27690): sorted `GraphJoinIR` bounds its candidate buffer, rejects
+    /// unbound sort variables, breaks ties deterministically across all bound
+    /// variables (including unprojected ones), and isolates v5 cursors from
+    /// unsorted v3 cursors, sort changes, query changes, epochs, and mutations.
+    ///
+    /// Oracle: brute-force in-memory sorted reference rows.
+    #[test]
+    fn graph_join_ir_sorted_pagination_cap_and_cursor_isolation() {
+        let g1 = [9u8; 32];
+        let path = tmp_path("sorted-join");
+        let index = GraphIndex::open(&path).unwrap();
+        // (subject, score, tag) — duplicate scores force tie-breaking on subject & unprojected tag.
+        let data = [
+            ("s3", "20", "z"),
+            ("s1", "20", "b"),
+            ("s1", "20", "a"),
+            ("s4", "10", "m"),
+            ("s2", "30", "k"),
+            ("s5", "10", "a"),
+        ];
+        let mut triples = Vec::new();
+        for (i, (s, score, tag)) in data.iter().enumerate() {
+            let rec = (i as u8) + 1;
+            triples.push(idx(rec, 0, g1, s, "score", score));
+            triples.push(idx(rec, 1, g1, s, "tag", tag));
+        }
+        // Extra duplicate-free pairing note: above gives s1 two tags ("a","b") and two score assertions.
+        index.rebuild(triples).unwrap();
+
+        let s = Variable::new("s").unwrap();
+        let score = Variable::new("score").unwrap();
+        let tag = Variable::new("tag").unwrap();
+        let q = CoreQuery {
+            patterns: vec![
+                TriplePattern {
+                    graph: Some(LogicalGraphId::new(g1)),
+                    subject: Some(TermPattern::Var(s.clone())),
+                    predicate: Some(TermPattern::Exact(term("score"))),
+                    object: Some(TermPattern::Var(score)),
+                },
+                TriplePattern {
+                    graph: Some(LogicalGraphId::new(g1)),
+                    subject: Some(TermPattern::Var(s.clone())),
+                    predicate: Some(TermPattern::Exact(term("tag"))),
+                    object: Some(TermPattern::Var(tag)),
+                },
+            ],
+            // Intentionally omit `score` and `tag` from projection to prove full-binding tie-breaking.
+            projection: vec![s],
+            limit: Some(2),
+            cursor: None,
+        };
+        let pol = Pol(BTreeSet::from([g1]), 7, DisclosureProfile::LowDisclosure);
+
+        // Unbound sort variable rejected.
+        assert!(matches!(
+            GraphJoinIR::new(q.clone())
+                .unwrap()
+                .with_sort(super::JoinSortSpec::new("missing", super::SortDirection::Asc)),
+            Err(QueryError::InvalidPattern(_))
+        ));
+
+        // Expected oracle rows: join has 2 triples for s1's score × 2 tags = 4 rows for s1, + 4 others = 8 total.
+        let mut expected: Vec<(Vec<u8>, std::collections::BTreeMap<String, Vec<u8>>, [u8; 32], u32, [u8; 32], u32, String)> = Vec::new();
+        for (i1, (s1, sc1, _)) in data.iter().enumerate() {
+            for (i2, (s2, _, tg2)) in data.iter().enumerate() {
+                if s1 == s2 {
+                    let mut bm = std::collections::BTreeMap::new();
+                    bm.insert("s".to_owned(), term(s1).to_bytes().unwrap());
+                    bm.insert("score".to_owned(), term(sc1).to_bytes().unwrap());
+                    bm.insert("tag".to_owned(), term(tg2).to_bytes().unwrap());
+                    expected.push((
+                        term(sc1).to_bytes().unwrap(),
+                        bm,
+                        [(i1 as u8) + 1; 32],
+                        0,
+                        [(i2 as u8) + 1; 32],
+                        1,
+                        (*s1).to_owned(),
+                    ));
+                }
+            }
+        }
+        assert_eq!(expected.len(), 8);
+
+        // Buffer cap: cap=7 fails with IntermediateRowsExceeded, cap=8 succeeds.
+        let sort_desc = super::JoinSortSpec::new("score", super::SortDirection::Desc);
+        let cap_err = GraphJoinIR::new(q.clone())
+            .unwrap()
+            .with_sort(sort_desc.clone())
+            .unwrap()
+            .with_max_intermediate_rows(7)
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL);
+        assert!(matches!(
+            cap_err,
+            Err(QueryError::IntermediateRowsExceeded { .. })
+        ));
+
+        // Paginate Desc and Asc and compare against oracle.
+        for dir in [super::SortDirection::Asc, super::SortDirection::Desc] {
+            let mut oracle = expected.clone();
+            oracle.sort_by(|a, b| {
+                let p = match dir {
+                    super::SortDirection::Asc => a.0.cmp(&b.0),
+                    super::SortDirection::Desc => b.0.cmp(&a.0),
+                };
+                p.then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| (a.2, a.3, a.4, a.5).cmp(&(b.2, b.3, b.4, b.5)))
+            });
+            let oracle_vals: Vec<Term> = oracle.iter().map(|r| term(&r.6)).collect();
+
+            let spec = super::JoinSortSpec::new("score", dir);
+            let mut got = Vec::new();
+            let mut cur = None;
+            let mut first_cursor = None;
+            loop {
+                let mut qp = q.clone();
+                qp.cursor = cur;
+                let page = GraphJoinIR::new(qp)
+                    .unwrap()
+                    .with_sort(spec.clone())
+                    .unwrap()
+                    .with_max_intermediate_rows(8)
+                    .unwrap()
+                    .execute(&index, &pol, &Profile::INITIAL)
+                    .unwrap();
+                assert_eq!(page.complete, page.next_cursor.is_none());
+                got.extend(page.rows.into_iter().map(|r| r.values[0].clone()));
+                if first_cursor.is_none() {
+                    first_cursor.clone_from(&page.next_cursor);
+                }
+                match page.next_cursor {
+                    Some(c) => cur = Some(c),
+                    None => break,
+                }
+            }
+            assert_eq!(got, oracle_vals, "sorted pagination drifted for {dir:?}");
+
+            // Cursor isolation checks on first_cursor (v5).
+            let v5 = first_cursor.unwrap();
+            let mut q_with_v5 = q.clone();
+            q_with_v5.cursor = Some(v5.clone());
+
+            // v5 cursor refused by unsorted query.
+            assert!(matches!(
+                GraphJoinIR::new(q_with_v5.clone())
+                    .unwrap()
+                    .execute(&index, &pol, &Profile::INITIAL),
+                Err(QueryError::CursorMismatch)
+            ));
+
+            // v5 cursor refused when sort direction flips.
+            let other_dir = match dir {
+                super::SortDirection::Asc => super::SortDirection::Desc,
+                super::SortDirection::Desc => super::SortDirection::Asc,
+            };
+            assert!(matches!(
+                GraphJoinIR::new(q_with_v5.clone())
+                    .unwrap()
+                    .with_sort(super::JoinSortSpec::new("score", other_dir))
+                    .unwrap()
+                    .execute(&index, &pol, &Profile::INITIAL),
+                Err(QueryError::CursorMismatch)
+            ));
+
+            // v5 cursor refused when policy epoch changes.
+            let pol_bumped = Pol(BTreeSet::from([g1]), 8, DisclosureProfile::LowDisclosure);
+            assert!(matches!(
+                GraphJoinIR::new(q_with_v5)
+                    .unwrap()
+                    .with_sort(spec)
+                    .unwrap()
+                    .execute(&index, &pol_bumped, &Profile::INITIAL),
+                Err(QueryError::CursorExpired)
+            ));
+        }
+
+        // Unsorted v3 cursor refused by sorted query.
+        let v3 = GraphJoinIR::new(q.clone())
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap()
+            .next_cursor
+            .unwrap();
+        let mut q_with_v3 = q.clone();
+        q_with_v3.cursor = Some(v3);
+        assert!(matches!(
+            GraphJoinIR::new(q_with_v3)
+                .unwrap()
+                .with_sort(sort_desc.clone())
+                .unwrap()
+                .execute(&index, &pol, &Profile::INITIAL),
+            Err(QueryError::CursorMismatch)
+        ));
+
+        // Mutating index expires sorted v5 cursor.
+        let v5_before = GraphJoinIR::new(q.clone())
+            .unwrap()
+            .with_sort(sort_desc.clone())
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap()
+            .next_cursor
+            .unwrap();
+        let mut mutated = Vec::new();
+        mutated.push(idx(99, 0, g1, "s9", "score", "99"));
+        mutated.push(idx(99, 1, g1, "s9", "tag", "z"));
+        for (i, (s_v, sc_v, tg_v)) in data.iter().enumerate() {
+            let rec = (i as u8) + 1;
+            mutated.push(idx(rec, 0, g1, s_v, "score", sc_v));
+            mutated.push(idx(rec, 1, g1, s_v, "tag", tg_v));
+        }
+        index.rebuild(mutated).unwrap();
+        let mut q_stale = q;
+        q_stale.cursor = Some(v5_before);
+        assert!(matches!(
+            GraphJoinIR::new(q_stale)
+                .unwrap()
+                .with_sort(sort_desc)
+                .unwrap()
+                .execute(&index, &pol, &Profile::INITIAL),
+            Err(QueryError::CursorExpired)
+        ));
+
+        drop(index);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// M8 (#27690) regression test (Challenger w4_1): tampered v5 cursor with
+    /// `after_count == candidates.len()` (never legitimately emitted) must fail
+    /// closed with `CursorMismatch`, while an unpaged empty sorted query succeeds.
+    ///
+    /// Oracle: cursor emitter only sets `next_after = end` when `end < candidates.len()`.
+    #[test]
+    fn sorted_cursor_rejects_end_of_stream_after_count_and_allows_empty_unpaged() {
+        let g1 = [13u8; 32];
+        let path = tmp_path("sorted-eos-cursor");
+        let index = GraphIndex::open(&path).unwrap();
+        let triples = vec![
+            idx(1, 0, g1, "n1", "score", "10"),
+            idx(2, 0, g1, "n2", "score", "20"),
+            idx(3, 0, g1, "n3", "score", "30"),
+            idx(4, 0, g1, "n4", "score", "40"),
+        ];
+        index.rebuild(triples).unwrap();
+
+        let s = Variable::new("s").unwrap();
+        let score = Variable::new("score").unwrap();
+        let q = CoreQuery {
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("score"))),
+                object: Some(TermPattern::Var(score)),
+            }],
+            projection: vec![s.clone()],
+            limit: Some(2),
+            cursor: None,
+        };
+        let pol = Pol(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
+        let sort = super::JoinSortSpec::new("score", super::SortDirection::Asc);
+
+        let page1 = GraphJoinIR::new(q.clone())
+            .unwrap()
+            .with_sort(sort.clone())
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap();
+        assert_eq!(page1.rows.len(), 2);
+        let v5 = page1.next_cursor.expect("page 1 must emit cursor");
+
+        let Value::Array(base_items) = decode_canonical(v5.as_bytes()).unwrap() else {
+            panic!("expected canonical CBOR array for v5 cursor");
+        };
+        assert_eq!(base_items.len(), 6);
+        assert_eq!(base_items[5], Value::UInt(2));
+
+        // Tamper after_count to 0, 4 (== candidates.len()), and 5 (> candidates.len()).
+        for bad_after in [0u64, 4u64, 5u64] {
+            let mut items = base_items.clone();
+            items[5] = Value::UInt(bad_after);
+            let mut forged = q.clone();
+            forged.cursor = Some(Cursor::from_bytes(
+                encode_canonical(&Value::Array(items)).unwrap(),
+            ));
+            let err = GraphJoinIR::new(forged)
+                .unwrap()
+                .with_sort(sort.clone())
+                .unwrap()
+                .execute(&index, &pol, &Profile::INITIAL);
+            assert!(
+                matches!(err, Err(QueryError::CursorMismatch)),
+                "expected CursorMismatch for after_count={bad_after}, got {err:?}"
+            );
+        }
+
+        // Empty result set with cursor: None must still succeed with complete=true.
+        let empty_q = CoreQuery {
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("missing_pred"))),
+                object: Some(TermPattern::Var(Variable::new("o").unwrap())),
+            }],
+            projection: vec![s],
+            limit: Some(2),
+            cursor: None,
+        };
+        let empty_page = GraphJoinIR::new(empty_q)
+            .unwrap()
+            .with_sort(super::JoinSortSpec::new("o", super::SortDirection::Asc))
+            .unwrap()
+            .execute(&index, &pol, &Profile::INITIAL)
+            .unwrap();
+        assert!(empty_page.rows.is_empty());
+        assert!(empty_page.complete);
+        assert!(empty_page.next_cursor.is_none());
+
+        drop(index);
+        let _ = std::fs::remove_file(path);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 24,
+            failure_persistence: None,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        /// M8 (#27690) property test: sorted pagination across arbitrary graphs,
+        /// page sizes, and directions equals brute-force reference sorting with
+        /// zero duplicates or omissions.
+        ///
+        /// Oracle: in-memory reference nested-loop join sorted by `(dir(val), subj)`.
+        #[test]
+        fn prop_sorted_join_pagination_matches_reference(
+            items in proptest::collection::vec((0u8..8, 0u8..5), 1..16),
+            page_limit in 1u32..6,
+            desc in proptest::bool::ANY,
+        ) {
+            let g1 = [42u8; 32];
+            let path = tmp_path("prop-sort");
+            let index = GraphIndex::open(&path).unwrap();
+            let mut triples = Vec::with_capacity(items.len());
+            let mut expected = Vec::with_capacity(items.len());
+            for (i, (s_id, v_id)) in items.iter().enumerate() {
+                let s_str = format!("s{s_id}");
+                let v_str = format!("v{v_id}");
+                let mut rec = [0u8; 32];
+                rec[0..4].copy_from_slice(&(i as u32 + 1).to_be_bytes());
+                triples.push(IndexedTriple {
+                    key: AssertionKey { record: rec, index: 0 },
+                    graph: g1,
+                    subject: term(&s_str).to_bytes().unwrap(),
+                    predicate: term("p").to_bytes().unwrap(),
+                    object: term(&v_str).to_bytes().unwrap(),
+                });
+                expected.push((term(&v_str).to_bytes().unwrap(), term(&s_str).to_bytes().unwrap(), rec, s_str, v_str));
+            }
+            index.rebuild(triples).unwrap();
+            let dir = if desc { super::SortDirection::Desc } else { super::SortDirection::Asc };
+            expected.sort_by(|a, b| {
+                let p = if desc { b.0.cmp(&a.0) } else { a.0.cmp(&b.0) };
+                p.then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2))
+            });
+            let oracle: Vec<(Term, Term)> = expected.into_iter().map(|(_, _, _, s, v)| (term(&s), term(&v))).collect();
+
+            let s = Variable::new("s").unwrap();
+            let v = Variable::new("v").unwrap();
+            let q = CoreQuery {
+                patterns: vec![TriplePattern {
+                    graph: Some(LogicalGraphId::new(g1)),
+                    subject: Some(TermPattern::Var(s.clone())),
+                    predicate: Some(TermPattern::Exact(term("p"))),
+                    object: Some(TermPattern::Var(v.clone())),
+                }],
+                projection: vec![s, v],
+                limit: Some(page_limit),
+                cursor: None,
+            };
+            let pol = Pol(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
+            let spec = super::JoinSortSpec::new("v", dir);
+
+            let mut got = Vec::new();
+            let mut cur = None;
+            loop {
+                let mut qp = q.clone();
+                qp.cursor = cur;
+                let page = GraphJoinIR::new(qp)
+                    .unwrap()
+                    .with_sort(spec.clone())
+                    .unwrap()
+                    .execute(&index, &pol, &Profile::INITIAL)
+                    .unwrap();
+                got.extend(page.rows.into_iter().map(|r| (r.values[0].clone(), r.values[1].clone())));
+                match page.next_cursor {
+                    Some(c) => cur = Some(c),
+                    None => break,
+                }
+            }
+            drop(index);
+            let _ = std::fs::remove_file(path);
+            proptest::prop_assert_eq!(got, oracle);
+        }
     }
 }

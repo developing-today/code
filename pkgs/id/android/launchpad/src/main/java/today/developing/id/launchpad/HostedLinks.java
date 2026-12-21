@@ -71,19 +71,27 @@ final class HostedLinks {
         return null;
     }
 
-    static boolean resource(String value) {
-        URI uri = https(value);
+    private static boolean resourceUri(URI uri) {
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return false;
         String path = uri.getRawPath();
+        if (path == null) return false;
         return path.equals("/version") || path.equals("/.well-known/id-graph")
                 || (path.startsWith("/try/") && !path.contains("%")
                 && !path.contains("//") && !path.contains("/.") && !path.equals("/try/store/google.mjs"));
     }
 
-    static boolean page(String value) {
-        if (!resource(value)) return false;
-        String path = URI.create(value).getRawPath();
+    private static boolean pageUri(URI uri) {
+        if (!resourceUri(uri)) return false;
+        String path = uri.getRawPath();
         return PAGE.matcher(path).matches() || path.equals("/try/realms/hollow") || path.equals("/try/realms/expedition");
+    }
+
+    static boolean resource(String value) {
+        return resourceUri(https(value));
+    }
+
+    static boolean page(String value) {
+        return pageUri(https(value));
     }
 
     // Mirror starterResponse's directory redirects. Never guess a directory for an
@@ -92,11 +100,13 @@ final class HostedLinks {
         URI uri = https(value);
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return null;
         String path = uri.getRawPath();
+        if (path == null) return null;
         String route = path;
         if (path.isEmpty() || path.equals("/")) route = "/try/store/";
         else if (path.endsWith("/index.html")) route = path.substring(0, path.length() - "index.html".length());
         else if (DIR_ALIAS.matcher(path).matches()) route += "/";
-        String result = route.equals(path) ? value : Catalog.ORIGIN + route
+        if (route.equals(path)) return pageUri(uri) ? value : null;
+        String result = Catalog.ORIGIN + route
                 + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
                 + (uri.getRawFragment() == null ? "" : "#" + uri.getRawFragment());
         return page(result) ? result : null;
@@ -124,9 +134,8 @@ final class HostedLinks {
     private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]++");
 
     static boolean player(String url) {
-        if (!page(url)) return false;
-        URI uri = URI.create(url);
-        if (!"/try/player/".equals(uri.getRawPath())) return false;
+        URI uri = https(url);
+        if (!pageUri(uri) || !"/try/player/".equals(uri.getRawPath())) return false;
         try {
             Map<String, String> query = Catalog.parameters(uri);
             return query != null && Catalog.validId(query.get("app"));
@@ -136,7 +145,8 @@ final class HostedLinks {
     }
 
     static boolean accountPage(String url) {
-        return page(url) && "/try/store/".equals(URI.create(url).getRawPath()) && !handoff(url);
+        URI uri = https(url);
+        return pageUri(uri) && "/try/store/".equals(uri.getRawPath()) && !handoff(url);
     }
 
     static boolean google(String from, String to, boolean tap) {

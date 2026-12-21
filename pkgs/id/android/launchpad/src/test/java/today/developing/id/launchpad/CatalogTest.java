@@ -225,4 +225,17 @@ public class CatalogTest {
         assertFalse(Catalog.matches(hiddenChess, "", "Games"));
         assertFalse(Catalog.matches(thirdParty, "", "Games"));
     }
+
+    @Test public void nullInputsFailClosedAcrossCatalogHelpers() throws JSONException {
+        JSONObject chess = listing("chess");
+        assertFalse(Catalog.matches(null, "chess", "All"));
+        assertTrue(Catalog.matches(chess, null, null));
+        assertTrue(Catalog.matches(chess, "chess", null));
+        assertEquals("", Catalog.values(null, "platforms"));
+        assertEquals("", Catalog.values(chess, null));
+        assertNull(Catalog.discussion(null));
+        assertNull(Catalog.shared(null, Catalog.STORE + "?id=chess"));
+        assertThrows(JSONException.class, () -> Catalog.publicSnapshot(null, 0L));
+        assertThrows(JSONException.class, () -> Catalog.bundled(null));
+    }
 }
