@@ -92,3 +92,9 @@ start at tick zero and may have a final change at, but not after, the end.
 preserving silence. The first score's tempo stays active through the
 gap; at a shared tick the second opening tempo wins. Each tempo map must
 stay inside its own phrase, and the combined map has at most 128 entries.
+
+`Arrangement.clip(phrase, start, stop)` extracts a half-open tick
+window and rebases its start to zero. Notes crossing either boundary
+are shortened, edge and inner silence are kept, and invalid ranges or
+malformed input are refused. It clips a monophonic note timeline only;
+it does not transform a tempo map or play audio.
