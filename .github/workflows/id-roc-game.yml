@@ -274,6 +274,9 @@ jobs:
       - name: Harbor Hex tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
 
+      - name: Quiet March tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/quiet-march/program/main.roc
+
       - name: Hnefatafl rules-core oracles
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc
 
@@ -294,6 +297,9 @@ jobs:
 
       - name: Mancala tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mancala/program/main.roc
+
+      - name: Mirror Lasers deterministic model tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc
 
       - name: Go tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/go/program/main.roc
@@ -369,6 +375,15 @@ jobs:
 
       - name: Build Mancala to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/mancala/program/build.sh
+
+      - name: Build Mirror Lasers world to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
+
+      - name: Build Mirror Lasers web adapter to wasm
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
+
+      - name: Build Mirror Lasers stdio adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
 
       - name: Build Go to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/go/program/build.sh
@@ -512,6 +527,9 @@ jobs:
 
       - name: Verify compiled Study Cards Web and stdio hosts
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh
+
+      - name: Verify Stitch & Row Counter adapters and browser acceptance
+        run: nix develop ./pkgs/id --command bash -c 'bash pkgs/id/apps/stitch-row-counter/verify.sh && bash pkgs/id/apps/stitch-row-counter/verify-browser.sh'
 
       - name: Record the standalone web modules in the job summary
         run: |

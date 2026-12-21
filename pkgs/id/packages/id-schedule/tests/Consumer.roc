@@ -38,3 +38,21 @@ expect {
     status(Focus.position(plan, 5_270_399)) == (1, 31, 1)
     and status(Focus.position(plan, 5_270_400)) == (3, 0, 0)
 }
+
+expect {
+    plan = { work_seconds: 25, break_seconds: 5, blocks: 2 }
+    max_plan = { work_seconds: 86_400, break_seconds: 86_400, blocks: 31 }
+    match (
+        Focus.total_seconds(plan),
+        Focus.work_total_seconds(plan),
+        Focus.remaining_seconds(plan, 0),
+        Focus.remaining_seconds(plan, 30),
+        Focus.remaining_seconds(plan, 55),
+        Focus.remaining_seconds(plan, 18_446_744_073_709_551_615),
+        Focus.total_seconds(max_plan),
+        Focus.total_seconds({ work_seconds: 0, break_seconds: 5, blocks: 1 }),
+    ) {
+        (Ok(55), Ok(50), Ok(55), Ok(25), Ok(0), Ok(0), Ok(5_270_400), Err(Focus.Failure.InvalidWork)) => Bool.True
+        _ => Bool.False
+    }
+}

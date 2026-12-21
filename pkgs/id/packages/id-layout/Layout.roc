@@ -15,19 +15,6 @@ Rect : {
     height : U32,
 }
 
-EmbedMode := [Embed, Integrate].{
-    is_eq : EmbedMode, EmbedMode -> Bool
-    is_eq = |a, b| to_str(a) == to_str(b)
-
-    to_str : EmbedMode -> Str
-    to_str = |m| match m {
-        Embed => "embed"
-        Integrate => "integrate"
-    }
-
-    from_str : Str -> EmbedMode
-    from_str = |s| if s == "integrate" { Integrate } else { Embed }
-}
 
 SplitDir := [Vertical, Horizontal].{
     is_eq : SplitDir, SplitDir -> Bool
@@ -99,7 +86,7 @@ LeafData : {
     title : Str,
     min_w : U32,
     min_h : U32,
-    mode : EmbedMode,
+    mode : Layout.EmbedMode,
 }
 
 LayoutNode := [
@@ -154,7 +141,7 @@ ResolvedSlot : {
     app_id : Str,
     session_id : Str,
     title : Str,
-    mode : EmbedMode,
+    mode : Layout.EmbedMode,
     rect : Rect,
     active : Bool,
 }
@@ -175,6 +162,20 @@ JsonVal := [
 ]
 
 Layout := {}.{
+    EmbedMode := [Embed, Integrate].{
+        is_eq : EmbedMode, EmbedMode -> Bool
+        is_eq = |a, b| to_str(a) == to_str(b)
+
+        to_str : EmbedMode -> Str
+        to_str = |m| match m {
+            Embed => "embed"
+            Integrate => "integrate"
+        }
+
+        from_str : Str -> EmbedMode
+        from_str = |s| if s == "integrate" { Integrate } else { Embed }
+    }
+
     max_depth : U64
     max_depth = 64
 
@@ -672,6 +673,43 @@ Layout := {}.{
                 Err(_) => Err(NotFound)
             }
         }
+    }
+
+    ## Look up the first resolved slot matching `slot_id`.
+    find_slot : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
+    find_slot = |slots, slot_id| find_slot_loop(slots, slot_id, 0, List.len(slots))
+
+    find_slot_loop : List(ResolvedSlot), Str, U64, U64 -> Try(ResolvedSlot, [NotFound])
+    find_slot_loop = |slots, slot_id, idx, len| {
+        if idx >= len {
+            Err(NotFound)
+        } else {
+            match List.get(slots, idx) {
+                Ok(slot) =>
+                    if slot.slot_id == slot_id {
+                        Ok(slot)
+                    } else {
+                        find_slot_loop(slots, slot_id, idx + 1, len)
+                    }
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
+    ## Return only the active (visible) slots from a solved layout.
+    active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
+    active_slots = |slots| List.keep_if(slots, |s| s.active)
+
+    ## Sum the integer area (`width * height` in `U64`) of all active slots.
+    total_active_area : List(ResolvedSlot) -> U64
+    total_active_area = |slots| {
+        List.fold(slots, 0.U64, |acc, s| {
+            if s.active {
+                acc + s.rect.width.to_u64() * s.rect.height.to_u64()
+            } else {
+                acc
+            }
+        })
     }
 
     ## Collect every `LeafData` in deterministic pre-order traversal (including
@@ -1742,4 +1780,19 @@ expect match Layout.decode("{\"kind\":\"leaf\",\"slot_id\":\"\\uD83D\\u0041\"}")
 expect match Layout.decode("{\"kind\":\"leaf\",\"slot_id\":\"\\uD83D\\uDE80\"}") {
     Ok(Leaf(l)) => l.slot_id == "🚀"
     _ => Bool.False
+}
+
+# Slot query helpers: find_slot, active_slots, and total_active_area
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0.U32, y: 0.U32, width: 80.U32, height: 24.U32 })
+    active = Layout.active_slots(slots)
+    found = match Layout.find_slot(slots, "tab_2") {
+        Ok(s) => !s.active and s.rect.width == 0.U32
+        Err(_) => Bool.False
+    }
+    missing = match Layout.find_slot(slots, "no_such_slot") {
+        Err(NotFound) => Bool.True
+        Ok(_) => Bool.False
+    }
+    List.len(active) == 1 and Layout.total_active_area(slots) == 1840.U64 and found and missing
 }

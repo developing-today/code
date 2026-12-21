@@ -26,6 +26,7 @@
 
 #[cfg(feature = "generate")]
 pub mod generate;
+pub mod deploy_host;
 pub mod version_core;
 #[cfg(feature = "id")]
 pub mod id_key;

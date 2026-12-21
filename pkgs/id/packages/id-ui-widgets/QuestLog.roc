@@ -8,12 +8,20 @@ QuestLog := {}.{
         total_matches : U64, remaining : U64 }.{}
     Failure := [TooManyEntries, BadPageSize, BadEntry, DuplicateId].{}
 
+    ## Maximum total entries accepted by project.
+    max_entries : U64
+    max_entries = 256
+
+    ## Maximum rows returned in a single projected page.
+    max_page_size : U64
+    max_page_size = 64
+
     ## Keep caller order within pinned and unpinned groups. Counts cover
     ## visible entries irrespective of the filter, offset, or page size.
     project : List(Entry), Filter, U64, U64 -> Try(Page, Failure)
     project = |entries, filter, offset, limit| {
-        if List.len(entries) > 256 { Err(Failure.TooManyEntries) }
-        else if limit == 0 or limit > 64 { Err(Failure.BadPageSize) }
+        if List.len(entries) > max_entries { Err(Failure.TooManyEntries) }
+        else if limit == 0 or limit > max_page_size { Err(Failure.BadPageSize) }
         else {
             visible = List.keep_if(entries, |entry| match entry.status {
                 Status.Hidden => Bool.False
@@ -46,6 +54,22 @@ QuestLog := {}.{
             }
         }
     }
+
+    ## Whether additional matching quests exist beyond this page.
+    has_more : Page -> Bool
+    has_more = |page| page.remaining > 0
+
+    ## Total non-hidden quests across current and completed buckets.
+    visible_total : Page -> U64
+    visible_total = |page| page.current + page.completed
+
+    ## Whether the projected page contains no rows.
+    is_empty_page : Page -> Bool
+    is_empty_page = |page| List.is_empty(page.rows)
+
+    ## Whether an entry has at least one objective and all objectives are complete.
+    objectives_complete : Entry -> Bool
+    objectives_complete = |entry| entry.objectives_total > 0 and entry.objectives_done == entry.objectives_total
 }
 
 is_current : QuestLog.Status -> Bool
@@ -60,4 +84,32 @@ valid = |entry| {
     title_bytes = List.len(Str.to_utf8(entry.title))
     id_bytes > 0 and id_bytes <= 64 and title_bytes > 0 and title_bytes <= 160 and
         entry.objectives_total <= 99 and entry.objectives_done <= entry.objectives_total
+}
+
+expect {
+    entries = [
+        { id: "q0", title: "Secret", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 1 },
+        { id: "q1", title: "Main", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 1, objectives_total: 3 },
+        { id: "q2", title: "Pinned", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 2, objectives_total: 2 },
+        { id: "q3", title: "Old", status: QuestLog.Status.Done, pinned: Bool.False, objectives_done: 1, objectives_total: 1 },
+    ]
+    page1 = QuestLog.project(entries, QuestLog.Filter.Current, 0, 1) ?? crash "page1"
+    page2 = QuestLog.project(entries, QuestLog.Filter.Current, 1, 1) ?? crash "page2"
+    past = QuestLog.project(entries, QuestLog.Filter.Completed, 5, 2) ?? crash "past page"
+    first_id = match List.get(page1.rows, 0) {
+        Ok(e) => e.id
+        Err(_) => ""
+    }
+    first_done = match List.get(page1.rows, 0) {
+        Ok(e) => QuestLog.objectives_complete(e)
+        Err(_) => Bool.False
+    }
+    first_id == "q2"
+        and first_done
+        and QuestLog.has_more(page1)
+        and !QuestLog.has_more(page2)
+        and QuestLog.visible_total(page1) == 3
+        and page1.ready == 1
+        and QuestLog.is_empty_page(past)
+        and match QuestLog.project(entries, QuestLog.Filter.All, 0, 0) { Err(QuestLog.Failure.BadPageSize) => Bool.True, _ => Bool.False }
 }

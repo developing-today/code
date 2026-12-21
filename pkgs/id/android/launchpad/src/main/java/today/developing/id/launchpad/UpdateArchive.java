@@ -15,7 +15,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.function.IntConsumer;
 
@@ -62,13 +64,29 @@ final class UpdateArchive {
         return new File(directory, release.hash + ".apk");
     }
 
+    static boolean isCachedFile(File file, long expectedSize) {
+        return file != null && expectedSize > 0 && file.isFile() && file.length() == expectedSize;
+    }
+
+    static void moveIntoPlace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException fallback) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     boolean cached(UpdateRelease release) {
-        return apk(release).length() == release.size;
+        return release != null && isCachedFile(apk(release), release.size);
     }
 
     void prune() {
         File[] files = directory.listFiles();
-        if (files != null) for (File file : files) if (file.getName().endsWith(".apk")) file.delete();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isFile() && file.getName().endsWith(".apk")) file.delete();
+            }
+        }
     }
 
     private void check(UpdateRelease release, File file) throws IOException {
@@ -80,21 +98,25 @@ final class UpdateArchive {
     }
 
     void download(UpdateRelease release, IntConsumer progress) throws IOException {
+        if (release == null) throw new IOException("Missing release");
         File temp = File.createTempFile("launchpad-", ".apk", context.getCacheDir());
         try {
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 release.download(out, progress);
             }
             check(release, temp);
-            if (!directory.isDirectory() && !directory.mkdir()) throw new IOException("No update cache");
+            if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+                throw new IOException("No update cache");
+            }
             prune();
-            Files.move(temp.toPath(), apk(release).toPath(), StandardCopyOption.ATOMIC_MOVE);
+            moveIntoPlace(temp.toPath(), apk(release).toPath());
         } finally {
             temp.delete();
         }
     }
 
     Intent installer(UpdateRelease release) throws IOException {
+        if (release == null) throw new IOException("Missing release");
         File file = apk(release);
         try {
             try (FileInputStream in = new FileInputStream(file)) { release.verify(in, null, null); }

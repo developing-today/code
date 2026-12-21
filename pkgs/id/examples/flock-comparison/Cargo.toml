@@ -6,9 +6,6 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "Headless normalized Rapier and Avian measurements over the shared FLOCK1 trace"
 
-[workspace]
-resolver = "2"
-
 [dependencies]
 id-flock-rapier-replay = { path = "../flock-rapier-replay" }
 id-flock-avian = { path = "../flock-avian" }

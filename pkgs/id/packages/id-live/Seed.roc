@@ -36,6 +36,61 @@ Seed := {}.{
         }
     }
 
+    ## Rewind a PRNG stream back to its initial seed and zero draw count.
+    reset : State -> State
+    reset = |state| from_u64(state.initial)
+
+    ## Advance the stream by `count` draws without allocating intermediate results.
+    advance : State, U64 -> State
+    advance = |state, count| {
+        if count == 0 {
+            state
+        } else {
+            advance(next_u64(state).seed, count - 1)
+        }
+    }
+
+    ## Draw a deterministic boolean using the highest bit of the next xorshift64 word.
+    next_bool : State -> { seed : State, value : Bool }
+    next_bool = |state| {
+        stepped = next_u64(state)
+        { seed: stepped.seed, value: U64.shr_zf_wrap(stepped.value, 63) == 1 }
+    }
+
+    ## Draw an inclusive integer in [lo, hi] without wrapping bias where rejection succeeds.
+    range_u64 : State, U64, U64 -> Try({ seed : State, value : U64 }, [InvalidRange])
+    range_u64 = |state, lo, hi| {
+        if lo > hi {
+            Err(InvalidRange)
+        } else if lo == hi {
+            Ok({ seed: state, value: lo })
+        } else if lo == 0 and hi == 18446744073709551615 {
+            Ok(next_u64(state))
+        } else {
+            match bounded(state, hi - lo + 1) {
+                Ok(res) => Ok({ seed: res.seed, value: lo + res.value })
+                Err(_) => Err(InvalidRange)
+            }
+        }
+    }
+
+    ## Uniformly select one item from a non-empty list using the PRNG stream.
+    pick : State, List(a) -> Try({ seed : State, value : a }, [EmptyList])
+    pick = |state, items| {
+        len = List.len(items)
+        if len == 0 {
+            Err(EmptyList)
+        } else {
+            match bounded(state, len) {
+                Err(_) => Err(EmptyList)
+                Ok(res) => match List.get(items, res.value) {
+                    Ok(item) => Ok({ seed: res.seed, value: item })
+                    Err(_) => Err(EmptyList)
+                }
+            }
+        }
+    }
+
     ## Derive an independent deterministic stream from an existing seed and integer salt.
     split : State, U64 -> State
     split = |state, salt| {
@@ -241,3 +296,45 @@ skip_ws = |bytes, pos, n| {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+expect {
+    s0 = Seed.from_u64(0)
+    s0.initial == 0 and s0.current == Seed.recovery_seed and s0.draws == 0
+}
+expect {
+    s1 = Seed.advance(Seed.from_u64(42), 3)
+    s2 = Seed.next_u64(Seed.next_u64(Seed.next_u64(Seed.from_u64(42)).seed).seed).seed
+    s1.current == s2.current and s1.draws == 3 and Seed.reset(s1).draws == 0 and Seed.reset(s1).current == 42
+}
+expect {
+    res = Seed.next_bool(Seed.from_u64(99))
+    res.seed.draws == 1
+}
+expect match Seed.range_u64(Seed.from_u64(7), 10, 5) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+expect match Seed.range_u64(Seed.from_u64(7), 5, 5) {
+    Ok(res) => res.value == 5 and res.seed.draws == 0
+    _ => Bool.False
+}
+expect match Seed.range_u64(Seed.from_u64(7), 10, 20) {
+    Ok(res) => res.value >= 10 and res.value <= 20 and res.seed.draws >= 1
+    _ => Bool.False
+}
+expect match Seed.pick(Seed.from_u64(7), []) {
+    Err(EmptyList) => Bool.True
+    _ => Bool.False
+}
+expect match Seed.pick(Seed.from_u64(7), ["a", "b", "c"]) {
+    Ok(res) => (res.value == "a" or res.value == "b" or res.value == "c") and res.seed.draws >= 1
+    _ => Bool.False
+}
+expect match Seed.decode_json(Seed.encode_json(Seed.advance(Seed.from_u64(12345), 2))) {
+    Ok(decoded) => decoded.initial == 12345 and decoded.draws == 2
+    Err(_) => Bool.False
+}
+expect match Seed.decode_json("{\"initial\":1,\"current\":0,\"draws\":0}") {
+    Err(InvalidSeed) => Bool.True
+    _ => Bool.False
+}

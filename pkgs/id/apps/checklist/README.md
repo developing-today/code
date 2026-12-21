@@ -65,8 +65,12 @@ not a signed community identity. Only display strings are translatable. Protocol
 help stays protected, and item text, event IDs and action commands are not
 translated.
 
-This packages the inputs for both presenters. Verify the package via Fleet
-with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
+This packages the inputs for both presenters; the packaged Explorer browser
+player also loads these files for an explicit English or Arabic choice on the
+same Checklist release, falling back to English for missing messages while
+keeping guest records and commands language-neutral. Verify the package via
+Fleet with `cargo test --locked -p id-core --test checklist_catalogue` from
+`pkgs/id`.
 
 The browser presenter switches locale at runtime: choose **English** or
 **Arabic overlay (example)** in the web view (or send the `locale en` /

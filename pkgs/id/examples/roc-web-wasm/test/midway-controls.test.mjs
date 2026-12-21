@@ -5,7 +5,7 @@ import { midway, gameKey, gamepadEdges, watchControllers } from "../web/midway.m
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
   assert.ok(midway.size >= 38);
   assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,23);
-  assert.equal([...midway.values()].filter(g=>g.playhouse).length,42);
+  assert.equal([...midway.values()].filter(g=>g.playhouse).length,46);
   assert.ok(midway.has("loomdeep"));
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);

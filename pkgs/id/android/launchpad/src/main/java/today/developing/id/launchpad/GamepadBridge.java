@@ -60,6 +60,11 @@ public final class GamepadBridge {
         lastMotionState.clear();
     }
 
+    /** Evicts cached motion state for a single disconnected controller without affecting other devices. */
+    public void clearDeviceMotionCache(int deviceId) {
+        lastMotionState.remove(Integer.valueOf(deviceId));
+    }
+
     /** Returns the active stick deadzone in {@code [0, MAX_DEADZONE]}. */
     public float getDeadzone() {
         return deadzone;
@@ -286,6 +291,26 @@ public final class GamepadBridge {
         float scaled = (abs - dz) / (1f - dz);
         float result = clamped < 0f ? -scaled : scaled;
         return clamp(result, -1f, 1f);
+    }
+
+    /**
+     * Applies a 2D radial deadzone to a stick pair in {@code [-1, 1] x [-1, 1]},
+     * clamping magnitude to the unit circle and smoothly rescaling outside the deadzone.
+     */
+    public static float[] applyRadialDeadzone(float x, float y, float deadzone) {
+        if (!isFinite(x) || !isFinite(y)) return new float[]{0f, 0f};
+        float dz = clampDeadzone(deadzone);
+        float cx = clamp(x, -1f, 1f);
+        float cy = clamp(y, -1f, 1f);
+        double mag = Math.hypot(cx, cy);
+        if (mag <= dz || mag <= 0.0) return new float[]{0f, 0f};
+        double clampedMag = Math.min(mag, 1.0);
+        double scaledMag = (clampedMag - dz) / (1.0 - dz);
+        double scale = scaledMag / mag;
+        return new float[]{
+                clamp((float) (cx * scale), -1f, 1f),
+                clamp((float) (cy * scale), -1f, 1f)
+        };
     }
 
     /** Normalizes a bipolar axis assumed to span {@code [-1, 1]} with deadzone clamping. */
