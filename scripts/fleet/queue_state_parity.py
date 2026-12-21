@@ -287,6 +287,89 @@ def _task_ids_from_turso(rows: list[list[object]]) -> list[int]:
     return ids
 
 
+def _keys_from_d1(rows: list[dict[str, object]]) -> list[int]:
+    keys = [row.get("key") for row in rows]
+    if any(type(value) is not int for value in keys):
+        raise ParityError("D1 key query returned a malformed integer key")
+    return keys
+
+
+def _keys_from_turso(rows: list[list[object]]) -> list[int]:
+    keys: list[int] = []
+    for row in rows:
+        if len(row) != 1:
+            raise ParityError("Turso key query returned a malformed row")
+        try:
+            keys.append(int(row[0]))
+        except (TypeError, ValueError):
+            raise ParityError("Turso key query returned a malformed integer key") from None
+    return keys
+
+
+def _fetch_all_keys(
+    table: str,
+    column: str,
+    read_fn: Callable[[str], list[int]],
+    page_size: int = 5000,
+) -> list[int]:
+    if not IDENTIFIER.fullmatch(table) or not IDENTIFIER.fullmatch(column):
+        raise ParityError("key query identifier is invalid")
+    out: list[int] = []
+    after = 0
+    while True:
+        where = f" WHERE \"{column}\" > {after}" if after else ""
+        sql = (
+            f"SELECT \"{column}\" AS key FROM \"{table}\""
+            f"{where} ORDER BY \"{column}\" LIMIT {page_size}"
+        )
+        page = read_fn(sql)
+        if not page:
+            break
+        if out and page[0] <= out[-1]:
+            raise ParityError("key query pagination did not advance")
+        out.extend(page)
+        if len(page) < page_size:
+            break
+        after = page[-1]
+    return out
+
+
+def compare_ledger_identity(
+    d1_ledger_keys: list[int],
+    turso_ledger_keys: list[int],
+    d1_task_ids: list[int],
+    turso_task_ids: list[int],
+) -> dict[str, object]:
+    """Compare repo_task_lane_ledger task_id keys against tasks primary keys."""
+    for values in (d1_ledger_keys, turso_ledger_keys, d1_task_ids, turso_task_ids):
+        if any(type(value) is not int for value in values):
+            raise ParityError("key query returned a non-integer key")
+    d1_ledger, turso_ledger = set(d1_ledger_keys), set(turso_ledger_keys)
+    d1_tasks, turso_tasks = set(d1_task_ids), set(turso_task_ids)
+    if (
+        len(d1_ledger) != len(d1_ledger_keys)
+        or len(turso_ledger) != len(turso_ledger_keys)
+        or len(d1_tasks) != len(d1_task_ids)
+        or len(turso_tasks) != len(turso_task_ids)
+    ):
+        raise ParityError("key query returned a duplicate key")
+    d1_only = d1_ledger - turso_ledger
+    turso_only = turso_ledger - d1_ledger
+    return {
+        "table": "repo_task_lane_ledger",
+        "key": "task_id",
+        "d1_rows": len(d1_ledger),
+        "turso_rows": len(turso_ledger),
+        "shared_keys": len(d1_ledger & turso_ledger),
+        "d1_only_keys": len(d1_only),
+        "turso_only_keys": len(turso_only),
+        "d1_only_keys_on_d1_only_tasks": len(d1_only & (d1_tasks - turso_tasks)),
+        "d1_only_keys_on_tasks_present_in_turso": len(d1_only & turso_tasks),
+        "turso_only_keys_on_turso_only_tasks": len(turso_only & (turso_tasks - d1_tasks)),
+        "values_compared": False,
+    }
+
+
 def build_report(
     secret_get: Callable[[str], str] = _fetch_secret,
     post: Callable = _post_json,
@@ -315,11 +398,34 @@ def build_report(
     # Compare only the stable INTEGER PRIMARY KEY for tasks. This shows
     # whether count deltas are extra/missing identities without fetching
     # payloads or claiming column-level parity.
-    task_id_sql = "SELECT id FROM tasks ORDER BY id"
-    task_identity = compare_task_ids(
-        _task_ids_from_d1(_read_d1(task_id_sql, d1_token, post)),
-        _task_ids_from_turso(_read_turso(task_id_sql, turso_token, post)),
-    )
+    if "repo_task_lane_ledger" in d1_names and "repo_task_lane_ledger" in turso_names:
+        d1_task_ids = _fetch_all_keys(
+            "tasks", "id", lambda sql: _keys_from_d1(_read_d1(sql, d1_token, post))
+        )
+        turso_task_ids = _fetch_all_keys(
+            "tasks", "id", lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post))
+        )
+        task_identity = compare_task_ids(d1_task_ids, turso_task_ids)
+        d1_ledger_keys = _fetch_all_keys(
+            "repo_task_lane_ledger",
+            "task_id",
+            lambda sql: _keys_from_d1(_read_d1(sql, d1_token, post)),
+        )
+        turso_ledger_keys = _fetch_all_keys(
+            "repo_task_lane_ledger",
+            "task_id",
+            lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post)),
+        )
+        ledger_identity = compare_ledger_identity(
+            d1_ledger_keys, turso_ledger_keys, d1_task_ids, turso_task_ids
+        )
+    else:
+        task_id_sql = "SELECT id FROM tasks ORDER BY id"
+        task_identity = compare_task_ids(
+            _task_ids_from_d1(_read_d1(task_id_sql, d1_token, post)),
+            _task_ids_from_turso(_read_turso(task_id_sql, turso_token, post)),
+        )
+        ledger_identity = None
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -332,6 +438,7 @@ def build_report(
         "count_query_chunk": COUNT_QUERY_CHUNK,
         "comparison": comparison,
         "task_identity": task_identity,
+        "ledger_identity": ledger_identity,
         "summary": summary,
     }
 
