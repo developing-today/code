@@ -103,6 +103,11 @@ public class HostedLinksTest {
         assertFalse(HostedLinks.accountPage(HostedLinks.PROFILE));
         assertFalse(HostedLinks.accountPage(Catalog.STORE + "?android=" + DIGEST));
         assertTrue(HostedLinks.accountPage(Catalog.STORE + "?account=1"));
+        assertFalse(HostedLinks.accountPage(null));
+        assertFalse(HostedLinks.player(null));
+        assertNull(HostedLinks.canonical(null));
+        assertNull(HostedLinks.canonical("https:opaque-without-authority"));
+        assertEquals(Catalog.STORE, HostedLinks.canonical(Catalog.ORIGIN + "/try/store/index.html"));
     }
 
     @Test public void compactLinksGoOnlyToTheStoreConfirmationFragment() throws Exception {

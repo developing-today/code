@@ -22,7 +22,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
-import { installHold, installArcade, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
+import { installHold, installArcade, installThrust, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
@@ -157,7 +157,7 @@ function cyclePilot() {
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
-let cancelHold = () => {};
+let cancelHold = () => {}, caveThrust;
 let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
 let restoring = false;
 let replayActive = false;
@@ -568,6 +568,8 @@ function controls(kind) {
   // listeners and pointer owners before mounting the replacement deck.
   arcadeControls?.destroy();
   arcadeControls = undefined;
+  caveThrust?.destroy();
+  caveThrust = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
@@ -589,6 +591,12 @@ function controls(kind) {
     };
     return b;
   }));
+  if (id==="cave-copter") {
+    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
+      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
+      { mode: () => holdMode });
+    cancelHold=caveThrust?.cancel ?? (()=>{});
+  }
   syncRetryEmphasis();
   document.getElementById("hold-mode-toggle")?.remove();
   if (isHoldCapable(id) && allKeys.length) {
@@ -896,7 +904,7 @@ function input(text,repeating=false) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
-            ? text : gameKey(text);
+            ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
       // The practice shortcut for replay tests never drives a ranked human seat.
       if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
@@ -2387,7 +2395,7 @@ async function start() {
       },
     });
     cancelHold=pilot.cancel;
-  } else if (game || id === "sokoban") {
+  } else if ((game || id === "sokoban") && id !== "cave-copter") {
     cancelHold = installHold($("keys"),id,input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
       { mode: () => holdMode });

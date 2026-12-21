@@ -1691,6 +1691,7 @@
       "id": "mcpx.realsoftware.playwright-isolation",
       "paths": [
         "pkgs/mcpx/internal/e2e/real_playwright_test.go",
+        "pkgs/mcpx/internal/e2e/real_playwright_hover_test.go",
         "pkgs/mcpx/real-browser-servers.nix",
         "lib/default.nix",
         ".github/workflows/mcpx-realsoftware-nightly.yml"
@@ -1707,6 +1708,40 @@
         1990
       ],
       "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-type",
+      "paths": [
+        "pkgs/mcpx/internal/e2e/real_playwright_type_test.go"
+      ],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightType$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        1990
+      ],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page greeting visible in a real browser snapshot is the oracle for the browser_type tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-select-option",
+      "paths": [
+        "pkgs/mcpx/internal/e2e/real_playwright_select_option_test.go"
+      ],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightSelectOption$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page change-event result visible in a browser snapshot is the oracle for the browser_select_option tool leg."
     },
     {
       "id": "mcpx.realsoftware.playwright-press-key",
