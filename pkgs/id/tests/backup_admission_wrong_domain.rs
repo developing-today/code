@@ -119,7 +119,13 @@ fn cross_domain_upload_and_delete_envelopes_are_refused() {
     assert_eq!(err_up.stage(), "gate");
     assert!(store.record(&alice_pub).is_none());
 
-    let wrong_for_delete = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, del_msg.to_vec());
+    let wrong_for_delete = carrier(
+        BACKUP_UPLOAD_DOMAIN,
+        "alice",
+        11,
+        TENANT_A,
+        del_msg.to_vec(),
+    );
     let err_del = admission
         .admit_delete(
             &mut store,

@@ -102,11 +102,32 @@ fn backup_admission_admits_wire_roundtripped_upload_carrier_and_replays() {
     let decoded = Envelope::decode(&orig.canonical_bytes().unwrap()).unwrap();
 
     let first = admission
-        .admit_upload(&mut store, op("bk-wire-1"), &decoded, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-wire-1"),
+            &decoded,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
     let replay = admission
-        .admit_upload(&mut store, op("bk-wire-1"), &orig, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-wire-1"),
+            &orig,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
     assert!(matches!(first, BackupAdmissionOutcome::Committed { .. }));
-    assert!(matches!(replay, BackupAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        replay,
+        BackupAdmissionOutcome::AlreadyCommitted { .. }
+    ));
 }

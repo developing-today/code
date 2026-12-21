@@ -75,7 +75,6 @@
           buildWasmHost
           testSslCertFile
           ;
-        inherit (nixCommon) nativeBuildInputs;
 
         # Check derivations use focused tool closures instead of the full
         # development shell (which includes Playwright browsers, deployment
@@ -188,6 +187,13 @@
         bunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./web/bun.nix;
         };
+        # The pinned hook copies the cache out of the Nix store but keeps
+        # read-only directory modes. Bun needs to rename extracted entries
+        # inside scope directories (for example @shikijs) during installation.
+        # Change only copied directories, not the store or package files.
+        postBunSetInstallCacheDirPhase = ''
+          find "$BUN_INSTALL_CACHE_DIR" -type d -exec chmod u+w {} +
+        '';
         e2eBunDeps = bun2nixPkg.fetchBunDeps {
           bunNix = ./e2e/bun.nix;
         };
@@ -755,10 +761,8 @@
               test-hw-shell = mkCheck "test-hw-shell" "test-hw-shell";
               test-bevy-bridge = mkCheckCargoOnly "test-bevy-bridge" "test-bevy-bridge";
               test-bevy-presenter = mkCheckCargoOnly "test-bevy-presenter" "test-bevy-presenter";
-              # Rust example guests (#7904): plaza-sdk (examples/rust-world)
-              # and rust-counter (examples/rust-counter) are standalone
-              # crates outside the pkgs/id workspace, so no workspace test
-              # check ever ran their unit tests (9 + 2).
+              # Independently built Rust example suites, including the
+              # fixed-step Rapier replay slice for #22773.
               test-rust-examples = mkCheckCargoOnly "test-rust-examples" "test-rust-examples";
               # Rebuild the Rust counter guest from source and run the
               # sandbox tests against the rebuilt module (#7904) -- the
@@ -871,6 +875,7 @@
                 checkCommand = ''
                   cargo test --no-default-features --features sandbox,world --lib sandbox
                   cargo test --test toolchain_pin
+                  cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture
                 '';
                 extraNativeBuildInputs = [
                   pkgs.binaryen
@@ -1152,7 +1157,11 @@
                 buildPhase = ''
                   # Vendored upstream crates: do not reformat code we do not
                   # own (#702), matching the vendor/** exclude in treefmt.toml.
+                  # Byte-preserved fixture snapshots: their manifest pins
+                  # SHA-256s of the copied bytes (#23588) — reformatting
+                  # them would corrupt the fixture by design.
                   find . -name '*.rs' -not -path '*/target/*' -not -path './vendor/*' \
+                    -not -path './preservation/*' \
                     -exec rustfmt --check --edition 2024 {} +
                 '';
                 installPhase = ''
@@ -1352,7 +1361,7 @@
                   rocCompiler
                 ];
                 buildArgs = {
-                  inherit bunDeps;
+                  inherit bunDeps postBunSetInstallCacheDirPhase;
                   bunRoot = "web";
                   bunInstallFlags = [ "--linker=hoisted" ];
                   dontUseBunBuild = true;
@@ -1401,7 +1410,7 @@
                 ];
 
                 # bun2nix: offline web dependency installation
-                inherit bunDeps;
+                inherit bunDeps postBunSetInstallCacheDirPhase;
                 bunRoot = "web";
                 bunInstallFlags = [ "--linker=hoisted" ];
                 dontUseBunBuild = true;

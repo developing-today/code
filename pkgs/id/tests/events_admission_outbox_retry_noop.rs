@@ -7,8 +7,7 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -16,9 +15,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::EventStore;
-use id::events_admission::{
-    EVENTS_DOMAIN, EventsAdmission, 
-};
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -55,7 +52,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,12 +108,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -133,7 +138,9 @@ fn events_admission_retry_outbox_after_clean_delivery_is_noop() {
 
     let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    let _ = admission.admit(&mut store, op("ev-rn-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+    let _ = admission
+        .admit(&mut store, op("ev-rn-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 
     let remaining = admission.pipeline().retry_outbox().unwrap();

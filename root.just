@@ -223,6 +223,14 @@ stage-docs-all *args:
 # NixOS System
 # =============================================================================
 
+# Reuse the local darwin-nix Python controller, without a circular flake input
+[group('darwin')]
+[positional-arguments]
+mac-switch *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec python3 -I scripts/mac-switch.py "$@"
+
 # Rebuild and switch NixOS configuration
 [group('nixos')]
 switch:
@@ -244,6 +252,20 @@ rebuild:
 [group('mail')]
 id-mail-deploy *args:
     nix run .#id-mail-deploy -- {{args}}
+
+# =============================================================================
+# Identity module generated app forwards
+# =============================================================================
+
+# Run the identity module crash-safety gate through its module justfile.
+[group('id')]
+crash-gate:
+    just --justfile pkgs/id/justfile crash-gate
+
+# Run one identity test shard through its module justfile.
+[group('id')]
+test-shard-sandbox SHARD COUNT:
+    just --justfile pkgs/id/justfile test-shard-sandbox {{SHARD}} {{COUNT}}
 
 # =============================================================================
 # pkarr Worker

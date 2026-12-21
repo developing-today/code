@@ -1,0 +1,561 @@
+{
+  "node": "v24.24.0",
+  "sqlite": "3.54.1",
+  "os": "linux",
+  "arch": "x64",
+  "parallelism": 4,
+  "workload": {
+    "seed": 32768,
+    "singles": 512,
+    "groups": 192,
+    "groupSize": 32,
+    "rounds": 4,
+    "fts": true,
+    "walAutoCheckpoint": 4096,
+    "journal": "WAL",
+    "synchronous": "FULL",
+    "readers": 2,
+    "limit": 25,
+    "scope": "Local graphResponse, synthetic admission, live indexes, bounded reverse reads against a fixed seed. No network or hosted D1.",
+    "triggers": ["blobs_fts_ai", "objects_fts_ai", "post_context_fts_ai"]
+  },
+  "population": [
+    {
+      "name": "hot",
+      "actorEvents": 6544,
+      "matchingEvents": 6544
+    },
+    {
+      "name": "tail",
+      "actorEvents": 119,
+      "matchingEvents": 119
+    },
+    {
+      "name": "dense",
+      "actorEvents": 6544,
+      "matchingEvents": 1645
+    },
+    {
+      "name": "sparse",
+      "actorEvents": 6544,
+      "matchingEvents": 32
+    },
+    {
+      "name": "absent",
+      "actorEvents": 6544,
+      "matchingEvents": 0
+    }
+  ],
+  "seedCounts": {
+    "events": 32768,
+    "post_context": 32768,
+    "objects": 131136,
+    "blobs": 65600,
+    "publication_actions": 32768,
+    "publication_refs": 65536
+  },
+  "seal": {
+    "elapsedMs": 873.5019949999987,
+    "bytes": 19066880
+  },
+  "plans": {
+    "primary_hot": [
+      "CO-ROUTINE page",
+      "SEARCH events USING COVERING INDEX event_actor (actor=? AND seq>? AND seq<?)",
+      "SCAN page",
+      "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+      "SEARCH o USING INDEX sqlite_autoindex_objects_1 (id=?) LEFT-JOIN",
+      "SEARCH b USING INDEX sqlite_autoindex_blobs_1 (hash=?) LEFT-JOIN"
+    ],
+    "primary_sparse": [
+      "CO-ROUTINE progress",
+      "MATERIALIZE candidates",
+      "SEARCH events USING COVERING INDEX event_actor (actor=? AND seq>? AND seq<?)",
+      "SCAN candidates",
+      "SCALAR SUBQUERY 2",
+      "SCAN candidates",
+      "MATERIALIZE matched",
+      "CO-ROUTINE page",
+      "SCAN candidates",
+      "SCAN page",
+      "SEARCH x USING COVERING INDEX by_target (target=? AND seq=? AND rowid=?)",
+      "SCAN progress",
+      "SCAN matched LEFT-JOIN",
+      "SEARCH e USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+      "SEARCH o USING INDEX sqlite_autoindex_objects_1 (id=?) LEFT-JOIN",
+      "SEARCH b USING INDEX sqlite_autoindex_blobs_1 (hash=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sealed_hot": ["SEARCH events USING INDEX event_actor (actor=? AND seq>? AND seq<?)"],
+    "sealed_sparse": [
+      "CO-ROUTINE progress",
+      "MATERIALIZE candidates",
+      "SEARCH events USING COVERING INDEX event_actor (actor=? AND seq>? AND seq<?)",
+      "SCAN candidates",
+      "SCALAR SUBQUERY 2",
+      "SCAN candidates",
+      "MATERIALIZE matched",
+      "CO-ROUTINE page",
+      "SCAN candidates",
+      "SCAN page",
+      "SEARCH x USING COVERING INDEX by_target (target=? AND seq=? AND rowid=?)",
+      "SCAN progress",
+      "SCAN matched LEFT-JOIN",
+      "SEARCH e USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ]
+  },
+  "isolated": {
+    "threads": [
+      {
+        "cycles": 1024,
+        "elapsedMs": 2699.3497570000036
+      }
+    ],
+    "reads": {
+      "primary_hot": {
+        "n": 1024,
+        "p50Ms": 0.4825300000011339,
+        "p95Ms": 0.6424800000022515,
+        "p99Ms": 0.8867929999978514,
+        "maxMs": 3.7064989999998943,
+        "over1Ms": 4,
+        "over10Ms": 0
+      },
+      "sealed_hot": {
+        "n": 1024,
+        "p50Ms": 0.08987200000410667,
+        "p95Ms": 0.12157399999705376,
+        "p99Ms": 0.31088699999963865,
+        "maxMs": 0.6444460000057006,
+        "over1Ms": 0,
+        "over10Ms": 0
+      },
+      "primary_tail": {
+        "n": 1024,
+        "p50Ms": 0.3696420000051148,
+        "p95Ms": 0.6322119999967981,
+        "p99Ms": 0.8382320000018808,
+        "maxMs": 1.741519999995944,
+        "over1Ms": 4,
+        "over10Ms": 0
+      },
+      "sealed_tail": {
+        "n": 1024,
+        "p50Ms": 0.08566900000005262,
+        "p95Ms": 0.2033720000035828,
+        "p99Ms": 0.5422539999999572,
+        "maxMs": 0.6418699999994715,
+        "over1Ms": 0,
+        "over10Ms": 0
+      },
+      "primary_dense": {
+        "n": 1024,
+        "p50Ms": 0.5841529999961494,
+        "p95Ms": 0.8516620000009425,
+        "p99Ms": 1.1507570000030682,
+        "maxMs": 1.5664010000036797,
+        "over1Ms": 24,
+        "over10Ms": 0
+      },
+      "sealed_dense": {
+        "n": 1024,
+        "p50Ms": 0.23030199999629986,
+        "p95Ms": 0.41012799999589333,
+        "p99Ms": 0.7477710000021034,
+        "maxMs": 0.8304360000038287,
+        "over1Ms": 0,
+        "over10Ms": 0
+      },
+      "primary_sparse": {
+        "n": 1024,
+        "p50Ms": 0.1878599999981816,
+        "p95Ms": 0.24911399999837158,
+        "p99Ms": 0.3458639999953448,
+        "maxMs": 0.9262069999967935,
+        "over1Ms": 0,
+        "over10Ms": 0
+      },
+      "sealed_sparse": {
+        "n": 1024,
+        "p50Ms": 0.1612119999990682,
+        "p95Ms": 0.21534399999654852,
+        "p99Ms": 0.49421799999981886,
+        "maxMs": 0.7585089999993215,
+        "over1Ms": 0,
+        "over10Ms": 0
+      },
+      "primary_absent": {
+        "n": 1024,
+        "p50Ms": 0.13284199999907287,
+        "p95Ms": 0.15544299999601208,
+        "p99Ms": 0.20916800000122748,
+        "maxMs": 0.7179249999971944,
+        "over1Ms": 0,
+        "over10Ms": 0
+      },
+      "sealed_absent": {
+        "n": 1024,
+        "p50Ms": 0.12294000000110827,
+        "p95Ms": 0.14766200000303797,
+        "p99Ms": 0.19797299999481766,
+        "maxMs": 0.5844509999951697,
+        "over1Ms": 0,
+        "over10Ms": 0
+      }
+    },
+    "primaryOverSealedP95": {
+      "hot": 5.284682580303531,
+      "tail": 3.108648191420945,
+      "dense": 2.0765760933402992,
+      "sparse": 1.1568188572812075,
+      "absent": 1.0526946675029054
+    }
+  },
+  "rounds": [
+    {
+      "readers": 0,
+      "phases": [
+        {
+          "name": "solo_single",
+          "events": 512,
+          "elapsedMs": 675.1995099999986,
+          "eventsPerSecond": 758.2943891650649,
+          "walFileBytes": 26368032
+        },
+        {
+          "name": "solo_group",
+          "events": 6144,
+          "elapsedMs": 5964.329262000007,
+          "eventsPerSecond": 1030.1242151644299,
+          "walFileBytes": 26368032
+        }
+      ]
+    },
+    {
+      "readers": 2,
+      "phases": [
+        {
+          "name": "loaded_single",
+          "events": 512,
+          "elapsedMs": 817.5396309999996,
+          "eventsPerSecond": 626.2693337248139,
+          "walFileBytes": 26368032
+        },
+        {
+          "name": "loaded_group",
+          "events": 6144,
+          "elapsedMs": 7390.270125000003,
+          "eventsPerSecond": 831.3633867341213,
+          "walFileBytes": 26368032
+        }
+      ]
+    },
+    {
+      "readers": 2,
+      "phases": [
+        {
+          "name": "loaded_group",
+          "events": 6144,
+          "elapsedMs": 7202.488139000001,
+          "eventsPerSecond": 853.038544656741,
+          "walFileBytes": 26368032
+        },
+        {
+          "name": "loaded_single",
+          "events": 512,
+          "elapsedMs": 893.6728139999977,
+          "eventsPerSecond": 572.9166110674608,
+          "walFileBytes": 26368032
+        }
+      ]
+    },
+    {
+      "readers": 0,
+      "phases": [
+        {
+          "name": "solo_group",
+          "events": 6144,
+          "elapsedMs": 6628.560003999999,
+          "eventsPerSecond": 926.8981492650603,
+          "walFileBytes": 26368032
+        },
+        {
+          "name": "solo_single",
+          "events": 512,
+          "elapsedMs": 867.2184750000015,
+          "eventsPerSecond": 590.3933262030645,
+          "walFileBytes": 26368032
+        }
+      ]
+    }
+  ],
+  "contended": {
+    "threads": [
+      {
+        "cycles": 1979,
+        "elapsedMs": 8209.979849000003
+      },
+      {
+        "cycles": 2670,
+        "elapsedMs": 8209.582515000002
+      },
+      {
+        "cycles": 2141,
+        "elapsedMs": 8099.708809000003
+      },
+      {
+        "cycles": 2520,
+        "elapsedMs": 8097.9115660000025
+      }
+    ],
+    "reads": {
+      "primary_hot": {
+        "n": 9310,
+        "p50Ms": 0.5615580000012415,
+        "p95Ms": 0.8200120000037714,
+        "p99Ms": 1.2268699999985984,
+        "maxMs": 5.029405000001134,
+        "over1Ms": 220,
+        "over10Ms": 0
+      },
+      "sealed_hot": {
+        "n": 9310,
+        "p50Ms": 0.10838599999988219,
+        "p95Ms": 0.175533000001451,
+        "p99Ms": 0.2989000000015949,
+        "maxMs": 1.8485730000029434,
+        "over1Ms": 2,
+        "over10Ms": 0
+      },
+      "primary_tail": {
+        "n": 9310,
+        "p50Ms": 0.559943000000203,
+        "p95Ms": 0.9166410000034375,
+        "p99Ms": 1.5649759999942034,
+        "maxMs": 4.706113999993249,
+        "over1Ms": 344,
+        "over10Ms": 0
+      },
+      "sealed_tail": {
+        "n": 9310,
+        "p50Ms": 0.11094500000035623,
+        "p95Ms": 0.1874679999964428,
+        "p99Ms": 0.48423100000218255,
+        "maxMs": 1.186520000002929,
+        "over1Ms": 3,
+        "over10Ms": 0
+      },
+      "primary_dense": {
+        "n": 9310,
+        "p50Ms": 0.7153370000014547,
+        "p95Ms": 1.0982809999986785,
+        "p99Ms": 1.676406999999017,
+        "maxMs": 6.1093350000010105,
+        "over1Ms": 862,
+        "over10Ms": 0
+      },
+      "sealed_dense": {
+        "n": 9310,
+        "p50Ms": 0.27309100000275066,
+        "p95Ms": 0.41748699999880046,
+        "p99Ms": 0.8147719999979017,
+        "maxMs": 2.1513489999997546,
+        "over1Ms": 37,
+        "over10Ms": 0
+      },
+      "primary_sparse": {
+        "n": 9310,
+        "p50Ms": 0.24490199999854667,
+        "p95Ms": 0.45115399999485817,
+        "p99Ms": 0.9874160000035772,
+        "maxMs": 2.381749000000127,
+        "over1Ms": 93,
+        "over10Ms": 0
+      },
+      "sealed_sparse": {
+        "n": 9310,
+        "p50Ms": 0.20167699999728939,
+        "p95Ms": 0.3286179999995511,
+        "p99Ms": 0.4925470000016503,
+        "maxMs": 3.2582230000043637,
+        "over1Ms": 23,
+        "over10Ms": 0
+      },
+      "primary_absent": {
+        "n": 9310,
+        "p50Ms": 0.15840400000161026,
+        "p95Ms": 0.2795120000009774,
+        "p99Ms": 0.5322820000001229,
+        "maxMs": 3.3150709999972605,
+        "over1Ms": 49,
+        "over10Ms": 0
+      },
+      "sealed_absent": {
+        "n": 9310,
+        "p50Ms": 0.14874699999927543,
+        "p95Ms": 0.2641090000033728,
+        "p99Ms": 0.2981779999972787,
+        "maxMs": 2.6607700000022305,
+        "over1Ms": 4,
+        "over10Ms": 0
+      }
+    },
+    "primaryOverSealedP95": {
+      "hot": 4.671554636432996,
+      "tail": 4.889586489538645,
+      "dense": 2.6306950875161,
+      "sparse": 1.3728828000763027,
+      "absent": 1.0583206176139697
+    }
+  },
+  "writes": {
+    "seed": {
+      "events": 32768,
+      "elapsedMs": 34265.81969,
+      "eventsPerSecond": 956.2882282241999,
+      "completeGroup": {
+        "n": 1024,
+        "p50Ms": 19.769908999998734,
+        "p95Ms": 86.58523400000195,
+        "p99Ms": 140.1434240000017,
+        "maxMs": 304.7685620000011,
+        "over1Ms": 1024,
+        "over10Ms": 1024
+      },
+      "commit": {
+        "n": 1024,
+        "p50Ms": 4.8402119999991555,
+        "p95Ms": 72.11393700000008,
+        "p99Ms": 112.49344199999905,
+        "maxMs": 286.8200489999981,
+        "over1Ms": 1024,
+        "over10Ms": 246
+      }
+    },
+    "solo_single": {
+      "events": 1024,
+      "elapsedMs": 1542.417985,
+      "eventsPerSecond": 663.8926736840403,
+      "completeGroup": {
+        "n": 1024,
+        "p50Ms": 1.1259760000102688,
+        "p95Ms": 1.68120700000145,
+        "p99Ms": 13.172099999996135,
+        "maxMs": 45.45504699999583,
+        "over1Ms": 940,
+        "over10Ms": 14
+      },
+      "commit": {
+        "n": 1024,
+        "p50Ms": 0.5601729999980307,
+        "p95Ms": 0.76215099998808,
+        "p99Ms": 12.661925000000338,
+        "maxMs": 44.842227999994066,
+        "over1Ms": 20,
+        "over10Ms": 14
+      }
+    },
+    "solo_group": {
+      "events": 12288,
+      "elapsedMs": 12592.889266000006,
+      "eventsPerSecond": 975.7887757479781,
+      "completeGroup": {
+        "n": 384,
+        "p50Ms": 21.66672799999651,
+        "p95Ms": 84.25599900000088,
+        "p99Ms": 87.38658299999952,
+        "maxMs": 123.75434300000052,
+        "over1Ms": 384,
+        "over10Ms": 384
+      },
+      "commit": {
+        "n": 384,
+        "p50Ms": 5.26033899999311,
+        "p95Ms": 69.17507299999852,
+        "p99Ms": 71.6730219999954,
+        "maxMs": 90.60488699999405,
+        "over1Ms": 384,
+        "over10Ms": 95
+      }
+    },
+    "loaded_single": {
+      "events": 1024,
+      "elapsedMs": 1711.2124449999974,
+      "eventsPerSecond": 598.4061201705447,
+      "completeGroup": {
+        "n": 1024,
+        "p50Ms": 1.4076399999976275,
+        "p95Ms": 2.418945999997959,
+        "p99Ms": 14.25218400000449,
+        "maxMs": 19.243280999995477,
+        "over1Ms": 989,
+        "over10Ms": 14
+      },
+      "commit": {
+        "n": 1024,
+        "p50Ms": 0.6694770000030985,
+        "p95Ms": 1.0346629999985453,
+        "p99Ms": 13.29160199999751,
+        "maxMs": 18.517676999996183,
+        "over1Ms": 54,
+        "over10Ms": 12
+      }
+    },
+    "loaded_group": {
+      "events": 12288,
+      "elapsedMs": 14592.758264000004,
+      "eventsPerSecond": 842.0615059672585,
+      "completeGroup": {
+        "n": 384,
+        "p50Ms": 32.07451500000025,
+        "p95Ms": 56.764555000001565,
+        "p99Ms": 89.0787810000038,
+        "maxMs": 122.86578200000076,
+        "over1Ms": 384,
+        "over10Ms": 384
+      },
+      "commit": {
+        "n": 384,
+        "p50Ms": 6.526422999995702,
+        "p95Ms": 30.10051299999759,
+        "p99Ms": 37.229277999998885,
+        "maxMs": 53.609958000000915,
+        "over1Ms": 384,
+        "over10Ms": 101
+      }
+    }
+  },
+  "writesRatios": {
+    "single": {
+      "loadedOverSoloRate": 0.9013597285987494,
+      "loadedOverSoloP99": 1.081997859111962
+    },
+    "group": {
+      "loadedOverSoloRate": 0.8629546956223055,
+      "loadedOverSoloP99": 1.019364505876197
+    }
+  },
+  "checkpoint": {
+    "busy": 0,
+    "log": 0,
+    "checkpointed": 0
+  },
+  "counts": {
+    "events": 59392,
+    "post_context": 59392,
+    "objects": 237632,
+    "blobs": 118848,
+    "publication_actions": 59392,
+    "publication_refs": 118784
+  },
+  "reopen": {
+    "quickCheck": "ok",
+    "latest": 59392,
+    "bytes": 561930240
+  },
+  "elapsedMs": 69670.395626,
+  "peakRssKiB": 425396
+}
