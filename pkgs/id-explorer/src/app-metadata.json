@@ -44,6 +44,72 @@
     ],
     "title": "Abyss Ledger"
   },
+  "akari-lightup": {
+    "cabinetIcon": "/try/store/cabinet-icons/akari-lightup.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "akari-lightup",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/akari-lightup.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Akari Light Up"
+  },
+  "anagram-arena": {
+    "cabinetIcon": "/try/store/cabinet-icons/anagram-arena.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "anagram-arena",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/anagram-arena.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Anagram Arena"
+  },
   "ant-colony-sim": {
     "cabinetIcon": "/try/store/cabinet-icons/ant-colony-sim.svg",
     "category": "simulation",
@@ -653,6 +719,39 @@
       "world"
     ],
     "title": "Body Metrics Calculator"
+  },
+  "boids-flock": {
+    "cabinetIcon": "/try/store/cabinet-icons/boids-flock.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "boids-flock",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/boids-flock.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Boids Flock"
   },
   "bomber-arena": {
     "cabinetIcon": "/try/store/cabinet-icons/bomber-arena.svg",
@@ -1269,6 +1368,39 @@
     ],
     "title": "Units and currency"
   },
+  "canasta": {
+    "cabinetIcon": "/try/store/cabinet-icons/canasta.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "canasta",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/canasta.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Canasta"
+  },
   "capacitor-code": {
     "cabinetIcon": "/try/store/cabinet-icons/capacitor-code.svg",
     "category": "utility",
@@ -1611,6 +1743,31 @@
       "world"
     ],
     "title": "chmod and umask Helper"
+  },
+  "chord-scale-finder": {
+    "cabinetIcon": "/try/store/cabinet-icons/chord-scale-finder.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "chord-scale-finder",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/chord-scale-finder.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Guitar Chord & Scale Finder"
   },
   "cistern-keep": {
     "cabinetIcon": "/try/store/cabinet-icons/cistern-keep.svg",
@@ -2441,6 +2598,39 @@
     ],
     "title": "Crown Crossing"
   },
+  "cryptogram": {
+    "cabinetIcon": "/try/store/cabinet-icons/cryptogram.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "cryptogram",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/cryptogram.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Cryptogram"
+  },
   "cube-drills": {
     "cabinetIcon": "/try/store/cabinet-icons/cube-drills.svg",
     "category": "game",
@@ -2475,6 +2665,31 @@
       "world"
     ],
     "title": "Doubling Cube Drills"
+  },
+  "data-schema-format": {
+    "cabinetIcon": "/try/store/cabinet-icons/data-schema-format.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "data-schema-format",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/data-schema-format.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "JSON, KDL & TOML Formatter"
   },
   "date-business-days": {
     "cabinetIcon": "/try/store/cabinet-icons/date-business-days.svg",
@@ -4379,6 +4594,39 @@
     ],
     "title": "Hash & Checksum Inspector"
   },
+  "hashi-bridges": {
+    "cabinetIcon": "/try/store/cabinet-icons/hashi-bridges.svg",
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "card",
+      "tabletop"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "hashi-bridges",
+    "mechanics": [
+      "seeded-deal",
+      "trick-taking"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/hashi-bridges.png",
+    "tags": [
+      "card",
+      "cli",
+      "game",
+      "solo",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Hashi Bridges"
+  },
   "hearts": {
     "cabinetIcon": "/try/store/cabinet-icons/hearts.svg",
     "category": "game",
@@ -4992,6 +5240,39 @@
     ],
     "title": "Kakuro"
   },
+  "kenken": {
+    "cabinetIcon": "/try/store/cabinet-icons/kenken.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "kenken",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/kenken.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "KenKen"
+  },
   "killer-sudoku": {
     "cabinetIcon": "/try/store/cabinet-icons/killer-sudoku.svg",
     "category": "game",
@@ -5085,6 +5366,39 @@
       "world"
     ],
     "title": "Koi-Koi"
+  },
+  "kuromasu": {
+    "cabinetIcon": "/try/store/cabinet-icons/kuromasu.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "kuromasu",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/kuromasu.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Kuromasu"
   },
   "lantern-boxes": {
     "cabinetIcon": "/try/store/cabinet-icons/lantern-boxes.svg",
@@ -5381,6 +5695,39 @@
       "world"
     ],
     "title": "Lending Desk"
+  },
+  "letter-lattice": {
+    "cabinetIcon": "/try/store/cabinet-icons/letter-lattice.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "letter-lattice",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/letter-lattice.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Letter Lattice"
   },
   "liars-dice": {
     "cabinetIcon": "/try/store/cabinet-icons/liars-dice.svg",
@@ -6466,6 +6813,39 @@
     ],
     "title": "Notion Workspace"
   },
+  "nurikabe": {
+    "cabinetIcon": "/try/store/cabinet-icons/nurikabe.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "nurikabe",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/nurikabe.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Nurikabe"
+  },
   "obsidian": {
     "cabinetIcon": "/try/store/cabinet-icons/obsidian.svg",
     "category": "tool",
@@ -7015,7 +7395,7 @@
       "wasm",
       "world"
     ],
-    "title": "Password Entropy"
+    "title": "Password Entropy & Passphrase Estimator"
   },
   "pastebin": {
     "cabinetIcon": "/try/store/cabinet-icons/pastebin.svg",
@@ -7048,6 +7428,38 @@
       "world"
     ],
     "title": "Pastebin"
+  },
+  "pastebin-snippet": {
+    "cabinetIcon": "/try/store/cabinet-icons/pastebin-snippet.svg",
+    "category": "tool",
+    "era": "utility",
+    "genres": [
+      "productivity",
+      "dev-tool"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "pastebin-snippet",
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/pastebin-snippet.png",
+    "tags": [
+      "cli",
+      "dev-tool",
+      "productivity",
+      "semantic-ui",
+      "tool",
+      "wasm",
+      "world"
+    ],
+    "title": "Pastebin & Snippet Share"
   },
   "patience": {
     "cabinetIcon": "/try/store/cabinet-icons/patience.svg",
@@ -7082,6 +7494,31 @@
       "world"
     ],
     "title": "Patience"
+  },
+  "paycheck-estimator": {
+    "cabinetIcon": "/try/store/cabinet-icons/paycheck-estimator.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "paycheck-estimator",
+    "mechanics": [],
+    "playStyle": "tool",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "screenshot": "/try/store/screenshots/paycheck-estimator.png",
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Paycheck & Withholding Estimator"
   },
   "pebble-sow": {
     "cabinetIcon": "/try/store/cabinet-icons/pebble-sow.svg",
@@ -9040,6 +9477,40 @@
     ],
     "title": "Sky Courier"
   },
+  "skyscrapers-puzzle": {
+    "cabinetIcon": "/try/store/cabinet-icons/skyscrapers-puzzle.svg",
+    "category": "game",
+    "era": "1990s-handheld",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "skyscrapers-puzzle",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/skyscrapers-puzzle.png",
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Skyscrapers"
+  },
   "slipstream-sleds": {
     "cabinetIcon": "/try/store/cabinet-icons/slipstream-sleds.svg",
     "category": "game",
@@ -9548,6 +10019,39 @@
     ],
     "title": "Study Cards"
   },
+  "stunt-bike-trials": {
+    "cabinetIcon": "/try/store/cabinet-icons/stunt-bike-trials.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "stunt-bike-trials",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/stunt-bike-trials.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Stunt Bike Trials"
+  },
   "subnet-cidr": {
     "cabinetIcon": "/try/store/cabinet-icons/subnet-cidr.svg",
     "category": "utility",
@@ -9721,6 +10225,39 @@
       "world"
     ],
     "title": "Switchback"
+  },
+  "tangram": {
+    "cabinetIcon": "/try/store/cabinet-icons/tangram.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "tangram",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/tangram.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Tangram"
   },
   "telnet-viewer": {
     "cabinetIcon": "/try/store/cabinet-icons/telnet-viewer.svg",
@@ -10901,6 +11438,39 @@
       "world"
     ],
     "title": "WireGuard Peer & AllowedIPs Planner"
+  },
+  "wireworld-lab": {
+    "cabinetIcon": "/try/store/cabinet-icons/wireworld-lab.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "wireworld-lab",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/wireworld-lab.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Wireworld Lab"
   },
   "word-search": {
     "cabinetIcon": "/try/store/cabinet-icons/word-search.svg",

@@ -1,44 +1,15 @@
-# Password Entropy
+# Password Entropy & Passphrase Estimator
 
-Estimate how hard a password or passphrase is to guess. A 12-character
-password picked at random from all 94 printable ASCII symbols has about
-78.7 bits of entropy; a 5-word passphrase from a 7,776-word list has about
-64.6 bits (#26183).
+Estimate how many bits of entropy a password or passphrase has, and how long trying every guess takes at a stated rate. `estimate 12 all` reads "12 characters from 94 symbols" and "Entropy: 78.7 bits", and a five-word passphrase from the 7,776-word list reads "Entropy: 64.6 bits".
 
-## Commands
+Commands work the same on every host:
 
-| Command                  | Result                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------- |
-| `check <password>`       | Length and character classes (lowercase, uppercase, digits, symbols) and the entropy  |
-| `shape <length> <luds>`  | The same estimate from a length and class letters, without typing the password        |
-| `random <pool> <length>` | A random string of `length` symbols from a pool of `pool`                             |
-| `phrase <words> [seed]`  | A passphrase of 1 to 20 words from the bundled list, the same words for the same seed |
-| `word <five dice>`       | The list word for a roll of five dice, such as `word 35214`                           |
+- `check <password>` measures a password by its length and the classes of characters it uses: lowercase, uppercase, digits, symbols and space. The password itself is never stored, shown or saved in a snapshot; only its length and classes are kept.
+- `estimate 12 lower upper digits` sizes a password of that length drawn from those classes. `all` means lower, upper, digits and symbols.
+- `phrase 5` draws 3 to 12 words from a seeded generator, and `seed 42` restarts it, so anyone with the seed can draw the same words. Roll real dice for a passphrase nobody can reproduce: `dice 16655` looks up the word for five dice.
+- `rate 1000000` adds a guess rate to the two the app always shows: 1,000 guesses a second for an online attack and 10,000,000,000 for an offline one.
+- `example`, `reset` and `help`.
 
-`example`, `help` and `reset` work on every host.
+Entropy assumes every character or word was picked at random, so a password a person makes up is usually much weaker than its figure. Times are for trying every guess, in years of 365.25 days. The app computes in whole numbers with 30 fractional bits, so every host gives the same figures. It makes no network requests.
 
-Each result shows average guess times (half the space) at 1,000 guesses a
-second (an online, rate-limited attack), 1 billion a second (offline against
-a fast hash) and 100 trillion a second (a large cluster). Years from 1,000
-up are shown as a mantissa and a power of ten.
-
-## Notes
-
-- The estimate assumes every character or word was picked at random. A
-  password a person chose is usually far weaker than its estimate.
-- `check` reduces the password to its length and classes at once; the
-  password is not kept in the state, the records or the snapshot, which
-  holds the equivalent `shape` command.
-- The bundled list has 7,776 five-letter words, one per roll of five
-  six-sided dice, each made of two syllables and an ending so every word is
-  different and easy to say.
-- Logarithms use 30-bit fixed point; there is no floating point.
-- The app makes no network requests and asks the host for nothing.
-
-## Build and test
-
-```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/password-entropy/core/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/password-entropy/web/build.sh
-node pkgs/id/apps/password-entropy/test-web.mjs
-```
+The word list is the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), copied from the fleet crate's copy in `pkgs/fleet/crates/fleet/src/generate/eff_large_wordlist.txt`.

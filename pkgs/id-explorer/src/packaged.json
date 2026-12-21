@@ -59,6 +59,94 @@
     "screenshot": "/try/store/screenshots/abyss-ledger.png"
   },
   {
+    "id": "akari-lightup",
+    "title": "Akari Light Up",
+    "version": "0.1.0",
+    "description": "Seeded 7x7 Akari: place bulbs so every white cell is lit, no bulb shines on another and each numbered wall touches that many bulbs, with unique-solution puzzles, light rays, no-bulb marks and undo, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/akari-lightup.svg",
+    "screenshot": "/try/store/screenshots/akari-lightup.png"
+  },
+  {
+    "id": "anagram-arena",
+    "title": "Anagram Arena",
+    "version": "0.1.0",
+    "description": "A deterministic seeded anagram round from a shared letter rack, playable across web, stdio, and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/anagram-arena.svg",
+    "screenshot": "/try/store/screenshots/anagram-arena.png"
+  },
+  {
     "id": "ant-colony-sim",
     "title": "Ant Colony",
     "version": "0.1.0",
@@ -907,6 +995,50 @@
     "qualityScore": 69,
     "cabinetIcon": "/try/store/cabinet-icons/body-metrics-calc.svg",
     "screenshot": "/try/store/screenshots/body-metrics-calc.png"
+  },
+  {
+    "id": "boids-flock",
+    "title": "Boids Flock",
+    "version": "0.1.0",
+    "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/boids-flock.svg",
+    "screenshot": "/try/store/screenshots/boids-flock.png"
   },
   {
     "id": "bomber-arena",
@@ -1787,6 +1919,50 @@
     "screenshot": "/try/store/screenshots/calc-units-fx.png"
   },
   {
+    "id": "canasta",
+    "title": "Canasta",
+    "version": "0.1.0",
+    "description": "Four-player partnership Canasta from a seeded double deck: draw or take the pile, meld with deuces and jokers, frozen piles, red and black threes, canastas, going out and scoring to 5000, with per-seat hidden hands, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/canasta.svg",
+    "screenshot": "/try/store/screenshots/canasta.png"
+  },
+  {
     "id": "capacitor-code",
     "title": "Capacitor and Inductor Code Decoder",
     "version": "0.1.0",
@@ -2291,6 +2467,42 @@
     "qualityScore": 69,
     "cabinetIcon": "/try/store/cabinet-icons/chmod-bitmask.svg",
     "screenshot": "/try/store/screenshots/chmod-bitmask.png"
+  },
+  {
+    "id": "chord-scale-finder",
+    "title": "Guitar Chord & Scale Finder",
+    "version": "0.1.0",
+    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/chord-scale-finder.svg",
+    "screenshot": "/try/store/screenshots/chord-scale-finder.png"
   },
   {
     "id": "cistern-keep",
@@ -3428,6 +3640,50 @@
     "screenshot": "/try/store/screenshots/crown-crossing.png"
   },
   {
+    "id": "cryptogram",
+    "title": "Cryptogram",
+    "version": "0.1.0",
+    "description": "A deterministic seeded substitution-cipher quote puzzle playable across web, stdio, and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/cryptogram.svg",
+    "screenshot": "/try/store/screenshots/cryptogram.png"
+  },
+  {
     "id": "cube-drills",
     "title": "Doubling Cube Drills",
     "version": "0.1.0",
@@ -3472,6 +3728,42 @@
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/cube-drills.svg",
     "screenshot": "/try/store/screenshots/cube-drills.png"
+  },
+  {
+    "id": "data-schema-format",
+    "title": "JSON, KDL & TOML Formatter",
+    "version": "0.1.0",
+    "description": "Format, minify and validate JSON, KDL and TOML documents, report the first error with its line and column, and convert between the three where lossless.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/data-schema-format.svg",
+    "screenshot": "/try/store/screenshots/data-schema-format.png"
   },
   {
     "id": "date-business-days",
@@ -6120,6 +6412,50 @@
     "screenshot": "/try/store/screenshots/hash-checksum.png"
   },
   {
+    "id": "hashi-bridges",
+    "title": "Hashi Bridges",
+    "version": "0.1.0",
+    "description": "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "card",
+      "tabletop"
+    ],
+    "tags": [
+      "card",
+      "cli",
+      "game",
+      "solo",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "classic-tabletop",
+    "players": "1",
+    "mechanics": [
+      "seeded-deal",
+      "trick-taking"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hashi-bridges.svg",
+    "screenshot": "/try/store/screenshots/hashi-bridges.png"
+  },
+  {
     "id": "hearts",
     "title": "Hearts",
     "version": "0.1.0",
@@ -6950,6 +7286,50 @@
     "screenshot": "/try/store/screenshots/kakuro.png"
   },
   {
+    "id": "kenken",
+    "title": "KenKen",
+    "version": "0.1.0",
+    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/kenken.svg",
+    "screenshot": "/try/store/screenshots/kenken.png"
+  },
+  {
     "id": "killer-sudoku",
     "title": "Killer Sudoku",
     "version": "0.1.0",
@@ -7080,6 +7460,50 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/koi-koi.svg",
     "screenshot": "/try/store/screenshots/koi-koi.png"
+  },
+  {
+    "id": "kuromasu",
+    "title": "Kuromasu",
+    "version": "0.1.0",
+    "description": "Seeded 7x7 Kuromasu: shade cells so every number sees exactly that many white cells along its row and column, no two shaded cells touch and the white cells stay connected, with a uniqueness-checked deal, short-sight highlighting, keep marks and undo, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/kuromasu.svg",
+    "screenshot": "/try/store/screenshots/kuromasu.png"
   },
   {
     "id": "lantern-boxes",
@@ -7492,6 +7916,50 @@
     "qualityScore": 77,
     "cabinetIcon": "/try/store/cabinet-icons/lending.svg",
     "screenshot": "/try/store/screenshots/lending.png"
+  },
+  {
+    "id": "letter-lattice",
+    "title": "Letter Lattice",
+    "version": "0.1.0",
+    "description": "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/letter-lattice.svg",
+    "screenshot": "/try/store/screenshots/letter-lattice.png"
   },
   {
     "id": "liars-dice",
@@ -9016,6 +9484,50 @@
     "screenshot": "/try/store/screenshots/notion.png"
   },
   {
+    "id": "nurikabe",
+    "title": "Nurikabe",
+    "version": "0.1.0",
+    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/nurikabe.svg",
+    "screenshot": "/try/store/screenshots/nurikabe.png"
+  },
+  {
     "id": "obsidian",
     "title": "Vault",
     "version": "0.1.0",
@@ -9760,9 +10272,9 @@
   },
   {
     "id": "password-entropy",
-    "title": "Password Entropy",
+    "title": "Password Entropy & Passphrase Estimator",
     "version": "0.1.0",
-    "description": "Estimate password entropy from length and character classes, make passphrases from a bundled 7,776-word list with a seeded generator, and see average guess times at stated rates.",
+    "description": "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline on web, stdio and roc-world.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -9848,6 +10360,49 @@
     "screenshot": "/try/store/screenshots/pastebin.png"
   },
   {
+    "id": "pastebin-snippet",
+    "title": "Pastebin & Snippet Share",
+    "version": "0.1.0",
+    "description": "Store text and code snippets under their SHA-256 hash, with optional leases, raw reads and line diffs, offline on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "tool",
+    "genres": [
+      "productivity",
+      "dev-tool"
+    ],
+    "tags": [
+      "cli",
+      "dev-tool",
+      "productivity",
+      "semantic-ui",
+      "tool",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/pastebin-snippet.svg",
+    "screenshot": "/try/store/screenshots/pastebin-snippet.png"
+  },
+  {
     "id": "patience",
     "title": "Patience",
     "version": "0.1.0",
@@ -9891,6 +10446,42 @@
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/patience.svg",
     "screenshot": "/try/store/screenshots/patience.png"
+  },
+  {
+    "id": "paycheck-estimator",
+    "title": "Paycheck & Withholding Estimator",
+    "version": "0.1.0",
+    "description": "Estimate gross and net pay per cheque and per year from a salary, wage or hourly rate and the flat withholding rates you enter, offline on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic",
+    "category": "utility",
+    "genres": [],
+    "tags": [
+      "cli",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "tool",
+    "era": "utility",
+    "players": "1",
+    "mechanics": [],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "utility",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/paycheck-estimator.svg",
+    "screenshot": "/try/store/screenshots/paycheck-estimator.png"
   },
   {
     "id": "pebble-sow",
@@ -12604,6 +13195,51 @@
     "screenshot": "/try/store/screenshots/sky-courier.png"
   },
   {
+    "id": "skyscrapers-puzzle",
+    "title": "Skyscrapers",
+    "version": "0.1.0",
+    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-handheld",
+    "players": "1",
+    "mechanics": [
+      "deduction",
+      "level-progression",
+      "par-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/skyscrapers-puzzle.svg",
+    "screenshot": "/try/store/screenshots/skyscrapers-puzzle.png"
+  },
+  {
     "id": "slipstream-sleds",
     "title": "Slipstream Sleds",
     "version": "0.1.0",
@@ -13341,6 +13977,50 @@
     "screenshot": "/try/store/screenshots/study.png"
   },
   {
+    "id": "stunt-bike-trials",
+    "title": "Stunt Bike Trials",
+    "version": "0.1.0",
+    "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/stunt-bike-trials.svg",
+    "screenshot": "/try/store/screenshots/stunt-bike-trials.png"
+  },
+  {
     "id": "subnet-cidr",
     "title": "Subnet Calculator",
     "version": "0.1.0",
@@ -13575,6 +14255,50 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/switchback.svg",
     "screenshot": "/try/store/screenshots/switchback.png"
+  },
+  {
+    "id": "tangram",
+    "title": "Tangram",
+    "version": "0.1.0",
+    "description": "Seeded tangram puzzles: slide, turn and flip the seven tans into a generated silhouette, with exact 45-degree geometry, hints and overlap checks, on web, stdio and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/tangram.svg",
+    "screenshot": "/try/store/screenshots/tangram.png"
   },
   {
     "id": "telnet-viewer",
@@ -15221,6 +15945,50 @@
     "qualityScore": 77,
     "cabinetIcon": "/try/store/cabinet-icons/wireguard-planner.svg",
     "screenshot": "/try/store/screenshots/wireguard-planner.png"
+  },
+  {
+    "id": "wireworld-lab",
+    "title": "Wireworld Lab",
+    "version": "0.1.0",
+    "description": "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across web, stdio, and roc-world.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/wireworld-lab.svg",
+    "screenshot": "/try/store/screenshots/wireworld-lab.png"
   },
   {
     "id": "word-search",
