@@ -44,9 +44,10 @@ fn decision_log_entry_records_deduped_classes_and_never_leaks_raw_values() {
     .unwrap();
     let eff = effective(Some(&decl), None, None).unwrap();
 
-    let pol = Policy::new(["root".to_owned()])
+    let mut pol = Policy::new(["root".to_owned()])
         .allow(Plane::Transport, &["eu-secret-region"], &["secret-res-42"])
         .trust_evidence_source(Plane::Transport, "control-plane");
+    pol.required = [Plane::Transport].into_iter().collect();
 
     let weak_claim = SubjectEvidence {
         subject: "secret-alice".into(),
