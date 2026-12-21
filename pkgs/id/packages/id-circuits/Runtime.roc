@@ -30,4 +30,18 @@ Runtime := {}.{
             else { Ok(required) }
         }
     }
+
+    ## Highest whole-milliwatt load supported for the requested minutes.
+    ## Zero means no positive integral load fits; cap at the modeled load limit.
+    load_for : U64, U64, U64 -> Try(U64, Failure)
+    load_for = |energy_mwh, duration_min, effective_bps| {
+        if duration_min == 0 or duration_min > 1_000_000 { Err(Failure.DurationOutOfRange) }
+        else if effective_bps == 0 or effective_bps > 10_000 { Err(Failure.FractionOutOfRange) }
+        else if energy_mwh > 1_000_000_000_000 { Err(Failure.EnergyOutOfRange) }
+        else {
+            # The numerator is bounded by 6e17; the denominator by 1e10.
+            load = energy_mwh * effective_bps * 60 / (duration_min * 10_000)
+            Ok(if load > 1_000_000_000 { 1_000_000_000 } else { load })
+        }
+    }
 }

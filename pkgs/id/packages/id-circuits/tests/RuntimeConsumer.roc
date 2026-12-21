@@ -42,3 +42,26 @@ expect match (Runtime.minutes(1_000_000_000_000, 1, 10_000), Runtime.energy_for(
     (Ok(60_000_000_000_000), Ok(1_000_000_000_000)) => Bool.True
     _ => Bool.False
 }
+
+expect match (Runtime.load_for(100_000, 96, 8_000), Runtime.load_for(10, 7, 10_000),
+    Runtime.load_for(0, 5, 10_000), Runtime.load_for(1_000_000_000_000, 1, 10_000)) {
+    (Ok(50_000), Ok(85), Ok(0), Ok(1_000_000_000)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Runtime.load_for(10, 7, 10_000) {
+    Ok(load) => match (Runtime.minutes(10, load, 10_000), Runtime.minutes(10, load + 1, 10_000)) {
+        (Ok(7), Ok(6)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (Runtime.load_for(10, 0, 10_000), Runtime.load_for(10, 1_000_001, 1),
+    Runtime.load_for(10, 1, 0), Runtime.load_for(10, 1, 10_001),
+    Runtime.load_for(1_000_000_000_001, 1, 10_000)) {
+    (Err(Runtime.Failure.DurationOutOfRange), Err(Runtime.Failure.DurationOutOfRange),
+        Err(Runtime.Failure.FractionOutOfRange), Err(Runtime.Failure.FractionOutOfRange),
+        Err(Runtime.Failure.EnergyOutOfRange)) => Bool.True
+    _ => Bool.False
+}

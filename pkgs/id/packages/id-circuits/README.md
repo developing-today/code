@@ -34,3 +34,8 @@ voltage drop for each resistor in input order. Interpret every result
 as whole microvolts plus remainder divided by denominator. Individual
 zero-ohm entries have no drop; an all-zero chain is undefined. No
 component tolerances, power ratings, or physical safety limits are modeled.
+
+`Runtime.load_for(energy_mwh, duration_min, effective_bps)` returns the
+highest whole-milliwatt load that can last the requested positive number of
+minutes in the same ideal model. Zero means no whole-milliwatt load fits.
+The result is capped at the model limit of 1,000,000,000 mW.
