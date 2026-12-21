@@ -125,8 +125,8 @@ func main() {
 				// (no _meta/serverInfo, resultType, ttlMs or cacheScope)
 				// and every list would mismatch.
 				params = map[string]any{"_meta": map[string]any{
-					"io.modelcontextprotocol/protocolVersion":       "2026-07-28",
-					"io.modelcontextprotocol/clientCapabilities":    map[string]any{},
+					"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+					"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 				}}
 			}
 			resp := srv.Handle(context.Background(), mcpserver.Request(1, method, params))
