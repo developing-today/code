@@ -129,12 +129,34 @@ pub enum JournalScope {
 }
 
 /// How a journal orders its entries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JournalOrdering {
     /// One linear chain.
     StrictChain,
     /// A causal DAG; concurrent appends may branch.
     CausalDag,
+}
+
+impl JournalOrdering {
+    /// Every ordering, in declaration order.
+    pub const ALL: [Self; 2] = [Self::StrictChain, Self::CausalDag];
+
+    /// The ordering's name as a declaration spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StrictChain => "strict_chain",
+            Self::CausalDag => "causal_dag",
+        }
+    }
+
+    /// Parses an ordering name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|ordering| ordering.as_str() == name)
+    }
 }
 
 /// How long a journal keeps its entries.

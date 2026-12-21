@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Read-only row-count comparison for the fleet-queue D1 and Turso stores.
+"""Read-only row-count and task-identity comparison for fleet-queue D1/Turso.
 
 Usage: queue_state_parity.py
 Exact CLI contract: no flags or positionals; unexpected arguments are a
 usage error before Fleet secret lookup, network access, or filesystem writes.
 It resolves `cloudflare.api-token-day-to-day` and
 `turso.fleet-queue-rw-token` by name through `fleet secrets`, captures both
-values in memory, and issues only `SELECT` queries. Output is JSON counts and
-deltas only; no row contents or credentials are emitted.
+values in memory, and issues only `SELECT` queries. Output is JSON counts,
+deltas, and aggregate task-ID overlap; no task contents or credentials are
+emitted.
 """
 
 from __future__ import annotations
@@ -71,6 +72,22 @@ def compare_counts(
             }
         )
     return out
+
+
+def compare_task_ids(d1_ids: list[int], turso_ids: list[int]) -> dict[str, int]:
+    """Compare task primary-key sets; the oracle is exact set membership."""
+    if any(type(value) is not int for value in (*d1_ids, *turso_ids)):
+        raise ParityError("task ID query returned a non-integer primary key")
+    d1_set, turso_set = set(d1_ids), set(turso_ids)
+    if len(d1_set) != len(d1_ids) or len(turso_set) != len(turso_ids):
+        raise ParityError("task ID query returned a duplicate primary key")
+    return {
+        "d1_rows": len(d1_set),
+        "turso_rows": len(turso_set),
+        "common_ids": len(d1_set & turso_set),
+        "d1_only_ids": len(d1_set - turso_set),
+        "turso_only_ids": len(turso_set - d1_set),
+    }
 
 
 def application_tables(names: list[str]) -> list[str]:
@@ -249,6 +266,27 @@ def _counts_from_turso(rows: list[list[object]]) -> dict[str, int]:
     return out
 
 
+def _task_ids_from_d1(rows: list[dict[str, object]]) -> list[int]:
+    ids = [row.get("id") for row in rows]
+    if any(type(value) is not int for value in ids):
+        raise ParityError("D1 task ID query returned a malformed primary key")
+    return ids
+
+
+def _task_ids_from_turso(rows: list[list[object]]) -> list[int]:
+    ids: list[int] = []
+    for row in rows:
+        if len(row) != 1:
+            raise ParityError("Turso task ID query returned a malformed row")
+        try:
+            ids.append(int(row[0]))
+        except (TypeError, ValueError):
+            raise ParityError(
+                "Turso task ID query returned a malformed primary key"
+            ) from None
+    return ids
+
+
 def build_report(
     secret_get: Callable[[str], str] = _fetch_secret,
     post: Callable = _post_json,
@@ -274,17 +312,26 @@ def build_report(
     for item in comparison:
         status = str(item["status"])
         summary[status] = summary.get(status, 0) + 1
+    # Compare only the stable INTEGER PRIMARY KEY for tasks. This shows
+    # whether count deltas are extra/missing identities without fetching
+    # payloads or claiming column-level parity.
+    task_id_sql = "SELECT id FROM tasks ORDER BY id"
+    task_identity = compare_task_ids(
+        _task_ids_from_d1(_read_d1(task_id_sql, d1_token, post)),
+        _task_ids_from_turso(_read_turso(task_id_sql, turso_token, post)),
+    )
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "read_only": True,
         "d1_database_id": D1_DATABASE_ID,
         "turso_database": TURSO_DATABASE,
-        "interpretation": "Counts only; differences are evidence for an operator decision, never an instruction to copy or delete rows.",
+        "interpretation": "Counts plus task ID overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
         "d1_tables": len(d1_names),
         "turso_tables": len(turso_names),
         "count_query_chunk": COUNT_QUERY_CHUNK,
         "comparison": comparison,
+        "task_identity": task_identity,
         "summary": summary,
     }
 

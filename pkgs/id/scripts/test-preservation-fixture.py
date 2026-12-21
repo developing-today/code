@@ -100,6 +100,49 @@ class PreservationFixtureTest(unittest.TestCase):
         self.assertEqual(len(manifest["examples"]), 2)
         self.assertEqual(manifest["fixture_id"], "calc-basic-offline-recovery-v1")
 
+    def test_calc_save_exports_when_the_guest_entrypoint_is_missing(self) -> None:
+        import shutil
+        import tempfile
+
+        fixture = SCRIPT.parent.parent / "preservation" / "fixtures" / "offline-recovery-v1"
+        with tempfile.TemporaryDirectory() as staging:
+            copy = Path(staging) / "fixture"
+            shutil.copytree(fixture, copy)
+            manifest = json.loads((copy / "manifest.json").read_bytes())
+            (copy / manifest["application"]["entrypoint"]).unlink()
+
+            verify = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "verify", str(copy)],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(verify.returncode, 1)
+            self.assertIn("application entrypoint is not a verified bundled file", verify.stderr)
+
+            exported = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "export-calc-save", str(copy)],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            self.assertIn("application entrypoint", exported.stderr)
+            self.assertEqual(exported.stdout.splitlines(), [
+                "Calculator saved state (read-only; no app executed)",
+                "Answer: 0.3",
+                "Memory: 0.3",
+                "Saved steps: 2",
+                "Tape:",
+                "  0.1 + 0.2 = 0.3",
+            ])
+
+            save = copy / "save" / "calc-basic.snapshot.json"
+            save.write_bytes(save.read_bytes().replace(b'"0.3"', b'"9.3"', 1))
+            altered = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "export-calc-save", str(copy)],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(altered.returncode, 1)
+            self.assertEqual(altered.stdout, "")
+            self.assertIn("pinned SHA-256", altered.stderr)
+
     def test_missing_required_component_is_not_satisfied_by_identifier(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

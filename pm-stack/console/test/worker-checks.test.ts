@@ -15,6 +15,7 @@ import {
   parseWorkerCheckSet,
   probeWorker,
   probeWorkers,
+  RPC_ONLY_WORKERS,
   runCheckRound,
   selfCheck,
   WORKER_BINDINGS,
@@ -141,9 +142,16 @@ describe("the binding roster", () => {
       .filter((w) => w.state === "in service")
       .map((w) => w.name)
       .sort();
-    const roster = [...WORKER_BINDINGS.map((spec) => spec.name), "pm-console-edge"].sort();
+    const boundNames = WORKER_BINDINGS.map((spec) => spec.name);
+    const roster = [...boundNames, ...RPC_ONLY_WORKERS, "pm-console-edge"].sort();
     expect(roster).toEqual(inService);
+    expect(new Set(roster).size).toBe(roster.length);
     expect(new Set(WORKER_BINDINGS.map((spec) => spec.binding)).size).toBe(WORKER_BINDINGS.length);
+    for (const name of RPC_ONLY_WORKERS) {
+      const row = listed.workers.find((w) => w.name === name);
+      expect([name, row?.state, row?.address]).toEqual([name, "in service", null]);
+      expect([name, wrangler.includes(`"service": "${name}"`)]).toEqual([name, false]);
+    }
   });
 
   test("wrangler.jsonc declares the binding for every roster entry", () => {

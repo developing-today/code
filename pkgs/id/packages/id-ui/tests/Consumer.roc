@@ -19,7 +19,7 @@ wasm_spec = {
 wasm_wire = EmbedSlot.to_wire(wasm_spec)
 expect wasm_wire == {
     kind: "wasm",
-    app: "chess",
+    app_id: "chess",
     slot: "board",
     mode: "integrate",
     src: "/apps/chess.wasm",

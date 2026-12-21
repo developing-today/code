@@ -52,6 +52,36 @@ Interpolate := {}.{
             }
         }
     }
+
+    ## Shortest unsigned distance between two points on a circular axis.
+    wrapped_distance : U64, U64, U64 -> Try(U64, [Outside])
+    wrapped_distance = |extent, first, last| {
+        if first >= extent or last >= extent { Err(Outside) }
+        else {
+            direct = if first <= last { last - first } else { first - last }
+            around = extent - direct
+            if direct <= around { Ok(direct) } else { Ok(around) }
+        }
+    }
+
+    ## Move current toward target by at most max_delta without underflow or overflow.
+    step_toward : U64, U64, U64 -> U64
+    step_toward = |current, target, max_delta| {
+        if current < target {
+            gap = target - current
+            if max_delta >= gap { target } else { current + max_delta }
+        } else {
+            gap = current - target
+            if max_delta >= gap { target } else { current - max_delta }
+        }
+    }
+
+    ## Integer smoothstep easing on thousandths [0, 1000]: t^2 * (3000 - 2*t) / 1_000_000.
+    smoothstep : U64 -> U64
+    smoothstep = |thousandths| {
+        if thousandths >= 1000 { 1000 }
+        else { (thousandths * thousandths * (3000 - 2 * thousandths)) / 1000000 }
+    }
 }
 
 scaled : U64, U64 -> U64

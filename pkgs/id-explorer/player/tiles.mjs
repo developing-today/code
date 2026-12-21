@@ -24,6 +24,11 @@ const ink="#0b1530", ivory="#fff4cc", mint="#62ffce", lilac="#d39aff";
 const yellow="#ffce61", red="#ff725c", sky="#68dffa", slate="#476184";
 // Each stamp fits one 24px cell. 'p' picks the crew or team color.
 const sprites = {
+  sled: [
+    "....iiii....","...ippppi...","...iwbwwi...","...iiiii....",
+    "..ipppigii..","iippppivvi..","ippppiiiii.i","isssssssssi.",
+    ".ii.ii..ii..",".iiiiiiiiii.","............","............",
+  ],
   ferry: [
     ".....g......",".....wrr....","....gg......","...iiiii....",
     "...wpbpw....",".iiwwwwwiii.","..gwiwiwgw..","ibggggggggbi",
@@ -771,7 +776,46 @@ export function makeTiles(move) {
   }
 
   // Preserve the original rows and their side legends in the DOM.
+  // The gallery and offline edition both draw the same Roc view. Preserve
+  // the original text if the format changes, including all action prompts.
+  function sleds(pre,enabled) {
+    const lines=pre.textContent.split("\n");
+    const riders=[1,2].map(n=>lines[n]?.match(/^P([12]) +(\d+) m +HEAT (\d+) +(waiting|ready)$/));
+    if (!lines[0].startsWith("SLIPSTREAM SLEDS") || !lines[3]?.startsWith("TRACK  START") ||
+        riders.some((r,i)=>!r || +r[1]!==i+1)) return false;
+    if (!enabled) return true;
+    const density=pre.isConnected ? Math.min(3,Math.ceil(globalThis.devicePixelRatio||1)) : 1;
+    canvas.width=360*density;
+    canvas.height=210*density;
+    ctx.setTransform(density,0,0,density,0,0);
+    box(0,0,360,210,ink);
+    for(let x=0;x<360;x+=2) {
+      const height=Math.round(14+7*Math.sin(x/21)+6*Math.sin(x/12));
+      box(x,33-height,2,height,slate);
+      box(x,33-height,2,3,sky);
+    }
+    for(let y=0;y<21;y++) for(let x=0;x<3;x++)
+      box(330+x*6,36+y*8,6,8,(x+y)%2?ivory:slate);
+    riders.forEach(([,n,distance,heat,ready],i)=>{
+      const y=40+i*84, x=12+22*Math.min(12,+distance), color=i?yellow:mint;
+      box(7,y,319,75,"#1a3050");
+      box(7,y+65,319,4,sky);
+      for(let m=0;m<=12;m++)box(28+m*22,y+69,2,5,ivory);
+      print("P"+n+"  "+distance+" m",62,y+13,color,15);
+      print("HEAT "+heat,174,y+13,ivory,14);
+      print(ready.toUpperCase(),276,y+13,ready==="ready"?mint:sky,14);
+      sprite("sled",color,x,y+25,4);
+    });
+    const source=document.createElement("span");
+    source.className="midway-source";
+    source.textContent="\n"+lines.slice(1,4).join("\n")+"\n";
+    pre.classList.add("illustrated");
+    pre.replaceChildren(lines[0],source,canvas,lines.slice(4).join("\n"));
+    return true;
+  }
+
   return (pre,id,enabled)=>{
+    if (id==="slipstream-sleds" && pre && ctx) return sleds(pre,enabled);
     const spec = layouts.get(id);
     if (!spec || !pre || !ctx) return false;
     if (!enabled) return true;
