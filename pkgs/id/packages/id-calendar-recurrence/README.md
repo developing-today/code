@@ -43,3 +43,8 @@ expect match next {
 ```
 
 For a portable import backed by an existing trusted journal log, use `ImportAccept.accept_edits` to get the exact confirmed additions in wire order. The host can append those edits when committing the new state. The pure helper does not persist either value or promise at-most-once behavior across concurrent host processes.
+
+`CivilDay.from_index(index)` is the checked inverse of
+`Recurrence.day_index(date)` for Gregorian years 1 through 9999,
+using zero for 0001-01-01. It rejects indexes beyond 9999-12-31.
+This is civil-date arithmetic, not a time zone or Unix timestamp.
